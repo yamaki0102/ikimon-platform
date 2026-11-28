@@ -207,7 +207,8 @@ const LIBRARY_V2_FLAG = "LIBRARY_V2_ENABLED";
 const libraryV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, LIBRARY_V2_FLAG, v.principalId, v.role); };
 const EVENTS_V2_FLAG = "EVENTS_V2_ENABLED";
 const eventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_V2_FLAG, v.principalId, v.role); };
-import { handleIdentifyV3ApiRequest, loadIdentifyV3WorkspaceData, renderIdentifyV3Page, type IdentifyV3View } from "./identifyV3";
+import { handleIdentifyV3ApiRequest, loadIdentifyHomeEntryCount, loadIdentifyV3WorkspaceData, renderIdentifyV3Page, type IdentifyV3View } from "./identifyV3";
+import { injectIdentifyHomeEntry } from "./identifyHomeEntry";
 const IDENTIFY_V3_FLAG = "IDENTIFY_V3_ENABLED";
 const identifyV3On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, IDENTIFY_V3_FLAG, v.principalId, v.role); };
 import { inferTaxonGroupForLabel, parseMapTaxonGroupFilter } from "./zukanMapTaxonGroup";
@@ -24235,19 +24236,33 @@ export async function injectStateSplitHome(html: string, session: SessionSnapsho
   next = next.replace(/(data-home-view="member"[^>]*data-home-draft-owner=")[^"]*"/,
     (_match, prefix: string) => `${prefix}${escapeHtml(session.userId)}"`);
 
+  const identifyCountPromise: Promise<number> = (() => {
+    try {
+      return identifyV3On(env, session as Parameters<typeof identifyV3On>[1])
+        ? loadIdentifyHomeEntryCount(env, session.userId, lang).catch(() => 0)
+        : Promise.resolve(0);
+    } catch {
+      return Promise.resolve(0);
+    }
+  })();
+
   if (env.ZUKAN_QUIET_HOME_MODE === "enabled") {
-    const [saved, ownerItems] = await Promise.all([
+    const [saved, ownerItems, identifyCount] = await Promise.all([
       listSavedItems(env.CORE_DB, session.userId, { limit: 3 }).catch(() => null),
-      ownerHomeRecordCards(session.userId, env, 3).catch(() => null)
+      ownerHomeRecordCards(session.userId, env, 3).catch(() => null),
+      identifyCountPromise
     ]);
     next = replaceStateHomeMarker(next, "section", "member-primary", renderQuietHome({ lang, saved,
       recentHtml: (ownerItems ?? []).map(item => stateHomeOwnerCard(item, lang)).join(""), recordsUnavailable: ownerItems === null }));
     for (const section of ["member-routes", "member-recent", "member-discovery", "member-place", "member-next"]) {
       next = replaceStateHomeMarker(next, "section", section, "");
     }
-    return next;
+    return injectIdentifyHomeEntry(next, identifyCount, lang);
   }
-  const ownerItems = await ownerHomeRecordCards(session.userId, env, 24).catch(() => []);
+  const [ownerItems, identifyCount] = await Promise.all([
+    ownerHomeRecordCards(session.userId, env, 24).catch(() => []),
+    identifyCountPromise
+  ]);
   const recent = ownerItems[0] ?? null;
   const copy = stateHomeCopy(lang);
   if (recent) {
@@ -24260,7 +24275,7 @@ export async function injectStateSplitHome(html: string, session: SessionSnapsho
     ? `<section class="home-section home-recent-section"><div class="home-section-heading"><h2>${escapeHtml(copy.recent)}</h2><a href="${prefix}/records?view=mine">${escapeHtml(copy.recentAll)}</a></div><div class="home-recent-grid">${recentItems.map((item) => stateHomeOwnerCard(item, lang)).join("")}</div></section>`
     : "";
   next = replaceStateHomeMarker(next, "section", "member-recent", recentSection);
-  return next;
+  return injectIdentifyHomeEntry(next, identifyCount, lang);
 }
 
 async function injectHomeObservationRecords(html: string, session: SessionSnapshot | null, url: URL, env: Env): Promise<string> {
