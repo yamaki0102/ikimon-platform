@@ -53,7 +53,7 @@ export function boundaryBbox(geometry: PlaceBoundaryGeometry): { south: number; 
   return Number.isFinite(south) ? { south, north, west, east } : null;
 }
 
-async function loadSensitiveNames(db: MonitoringDb): Promise<Set<string>> {
+export async function loadSensitiveNames(db: MonitoringDb): Promise<Set<string>> {
   const found = await rows<{ name_key: string }>(db, `SELECT t.name_key FROM gbif_sensitive_taxa t JOIN gbif_sensitive_list_versions v ON v.list_version = t.list_version AND v.status = 'active'`);
   return new Set(found.map((r) => String(r.name_key).trim().toLowerCase()));
 }
