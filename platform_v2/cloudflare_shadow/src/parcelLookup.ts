@@ -135,3 +135,46 @@ export async function parcelRefForObservation(
     return await lookupParcel(env.PLACE_DB, row.lng, row.lat);
   } catch { return null; }
 }
+
+export const HAMAMATSU_CITY_CODES = ["22137", "22138", "22139"] as const;
+export const UNASSIGNED_SCAN_LIMIT = 300;
+export type UnassignedResult = { records: ParcelRecord[]; total: number };
+
+export async function unassignedRecords(
+  env: { PLACE_DB?: ParcelDb; OBS_DB: ParcelDb },
+  deps: ParcelRecordDeps,
+): Promise<UnassignedResult> {
+  if (!env.PLACE_DB) return { records: [], total: 0 };
+  let rows: RecRow[] = [];
+  try {
+    const box = await env.PLACE_DB.prepare(
+      `SELECT MIN(min_lng) AS x0, MIN(min_lat) AS y0, MAX(max_lng) AS x1, MAX(max_lat) AS y1 FROM parcels WHERE city_code IN (${HAMAMATSU_CITY_CODES.map((c) => `'${c}'`).join(",")})`,
+    ).first<{ x0: number | null; y0: number | null; x1: number | null; y1: number | null }>();
+    if (!box || [box.x0, box.y0, box.x1, box.y1].some((v) => typeof v !== "number")) return { records: [], total: 0 };
+    rows = (await env.OBS_DB.prepare(
+      `SELECT r.observation_id AS id, r.taxon_label AS label, r.observed_at AS at, o.exact_lat AS lat, o.exact_lng AS lng ${SAFE_PUBLIC_FROM}
+         AND o.exact_lat BETWEEN ?1 AND ?2 AND o.exact_lng BETWEEN ?3 AND ?4 ORDER BY r.observed_at DESC LIMIT ${UNASSIGNED_SCAN_LIMIT}`,
+    ).bind(box.y0, box.y1, box.x0, box.x1).all<RecRow>()).results ?? [];
+  } catch { return { records: [], total: 0 }; }
+  const seen = new Set<string>();
+  const outside: RecRow[] = [];
+  for (const r of rows) {
+    if (seen.has(r.id) || typeof r.lat !== "number" || typeof r.lng !== "number") continue;
+    seen.add(r.id);
+    if (await lookupParcel(env.PLACE_DB, r.lng, r.lat)) continue;
+    if (await deps.blocked(r.id).catch(() => true)) continue;
+    outside.push(r);
+  }
+  const shown = outside.slice(0, PARCEL_RECORD_LIMIT);
+  const photos = shown.length ? await deps.photoLoader(shown.map((r) => r.id)).catch(() => new Map<string, string>()) : new Map<string, string>();
+  const used = new Set<string>();
+  return {
+    total: outside.length,
+    records: shown.map((r) => {
+      const url = photos.get(r.id) ?? null;
+      const photoUrl = url && !used.has(url) ? url : null;
+      if (photoUrl) used.add(photoUrl);
+      return { id: r.id, label: speciesName(r.label), observedAt: r.at, photoUrl };
+    }),
+  };
+}

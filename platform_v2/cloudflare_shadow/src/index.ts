@@ -225,8 +225,8 @@ import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegi
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
-import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
-import { loadParcel, parcelRefForObservation, recordsInParcel } from "./parcelLookup";
+import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage, renderUnassignedPage, unassignedLinkHtml } from "./parcelLedgerPage";
+import { loadParcel, parcelRefForObservation, recordsInParcel, unassignedRecords } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
 const regionSeasonOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SEASON_FLAG, v.principalId, v.role); };
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
@@ -25617,6 +25617,22 @@ async function handleParcelLedgerRoute(request: Request, url: URL, env: Env, pid
   const notFound = () => json({ error: "not_found" }, 404, { "cache-control": "no-store" });
   const session = await readCompatibleSession(request, env).catch(() => null);
   if (!parcelLedgerOn(env, session)) return notFound();
+  if (pid === "unassigned") {
+    const uLang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+    const un = await unassignedRecords({ PLACE_DB: env.PLACE_DB, OBS_DB: env.OBS_DB }, { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), blocked: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
+    const uNonce = createHtmlCspNonce();
+    const uPage = renderUnassignedPage({ records: un.records, total: un.total, lang: uLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: uNonce, origin: seoOrigin(env) });
+    return new Response(request.method === "HEAD" ? null : uPage, {
+      status: 200,
+      headers: {
+        ...browserSecurityHeaders(uNonce, env.ENVIRONMENT === "production"),
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "private, no-store",
+        "vary": "cookie, authorization",
+        "x-ikimon-cloudflare-native": "parcel-unassigned-v1",
+      },
+    });
+  }
   const parcel = await loadParcel(env.PLACE_DB, pid);
   if (!parcel) return notFound();
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
@@ -25641,10 +25657,9 @@ async function withParcelLedgerLink(response: Response, request: Request, url: U
     const session = await readCompatibleSession(request, env).catch(() => null);
     if (!parcelLedgerOn(env, session)) return response;
     const ref = await parcelRefForObservation(env, detailIdToVisitId(rawId), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
-    if (!ref) return response;
     const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
     const text = await response.clone().text();
-    const link = parcelLedgerLinkHtml(lang, ref.pid);
+    const link = ref ? parcelLedgerLinkHtml(lang, ref.pid) : unassignedLinkHtml(lang);
     const at = text.lastIndexOf("</main>") >= 0 ? text.lastIndexOf("</main>") : text.lastIndexOf("</body>");
     if (at < 0) return response;
     const headers = new Headers(response.headers);

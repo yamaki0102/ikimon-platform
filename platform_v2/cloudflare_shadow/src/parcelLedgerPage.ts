@@ -12,6 +12,12 @@ const esc = (v: unknown): string =>
 
 export const parcelPath = (lang: Lang, pid: string): string => `/${lang}/parcels/${encodeURIComponent(pid)}`;
 
+export const unassignedPath = (lang: Lang): string => `/${lang}/parcels/unassigned`;
+
+export function unassignedLinkHtml(lang: Lang): string {
+  return `<p class="sn-sub" data-parcel-unassigned-link-wrap="1"><a class="sn-go" data-parcel-unassigned-link="1" href="${esc(unassignedPath(lang))}">${tr(lang, "区画に入っていない記録", "Records outside any parcel")}</a></p>`;
+}
+
 export function parcelLedgerLinkHtml(lang: Lang, pid: string): string {
   return `<p class="sn-sub" data-parcel-ledger-link-wrap="1"><a class="sn-go" data-parcel-ledger-link="1" href="${esc(parcelPath(lang, pid))}">${tr(lang, "この土地の台帳", "Ledger of this land")}</a></p>`;
 }
@@ -48,6 +54,7 @@ export function renderParcelLedgerPage(options: {
     <h1 class="iv-title">${esc(label)}</h1>
     <p class="iv-desc">${tr(L, "この土地で見られた記録", "Records seen on this land")}</p>
     ${rows}${empty}${attribution}
+    ${unassignedLinkHtml(L)}
   </div>`;
   const title = tr(L, `${label}の台帳`, `Ledger of ${label}`);
   return shell({
@@ -64,6 +71,52 @@ export function renderParcelLedgerPage(options: {
     authenticated: options.authenticated,
     displayName: options.displayName,
     pathname: parcelPath(L, parcel.pid),
+    body,
+    cspNonce: options.cspNonce,
+  });
+}
+
+export function renderUnassignedPage(options: {
+  records: readonly ParcelRecord[];
+  total: number;
+  lang: Lang;
+  authenticated: boolean;
+  displayName?: string | null;
+  cspNonce?: string | null;
+  origin?: string;
+}): string {
+  const { records } = options;
+  const L = options.lang;
+  const prefix = `/${L}`;
+  const rows = records.map((r) => {
+    const name = r.label ?? tr(L, "生きものの記録", "A wildlife record");
+    return `<a class="sn-row" data-parcel-record="${esc(r.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(r.id)}`)}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy" width="56" height="56">` : `<span class="sn-ph" aria-hidden="true"></span>`}<span><div class="sn-t">${esc(name)}</div><div class="sn-d">${esc(dateText(r.observedAt, L))}</div></span></a>`;
+  }).join("");
+  const empty = records.length === 0
+    ? `<p class="rs-foot" data-parcel-empty="1">${tr(L, "区画に入っていない記録はありません", "No records fall outside the parcels.")}</p>`
+    : "";
+  const title = tr(L, "区画に入っていない記録", "Records outside any parcel");
+  const body = `<div class="iv-col rs-col" data-parcel-unassigned="1">
+    ${headBar(`${prefix}/`, L)}
+    <h1 class="iv-title">${title}</h1>
+    <p class="iv-desc" data-parcel-unassigned-reason="1">${tr(L, "公図の位置が決まっていない地域、または道路・川など地番のない場所で見られた記録です。", "Records from areas where the cadastral map has no fixed position, or places without a lot number such as roads and rivers.")}</p>
+    <p class="rs-foot" data-parcel-unassigned-count="1">${tr(L, `${options.total}件`, `${options.total} records`)}</p>
+    ${rows}${empty}
+  </div>`;
+  return shell({
+    seo: {
+      title: `${title} | ZUKAN`,
+      description: tr(L, "区画に入らなかった、ZUKANの公開記録。", "Public ZUKAN records that fall outside any parcel."),
+      origin: options.origin ?? SEO_DEFAULT_ORIGIN,
+      suffix: "/parcels/unassigned",
+      image: records.find((r) => r.photoUrl)?.photoUrl ?? null,
+    },
+    title,
+    extraCss: EXTRA_CSS + REGION_SEASON_CSS,
+    lang: L,
+    authenticated: options.authenticated,
+    displayName: options.displayName,
+    pathname: unassignedPath(L),
     body,
     cspNonce: options.cspNonce,
   });

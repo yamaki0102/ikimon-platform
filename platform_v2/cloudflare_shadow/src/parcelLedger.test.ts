@@ -5,7 +5,7 @@ import type { Env } from "./core/env";
 import * as flagDef from "./flags/PARCEL_LEDGER_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
-import { cellOf, lookupParcel, parcelRefForObservation, pointInMultiPolygon, recordsInParcel } from "./parcelLookup";
+import { cellOf, lookupParcel, parcelRefForObservation, pointInMultiPolygon, recordsInParcel, unassignedRecords } from "./parcelLookup";
 import { renderParcelLedgerPage } from "./parcelLedgerPage";
 
 const sq = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
@@ -127,4 +127,33 @@ test("route: 404 when the switch is off or PLACE_DB is missing, 200 when on", as
   const ok = await get("all", { PLACE_DB: place.db });
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /data-parcel-ledger="px"/);
+});
+
+test("unassigned list: outside-parcel public records only, no protected, no dup photos, route gated", async () => {
+  const place = placeDb();
+  const obs = migratedDb();
+  addParcel(place.sqlite, "px", [137.8, 34.9, 137.81, 34.91], "大字A", "1");
+  rec(obs.sqlite, "inside", "2026-11-01T01:00:00Z", "区画内", 137.805, 34.905);
+  rec(obs.sqlite, "out1", "2026-11-02T01:00:00Z", "区画外1", 137.8095, 34.9095);
+  rec(obs.sqlite, "out2", "2026-11-03T01:00:00Z", "区画外2", 137.8098, 34.9098);
+  rec(obs.sqlite, "prot", "2026-11-05T01:00:00Z", "希少種", 137.8098, 34.9098, { risk: "sensitive" });
+  rec(obs.sqlite, "gate", "2026-11-06T01:00:00Z", "門", 137.8098, 34.9098);
+  place.sqlite.prepare(`UPDATE parcels SET rings = ? WHERE pid = 'px'`).run(JSON.stringify([[sq(137.8, 34.9, 137.809, 34.909)]]));
+  const deps = { photoLoader: photosFor({ out1: "https://p/s.jpg", out2: "https://p/s.jpg" }), blocked: async (id: string) => id === "gate" };
+  const out = await unassignedRecords({ PLACE_DB: place.db as never, OBS_DB: obs.db as never }, deps);
+  assert.deepEqual(out.records.map((r) => r.id), ["out2", "out1"]);
+  assert.equal(out.total, 2);
+  assert.equal(out.records.filter((r) => r.photoUrl).length, 1);
+  assert.deepEqual((await unassignedRecords({ OBS_DB: obs.db as never }, deps)).records, []);
+  const rollouts = (state: string) => JSON.stringify({ REGION_SURFACE_V1_ENABLED: { state: "all" }, PARCEL_LEDGER_ENABLED: { state } });
+  const base = { OBS_DB: obs.db, CORE_DB: obs.db, ENVIRONMENT: "staging", PLACE_DB: place.db };
+  const get = (state: string) => worker.fetch(new Request("https://zukan.earth/ja/parcels/unassigned"), { ...base, ZUKAN_FEATURE_ROLLOUTS: rollouts(state) } as unknown as Env, undefined as never);
+  assert.equal((await get("off")).status, 404);
+  const ok = await get("all");
+  assert.equal(ok.status, 200);
+  const html = await ok.text();
+  assert.match(html, /data-parcel-unassigned="1"/);
+  assert.match(html, /data-parcel-record="out2"/);
+  assert.doesNotMatch(html, /data-parcel-record="inside"/);
+  assert.doesNotMatch(html, /137\.8098|34\.9098/);
 });
