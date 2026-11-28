@@ -356,6 +356,7 @@ type SideNavDirectoryCopy = {
     notes: string;
     guideOutcomes: string;
     needsId: string;
+    nameWorkshop: string;
     nearbyAreas: string;
     identifyQueue: string;
     taxaSearch: string;
@@ -392,6 +393,7 @@ function sideNavDirectoryCopy(lang: SiteLang): SideNavDirectoryCopy {
         notes: "記録を見る",
         guideOutcomes: "ガイド成果",
         needsId: "名前を待つ記録",
+        nameWorkshop: "名前をつける",
         nearbyAreas: "近くの場所",
         identifyQueue: "名前を待つ記録",
         taxaSearch: "公開記録を探す",
@@ -425,6 +427,7 @@ function sideNavDirectoryCopy(lang: SiteLang): SideNavDirectoryCopy {
         notes: "View records",
         guideOutcomes: "Guide outcomes",
         needsId: "Records needing a name",
+        nameWorkshop: "Name records",
         nearbyAreas: "Nearby places",
         identifyQueue: "Records needing a name",
         taxaSearch: "Search public records",
@@ -458,6 +461,7 @@ function sideNavDirectoryCopy(lang: SiteLang): SideNavDirectoryCopy {
         notes: "Biblioteca",
         guideOutcomes: "Resultados de guia",
         needsId: "Registros sin nombre",
+        nameWorkshop: "Dar nombre",
         nearbyAreas: "Lugares cercanos",
         identifyQueue: "Registros sin nombre",
         taxaSearch: "Buscar registros públicos",
@@ -491,6 +495,7 @@ function sideNavDirectoryCopy(lang: SiteLang): SideNavDirectoryCopy {
         notes: "Biblioteca",
         guideOutcomes: "Resultados do guia",
         needsId: "Registros sem nome",
+        nameWorkshop: "Dar nome",
         nearbyAreas: "Lugares próximos",
         identifyQueue: "Registros sem nome",
         taxaSearch: "Buscar registros públicos",
@@ -665,6 +670,7 @@ function renderSideNavDirectory(basePath: string, lang: SiteLang, currentPath: s
         { href: "/records?view=mine", label: directoryCopy.links.notes, match: ["/records?view=mine"] },
         { href: "/guide/outcomes", label: directoryCopy.links.guideOutcomes, match: ["/guide/outcomes"] },
         { href: "/records?view=needs_id", label: directoryCopy.links.needsId, match: ["/records?view=needs_id"] },
+        { href: "/identify", label: directoryCopy.links.nameWorkshop, match: ["/identify"] },
       ],
     },
     {

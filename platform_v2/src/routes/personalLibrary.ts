@@ -3061,7 +3061,7 @@ function renderIdentificationSummary(
   </div>`;
 }
 
-function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: LandingObservation[], canWriteIdentification: boolean): string {
+function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: LandingObservation[], canWriteIdentification: boolean, signedIn = false): string {
   const cards = buildRecordsPostCards(entries, lang).filter((card) => card.postNeedsId);
   const waitingCount = cards.length;
   const mediaReadyCount = cards.filter(recordsHasMedia).length;
@@ -3080,6 +3080,7 @@ function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: L
         records: "名前不明でも記録",
         map: "最近の記録を見る",
         reference: "資料を登録",
+        workshop: "作業場でまとめて名前をつける",
         login: "ログインすると名前確認メモを保存できます。",
       }
     : {
@@ -3095,6 +3096,7 @@ function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: L
         records: "Record without a name",
         map: "Review recent records",
         reference: "Add reference",
+        workshop: "Name records in the workshop",
         login: "Log in to save identification notes.",
       };
   if (waitingCount === 0) {
@@ -3106,6 +3108,7 @@ function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: L
         ${canWriteIdentification ? "" : `<em>${escapeHtml(copy.login)}</em>`}
       </div>
       <div class="records-identify-intro-actions">
+        ${signedIn ? `<a class="records-identify-workshop-link" data-testid="records-identify-workshop-link" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/identify"), lang))}">${escapeHtml(copy.workshop)}</a>` : ""}
         <a class="is-primary" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/record"), lang))}">${escapeHtml(copy.records)}</a>
         <a href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/records?view=public"), lang))}">${escapeHtml(copy.map)}</a>
       </div>
@@ -3124,6 +3127,7 @@ function renderRecordsIdentifyIntro(basePath: string, lang: SiteLang, entries: L
       <a href="#records-identify-list"><strong>${escapeHtml(formatNotesNumber(candidateCount, lang))}</strong><span>${escapeHtml(copy.candidate)}</span></a>
     </div>
     <div class="records-identify-intro-actions">
+      ${signedIn ? `<a class="records-identify-workshop-link" data-testid="records-identify-workshop-link" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/identify"), lang))}">${escapeHtml(copy.workshop)}</a>` : ""}
       <a class="is-primary" href="#records-identify-list">${escapeHtml(copy.open)}</a>
       <a href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/references/capture?returnTo=%2Frecords%3Fview%3Dneeds_id"), lang))}">${escapeHtml(copy.reference)}</a>
     </div>
@@ -3186,7 +3190,7 @@ function renderRecordsWorkbench(
       ${view === "public" ? renderRecordsPublicIntro(basePath, lang, !snapshot.viewerUserId) : ""}
       ${view === "mine" ? renderRecordsMyPlacesLane(basePath, lang, snapshot, ownEntries) : ""}
       <section class="records-grid-panel" ${isIdentifyView ? `id="records-identify-list"` : ""} aria-label="${escapeHtml(copy.activeNav)}" data-notes-library data-record-timeline${canLazyLoad ? ` data-records-lazy-root data-records-lazy-endpoint="${escapeHtml(lazyEndpoint)}"` : ""}>
-        ${isIdentifyView ? renderRecordsIdentifyIntro(basePath, lang, entries, canWriteIdentification) : ""}
+        ${isIdentifyView ? renderRecordsIdentifyIntro(basePath, lang, entries, canWriteIdentification, Boolean(snapshot.viewerUserId)) : ""}
         ${identifyEmpty ? "" : renderRecordsCollapsedControls(lang, searchQuery)}
         ${entries.length > 0
           ? renderRecordsPostMonths(basePath, lang, view, entries, { locationMode, civicContexts, highlightId: view === "mine" ? savedId : "" })
@@ -3685,6 +3689,10 @@ const RECORDS_WORKBENCH_STYLES = `
     font-size: 14px;
     line-height: 1;
     font-weight: 950;
+    white-space: nowrap;
+  }
+  .records-identify-intro-actions a.records-identify-workshop-link {
+    min-height: 44px;
     white-space: nowrap;
   }
   .records-identify-intro-actions a.is-primary {

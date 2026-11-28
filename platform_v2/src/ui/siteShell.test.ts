@@ -152,6 +152,7 @@ test("site shell hydrates the login link from the v2 session endpoint", () => {
   assert.match(html, /href="\/ja\/records\?view=mine" title="記録を見る"/);
   assert.match(html, /href="\/ja\/records" title="記録を見る"/);
   assert.match(html, /href="\/ja\/records\?view=needs_id">名前を待つ記録/);
+  assert.match(html, /href="\/ja\/identify">名前をつける/);
   assert.doesNotMatch(html, /名前を待つ観察レコード/);
   assert.doesNotMatch(html, /href="\/ja\/observations\?filter=needs_id" title="同定"/);
   assert.match(html, /href="\/ja\/learn\/updates"/);
