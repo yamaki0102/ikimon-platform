@@ -83,10 +83,13 @@ export async function loadParcel(db: ParcelDb | null | undefined, pid: string): 
 
 type RecRow = { id: string; label: string | null; at: string; lat: number | null; lng: number | null };
 
-export async function recordsInParcel(
-  env: { PLACE_DB?: ParcelDb; OBS_DB: ParcelDb },
+type ParcelEnv = { PLACE_DB?: ParcelDb; OBS_DB: ParcelDb };
+
+async function collectRecords(
+  env: ParcelEnv,
   pid: string,
   deps: ParcelRecordDeps,
+  wantInside: boolean,
 ): Promise<ParcelRecord[]> {
   const parcel = await loadParcel(env.PLACE_DB, pid);
   if (!parcel) return [];
@@ -98,16 +101,14 @@ export async function recordsInParcel(
     ).bind(parcel.bbox[1], parcel.bbox[3], parcel.bbox[0], parcel.bbox[2]).all<RecRow>()).results ?? [];
   } catch { return []; }
   const seen = new Set<string>();
-  const inside: RecRow[] = [];
-  for (const r of rows) {
-    if (seen.has(r.id) || typeof r.lat !== "number" || typeof r.lng !== "number") continue;
-    if (!pointInMultiPolygon(r.lng, r.lat, parcel.rings)) continue;
-    seen.add(r.id);
-    inside.push(r);
-  }
   const allowed: RecRow[] = [];
-  for (const r of inside) {
+  for (const r of rows) {
     if (allowed.length >= PARCEL_RECORD_LIMIT) break;
+    if (seen.has(r.id) || typeof r.lat !== "number" || typeof r.lng !== "number") continue;
+    const inside = pointInMultiPolygon(r.lng, r.lat, parcel.rings);
+    if (inside !== wantInside) continue;
+    if (!wantInside && (await lookupParcel(env.PLACE_DB, r.lng, r.lat))) continue;
+    seen.add(r.id);
     if (await deps.blocked(r.id).catch(() => true)) continue;
     allowed.push(r);
   }
@@ -119,6 +120,12 @@ export async function recordsInParcel(
     if (photoUrl) used.add(photoUrl);
     return { id: r.id, label: speciesName(r.label), observedAt: r.at, photoUrl };
   });
+}
+
+export const recordsInParcel = (env: ParcelEnv, pid: string, deps: ParcelRecordDeps): Promise<ParcelRecord[]> => collectRecords(env, pid, deps, true);
+
+export async function recordsOutsideParcels(env: ParcelEnv, pid: string, deps: ParcelRecordDeps): Promise<ParcelRecord[]> {
+  try { return await collectRecords(env, pid, deps, false); } catch { return []; }
 }
 
 export async function parcelRefForObservation(
