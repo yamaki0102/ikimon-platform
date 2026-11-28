@@ -65,6 +65,7 @@ export type IdentifyV3WorkspaceData = {
   settledSavedItems: IdentifyV3SavedItem[];
   savedCount: number;
   nextCursor: string | null;
+  totalCount?: number;
   cspNonce?: string;
 };
 
@@ -496,8 +497,19 @@ export async function loadIdentifyV3WorkspaceData(
     settledSavedItems,
     savedCount: savedItems.length,
     nextCursor,
+    totalCount: rankedAll.length,
     cspNonce: options.cspNonce,
   };
+}
+
+export async function loadIdentifyHomeEntryCount(env: Env, userId: string, lang: Lang = "ja"): Promise<number> {
+  try {
+    const data = await loadIdentifyV3WorkspaceData(env, userId, { view: "feed", lang });
+    const n = data.totalCount ?? 0;
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 const IDENTIFY_V3_CSS = `
