@@ -1,4 +1,9 @@
 import type { Env } from "./core/env";
+import { MONITORING_FLAG, MONITORING_SITES } from "./monitoringSites";
+import { boundaryBbox } from "./monitoringSiteData";
+import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
+import { loadPlaceBoundaries } from "./placeBoundary";
+import { prototypeEnabledForViewer } from "./prototype-flags";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
 import {
   TAXON_TREE,
@@ -66,8 +71,62 @@ export type IdentifyV3WorkspaceData = {
   savedCount: number;
   nextCursor: string | null;
   totalCount?: number;
+  siteChips?: Array<{ siteId: string; label: string; count: number }>;
+  activeSiteId?: string | null;
   cspNonce?: string;
 };
+
+const SITE_RECORD_LIMIT = 300;
+const SITE_CHUNK = 80;
+
+type SiteScope = { siteId: string; label: string; ids: string[] };
+
+async function loadSiteScopes(env: Env, userId: string): Promise<SiteScope[]> {
+  if (!prototypeEnabledForViewer(env, MONITORING_FLAG, userId, null)) return [];
+  let boundaries: Awaited<ReturnType<typeof loadPlaceBoundaries>>;
+  try { boundaries = await loadPlaceBoundaries(env.OBS_DB, MONITORING_SITES.map((s) => s.siteId)); } catch { return []; }
+  const out: SiteScope[] = [];
+  for (const site of MONITORING_SITES) {
+    const geometry = boundaries.get(site.siteId);
+    const box = geometry ? boundaryBbox(geometry) : null;
+    if (!geometry || !box) continue;
+    const found = await env.OBS_DB.prepare(
+      `SELECT o.observation_id, o.exact_lat, o.exact_lng FROM observations o
+        WHERE o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+          AND o.exact_lat BETWEEN ?1 AND ?2 AND o.exact_lng BETWEEN ?3 AND ?4
+          AND NOT EXISTS (SELECT 1 FROM observation_data_rights rights WHERE rights.visit_id = o.observation_id AND rights.withdrawal_status IS NOT NULL AND rights.withdrawal_status <> 'active')
+          AND NOT EXISTS (SELECT 1 FROM civic_observation_contexts c WHERE c.visit_id = o.observation_id AND (c.risk_lane <> 'normal' OR c.audience_scope <> 'public' OR c.public_precision NOT IN ('municipality', 'mesh')))
+        ORDER BY o.observed_at DESC LIMIT ${SITE_RECORD_LIMIT}`,
+    ).bind(box.south, box.north, box.west, box.east).all<{ observation_id: string; exact_lat: number | null; exact_lng: number | null }>().catch(() => ({ results: [] }));
+    const ids = found.results
+      .filter((r) => typeof r.exact_lat === "number" && typeof r.exact_lng === "number" && pointInPlaceAtlasGeometry(r.exact_lng, r.exact_lat, geometry))
+      .map((r) => r.observation_id);
+    out.push({ siteId: site.siteId, label: site.label, ids });
+  }
+  return out;
+}
+
+async function countUnconfirmed(env: Env, ids: readonly string[]): Promise<number> {
+  let unconfirmed = 0;
+  for (let i = 0; i < ids.length; i += SITE_CHUNK) {
+    const part = ids.slice(i, i + SITE_CHUNK);
+    const marks = part.map(() => "?").join(",");
+    const votes = new Map<string, Array<{ actorUserId: string; proposedName: string }>>();
+    const vr = await env.OBS_DB.prepare(`SELECT occurrence_id, actor_user_id, proposed_name FROM observation_identifications WHERE occurrence_id IN (${marks}) AND is_current = 1`)
+      .bind(...part).all<{ occurrence_id: string; actor_user_id: string; proposed_name: string }>().catch(() => ({ results: [] }));
+    for (const v of vr.results) {
+      const list = votes.get(v.occurrence_id) ?? [];
+      list.push({ actorUserId: v.actor_user_id, proposedName: v.proposed_name });
+      votes.set(v.occurrence_id, list);
+    }
+    const disputes = new Map<string, number>();
+    const dr = await env.OBS_DB.prepare(`SELECT occurrence_id FROM observation_identification_disputes WHERE occurrence_id IN (${marks}) AND status = 'open'`)
+      .bind(...part).all<{ occurrence_id: string }>().catch(() => ({ results: [] }));
+    for (const d of dr.results) disputes.set(d.occurrence_id, (disputes.get(d.occurrence_id) ?? 0) + 1);
+    for (const id of part) if (computeStatusFromVotes(votes.get(id) ?? [], disputes.get(id) ?? 0, true).statusWord !== "確認済み") unconfirmed += 1;
+  }
+  return unconfirmed;
+}
 
 const FEED_PAGE_SIZE = 10;
 const SETTLED_VISIBLE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -213,7 +272,7 @@ function computeStatusFromVotes(
 export async function loadIdentifyV3WorkspaceData(
   env: Env,
   userId: string,
-  options: { view?: IdentifyV3View; lang?: Lang; displayName?: string; cursor?: string | null; q?: string | null; cspNonce?: string } = {},
+  options: { view?: IdentifyV3View; lang?: Lang; displayName?: string; cursor?: string | null; q?: string | null; site?: string | null; cspNonce?: string } = {},
 ): Promise<IdentifyV3WorkspaceData> {
   const view: IdentifyV3View = options.view ?? "feed";
   const lang: Lang = options.lang ?? "ja";
@@ -265,6 +324,10 @@ export async function loadIdentifyV3WorkspaceData(
 
   const { autoGrown, promotionSuggestions } = deriveAutoGrownSkills(activity, skills, dismissedKeys);
 
+  const siteScopes = await loadSiteScopes(env, userId);
+  const activeScope = options.site ? siteScopes.find((s) => s.siteId === options.site) ?? null : null;
+  const siteChips = siteScopes.length > 0 ? await Promise.all(siteScopes.map(async (s) => ({ siteId: s.siteId, label: s.label, count: await countUnconfirmed(env, s.ids) }))) : undefined;
+
   // 3. Load candidate observations + AI targets + holds + votes + disputes
   const obsRows = await env.OBS_DB.prepare(
     `SELECT o.observation_id, o.owner_user_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng, o.location_accuracy_m,
@@ -274,10 +337,10 @@ export async function loadIdentifyV3WorkspaceData(
             ai.vernacular_name AS ai_vernacular, ai.scientific_name AS ai_scientific, ai.ai_recommended_taxon_name, ai.source_payload_json AS ai_payload
        FROM observations o
        LEFT JOIN observation_ai_review_targets ai ON ai.occurrence_id = o.observation_id
-      WHERE o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+      WHERE o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0${activeScope ? " AND o.observation_id IN (SELECT value FROM json_each(?1))" : ""}
       ORDER BY o.observed_at DESC
-      LIMIT 80`
-  ).bind().all<{
+      LIMIT ${activeScope ? SITE_RECORD_LIMIT : 80}`
+  ).bind(...(activeScope ? [JSON.stringify(activeScope.ids)] : [])).all<{
     observation_id: string;
     owner_user_id: string;
     observed_at: string;
@@ -498,6 +561,8 @@ export async function loadIdentifyV3WorkspaceData(
     savedCount: savedItems.length,
     nextCursor,
     totalCount: rankedAll.length,
+    siteChips,
+    activeSiteId: activeScope?.siteId ?? null,
     cspNonce: options.cspNonce,
   };
 }
@@ -524,6 +589,8 @@ ${ZUKAN_SHELL_CSS}
 .id3-mychips{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .id3-chip{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:700;border-radius:999px;padding:7px 14px;background:#e9f0eb;color:#143f2e;text-decoration:none;min-height:44px}
 .id3-chip.sub{background:#f7f7f3;color:#454f47}
+.id3-chip.on{background:#e9f0eb;color:#143f2e;border:1px solid #245c3a}
+.id3-chip.off{background:#fff;color:#44546e;border:1px solid #dfe3dc;white-space:nowrap}
 .id3-lead{font-size:14.5px;line-height:1.7;color:#3c4a41;margin-top:10px}
 .id3-note{background:#f7f7f3;border-radius:12px;padding:13px 15px;font-size:14px;line-height:1.7;color:#454f47;margin-top:14px}
 .id3-strips{margin-top:10px;display:grid;gap:2px}
@@ -839,6 +906,9 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
       .slice(0, 4)
       .map((s) => `<a class="id3-chip" href="${prefix}/identify?view=skills">${esc(taxonNodeLabelWithParent(s.taxonNodeKey))} ・ ${s.level === "expert" ? t("くわしい", "Expert") : s.level === "general" ? t("全般わかる", "General") : t("わかるものもある", "Some")}</a>`)
       .join("");
+    const siteChipsHtml = data.siteChips && data.siteChips.length > 0
+      ? `<div data-id3-sites="1"><h2 style="margin:16px 0 0;font-size:15.5px;font-weight:800">${t("モニタリングエリア（サイト）で絞る", "Filter by monitoring site")}</h2><div class="id3-mychips"><a class="id3-chip ${data.activeSiteId ? "off" : "on"}" data-id3-site="all" href="${prefix}/identify">${t("すべて", "All")}</a>${data.siteChips.map((c) => `<a class="id3-chip ${data.activeSiteId === c.siteId ? "on" : "off"}" data-id3-site="${esc(c.siteId)}" href="${prefix}/identify?site=${encodeURIComponent(c.siteId)}">${esc(c.label)} <b>${en ? c.count : `${c.count}件`}</b></a>`).join("")}</div></div>`
+      : "";
     const first = data.feedItems[0]?.observation;
     const firstTopName = first?.aiCandidates[0]?.name ?? t("この生きもの", "this species");
 
@@ -851,6 +921,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
         ${myChips || `<a class="id3-chip" href="${prefix}/identify?view=skills">${t("得意を選ぶ", "Choose strengths")}</a>`}
         <a class="id3-chip sub" href="${prefix}/identify?view=saved">${ICONS.bookmark}${en ? `Saved: ${data.savedCount}` : `保存したもの ${data.savedCount}件`}</a>
       </div>
+      ${siteChipsHtml}
       <p class="id3-lead">${t("得意な記録だけが流れています。細かい得意が先に届きます。決めた記録は細い行になって残り、いつでも取り消せます。", "Only records in your areas of strength appear here, with finer strengths first. Records you decide on shrink to a thin row and can be undone anytime.")}</p>
       <div class="id3-strips" id="id3-strips" aria-live="polite"></div>
       <div class="id3-feed" id="id3-feed">${data.feedItems.length ? renderFeedCardsHtml(data.feedItems, data.lang) : `<div class="id3-note">${en ? `There are no unconfirmed records right now. <a href="${prefix}/identify?view=skills">Check your strengths settings</a>, or come back later.` : `いま流れている未確認の記録はありません。<a href="${prefix}/identify?view=skills">得意の設定を見る</a>か、時間をおいて開いてください。`}</div>`}</div>
@@ -1071,7 +1142,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
         const cur = sentinel.getAttribute('data-next-cursor');
         if (!cur) return;
         loading = true;
-        const dataRes = await api('/api/v1/identify-v3/feed?cursor=' + encodeURIComponent(cur) + '&lang=' + encodeURIComponent(${JSON.stringify(data.lang)}));
+        const dataRes = await api('/api/v1/identify-v3/feed?cursor=' + encodeURIComponent(cur) + '&lang=' + encodeURIComponent(${JSON.stringify(data.lang)}) + ${JSON.stringify(data.activeSiteId ? `&site=${encodeURIComponent(data.activeSiteId)}` : "")});
         if (dataRes && dataRes.ok && dataRes.cardsHtml) {
           feed.insertAdjacentHTML('beforeend', dataRes.cardsHtml);
           if (dataRes.nextCursor) sentinel.setAttribute('data-next-cursor', dataRes.nextCursor);
@@ -1149,7 +1220,7 @@ export async function handleIdentifyV3ApiRequest(
     const cursor = url.searchParams.get("cursor");
     const langParam = url.searchParams.get("lang");
     const feedLang: Lang = langParam === "en" || langParam === "es" || langParam === "pt-br" ? langParam : "ja";
-    const ws = await loadIdentifyV3WorkspaceData(env, session.userId, { view: "feed", cursor, lang: feedLang, displayName: session.displayName });
+    const ws = await loadIdentifyV3WorkspaceData(env, session.userId, { view: "feed", cursor, lang: feedLang, displayName: session.displayName, site: url.searchParams.get("site") });
     return jsonRes({
       ok: true,
       items: ws.feedItems,

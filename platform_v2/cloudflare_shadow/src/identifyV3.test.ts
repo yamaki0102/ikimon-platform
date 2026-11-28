@@ -880,3 +880,70 @@ test("saved view: quiet count lead, folded filter, settled section, no confirm p
   const skills = renderIdentifyV3Page({ ...base, view: "skills", savedItems: [], settledSavedItems: [], savedCount: 0 });
   for (const w of ["くわしい", "全般わかる", "わかるものもある", "流さない"]) assert.ok(skills.includes(w));
 });
+
+test("site filter: only in-polygon records (bbox corner outside the polygon is dropped), protected and confirmed excluded, chips only for allowlisted viewers", async () => {
+  const { loadIdentifyV3WorkspaceData } = await import("./identifyV3");
+  const { MONITORING_SITES } = await import("./monitoringSites");
+  const siteId = MONITORING_SITES[0]!.siteId;
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, exact_lat REAL, exact_lng REAL, location_accuracy_m REAL, public_cell TEXT, public_area_label TEXT, visibility TEXT NOT NULL DEFAULT 'public', emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, exif_scrub_state TEXT, public_derivative_key TEXT, uploaded_at TEXT);
+    CREATE TABLE observation_ai_review_targets (occurrence_id TEXT PRIMARY KEY, vernacular_name TEXT, scientific_name TEXT, ai_recommended_taxon_name TEXT, source_payload_json TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE observation_identifications (identification_id TEXT PRIMARY KEY, occurrence_id TEXT NOT NULL, actor_user_id TEXT NOT NULL, proposed_name TEXT NOT NULL, is_current INTEGER NOT NULL DEFAULT 1, updated_at TEXT);
+    CREATE TABLE observation_identification_disputes (dispute_id TEXT PRIMARY KEY, occurrence_id TEXT NOT NULL, kind TEXT, status TEXT NOT NULL DEFAULT 'open');
+    CREATE TABLE observation_identification_workbench_holds (occurrence_id TEXT, actor_user_id TEXT, hold_reason TEXT, source_payload_json TEXT, updated_at TEXT);
+    CREATE TABLE specialist_authorities (subject_user_id TEXT, status TEXT, authority_kind TEXT, scope_taxon_name TEXT, scope_taxon_key TEXT);
+    CREATE TABLE user_saved_items (user_id TEXT, object_kind TEXT, object_id TEXT, display_title TEXT, state TEXT);
+    CREATE TABLE production_import_area_polygon_readmodel (field_id TEXT, entity_key TEXT, geometry_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT);
+    CREATE TABLE civic_observation_contexts (visit_id TEXT, risk_lane TEXT, audience_scope TEXT, public_precision TEXT);
+  `);
+  sqlite.prepare("INSERT INTO production_import_area_polygon_readmodel VALUES (?,?,?)").run(siteId, null, JSON.stringify({ type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] }));
+  const addObs = (id: string, lng: number, lat: number) => sqlite.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "u-owner", "2026-11-20T00:00:00Z", "文鳥", lat, lng, 50, "cell", "林の入り口", "public", 0);
+  addObs("in1", 137.731, 34.8125);
+  addObs("corner1", 137.7345, 34.8155);
+  addObs("prot1", 137.731, 34.813);
+  addObs("conf1", 137.7312, 34.8126);
+  addObs("far1", 138.2, 35.2);
+  sqlite.prepare("INSERT INTO civic_observation_contexts VALUES (?,?,?,?)").run("prot1", "normal", "private", "municipality");
+  for (const [i, who] of ["va", "vb"].entries()) sqlite.prepare("INSERT INTO observation_identifications VALUES (?,?,?,?,?,?)").run(`i${i}`, "conf1", who, "文鳥", 1, "2026-11-21T00:00:00Z");
+  for (const id of ["in1", "corner1", "prot1", "far1"]) sqlite.prepare("INSERT INTO observation_identifications VALUES (?,?,?,?,?,?)").run(`x-${id}`, id, "va", "文鳥", 1, "2026-11-21T00:00:00Z");
+  sqlite.prepare("INSERT INTO user_saved_items VALUES (?,?,?,?,?)").run("user_69bc926c2eca4", "identify_v3_skill", "bird", JSON.stringify({ level: "general", source: "declared" }), "active");
+  sqlite.prepare("INSERT INTO user_saved_items VALUES (?,?,?,?,?)").run("other-user", "identify_v3_skill", "bird", JSON.stringify({ level: "general", source: "declared" }), "active");
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+      };
+      return stmt;
+    },
+  } as unknown as Env["OBS_DB"];
+  const env = { ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db, ZUKAN_FEATURE_ROLLOUTS: JSON.stringify({ MONITORING_V1_ENABLED: { state: "allowlist", allowlist: ["user_69bc926c2eca4"], expiresOn: "2099-12-31", removeBy: "2099-12-31" } }) } as unknown as Env;
+  const ids = (ws: { feedItems: Array<{ observation: { observationId: string } }> }) => ws.feedItems.map((i) => i.observation.observationId).sort();
+
+  const all = await loadIdentifyV3WorkspaceData(env, "user_69bc926c2eca4", { view: "feed", lang: "ja" });
+  assert.deepEqual(all.siteChips, [{ siteId, label: "連理の木の下で", count: 1 }]);
+  assert.equal(all.activeSiteId, null);
+  assert.ok(ids(all).includes("far1") && ids(all).includes("corner1"));
+
+  const scoped = await loadIdentifyV3WorkspaceData(env, "user_69bc926c2eca4", { view: "feed", lang: "ja", site: siteId });
+  assert.deepEqual(ids(scoped), ["in1"]);
+  assert.equal(scoped.activeSiteId, siteId);
+  const html = renderIdentifyV3Page(scoped);
+  assert.match(html, /data-id3-site="all"/);
+  assert.match(html, new RegExp(`data-id3-site="${siteId}"`));
+  assert.match(html, /連理の木の下で <b>1件<\/b>/);
+  assert.match(html, /site=7cb246a5/);
+
+  const outsider = await loadIdentifyV3WorkspaceData(env, "other-user", { view: "feed", lang: "ja", site: siteId });
+  assert.equal(outsider.siteChips, undefined);
+  assert.equal(outsider.activeSiteId, null);
+  assert.ok(ids(outsider).includes("far1"));
+  assert.ok(!renderIdentifyV3Page(outsider).includes("data-id3-sites"));
+
+  const unknown = await loadIdentifyV3WorkspaceData(env, "user_69bc926c2eca4", { view: "feed", lang: "ja", site: "no-such-site" });
+  assert.equal(unknown.activeSiteId, null);
+});

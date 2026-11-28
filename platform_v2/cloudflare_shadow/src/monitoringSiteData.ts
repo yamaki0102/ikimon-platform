@@ -26,7 +26,8 @@ export type SiteData = {
   timeline: SiteTimelineItem[];
 };
 
-type RecordRow = { observation_id: string; observed_at: string; taxon_label: string | null; exact_lat: number | null; exact_lng: number | null };
+type RecordRow = { observation_id: string; observed_at: string; taxon_label: string | null; exact_lat: number | null; exact_lng: number | null; public_area_label?: string | null; derivative_key?: string | null };
+export type ConfirmedRecord = { name: string; observationId: string; observedAt: string; areaLabel: string | null; derivativeKey: string | null; voters: number; locationHidden: boolean };
 type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; derivative_key: string | null };
 
 const CHUNK = 80;
@@ -58,12 +59,12 @@ async function loadSensitiveNames(db: MonitoringDb): Promise<Set<string>> {
   return new Set(found.map((r) => String(r.name_key).trim().toLowerCase()));
 }
 
-async function loadConfirmedSpecies(db: MonitoringDb, geometry: PlaceBoundaryGeometry, now: Date): Promise<SiteSpecies[]> {
+export async function loadConfirmedRecords(db: MonitoringDb, geometry: PlaceBoundaryGeometry, now: Date): Promise<ConfirmedRecord[]> {
   const box = boundaryBbox(geometry);
   if (!box) return [];
   const candidates = (await rows<RecordRow>(
     db,
-    `SELECT o.observation_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng ${SAFE_PUBLIC_FROM}
+    `SELECT o.observation_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng, o.public_area_label, ${DERIVATIVE} AS derivative_key ${SAFE_PUBLIC_FROM}
        AND o.exact_lat BETWEEN ?1 AND ?2 AND o.exact_lng BETWEEN ?3 AND ?4
      ORDER BY o.observed_at ASC LIMIT 600`,
     box.south, box.north, box.west, box.east,
@@ -89,12 +90,11 @@ async function loadConfirmedSpecies(db: MonitoringDb, geometry: PlaceBoundaryGeo
   }
 
   const sensitive = await loadSensitiveNames(db);
-  const species = new Map<string, SiteSpecies>();
+  const out: ConfirmedRecord[] = [];
   for (const r of candidates) {
     const vs = votes.get(r.observation_id) ?? [];
     if (vs.length === 0) continue;
-    const open = disputes.get(r.observation_id) ?? 0;
-    if (open > 0) continue;
+    if ((disputes.get(r.observation_id) ?? 0) > 0) continue;
     const counts = new Map<string, number>();
     for (const v of vs) counts.set(v.proposedName, (counts.get(v.proposedName) ?? 0) + 1);
     const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -110,7 +110,15 @@ async function loadConfirmedSpecies(db: MonitoringDb, geometry: PlaceBoundaryGeo
       lng: r.exact_lng,
     });
     if (verdict.statusWord !== "確認済み" || !verdict.tier3ExportAllowed) continue;
-    if (!species.has(top)) species.set(top, { name: top, firstConfirmedAt: r.observed_at, evidenceId: r.observation_id, locationHidden: sensitive.has(top.trim().toLowerCase()) });
+    out.push({ name: top, observationId: r.observation_id, observedAt: r.observed_at, areaLabel: r.public_area_label ?? null, derivativeKey: r.derivative_key ?? null, voters: counts.get(top) ?? 0, locationHidden: sensitive.has(top.trim().toLowerCase()) });
+  }
+  return out;
+}
+
+async function loadConfirmedSpecies(db: MonitoringDb, geometry: PlaceBoundaryGeometry, now: Date): Promise<SiteSpecies[]> {
+  const species = new Map<string, SiteSpecies>();
+  for (const r of await loadConfirmedRecords(db, geometry, now)) {
+    if (!species.has(r.name)) species.set(r.name, { name: r.name, firstConfirmedAt: r.observedAt, evidenceId: r.observationId, locationHidden: r.locationHidden });
   }
   return [...species.values()].sort((a, b) => (a.firstConfirmedAt < b.firstConfirmedAt ? 1 : a.firstConfirmedAt > b.firstConfirmedAt ? -1 : 0));
 }
