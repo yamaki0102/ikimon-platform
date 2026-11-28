@@ -14,6 +14,7 @@
 | MAP_INVASIVE_TOP_CHIP_ENABLED | 地図上部の外来種チップ | zukan_biosecurity | /ja/map |
 | MAP_PLACE_TAB_ENABLED | 地図の場所タブ（地図＋近くの場所リスト） | zukan_map | /ja/map |
 | MAP_V2_ENABLED | マップ再設計 v2（Muse見本＋Fable/Astra修正） | zukan_map | /ja/map |
+| MONITORING_V1_ENABLED | モニタリングv1 | zukan_region | /ja/sites/7cb246a5-388b-4acb-b701-2bfd698fac13 |
 | NOCOSIL_EVENT_START_LINK_ENABLED | 場所ページの「ここで観察会を開く」リンク（NOCOSIL） | zukan_place_event | /ja/places |
 | OBSERVATION_CORRECTION_PROTOTYPE_ENABLED | 記録の訂正と訂正履歴 | zukan_observation_correction | /ja/observations/<自分の記録> |
 | PARCEL_LEDGER_ENABLED | 公図の区画ごとの台帳 | zukan_region | /ja/parcels/test |

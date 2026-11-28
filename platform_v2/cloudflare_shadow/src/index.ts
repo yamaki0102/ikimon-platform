@@ -225,6 +225,7 @@ import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegi
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
+import { handleMonitoringRoute } from "./monitoringRoutes";
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
@@ -4141,6 +4142,8 @@ export const worker = {
         const detailRawId = decodeURIComponent(publicDetailPageMatch[1]);
         return withParcelLedgerLink(await getPublicObservationDetailPage(detailRawId, request, url, env, ctx), request, url, env, detailRawId);
       }
+
+      if (nativePathname.startsWith("/sites/")) { const monitoringResponse = await handleMonitoringRoute(request, nativePathname, { env, readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(createHtmlCspNonce(), env.ENVIRONMENT === "production") }); if (monitoringResponse) return monitoringResponse; }
 
       const parcelPageMatch = nativePathname.match(/^\/parcels\/([^/]+)$/);
       if ((request.method === "GET" || request.method === "HEAD") && parcelPageMatch?.[1]) {
@@ -31450,7 +31453,7 @@ function normalizeObservationCivicContextNative(input: Record<string, unknown>, 
     contextId: normalizeOptionalText(input.contextId ?? input.context_id) ?? `civic:${visitId}`,
     visitId,
     occurrenceId,
-    contextKind: pickEnum(input.contextKind ?? input.context_kind, ["ordinary", "event", "school", "satoyama", "risk", "site_summary"], hasEvent ? "event" : riskLane === "normal" ? "ordinary" : "risk"),
+    contextKind: pickEnum(input.contextKind ?? input.context_kind, ["ordinary", "event", "school", "satoyama", "risk", "site_summary", "monitoring"], hasEvent ? "event" : riskLane === "normal" ? "ordinary" : "risk"),
     activityLabel: normalizeOptionalText(input.activityLabel ?? input.activity_label),
     activityIntent: pickNullableEnum(input.activityIntent ?? input.activity_intent, ["discover", "revisit", "compare", "learn", "manage", "confirm", "share"]),
     participantRole: pickNullableEnum(input.participantRole ?? input.participant_role, ["finder", "photographer", "context_recorder", "note_taker", "guide", "reviewer", "manager", "teacher", "student", "participant"]),
