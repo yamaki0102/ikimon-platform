@@ -25,6 +25,7 @@ const dateText = (iso: string, lang: Lang): string => {
 export function renderParcelLedgerPage(options: {
   parcel: Parcel;
   records: readonly ParcelRecord[];
+  outsideRecords?: readonly ParcelRecord[];
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
@@ -35,10 +36,15 @@ export function renderParcelLedgerPage(options: {
   const L = options.lang;
   const prefix = `/${L}`;
   const label = parcel.label || parcel.pid;
-  const rows = records.map((r) => {
+  const rowHtml = (attr: string) => (r: ParcelRecord): string => {
     const name = r.label ?? tr(L, "生きものの記録", "A wildlife record");
-    return `<a class="sn-row" data-parcel-record="${esc(r.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(r.id)}`)}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy" width="56" height="56">` : `<span class="sn-ph" aria-hidden="true"></span>`}<span><div class="sn-t">${esc(name)}</div><div class="sn-d">${esc(dateText(r.observedAt, L))}</div></span></a>`;
-  }).join("");
+    return `<a class="sn-row" ${attr}="${esc(r.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(r.id)}`)}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy" width="56" height="56">` : `<span class="sn-ph" aria-hidden="true"></span>`}<span><div class="sn-t">${esc(name)}</div><div class="sn-d">${esc(dateText(r.observedAt, L))}</div></span></a>`;
+  };
+  const rows = records.map(rowHtml("data-parcel-record")).join("");
+  const outside = options.outsideRecords ?? [];
+  const outsideSection = outside.length
+    ? `<section data-parcel-outside="1"><h2 class="iv-title">${tr(L, "区画に入っていない記録", "Records not inside any parcel")}</h2><p class="iv-desc">${tr(L, "この土地の近くで見られましたが、公図のどの区画にも入っていない記録です。", "Seen near this land but not inside any parcel on the cadastral map.")}</p>${outside.map(rowHtml("data-parcel-outside-record")).join("")}</section>`
+    : "";
   const empty = records.length === 0
     ? `<p class="rs-foot" data-parcel-empty="1">${tr(L, "この土地で見られた記録はまだありません", "No records have been seen on this land yet.")}</p>`
     : "";
@@ -47,7 +53,7 @@ export function renderParcelLedgerPage(options: {
     ${headBar(`${prefix}/`, L)}
     <h1 class="iv-title">${esc(label)}</h1>
     <p class="iv-desc">${tr(L, "この土地で見られた記録", "Records seen on this land")}</p>
-    ${rows}${empty}${attribution}
+    ${rows}${empty}${outsideSection}${attribution}
   </div>`;
   const title = tr(L, `${label}の台帳`, `Ledger of ${label}`);
   return shell({

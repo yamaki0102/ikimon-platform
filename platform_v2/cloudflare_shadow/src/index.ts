@@ -226,7 +226,7 @@ import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvas
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
-import { loadParcel, parcelRefForObservation, recordsInParcel } from "./parcelLookup";
+import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
 const regionSeasonOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SEASON_FLAG, v.principalId, v.role); };
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
@@ -25621,8 +25621,9 @@ async function handleParcelLedgerRoute(request: Request, url: URL, env: Env, pid
   if (!parcel) return notFound();
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const records = await recordsInParcel({ PLACE_DB: env.PLACE_DB, OBS_DB: env.OBS_DB }, pid, { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), blocked: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
+  const outsideRecords = await recordsOutsideParcels({ PLACE_DB: env.PLACE_DB, OBS_DB: env.OBS_DB }, pid, { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), blocked: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   const cspNonce = createHtmlCspNonce();
-  const page = renderParcelLedgerPage({ parcel, records, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderParcelLedgerPage({ parcel, records, outsideRecords, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {

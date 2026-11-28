@@ -5,7 +5,7 @@ import type { Env } from "./core/env";
 import * as flagDef from "./flags/PARCEL_LEDGER_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
-import { cellOf, lookupParcel, parcelRefForObservation, pointInMultiPolygon, recordsInParcel } from "./parcelLookup";
+import { cellOf, lookupParcel, parcelRefForObservation, pointInMultiPolygon, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 import { renderParcelLedgerPage } from "./parcelLedgerPage";
 
 const sq = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
@@ -127,4 +127,32 @@ test("route: 404 when the switch is off or PLACE_DB is missing, 200 when on", as
   const ok = await get("all", { PLACE_DB: place.db });
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /data-parcel-ledger="px"/);
+});
+
+test("recordsOutsideParcels lists bbox records in no parcel only, never neighbours or protected", async () => {
+  const place = placeDb();
+  const obs = migratedDb();
+  addParcel(place.sqlite, "px", [137.8, 34.9, 137.81, 34.91], "大字A", "1", [[sq(137.8, 34.9, 137.805, 34.91)]]);
+  addParcel(place.sqlite, "py", [137.805, 34.9, 137.8075, 34.91], "大字A", "2");
+  rec(obs.sqlite, "in", "2026-11-01T01:00:00Z", "メジロ", 137.802, 34.905);
+  rec(obs.sqlite, "nb", "2026-11-02T01:00:00Z", "隣の鳥", 137.806, 34.905);
+  rec(obs.sqlite, "gap", "2026-11-03T01:00:00Z", "区画外", 137.809, 34.905);
+  rec(obs.sqlite, "prot", "2026-11-04T01:00:00Z", "希少種", 137.809, 34.905, { risk: "sensitive" });
+  rec(obs.sqlite, "gate", "2026-11-05T01:00:00Z", "門", 137.809, 34.905);
+  const env = { PLACE_DB: place.db as never, OBS_DB: obs.db as never };
+  const deps = { photoLoader: photosFor({}), blocked: async (id: string) => id === "gate" };
+  const out = await recordsOutsideParcels(env, "px", deps);
+  assert.deepEqual(out.map((r) => r.id), ["gap"]);
+  assert.deepEqual(await recordsOutsideParcels({ OBS_DB: obs.db as never }, "px", deps), []);
+});
+
+test("ledger page renders the outside section only when non-empty", () => {
+  const parcel = { pid: "px", city_code: "22137", oaza: "大字A", chome: "", koaza: "", chiban: "1", label: "大字A1", rings: [], bbox: [0, 0, 1, 1] as [number, number, number, number], attribution: null };
+  const withOut = renderParcelLedgerPage({ parcel, records: [], outsideRecords: [{ id: "o1", label: "メジロ", observedAt: "2026-11-01T01:00:00Z", photoUrl: null }], lang: "ja", authenticated: false });
+  assert.match(withOut, /data-parcel-outside="1"/);
+  assert.match(withOut, /data-parcel-outside-record="o1"/);
+  assert.match(withOut, /区画に入っていない記録/);
+  assert.match(withOut, /data-parcel-empty="1"/);
+  assert.doesNotMatch(renderParcelLedgerPage({ parcel, records: [], outsideRecords: [], lang: "ja", authenticated: false }), /data-parcel-outside/);
+  assert.doesNotMatch(renderParcelLedgerPage({ parcel, records: [], lang: "ja", authenticated: false }), /data-parcel-outside/);
 });
