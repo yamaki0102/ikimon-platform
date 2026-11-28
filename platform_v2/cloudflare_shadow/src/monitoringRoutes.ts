@@ -1,5 +1,6 @@
 import { publicLangFromPath } from "./core/shared";
 import { loadSiteData, type MonitoringDb } from "./monitoringSiteData";
+import { loadReportDraftPage, renderReportDraftPage } from "./monitoringReportDraft";
 import { renderMonitoringSitePage } from "./monitoringSitePage";
 import { monitoringAccess } from "./monitoringSites";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
@@ -14,16 +15,23 @@ export type MonitoringRouteDeps = {
 };
 
 const SITE_PATH = /^\/sites\/([^/]+)\/?$/;
+const REPORT_PATH = /^\/sites\/([^/]+)\/report\/?$/;
 const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
 export async function handleMonitoringRoute(request: Request, pathname: string, deps: MonitoringRouteDeps): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  const m = SITE_PATH.exec(pathname);
+  const rm = REPORT_PATH.exec(pathname);
+  const m = rm ?? SITE_PATH.exec(pathname);
   if (!m?.[1]) return null;
   const session = await deps.readSession().catch(() => null);
   const site = monitoringAccess(deps.env, session, decodeURIComponent(m[1]), deps.now);
   if (!site) return notFound();
   const lang = (publicLangFromPath(new URL(request.url).pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+  if (rm) {
+    const { data: rdata, draft } = await loadReportDraftPage(deps.obsDb, site, deps.now ?? new Date());
+    const rhtml = renderReportDraftPage({ site, data: rdata, draft, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: deps.cspNonce ?? null });
+    return new Response(request.method === "HEAD" ? null : rhtml, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
+  }
   const data = await loadSiteData(deps.obsDb, site, deps.now);
   const html = renderMonitoringSitePage({ site, data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: deps.cspNonce ?? null });
   return new Response(request.method === "HEAD" ? null : html, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
