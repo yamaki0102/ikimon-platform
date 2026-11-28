@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { loadSiteData, type MonitoringDb } from "./monitoringSiteData";
+import { renderMonitoringSitePage } from "./monitoringSitePage";
+import { MONITORING_SITES } from "./monitoringSites";
+
+const SITE = MONITORING_SITES[0]!;
+const NOW = new Date("2026-11-30T00:00:00Z");
+const geometry = { type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] };
+const rec = (id: string, lng: number, lat: number, label = "x") => ({ observation_id: id, observed_at: `2026-0${id.length}-05T00:00:00Z`, taxon_label: label, exact_lat: lat, exact_lng: lng });
+
+function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disputes?: string[]; sensitive?: string[]; shots?: unknown[] }) {
+  const sqls: string[] = [];
+  const db: MonitoringDb = {
+    prepare(sql: string) {
+      sqls.push(sql);
+      return {
+        bind(...binds: unknown[]) {
+          return {
+            async all<T>() {
+              let results: unknown[] = [];
+              if (sql.includes("FROM place_boundaries")) results = [];
+              else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }];
+              else if (sql.includes("readmodel_public_observations")) results = opts.records;
+              else if (sql.includes("FROM observation_identifications")) results = Object.entries(opts.votes ?? {}).filter(([id]) => binds.includes(id)).flatMap(([id, names]) => names.map((n, i) => ({ occurrence_id: id, actor_user_id: `u${i}`, proposed_name: n })));
+              else if (sql.includes("observation_identification_disputes")) results = (opts.disputes ?? []).filter((id) => binds.includes(id)).map((id) => ({ occurrence_id: id }));
+              else if (sql.includes("gbif_sensitive_taxa")) results = (opts.sensitive ?? []).map((name_key) => ({ name_key }));
+              else if (sql.includes("civic_observation_contexts")) results = opts.shots ?? [];
+              return { results: results as T[] };
+            },
+          };
+        },
+      };
+    },
+  };
+  return { db, sqls };
+}
+
+const two = (n: string) => [n, n];
+
+test("in-range confirmed only: outside polygon, AI-only and disputed are excluded", async () => {
+  const { db } = fake({
+    records: [rec("a1", 137.731, 34.8125, "アジサイ"), rec("a22", 137.7345, 34.8155, "ツバキ"), rec("a333", 137.731, 34.813, "AIだけ"), rec("a4444", 137.731, 34.8128, "異議"), rec("a55555", 137.7312, 34.8126, "未確認")],
+    votes: { a1: two("アジサイ"), a22: two("ツバキ"), a4444: two("ササ"), a55555: ["ヒノキ"] },
+    disputes: ["a4444"],
+  });
+  const data = await loadSiteData(db, SITE, NOW);
+  assert.deepEqual(data.species.map((s) => s.name), ["アジサイ"]);
+  assert.equal(data.species[0]!.evidenceId, "a1");
+  assert.ok(data.boundary);
+});
+
+test("public and protected gates are in the records query", async () => {
+  const { db, sqls } = fake({ records: [] });
+  await loadSiteData(db, SITE, NOW);
+  const q = sqls.find((s) => s.includes("readmodel_public_observations"))!;
+  assert.match(q, /visibility = 'public'/);
+  assert.match(q, /emergency_hidden = 0/);
+  assert.match(q, /withdrawal_status/);
+  assert.match(q, /risk_lane <> 'normal'/);
+  assert.match(q, /audience_scope <> 'public'/);
+  const shots = fake({ records: [] });
+  await loadSiteData(shots.db, SITE, NOW);
+  const s = shots.sqls.find((x) => x.includes("plot_id"))!;
+  assert.match(s, /risk_lane = 'normal'/);
+  assert.match(s, /visibility = 'public'/);
+});
+
+test("rare species is listed without any location", async () => {
+  const { db } = fake({ records: [rec("r1", 137.7311, 34.8127, "ヤマトサンショウウオ")], votes: { r1: two("ヤマトサンショウウオ") }, sensitive: ["ヤマトサンショウウオ"] });
+  const data = await loadSiteData(db, SITE, NOW);
+  assert.equal(data.species.length, 1);
+  assert.equal(data.species[0]!.locationHidden, true);
+  const html = renderMonitoringSitePage({ site: SITE, data, lang: "ja", authenticated: true });
+  assert.match(html, /ヤマトサンショウウオ/);
+  assert.ok(!html.includes("34.8127") && !html.includes("137.7311"));
+  assert.match(html, /根拠の記録/);
+});
+
+test("same photo is never shown twice", async () => {
+  const shots = [
+    { plot_id: "p1", observation_id: "s1", observed_at: "2026-11-27T00:00:00Z", overlap: null, derivative_key: "derived/a.jpg" },
+    { plot_id: "p1", observation_id: "s0", observed_at: "2026-11-21T00:00:00Z", overlap: null, derivative_key: "derived/a.jpg" },
+    { plot_id: "p2", observation_id: "s2", observed_at: "2026-11-26T00:00:00Z", overlap: "scene_changed", derivative_key: "derived/a.jpg" },
+    { plot_id: "p2", observation_id: "s3", observed_at: "2026-11-20T00:00:00Z", overlap: null, derivative_key: "derived/b.jpg" },
+  ];
+  const { db } = fake({ records: [], shots });
+  const data = await loadSiteData(db, SITE, NOW);
+  const html = renderMonitoringSitePage({ site: SITE, data, lang: "ja", authenticated: true });
+  const srcs = [...html.matchAll(/<div class="ms-thumb"><img src="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(srcs).size, srcs.length);
+  assert.deepEqual(srcs, ["/derived-transform/w360/derived/a.jpg", "/derived-transform/w360/derived/b.jpg"]);
+  assert.equal(data.points.find((p) => p.id === "p1")!.lastShotAt, "2026-11-27T00:00:00Z");
+});
+
+test("no records: empty sections, no invented numbers, points without position are not on the map", async () => {
+  const { db } = fake({ records: [] });
+  const data = await loadSiteData(db, SITE, NOW);
+  const html = renderMonitoringSitePage({ site: SITE, data, lang: "ja", authenticated: false });
+  assert.match(html, /data-ms-empty="species"/);
+  assert.match(html, /data-ms-empty="changes"/);
+  assert.match(html, /data-ms-empty="timeline"/);
+  assert.match(html, /位置未設定/);
+  assert.equal([...html.matchAll(/data-ms-pin="/g)].length, 1);
+  assert.match(html, /確認済みの種<span class="ms-count">0種/);
+  const none = await loadSiteData(null, SITE, NOW);
+  assert.equal(none.boundary, null);
+  assert.match(renderMonitoringSitePage({ site: SITE, data: none, lang: "en", authenticated: false }), /not been registered/);
+});
