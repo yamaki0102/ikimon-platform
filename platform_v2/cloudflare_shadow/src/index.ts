@@ -4241,6 +4241,7 @@ export const worker = {
             displayName: session.displayName,
             cursor: url.searchParams.get("cursor"),
             q: url.searchParams.get("q"),
+            site: url.searchParams.get("site"),
             cspNonce,
           });
           const body = request.method === "HEAD" ? null : renderIdentifyV3Page(ws);
