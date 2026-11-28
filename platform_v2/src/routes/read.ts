@@ -10388,6 +10388,7 @@ function renderHomeChannelDashboard(basePath: string, snapshot: HomeSnapshot): s
           <div class="home-mypage-cta">
             <a class="home-mypage-button is-primary" href="${escapeHtml(isPersonalHome ? continueHref : withBasePath(basePath, "/map"))}">${escapeHtml(isPersonalHome ? "続きから読む" : "近くを見る")}</a>
             <a class="home-mypage-button" href="${escapeHtml(isPersonalHome ? withBasePath(basePath, "/records?view=needs_id") : withBasePath(basePath, "/records"))}">${escapeHtml(isPersonalHome ? "名前を確かめる" : "記録を見る")}</a>
+            ${isPersonalHome ? `<a class="home-mypage-button" data-testid="home-identify-workshop-link" style="white-space:nowrap" href="${escapeHtml(withBasePath(basePath, "/identify"))}">名前をつける</a>` : ""}
           </div>
           ${continueItems.length > 0 ? `<div class="home-continue-strip" aria-label="続きから">
             ${continueItems.map((item) => `<a href="${escapeHtml(item.href)}">

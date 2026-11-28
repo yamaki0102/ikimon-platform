@@ -225,6 +225,7 @@ test("home page gives guests a clear place-first path without competing with foo
   } satisfies HomeSnapshot);
 
   assert.match(html, /data-testid="home-channel"/);
+  assert.doesNotMatch(html, /home-identify-workshop-link/);
   assert.match(html, /記録する/);
   assert.match(html, /場所を探す/);
   assert.match(html, /近くを見る/);
@@ -290,6 +291,7 @@ test("home page keeps the signed-in desktop dashboard compact", () => {
   assert.match(html, /観察ノート/);
   assert.match(html, /続きから読む/);
   assert.match(html, /名前を確かめる/);
+  assert.match(html, /data-testid="home-identify-workshop-link"[^>]*href="\/identify">名前をつける</);
   assert.match(html, /home-continue-strip/);
   assert.match(html, /今日の入口/);
   assert.match(html, /ZUKANの流れ/);
@@ -485,6 +487,7 @@ test("identification queue is a records workbench tab", async () => {
     assert.match(response.body, /今は名前を待つ公開記録が見つかりません/);
     assert.match(response.body, /名前がつく流れを見返す/);
     assert.match(response.body, /名前を確かめる/);
+    assert.doesNotMatch(response.body, /data-testid="records-identify-workshop-link"/);
     assert.equal(recordsPostHrefForView("needs_id", true, "/ja/observations/record-1"), "/ja/observations/record-1#identify");
     assert.equal(recordsPostHrefForView("needs_id", false, "/ja/observations/record-1"), "/ja/observations/record-1");
     assert.equal(recordsPostHrefForView("public", true, "/ja/observations/record-1"), "/ja/observations/record-1");
@@ -642,4 +645,19 @@ test("contact page renders content-backed form copy", async () => {
   } finally {
     await app.close();
   }
+});
+
+test("records needs_id shows the identify workshop button only when signed in", async () => {
+  await withEnv({ ALLOW_QUERY_USER_ID: "1" }, async () => {
+    const app = buildApp();
+    try {
+      const ja = await app.inject({ method: "GET", url: "/records?view=needs_id&userId=story-user&lang=ja", headers: { accept: "text/html" } });
+      assert.equal(ja.statusCode, 200);
+      assert.match(ja.body, /data-testid="records-identify-workshop-link" href="\/ja\/identify">作業場でまとめて名前をつける</);
+      const en = await app.inject({ method: "GET", url: "/records?view=needs_id&userId=story-user&lang=en", headers: { accept: "text/html" } });
+      assert.match(en.body, /records-identify-workshop-link[^>]*>Name records in the workshop</);
+    } finally {
+      await app.close();
+    }
+  });
 });
