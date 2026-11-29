@@ -30,3 +30,17 @@ test("router js parses and has no keepNames artifacts", () => {
   assert.ok(!ZUKAN_NAV_ROUTER_JS.includes("__name"));
   assert.ok(!ZUKAN_NAV_ROUTER_JS.includes("__ELIG__"));
 });
+
+test("timeout measured from click, 10s, fall carries reason", () => {
+  const js = ZUKAN_NAV_ROUTER_JS;
+  assert.ok(/function go\(u,push,y\)\{[\s\S]*?setTimeout\(function\(\)\{no\("timeout"\)\},10000\)/.test(js));
+  assert.ok(!js.includes("},4000)"));
+  assert.ok(js.includes("function fall(u,why)"));
+  for (const r of ["timeout", "fetch_error", "no_router", "bad_type", "status"]) assert.ok(js.includes(`"${r}"`), r);
+});
+
+test("observation detail page emits router with page nonce", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.ok(src.includes("savedScriptHtml: `${savedContinuity.scriptHtml}${session && !session.banned ? zukanNavRouterScriptHtml(cspNonce)"));
+});
