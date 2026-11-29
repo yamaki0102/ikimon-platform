@@ -34,7 +34,7 @@ const reading = (over: Partial<RecordReading["recordLevel"]> = {}, photos = 1): 
   recordLevel: { found: [], place: place(), placeRead: false, ...over },
 });
 const note: TaxonNote = { key: "ardea-cinerea", names: ["アオサギ"], text: "浅い水辺でじっと待って、魚をとる。", source: "fixture" };
-const countFact = (count: number) => ({ id: "count:place-season", label: "この場所とこの季節の確認済み記録", count });
+const countFact = (count: number) => ({ id: "count:place-season", label: "この場所とこの季節の公開記録", count });
 
 const HERON = "11111111-1111-1111-1111-111111111111";
 const WATER = "22222222-2222-2222-2222-222222222222";
@@ -74,7 +74,8 @@ test("a clean slot 1, 2 and 3 pass every check", () => {
 test("check 1: evidence ids must exist, be present, and slot 1 must cite a capture fact", () => {
   assert.ok(failures(draft(1, GOOD1, [])).includes("evidence_missing"));
   assert.ok(failures(draft(1, GOOD1, ["item:does-not-exist", ids.water])).includes("evidence_unknown"));
-  assert.ok(failures(draft(1, "アオサギらしい鳥が写っているので、鳥がいる場所が分かります。", [ids.heron])).includes("capture_fact_missing"));
+  assert.ok(!failures(draft(1, "アオサギらしい鳥が写っているので、鳥がいる場所が分かります。", [ids.heron])).includes("capture_fact_missing"));
+  assert.ok(failures(draft(1, GOOD1, ["count:place-season"]), { counts: [countFact(6)] }).includes("capture_fact_missing"));
   assert.ok(failures(draft(1, "水面とアオサギらしい鳥が写っているので、鳥が待つ場所の深さが分かります。", [ids.water])).includes("evidence_missing"));
   const text = "水面とアオサギらしい鳥が写っているので、鳥が待つ場所の深さが分かります。";
   assert.deepEqual(autoCitedEvidence(text, [], ev()).sort(), [ids.heron, ids.water].sort());
@@ -95,15 +96,16 @@ test("check 3: length is one sentence within 45/45/50 characters", () => {
   assert.ok(failures(draft(3, `次は少し離れて、${"土手の".repeat(20)}全体も入れると、場所の変化も残せます。`, [ids.water], "step_back_whole")).includes("length"));
 });
 
-test("check 4: numbers need a stored count; frequency claims need a count of 5 or more", () => {
+test("check 4: numbers need a stored count; frequency claims are never allowed from counts", () => {
   assert.ok(failures(draft(1, "水面が写っているので、12件の記録の中の一枚と分かります。", [ids.water])).includes("number"));
   assert.ok(failures(draft(2, "この場所の秋の確認済みの記録は6件です。", [ids.surface, "count:place-season"])).includes("number"));
-  assert.deepEqual(failures(draft(2, "この場所の秋の確認済みの記録は6件で、よく見られます。", ["count:place-season"]), { counts: [countFact(6)] }), []);
+  assert.deepEqual(failures(draft(2, "この場所の秋の公開記録は6件あります。", ["count:place-season"]), { counts: [countFact(6)] }), []);
+  assert.ok(failures(draft(2, "この場所の秋の確認済みの記録は6件あります。", ["count:place-season"]), { counts: [countFact(6)] }).includes("confirmed_claim"));
   assert.deepEqual(numbersInText("一瞬で一緒に二枚と3件と十二羽とヨコバイの一種"), [3, 2, 12]);
   const freq = "この土手では秋によく見られます。";
   assert.ok(failures(draft(2, freq, [ids.surface])).includes("frequency"));
   assert.ok(failures(draft(2, freq, [ids.surface, "count:place-season"]), { counts: [countFact(4)] }).includes("frequency"));
-  assert.ok(!failures(draft(2, freq, [ids.surface, "count:place-season"]), { counts: [countFact(5)] }).includes("frequency"));
+  assert.ok(failures(draft(2, freq, [ids.surface, "count:place-season"]), { counts: [countFact(50)] }).includes("frequency"));
 });
 
 test("check 5: learning only for taxa with a stored explanation", () => {
@@ -230,4 +232,15 @@ test("slot 3 is chosen from what the stored readings lack and does not collapse 
   assert.ok(Math.max(...counts.values()) <= 400 * 0.3, JSON.stringify([...counts]));
   assert.ok(counts.size >= 4);
   assert.ok((counts.get("other_season") ?? 0) < 400 * 0.3);
+});
+
+test("rule version is bumped past ai-note/2 so earlier notes regenerate, and the prompt makes the organism the subject without the generic pavement example", async () => {
+  const { AI_NOTE_RULE_VERSION } = await import("./recordAiNote.js");
+  assert.notEqual(AI_NOTE_RULE_VERSION, "ai-note/2");
+  const { prompt } = buildAiNotePrompt({ evidence: ev({ counts: [countFact(6)] }), inviteKind: null, recordId: "r" });
+  assert.doesNotMatch(prompt, /舗装/u);
+  assert.doesNotMatch(prompt, /人の暮らしに近い/u);
+  assert.match(prompt, /主語は必ずその生きもの/u);
+  assert.match(prompt, /どの写真にも言える一般的な場所の結論/u);
+  assert.match(prompt, /決して使わない/u);
 });

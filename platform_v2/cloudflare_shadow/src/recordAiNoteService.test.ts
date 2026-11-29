@@ -312,3 +312,14 @@ test("admin ai-note refresh endpoint enforces 401/403 and records all-slot rejec
     db.close();
   }
 });
+
+test("a note stored under an older rule version is not shown and is claimed for regeneration", async () => {
+  const db = openDb();
+  await seed(db);
+  db.prepare(`INSERT INTO record_ai_notes (note_id, record_runtime, record_id, owner_user_id, slot, rule_version, generation_id, text_ja, evidence_json, invite_kind, model, status)
+    VALUES ('22222222-0000-4000-8000-000000000001', 'cloudflare_d1', ?, 'owner-1', 1, 'ai-note/2', 'g', '水面と柵が写っているので、水際に人の手が入った場所だと分かります。', '[]', NULL, 'm', 'ready')`).run(RECORD);
+  const loaded = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ownerUserId: "owner-1" });
+  assert.deepEqual(loaded.slots, []);
+  assert.deepEqual(loaded.claimedStale, [1]);
+  db.close();
+});
