@@ -24,7 +24,9 @@ test("owner -> 200, unset points listed without position", async () => {
   assert.equal(res?.status, 200);
   const html = await res!.text();
   assert.match(html, /連理の木/);
-  assert.match(html, /小川の橋 （位置未設定）/);
+  assert.match(html, /小川の橋/);
+  assert.match(html, /位置未設定/);
+  assert.match(html, /data-ms-empty="species"/);
 });
 test("unknown site -> 404, other path -> null", async () => {
   const env = { ZUKAN_FEATURE_ROLLOUTS: rollout("allowlist", [OWNER]) };

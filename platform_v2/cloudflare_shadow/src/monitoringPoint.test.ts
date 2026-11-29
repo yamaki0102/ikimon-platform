@@ -4,7 +4,7 @@ import { handleMonitoringRoute } from "./monitoringRoutes";
 import { MONITORING_SITES } from "./monitoringSites";
 import { chooseReference, pickCompare, remainingTypes, renderPointPage, loadPointPageData } from "./monitoringPointPage";
 import { SHOOT_CLIENT, buildMonitoringUpsert, renderShootPage } from "./monitoringShootPage";
-import { buildStampRows, seasonCycle, seasonOf, seasonOfIso, type MonitoringShot } from "./monitoringStamps";
+import { buildStampRows, seasonCycle, seasonOf, seasonOfIso, type MonitoringDb, type MonitoringShot } from "./monitoringStamps";
 
 const SITE = MONITORING_SITES[0]!;
 const P1 = SITE.points[0]!;
@@ -97,7 +97,7 @@ test("撮影ページ: 3つの見せ方・濃さ・再送で同じ送信ID・\\'
 type Row = Record<string, unknown>;
 const fakeDb = (handlers: { match: RegExp; rows: Row[] }[], log: { sql: string; binds: unknown[] }[] = []) => ({
   prepare: (sql: string) => ({ bind: (...binds: unknown[]) => ({ all: async () => { log.push({ sql, binds }); return { results: handlers.find((h) => h.match.test(sql))?.rows ?? [] }; } }) }),
-});
+}) as unknown as MonitoringDb;
 
 test("定点ページ: 本人の記録だけ読み、見本と前回/今回は別の写真", async () => {
   const log: { sql: string; binds: unknown[] }[] = [];
@@ -122,7 +122,7 @@ test("定点ページ: 本人の記録だけ読み、見本と前回/今回は�
 });
 
 test("ルート: 定点・撮影・スタンプ帳。許可外は404、座標なしの定点は撮影404", async () => {
-  const run = (path: string, userId: string | null) => handleMonitoringRoute(new Request(`https://example.invalid/ja${path}`), path.split("?")[0]!, { env, readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: NOW, db: fakeDb([]), photoLoader: async () => new Map() });
+  const run = (path: string, userId: string | null) => handleMonitoringRoute(new Request(`https://example.invalid/ja${path}`), path.split("?")[0]!, { env, readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: NOW, obsDb: fakeDb([]), photoLoader: async () => new Map() });
   const base = `/sites/${SITE.siteId}`;
   assert.equal((await run(`${base}/points/p1`, "user_other"))?.status, 404);
   assert.equal((await run(`${base}/stamps`, null))?.status, 404);

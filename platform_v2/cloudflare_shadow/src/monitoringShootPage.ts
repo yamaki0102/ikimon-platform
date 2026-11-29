@@ -54,7 +54,7 @@ video,#refimg,#refcanvas{position:absolute;inset:0;width:100%;height:100%;object
 .sheet h2{font-size:18px;margin-bottom:6px}.sheet p{font-size:14px;color:var(--sub);margin-bottom:12px}.sheet button,.sheet a{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:8px;border-radius:14px;border:1px solid var(--line);background:#fff;color:var(--brand);font-weight:800;font-size:15.5px;text-decoration:none;white-space:nowrap}
 .sheet .primary{background:var(--brand);color:#fff;border:none}.msg{font-size:13.5px;color:var(--sub);margin-top:8px;min-height:20px}`;
 
-export function renderShootPage(d: ShootPageData, prefix: string): string {
+export function renderShootPage(d: ShootPageData, prefix: string, nonce: string | null = null): string {
   const base = `${prefix}/sites/${encodeURIComponent(d.site.siteId)}`;
   const cfg = {
     userId: d.userId, siteId: d.site.siteId, pointId: d.point.id, shotType: d.shotType, lat: d.point.lat, lng: d.point.lng,
@@ -71,7 +71,7 @@ ${ctl}<div class="hint"><p id="hint">${esc(refHint)}</p></div><div class="types"
 <div class="shutter"><button type="button" id="shutter" aria-label="撮る"><i></i></button></div>
 <div class="sheet" id="sheet" role="dialog" aria-label="見本との重なり"><h2 id="sh-title">見本と重なりましたか？</h2><p id="sh-sub">どれを選んでも記録は残ります。</p><div id="sh-body"><button type="button" class="primary" data-ov="matched">重なった</button><button type="button" data-ov="other_angle">同じ場所・別の角度</button><button type="button" data-ov="scene_changed">景色が変わっていた</button></div><p class="msg" id="msg" aria-live="polite"></p></div></div>
 <script id="shoot-cfg" type="application/json">${cfgJson}</script><script>${SHOOT_CLIENT}</script>`;
-  return pageShell(`撮る ${d.point.label}`, body, SHOOT_CSS);
+  return pageShell(`撮る ${d.point.label}`, body, SHOOT_CSS, "", nonce);
 }
 
 export const SHOOT_CLIENT = `(function(){

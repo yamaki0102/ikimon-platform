@@ -1,6 +1,7 @@
 import type { MonitoringPoint, MonitoringShotType, MonitoringSite } from "./monitoringSites";
+import type { MonitoringDb } from "./monitoringSiteData";
 
-export type MonitoringDb = { prepare(sql: string): { bind(...values: unknown[]): { all<T = Record<string, unknown>>(): Promise<{ results?: T[] }> } } };
+export type { MonitoringDb };
 export type MonitoringShot = { observationId: string; pointId: string; shotType: MonitoringShotType | null; observedAt: string; overlap: string | null };
 
 export const esc = (v: unknown): string => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -63,8 +64,9 @@ section{margin-top:24px}h2{font-size:18px;font-weight:800;margin-bottom:10px}.ca
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:999px;background:var(--brand);color:#fff;font-weight:800;font-size:15px;text-decoration:none;white-space:nowrap;border:none}
 .note{color:var(--sub);font-size:13.5px;margin-top:10px}`;
 
-export function pageShell(title: string, body: string, extraCss = "", extraHead = ""): string {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | ZUKAN</title><style>${BASE_CSS}${extraCss}</style>${extraHead}</head><body>${body}</body></html>`;
+export function pageShell(title: string, body: string, extraCss = "", extraHead = "", nonce: string | null = null): string {
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | ZUKAN</title><style>${BASE_CSS}${extraCss}</style>${extraHead}</head><body>${body}</body></html>`;
+  return nonce ? html.replace(/<(script|style)(?=[\s>])/g, `<$1 nonce="${esc(nonce)}"`) : html;
 }
 
 const STAMP_CSS = `.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.cell{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.cell .pt{font-weight:800;font-size:15px}
@@ -75,8 +77,8 @@ export function renderStampCells(row: StampRow): string {
   return `<div class="seasons">${row.cells.map((c) => `<div class="st${c.got ? " got" : ""}" data-season="${c.season}">${c.got ? `${c.label}<br>${esc(c.date)}` : c.label}</div>`).join("")}</div>`;
 }
 
-export function renderStampBookPage(site: MonitoringSite, rows: readonly StampRow[], prefix: string): string {
+export function renderStampBookPage(site: MonitoringSite, rows: readonly StampRow[], prefix: string, nonce: string | null = null): string {
   const cells = rows.map((r) => `<div class="cell" data-point="${esc(r.point.id)}"><p class="pt">${r.point.seq}　${esc(r.point.label)}</p>${renderStampCells(r)}</div>`).join("");
   const body = `<div class="app"><a class="backbar" href="${esc(prefix)}/sites/${esc(site.siteId)}">‹ ${esc(site.label)}（サイト）</a><main><h1>定点のスタンプ帳</h1><p class="sub">定点で記録すると、その季節のスタンプが押されます</p><section><h2>${esc(site.label)}</h2><div class="grid" data-stamp-book>${cells}</div><p class="note">スタンプは「いつ・どの定点を巡ったか」の記録（努力量）でもあります。自分の分だけが表示され、人と比べる順位にはしません。</p></section></main></div>`;
-  return pageShell("定点のスタンプ帳", body, STAMP_CSS);
+  return pageShell("定点のスタンプ帳", body, STAMP_CSS, "", nonce);
 }

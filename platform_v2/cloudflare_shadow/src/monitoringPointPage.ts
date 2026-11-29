@@ -44,7 +44,7 @@ export type PointPageData = {
   compare: ComparePair | null; polygons: number[][][][]; photoUrls: Map<string, string>;
 };
 
-export async function loadPointPageData(db: MonitoringDb | undefined, photoLoader: PhotoLoader | undefined, site: MonitoringSite, point: MonitoringPoint, userId: string | null, now: Date): Promise<PointPageData> {
+export async function loadPointPageData(db: MonitoringDb | null | undefined, photoLoader: PhotoLoader | undefined, site: MonitoringSite, point: MonitoringPoint, userId: string | null, now: Date): Promise<PointPageData> {
   const shots = db && userId ? await loadMonitoringShots(db, site.siteId, userId, point.id) : [];
   let candidates: { observationId: string; lat: number; lng: number; observedAt: string }[] = [];
   const configId = point.referenceObservationIds[point.shotTypes[0]!];
@@ -96,7 +96,7 @@ const POINT_CSS = `.mapstrip{padding:10px}.row{display:flex;gap:12px;padding:14p
 .seasons{display:flex;gap:6px;padding:14px 16px}.st{flex:1;aspect-ratio:1;max-width:64px;border-radius:50%;border:2px dashed #C9CFC6;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--faint);font-weight:700;text-align:center;line-height:1.25}
 .st.got{border:2px solid var(--brand2);background:var(--soft);color:var(--brand);font-size:11px}`;
 
-export function renderPointPage(d: PointPageData, prefix: string): string {
+export function renderPointPage(d: PointPageData, prefix: string, nonce: string | null = null): string {
   const { site, point } = d;
   const base = `${prefix}/sites/${encodeURIComponent(site.siteId)}`;
   const placed = pointHasPosition(point);
@@ -136,5 +136,5 @@ export function renderPointPage(d: PointPageData, prefix: string): string {
 <section><h2>撮る型</h2><div class="card">${rows}</div></section>
 <section><h2>前回との比較</h2>${cmp}</section>
 <section><h2>スタンプ</h2><div class="card"><div class="seasons" data-stamps>${stampCells}</div></div><p class="note"><a href="${base}/stamps">スタンプ帳を見る</a>（自分の分だけ）</p></section>${cta}</main></div>`;
-  return pageShell(`${point.label}（定点${point.seq}）`, body, POINT_CSS);
+  return pageShell(`${point.label}（定点${point.seq}）`, body, POINT_CSS, "", nonce);
 }

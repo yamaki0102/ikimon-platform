@@ -4144,7 +4144,7 @@ export const worker = {
         return withParcelLedgerLink(await getPublicObservationDetailPage(detailRawId, request, url, env, ctx), request, url, env, detailRawId);
       }
 
-      if (nativePathname.startsWith("/sites/")) { const monitoringResponse = await handleMonitoringRoute(request, nativePathname, { env, db: env.OBS_DB, photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(createHtmlCspNonce(), env.ENVIRONMENT === "production") }); if (monitoringResponse) return monitoringResponse; }
+      if (nativePathname.startsWith("/sites/")) { const monitoringNonce = createHtmlCspNonce(); const monitoringResponse = await handleMonitoringRoute(request, nativePathname, { env, obsDb: env.OBS_DB, cspNonce: monitoringNonce, photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(monitoringNonce, env.ENVIRONMENT === "production") }); if (monitoringResponse) return monitoringResponse; }
 
       const parcelPageMatch = nativePathname.match(/^\/parcels\/([^/]+)$/);
       if ((request.method === "GET" || request.method === "HEAD") && parcelPageMatch?.[1]) {
