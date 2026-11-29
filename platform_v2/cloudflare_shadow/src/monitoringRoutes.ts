@@ -7,6 +7,7 @@ import { monitoringAccess, pointHasPosition, type MonitoringShotType } from "./m
 import { loadPointPageData, renderPointPage, type PhotoLoader } from "./monitoringPointPage";
 import { renderShootPage } from "./monitoringShootPage";
 import { buildStampRows, loadMonitoringShots, renderStampBookPage } from "./monitoringStamps";
+import { renderWalkPage } from "./monitoringWalkPage";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
 
 export type MonitoringRouteDeps = {
@@ -24,7 +25,8 @@ const STAMP_PATH = /^\/sites\/([^/]+)\/stamps\/?$/;
 const POINT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/?$/;
 const SHOOT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/shoot\/?$/;
 const SPECIES_PATH = /^\/sites\/([^/]+)\/species\/([^/]+)\/?$/;
-const REPORT_PATH = /^\/sites\/([^/]+)\/report\/?$/;
+const WALK_PATH = /^\/sites\/([^/]+)\/walk\/?$/;
+const REPORT_PATH =/^\/sites\/([^/]+)\/report\/?$/;
 const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const dec = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
 
@@ -32,8 +34,9 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const rm = REPORT_PATH.exec(pathname);
   const sm = SPECIES_PATH.exec(pathname);
+  const wm = WALK_PATH.exec(pathname);
   const st = STAMP_PATH.exec(pathname), sh = SHOOT_PATH.exec(pathname), pm = POINT_PATH.exec(pathname);
-  const m = sm ?? rm ?? st ?? sh ?? pm ?? SITE_PATH.exec(pathname);
+  const m = sm ?? rm ?? wm ?? st ?? sh ?? pm ?? SITE_PATH.exec(pathname);
   if (!m?.[1]) return null;
   const session = await deps.readSession().catch(() => null);
   const now = deps.now ?? new Date();
@@ -46,7 +49,11 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
   const lang = /^\/(ja|en)(\/|$)/.exec(urlPath)?.[1];
   const prefix = lang ? `/${lang}` : "";
   const respond = (html: string): Response => new Response(request.method === "HEAD" ? null : html, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
-
+  if (wm) {
+    if (!session?.userId || session.banned) return notFound();
+    const whtml = renderWalkPage({ site, userId: session.userId, lang: siteLang, authenticated: true, displayName: session.displayName ?? null, cspNonce: nonce });
+    return new Response(request.method === "HEAD" ? null : whtml, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
+  }
   if (sm?.[2]) {
     let taxonKey = "";
     try { taxonKey = decodeURIComponent(sm[2]); } catch { return notFound(); }
