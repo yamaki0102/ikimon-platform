@@ -28895,7 +28895,8 @@ async function verifyPassword(password: string, storedHash: string | null): Prom
   const hash = storedHash?.trim();
   if (!password || !hash) return false;
   try {
-    return await bcrypt.compare(password, normalizeLegacyBcryptHash(hash));
+    const compare = (bcrypt as unknown as { default?: typeof bcrypt }).default?.compare ?? bcrypt.compare;
+    return await compare(password, normalizeLegacyBcryptHash(hash));
   } catch {
     return false;
   }
