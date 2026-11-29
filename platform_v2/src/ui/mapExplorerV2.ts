@@ -1,6 +1,7 @@
 import { withBasePath } from "../httpBasePath.js";
 import { appendLangToHref, type SiteLang } from "../i18n.js";
 import { MAPLIBRE_SELF_HOSTED_CSS_PATH, MAPLIBRE_SELF_HOSTED_JS_PATH } from "./mapExplorerAssetPaths.js";
+import { MONITORING_GUIDE_CLIENT_JS } from "../monitoringGuideClient.js";
 
 const MAP_STANDARD_STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 
@@ -96,6 +97,7 @@ export type MapExplorerV2Options = {
   cspNonce?: string | null;
   initialPlaceId?: string | null;
   invasiveCellsApi?: string | null;
+  monitoringMapApi?: string | null;
   placeTab?: boolean;
 };
 
@@ -168,6 +170,21 @@ a,button{font:inherit;color:inherit}
 .zv2-zb+.zv2-zb{border-top:1px solid #E4E9E4}
 .zv2-inv-legend{position:absolute;left:12px;top:116px;z-index:18;background:rgba(255,255,255,.96);color:#8A4B00;border:1px solid #e6c9a8;border-radius:12px;padding:8px 12px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(9,25,16,.18)}
 .zv2-inv-legend[hidden]{display:none}
+.zv2-mz-chips{position:absolute;left:12px;right:12px;top:124px;z-index:19;display:flex;gap:7px;overflow-x:auto;scrollbar-width:none}
+.zv2-mz-chips::-webkit-scrollbar{display:none}
+.zv2-mz-chips[hidden],.zv2-mz-card[hidden]{display:none}
+.zv2-mz-card{position:absolute;left:12px;right:12px;bottom:84px;z-index:25;background:#fff;border-radius:16px;box-shadow:0 4px 18px rgba(23,33,27,.18);padding:14px 16px;color:#17211B}
+.zv2-mz-t{display:flex;align-items:center;gap:10px}
+.zv2-mz-n{flex:none;width:28px;height:28px;border-radius:50%;background:#143F2E;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14.5px}
+.zv2-mz-h{flex:1;min-width:0;font-size:17px;font-weight:800;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zv2-mz-d{flex:none;text-align:right;color:#143F2E;font-weight:800;font-size:15px;white-space:nowrap}
+.zv2-mz-d small{display:block;color:#44546E;font-weight:600;font-size:12px}
+.zv2-mz-p{color:#44546E;font-size:13.5px;margin:6px 0 0}
+.zv2-mz-arrow{display:inline-block;width:18px;height:18px;vertical-align:-3px;margin-right:4px;transition:transform .2s}
+.zv2-mz-acts{display:flex;gap:8px;margin-top:10px}
+.zv2-mz-go,.zv2-mz-sub{flex:1;min-height:44px;border:0;border-radius:12px;font-size:15px;font-weight:800;white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.zv2-mz-go{background:#143F2E;color:#fff}
+.zv2-mz-sub{background:#EDF1EA;color:#143F2E;flex:none;padding:0 16px}
 .zv2-inv-sheet{padding:4px 16px 20px}
 .zv2-inv-h{font-size:13px;font-weight:800;letter-spacing:.08em;color:#8A4B00;margin:4px 0 10px}
 .zv2-inv-sp{padding:12px 0;border-top:1px solid #E4E9E4}
@@ -273,6 +290,8 @@ a,button{font:inherit;color:inherit}
   .zv2-mapbtns{bottom:18px;right:18px}
   .zv2-attrib{left:384px;bottom:14px}
   .zv2-inv-legend{top:16px;left:16px}
+  .zv2-mz-chips{top:16px;left:16px;right:auto;max-width:calc(100% - 100px)}
+  .zv2-mz-card{left:16px;right:auto;bottom:18px;width:360px}
 }
 
 /* Place tab (G1): map then nearby-places list */
@@ -322,6 +341,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     recordHref,
     invasiveLearnHref: "/ja/learn/invasive-species",
     invasiveCellsApi: options.invasiveCellsApi ?? null,
+    monitoringMapApi: options.monitoringMapApi ?? null,
     maplibreCss: withBasePath(options.basePath, MAPLIBRE_SELF_HOSTED_CSS_PATH),
     maplibreJs: withBasePath(options.basePath, MAPLIBRE_SELF_HOSTED_JS_PATH),
     styleUrl: MAP_STANDARD_STYLE_URL,
@@ -378,6 +398,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       <div>${isEn ? "Records that include designated invasive species (do not take them home or move them)" : "特定外来生物を含む記録（持ち帰らない・動かさない）"}</div>
       <a href="${options.lang === "en" ? "/en" : "/ja"}/learn/invasive-species">${isEn ? "How to identify invasive species and what to watch for" : "外来種の見分け方と注意点"}</a>
     </div>
+    <div class="zv2-mz-chips" id="zv2-mz-chips" role="group" aria-label="${isEn ? "Site layers" : "サイトの表示"}" hidden></div>
+    <div class="zv2-mz-card" id="zv2-mz-card" hidden></div>
   </div>
 
   <div class="zv2-topbar" id="zv2-topbar">
@@ -1349,6 +1371,145 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     return Math.sqrt(dx * dx + dy * dy);
   }
 
+  ${MONITORING_GUIDE_CLIENT_JS}
+
+  var MZ = { sites: [], show: { range: true, points: true, records: true }, sel: null, loaded: false };
+
+  function mzData() {
+    var range = [], pts = [], recs = [];
+    MZ.sites.forEach(function (s) {
+      if (s.boundary) range.push({ type: 'Feature', geometry: s.boundary, properties: { siteId: s.siteId } });
+      (s.points || []).forEach(function (p) {
+        pts.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { siteId: s.siteId, pid: p.id, seq: String(p.seq), sel: MZ.sel && MZ.sel.id === p.id ? 1 : 0 } });
+      });
+      (s.records || []).forEach(function (r) {
+        recs.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [r.lng, r.lat] }, properties: {} });
+      });
+    });
+    return { range: range, pts: pts, recs: recs };
+  }
+
+  function mzSync() {
+    var m = state.map;
+    if (!m || typeof m.getSource !== 'function' || MZ.sites.length === 0) return;
+    var d = mzData();
+    var set = function (id, feats) { var src = m.getSource(id); if (src) src.setData({ type: 'FeatureCollection', features: feats }); };
+    set('zv2-mz-range', MZ.show.range ? d.range : []);
+    set('zv2-mz-pts', MZ.show.points ? d.pts : []);
+    set('zv2-mz-rec', MZ.show.records ? d.recs : []);
+  }
+
+  function mzAddLayers() {
+    var m = state.map;
+    if (!m || m.getSource('zv2-mz-range')) return;
+    var empty = { type: 'FeatureCollection', features: [] };
+    m.addSource('zv2-mz-range', { type: 'geojson', data: empty });
+    m.addSource('zv2-mz-rec', { type: 'geojson', data: empty });
+    m.addSource('zv2-mz-pts', { type: 'geojson', data: empty });
+    m.addLayer({ id: 'zv2-mz-range-fill', type: 'fill', source: 'zv2-mz-range', paint: { 'fill-color': '#245C3A', 'fill-opacity': 0.14 } });
+    m.addLayer({ id: 'zv2-mz-range-line', type: 'line', source: 'zv2-mz-range', paint: { 'line-color': '#245C3A', 'line-width': 2.5 } });
+    m.addLayer({ id: 'zv2-mz-rec-dot', type: 'circle', source: 'zv2-mz-rec', paint: { 'circle-color': '#B4492B', 'circle-radius': 4, 'circle-opacity': 0.75 } });
+    m.addLayer({ id: 'zv2-mz-pt-hit', type: 'circle', source: 'zv2-mz-pts', paint: { 'circle-radius': 24, 'circle-opacity': 0.001 } });
+    m.addLayer({ id: 'zv2-mz-pt', type: 'circle', source: 'zv2-mz-pts', paint: { 'circle-color': ['case', ['==', ['get', 'sel'], 1], '#143F2E', '#7C9484'], 'circle-radius': ['case', ['==', ['get', 'sel'], 1], 15, 12], 'circle-stroke-width': 3, 'circle-stroke-color': '#ffffff' } });
+    m.addLayer({ id: 'zv2-mz-pt-num', type: 'symbol', source: 'zv2-mz-pts', layout: { 'text-field': ['get', 'seq'], 'text-size': 13, 'text-allow-overlap': true }, paint: { 'text-color': '#ffffff' } });
+    m.on('click', 'zv2-mz-pt-hit', function (ev) {
+      var f = ev.features && ev.features[0];
+      if (!f || !f.properties) return;
+      mzSelect(f.properties.siteId, f.properties.pid);
+    });
+  }
+
+  function mzChipsHtml() {
+    var items = [['range', t('範囲', 'Range')], ['points', t('重なりポイント', 'Spots')], ['records', t('記録', 'Records')]];
+    return items.map(function (it) {
+      return '<button type="button" class="zv2-fchip' + (MZ.show[it[0]] ? ' on' : '') + '" data-zv2-mz="' + it[0] + '" aria-pressed="' + (MZ.show[it[0]] ? 'true' : 'false') + '" style="white-space:nowrap">' + it[1] + '</button>';
+    }).join('');
+  }
+
+  function mzRenderChips() {
+    var el = document.getElementById('zv2-mz-chips');
+    if (!el) return;
+    el.hidden = MZ.sites.length === 0;
+    el.innerHTML = mzChipsHtml();
+    el.querySelectorAll('[data-zv2-mz]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-zv2-mz');
+        MZ.show[k] = !MZ.show[k];
+        if (k === 'points' && !MZ.show.points) mzClose();
+        mzRenderChips();
+        mzSync();
+      });
+    });
+  }
+
+  function mzFindPoint(siteId, pid) {
+    for (var i = 0; i < MZ.sites.length; i++) {
+      if (MZ.sites[i].siteId !== siteId) continue;
+      var ps = MZ.sites[i].points || [];
+      for (var j = 0; j < ps.length; j++) if (ps[j].id === pid) return { site: MZ.sites[i], point: ps[j] };
+    }
+    return null;
+  }
+
+  function mzClose() {
+    MZG.stop();
+    MZ.sel = null;
+    var card = document.getElementById('zv2-mz-card');
+    if (card) { card.hidden = true; card.innerHTML = ''; }
+    mzSync();
+  }
+
+  function mzSelect(siteId, pid) {
+    var hit = mzFindPoint(siteId, pid);
+    if (!hit) return;
+    MZG.stop();
+    MZ.sel = { id: hit.point.id, siteId: siteId, lat: hit.point.lat, lng: hit.point.lng };
+    var card = document.getElementById('zv2-mz-card');
+    if (!card) return;
+    card.hidden = false;
+    card.innerHTML = '<div class="zv2-mz-t"><span class="zv2-mz-n">' + esc(hit.point.seq) + '</span><h2 class="zv2-mz-h">' + esc(hit.point.label) + '</h2><div class="zv2-mz-d" id="zv2-mz-dist"></div></div>'
+      + '<p class="zv2-mz-p" id="zv2-mz-msg">' + t('見本の写真に重ねて撮れる場所です。', 'A spot you can shoot again over the sample photo.') + '</p>'
+      + '<div class="zv2-mz-acts"><button type="button" class="zv2-mz-go" id="zv2-mz-go">' + t('ここへ行く（誘導をはじめる）', 'Guide me here') + '</button>'
+      + '<a class="zv2-mz-sub" href="' + esc(LP + '/sites/' + encodeURIComponent(siteId)) + '">' + t('サイト', 'Site') + '</a></div>';
+    document.getElementById('zv2-mz-go').addEventListener('click', function () { mzGuide(); });
+    if (state.map && typeof state.map.easeTo === 'function') state.map.easeTo({ center: [hit.point.lng, hit.point.lat], zoom: Math.max(state.map.getZoom(), 16) });
+    mzSync();
+  }
+
+  function mzGuide() {
+    var sel = MZ.sel;
+    if (!sel) return;
+    var go = document.getElementById('zv2-mz-go');
+    var asked = MZG.askCompass();
+    if (go) go.textContent = t('誘導中…', 'Guiding…');
+    var distEl = document.getElementById('zv2-mz-dist');
+    var msgEl = document.getElementById('zv2-mz-msg');
+    asked.then(function () {}, function () {});
+    MZG.start(sel.lat, sel.lng, function (g) {
+      if (!MZ.sel || MZ.sel.id !== sel.id) return;
+      if (distEl) distEl.innerHTML = esc(g.text) + '<small>' + (g.arrived ? t('到着', 'Arrived') : t('あと', 'About ') + g.minutes + t('分', ' min')) + '</small>';
+      if (!msgEl) return;
+      if (g.arrived) { msgEl.textContent = t('着きました。見本に重ねて撮れます。', 'You are here. You can shoot now.'); return; }
+      var arrow = g.compass && g.relDeg !== null ? '<svg class="zv2-mz-arrow" viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(' + Math.round(g.relDeg) + 'deg)"><path d="M12 3l6 15-6-3-6 3z" fill="#143F2E"/></svg>' : '';
+      msgEl.innerHTML = arrow + (g.compass ? (EN ? 'Follow the arrow: ' : esc(g.dir) + 'の方向に ') + g.text : t('向きが分からないので、距離だけ表示しています。近づくと数字が小さくなります。', 'Direction is unavailable. Distance only: it shrinks as you get closer.'));
+    });
+  }
+
+  function fetchMonitoringSites() {
+    if (!CFG.monitoringMapApi || MZ.loaded) return;
+    MZ.loaded = true;
+    fetch(CFG.monitoringMapApi, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !Array.isArray(d.sites) || d.sites.length === 0) return;
+        MZ.sites = d.sites;
+        mzAddLayers();
+        mzRenderChips();
+        mzSync();
+      })
+      .catch(function () {});
+  }
+
   function initMap() {
     if (!window.maplibregl) return;
     var sp = new URLSearchParams(window.location.search);
@@ -1589,6 +1750,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       fetchPlaces();
       fetchInvCells();
       fetchAreaPolygons();
+      fetchMonitoringSites();
     });
     map.on('moveend', function () {
       clearTimeout(state.areaTimer);

@@ -227,6 +227,7 @@ import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvas
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
 import { handleMonitoringRoute } from "./monitoringRoutes";
+import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
@@ -3993,6 +3994,7 @@ export const worker = {
                   initialPlaceId: url.searchParams.get("placeId"),
                   placeTab: mapPlaceTabOn(env, session),
                   invasiveCellsApi: invasiveMapV1On(env, session) ? "/api/v1/map/invasive-cells" : null,
+                  monitoringMapApi: session && !session.banned && monitoringMapEnabled(env, session) ? MONITORING_MAP_API_PATH : null,
                 });
             return new Response(body, {
               status: 200,
@@ -4144,6 +4146,7 @@ export const worker = {
         return withParcelLedgerLink(await getPublicObservationDetailPage(detailRawId, request, url, env, ctx), request, url, env, detailRawId);
       }
 
+      if (nativePathname === MONITORING_MAP_API_PATH) { const monitoringMapResponse = await handleMonitoringMapApi(request, nativePathname, { env, obsDb: env.OBS_DB, readSession: () => readCompatibleSession(request, env) }); if (monitoringMapResponse) return monitoringMapResponse; }
       if (nativePathname.startsWith("/sites/")) { const monitoringNonce = createHtmlCspNonce(); const monitoringResponse = await handleMonitoringRoute(request, nativePathname, { env, obsDb: env.OBS_DB, cspNonce: monitoringNonce, photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(monitoringNonce, env.ENVIRONMENT === "production") }); if (monitoringResponse) return monitoringResponse; }
 
       const parcelPageMatch = nativePathname.match(/^\/parcels\/([^/]+)$/);
@@ -4238,6 +4241,7 @@ export const worker = {
             displayName: session.displayName,
             cursor: url.searchParams.get("cursor"),
             q: url.searchParams.get("q"),
+            site: url.searchParams.get("site"),
             cspNonce,
           });
           const body = request.method === "HEAD" ? null : renderIdentifyV3Page(ws);

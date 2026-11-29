@@ -1,10 +1,12 @@
 import { publicLangFromPath } from "./core/shared";
-import { loadSiteData } from "./monitoringSiteData";
+import { loadSiteData, type MonitoringDb } from "./monitoringSiteData";
+import { loadReportDraftPage, renderReportDraftPage } from "./monitoringReportDraft";
 import { renderMonitoringSitePage } from "./monitoringSitePage";
+import { loadSpeciesPage, renderSpeciesPage } from "./monitoringSpeciesPage";
 import { monitoringAccess, pointHasPosition, type MonitoringShotType } from "./monitoringSites";
 import { loadPointPageData, renderPointPage, type PhotoLoader } from "./monitoringPointPage";
 import { renderShootPage } from "./monitoringShootPage";
-import { buildStampRows, loadMonitoringShots, renderStampBookPage, type MonitoringDb } from "./monitoringStamps";
+import { buildStampRows, loadMonitoringShots, renderStampBookPage } from "./monitoringStamps";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
 
 export type MonitoringRouteDeps = {
@@ -21,13 +23,17 @@ const SITE_PATH = /^\/sites\/([^/]+)\/?$/;
 const STAMP_PATH = /^\/sites\/([^/]+)\/stamps\/?$/;
 const POINT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/?$/;
 const SHOOT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/shoot\/?$/;
+const SPECIES_PATH = /^\/sites\/([^/]+)\/species\/([^/]+)\/?$/;
+const REPORT_PATH = /^\/sites\/([^/]+)\/report\/?$/;
 const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const dec = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
 
 export async function handleMonitoringRoute(request: Request, pathname: string, deps: MonitoringRouteDeps): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
-  const sm = SITE_PATH.exec(pathname), st = STAMP_PATH.exec(pathname), sh = SHOOT_PATH.exec(pathname), pm = POINT_PATH.exec(pathname);
-  const m = sm ?? st ?? sh ?? pm;
+  const rm = REPORT_PATH.exec(pathname);
+  const sm = SPECIES_PATH.exec(pathname);
+  const st = STAMP_PATH.exec(pathname), sh = SHOOT_PATH.exec(pathname), pm = POINT_PATH.exec(pathname);
+  const m = sm ?? rm ?? st ?? sh ?? pm ?? SITE_PATH.exec(pathname);
   if (!m?.[1]) return null;
   const session = await deps.readSession().catch(() => null);
   const now = deps.now ?? new Date();
@@ -36,10 +42,23 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
   const nonce = deps.cspNonce ?? null;
   const userId = session?.userId ?? null;
   const urlPath = new URL(request.url).pathname;
+  const siteLang = (publicLangFromPath(urlPath) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const lang = /^\/(ja|en)(\/|$)/.exec(urlPath)?.[1];
   const prefix = lang ? `/${lang}` : "";
   const respond = (html: string): Response => new Response(request.method === "HEAD" ? null : html, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
 
+  if (sm?.[2]) {
+    let taxonKey = "";
+    try { taxonKey = decodeURIComponent(sm[2]); } catch { return notFound(); }
+    const sdata = await loadSpeciesPage(deps.obsDb, site, taxonKey, deps.now ?? new Date());
+    const shtml = renderSpeciesPage({ site, taxonKey, data: sdata, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce });
+    return new Response(request.method === "HEAD" ? null : shtml, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
+  }
+  if (rm) {
+    const { data: rdata, draft } = await loadReportDraftPage(deps.obsDb, site, deps.now ?? new Date());
+    const rhtml = renderReportDraftPage({ site, data: rdata, draft, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce });
+    return new Response(request.method === "HEAD" ? null : rhtml, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
+  }
   if (st) {
     const shots = deps.obsDb && userId ? await loadMonitoringShots(deps.obsDb, site.siteId, userId) : [];
     return respond(renderStampBookPage(site, buildStampRows(site, shots), prefix, nonce));
@@ -56,7 +75,6 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
     const latest = data.shots.find((s) => s.shotType === shotType) ?? data.shots[0];
     return respond(renderShootPage({ site, point, shotType, userId, referenceUrl: data.reference?.url ?? null, revisitOfVisitId: latest?.observationId ?? null, remaining: data.remaining, allTypes: point.shotTypes }, prefix, nonce));
   }
-  const siteLang = (publicLangFromPath(urlPath) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const data = await loadSiteData(deps.obsDb, site, deps.now);
   return respond(renderMonitoringSitePage({ site, data, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce }));
 }
