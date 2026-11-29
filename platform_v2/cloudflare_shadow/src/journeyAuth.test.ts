@@ -3,7 +3,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createHmac, randomBytes, createHash } from "node:crypto";
-import { hashSync } from "bcryptjs";
+import * as bcrypt from "bcryptjs";
 import { worker } from "./index";
 import { handleJourneySession, journeyReadOnlyGuard, ACCEPTANCE_DISPLAY_NAME, ACCEPTANCE_EMAIL, ACCEPTANCE_IDENTITY, ACCEPTANCE_USER_ID, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
 
@@ -321,8 +321,9 @@ test("zero-byte Content-Length: 0 and empty streams are accepted; any byte is re
 
 test("ordinary password login keeps its 30-day Expires cookie and session TTL unchanged", async t => {
   const { sqlite, env } = database(); t.after(() => sqlite.close());
+  const ordinaryHash = await bcrypt.hash("ordinary-qa-password", 4);
   sqlite.prepare("INSERT INTO auth_users(user_id,email,password_hash,display_name) VALUES ('ordinary-user','ordinary@example.com',?,'Ordinary')")
-    .run(hashSync("ordinary-qa-password", 4));
+    .run(ordinaryHash);
   const before = Date.now();
   const response = await worker.fetch(new Request("https://zukan.earth/api/v1/auth/login", {
     method: "POST", headers: { origin: "https://zukan.earth", "content-type": "application/json" },
