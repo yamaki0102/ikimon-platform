@@ -556,3 +556,10 @@ export async function callCardGemini(apiKey: string, model: string, parts: Json[
   }
   throw new Error(`${lastError}:${model}`);
 }
+
+export async function runObservationCardReadingOnly(input: CardInput, deps: Pick<CardDeps, "gemini">): Promise<{ merged: GeminiMergedObservation; id: Json }> {
+  const id = parseCardJson(await deps.gemini(CARD_ID_MODEL, [...cardImageParts(input.images), { text: ID_PROMPT(cardContext(input)) }], { temperature: 0.1, thinkingLevel: "minimal" }));
+  if (!id) throw new Error("card_identification_invalid_json");
+  const subjects = NON_ORGANISM_CLASSES.has(String(id.record_class)) ? [] : normalizeCardSubjects(id.subjects, input.images.length);
+  return { merged: buildCardMergedObservation(id, subjects, [], null, null), id };
+}
