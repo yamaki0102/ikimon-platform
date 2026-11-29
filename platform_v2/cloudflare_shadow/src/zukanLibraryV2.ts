@@ -356,6 +356,8 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-grid img,.zv2l-photolist img,.zv2l-vidwrap img{background-color:#EFF3EE;background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%239DB4A6%27 stroke-width=%271.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Ccircle cx=%278.5%27 cy=%2710%27 r=%271.5%27/%3E%3Cpath d=%27m21 16-5-5-9 8%27/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center;background-size:40% auto}
 .zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;border-radius:8px}
 img.zv2l-imgfail{color:transparent;font-size:0}
+.zv2l-fb{display:none}
+.zv2l-nophoto .zv2l-fb{display:block}
 .zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
 .zv2l-vbadge svg{width:12px;height:12px}
@@ -467,7 +469,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (shown.length > 0) {
     const cells = shown.map((m, i) => {
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
-      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" data-zv2l-img>`;
+      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" onerror="var g=this.closest('.zv2l-grid');(this.closest('.zv2l-cellv,.zv2l-cellm')||this).remove();if(g&&!g.querySelector('img')){var a=g.closest('article');g.remove();if(a)a.classList.add('zv2l-nophoto')}" data-zv2l-img>`;
       if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
       return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
     });
@@ -478,7 +480,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const crowParts: string[] = [];
   if (visit.report) crowParts.push(`<span class="zv2l-crow">${ICONS.report}<span class="zv2l-ct">${esc(crowText || (isEn ? "Field report" : "フィールドレポート"))}</span></span>`);
   for (const a of visit.audios) crowParts.push(`<span class="zv2l-crow">${ICONS.audio}<span class="zv2l-ct">${esc(a.title)}</span></span>`);
-  const reportHtml = shown.length === 0 ? crowParts.join("") : "";
+  const reportHtml = shown.length === 0 ? crowParts.join("") : crowParts.length > 0 ? `<div class="zv2l-fb">${crowParts.join("")}</div>` : "";
 
   const typeParts: string[] = [];
   const nAudio = visit.audios.length;
