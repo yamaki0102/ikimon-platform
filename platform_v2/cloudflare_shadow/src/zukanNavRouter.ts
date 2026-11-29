@@ -29,16 +29,16 @@ try{history.scrollRestoration="manual"}catch(e){}
 function startRec(list){rec=list;recOn=true;window.addEventListener=function(a,b,c){rec.push([window,a,b,c]);return oW.call(this,a,b,c)};document.addEventListener=function(a,b,c){rec.push([document,a,b,c]);return oD.call(this,a,b,c)}}
 function stopRec(){if(!recOn)return;recOn=false;delete window.addEventListener;delete document.addEventListener;added=added.concat(rec);rec=[]}
 function dropAdded(){stopRec();added.forEach(function(r){try{(r[0]===window?rW:rD).call(r[0],r[1],r[2],r[3])}catch(e){}});added=[]}
-function fall(u){location.assign(u)}
+function fall(u,why){try{console.warn("zk-nav-fall",why||"unknown",u)}catch(e){}location.assign(u)}
 function getHtml(u){
 var e=cache.get(u),now=Date.now();
 if(e&&now-e.t<60000)return e.p;
-var c=new AbortController(),to=setTimeout(function(){c.abort()},4000);
+var c=new AbortController(),to=setTimeout(function(){c.abort()},30000);
 var p=fetch(u,{credentials:"same-origin",headers:{"X-Zukan-Nav":"1"},signal:c.signal}).then(function(r){
 var ct=r.headers.get("content-type")||"";
-if(!r.ok||ct.indexOf("text/html")<0){clearTimeout(to);throw 0}
+if(!r.ok||ct.indexOf("text/html")<0){clearTimeout(to);throw r.ok?"bad_type":"status"}
 return r.text().then(function(t){clearTimeout(to);return{t:t,url:r.url}})
-},function(){clearTimeout(to);throw 0});
+},function(x){clearTimeout(to);throw typeof x==="string"?x:"fetch_error"});
 p.catch(function(){var x=cache.get(u);if(x&&x.p===p)cache.delete(u)});
 cache.set(u,{p:p,t:now});
 while(cache.size>8)cache.delete(cache.keys().next().value);
@@ -106,15 +106,18 @@ function go(u,push,y){
 var my=++seq;
 try{history.replaceState(Object.assign({},history.state,{zk:1,zkScroll:scrollY}),"")}catch(e){}
 var from=location.href;
-getHtml(u).then(function(r){
+var tm,done=false;
+var lim=new Promise(function(_,no){tm=setTimeout(function(){no("timeout")},10000)});
+Promise.race([getHtml(u),lim]).then(function(r){
+done=true;clearTimeout(tm);
 if(my!==seq)return;
 cache.delete(u);
-if(!elig(r.url,from))return fall(u);
+if(!elig(r.url,from))return fall(u,"no_router");
 var doc=new DOMParser().parseFromString(r.t,"text/html");
-if(!doc.body||!doc.querySelector("script[data-zk-nav-router]")||doc.body.getAttribute("data-zk-nav")==="off")return fall(u);
-if(push){try{history.pushState({zk:1},"",r.url)}catch(e){return fall(u)}}
-return swap(doc,r.url,y).catch(function(){fall(r.url)})
-},function(){if(my===seq)fall(u)})}
+if(!doc.body||!doc.querySelector("script[data-zk-nav-router]")||doc.body.getAttribute("data-zk-nav")==="off")return fall(u,"no_router");
+if(push){try{history.pushState({zk:1},"",r.url)}catch(e){return fall(u,"fetch_error")}}
+return swap(doc,r.url,y).catch(function(){fall(r.url,"swap_error")})
+},function(x){clearTimeout(tm);if(my===seq)fall(u,typeof x==="string"?x:"fetch_error")})}
 document.addEventListener("click",function(e){
 if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
 var t=e.target;

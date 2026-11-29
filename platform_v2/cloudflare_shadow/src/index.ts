@@ -191,6 +191,7 @@ import { prototypeEnabledForPrincipal, prototypeEnabledForViewer, viewAsGuest, v
 import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
+import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
 import { loadUserLibraryV2Data, normalizeLibrarySort, renderLibraryV2Page, renderLibraryV2VisitDetailPage } from "./zukanLibraryV2";
@@ -26897,7 +26898,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         notice: url.searchParams.get("action") === "updated" ? copy.updatedNotice : null,
         viewerAuthenticated: Boolean(session && !session.banned),
         savedControlHtml: savedContinuity.controlHtml,
-        savedScriptHtml: savedContinuity.scriptHtml,
+        savedScriptHtml: `${savedContinuity.scriptHtml}${session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : ""}`,
         recordReaderModes: recordLang === "ja" && recordReaderModesOn(env, session),
         observationGuide: recordLang === "ja" && recordReaderModesOn(env, session) ? await loadObservationGuide(env.OBS_DB, detail.visitId).catch(() => null) : null,
         speciesReaderLayer: recordLang === "ja" && speciesReaderLayerOn(env, session)
