@@ -64,9 +64,19 @@ export type AiNoteEvidenceOptions = { taxonNotes?: readonly TaxonNote[]; counts?
 const termsOf = (label: string): string[] => label.split(/[・や、]/u).map((part) => part.trim()).filter((part) => [...part].length >= 2);
 const fp = (...parts: Array<string | null | undefined>): string => parts.map((part) => part ?? "").join("|");
 
+export function primaryOrganismItemId(reading: RecordReading): string | null {
+  if (reading.primaryItemId) return reading.primaryItemId;
+  for (const level of [reading.recordLevel, ...reading.media]) {
+    const first = level.found.find((found) => found.kind === "organism");
+    if (first) return first.itemId;
+  }
+  return null;
+}
+
 export function buildAiNoteEvidence(reading: RecordReading, options: AiNoteEvidenceOptions = {}): AiNoteEvidence[] {
   const out = new Map<string, AiNoteEvidence>();
   const notes = options.taxonNotes ?? DEFAULT_TAXON_NOTES;
+  const primaryId = primaryOrganismItemId(reading);
   const put = (item: AiNoteEvidence) => { if (!out.has(item.id)) out.set(item.id, item); };
   const addFound = (found: ReadingFoundItem) => {
     if (found.kind === "organism") {
@@ -81,7 +91,7 @@ export function buildAiNoteEvidence(reading: RecordReading, options: AiNoteEvide
         organismItemId: found.itemId, nameJa, aiRead: found.state === "ai_read", terms: nameJa ? [nameJa] : [],
         label: `見つかったもの: ${nameJa ?? scientific}（${STATE_JA[found.state]}）${found.state === "ai_read" && nameJa ? `※文中では必ず「${nameJa}らしい〇〇」の形にする（〇〇は鳥・虫・草・木・生きもの等）` : ""}`,
       });
-      const note = notes.find((entry) => entry.names.some((name) => name === vernacular || name === scientific));
+      const note = found.itemId !== primaryId ? undefined : notes.find((entry) => entry.names.some((name) => name === vernacular || name === scientific));
       if (note) {
         put({
           id: `taxon:${note.key}`, kind: "taxon_note", fp: fp("n", note.key, note.text), capture: false, number: null,

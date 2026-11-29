@@ -261,3 +261,21 @@ test("rule version is bumped past ai-note/2 so earlier notes regenerate, and the
   assert.match(prompt, /記録の数があります/u);
   assert.match(buildAiNotePrompt({ evidence: ev(), inviteKind: null }).prompt, /枠1は出さない/u);
 });
+
+test("slot 1 rests on the primary organism only: a background plant never gets a highlight, and without a primary highlight slot 1 is not possible", () => {
+  const MOTH = "55555555-5555-5555-5555-555555555555";
+  const PLANT = "66666666-6666-6666-6666-666666666666";
+  const mothNote: TaxonNote = { key: "ヒメハマキガ科", names: ["ヒメハマキガ科"], text: "幼虫は葉を巻いて中で育ちます。", source: "fixture" };
+  const plantNote: TaxonNote = { key: "キク科", names: ["キク科"], text: "小さな花が集まって一つの花に見えます。", source: "fixture" };
+  const two = reading({ found: [organism(MOTH, "ヒメハマキガ科"), organism(PLANT, "キク科")] });
+  const both = buildAiNoteEvidence(two, { taxonNotes: [mothNote, plantNote] });
+  assert.deepEqual(both.filter((item) => item.kind === "taxon_note").map((item) => item.id), ["taxon:ヒメハマキガ科"]);
+  const plantText = "キク科らしい草。小さな花が集まって一つの花に見えます。";
+  const asDraft = draft(1, plantText, [`item:${PLANT}`, "taxon:キク科"]);
+  assert.ok(checkAiNoteSlot(asDraft, evidenceMap(both)).length > 0);
+  const onlyPlant = buildAiNoteEvidence(two, { taxonNotes: [plantNote] });
+  assert.equal(onlyPlant.some((item) => item.kind === "taxon_note"), false);
+  assert.ok(checkAiNoteSlot(draft(1, plantText, [`item:${PLANT}`]), evidenceMap(onlyPlant)).includes("highlight_missing"));
+  const pinned = reading({ found: [organism(MOTH, "ヒメハマキガ科"), organism(PLANT, "キク科")] });
+  assert.equal(buildAiNoteEvidence({ ...pinned, primaryItemId: PLANT }, { taxonNotes: [mothNote, plantNote] }).filter((item) => item.kind === "taxon_note")[0]?.id, "taxon:キク科");
+});

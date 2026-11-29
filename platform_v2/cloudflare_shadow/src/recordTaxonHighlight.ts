@@ -1,5 +1,5 @@
 import type { D1Database } from "./core/env";
-import type { TaxonNote } from "./recordAiNote";
+import { primaryOrganismItemId, type TaxonNote } from "./recordAiNote";
 import { FEATURE_TERMS, deterministicUuid, type RecordReading } from "./recordReading";
 
 type HighlightDb = Pick<D1Database, "prepare">;
@@ -79,9 +79,10 @@ export const TAXON_VERIFY_SCHEMA = {
 
 export function organismNames(reading: RecordReading): string[] {
   const names = new Set<string>();
+  const primaryId = primaryOrganismItemId(reading);
   for (const level of [...reading.media, reading.recordLevel]) {
     for (const found of level.found) {
-      const name = found.kind === "organism" ? found.name?.vernacular?.trim() : null;
+      const name = found.kind === "organism" && found.itemId === primaryId ? found.name?.vernacular?.trim() : null;
       if (name && [...name].length >= 2 && !FEATURE_TERMS.some(([, label]) => label === name) && !isBroadName(name)) names.add(name);
     }
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isBroadName, taxonNoteFailures } from "./recordTaxonHighlight.js";
+import { isBroadName, organismNames, taxonNoteFailures } from "./recordTaxonHighlight.js";
 
 test("a taxon fact is one plain です/ます sentence without numbers, frequency, taste, use or hedging", () => {
   for (const ok of ["幼虫はシロツメクサなどマメ科の葉を食べます。", "空中で静止するホバリングが得意です。", "オスは飛ぶときにチキチキと音を立てます。"]) assert.deepEqual(taxonNoteFailures(ok), [], ok);
@@ -13,4 +13,12 @@ test("a taxon fact is one plain です/ます sentence without numbers, frequenc
 test("names that are places, states or too broad never ask for a taxon fact", () => {
   for (const name of ["草地", "雑草類", "水草類", "広葉樹類", "双子葉植物", "シソ科の植物", "イネ科草本"]) assert.equal(isBroadName(name), true, name);
   for (const name of ["モンキチョウ", "アカトンボ類", "イネ科", "タンポポ属", "スズメの仲間", "ヒラタアブ類"]) assert.equal(isBroadName(name), false, name);
+});
+
+test("only the primary organism is asked for a taxon fact", () => {
+  const item = (itemId: string, vernacular: string) => ({ itemId, kind: "organism" as const, state: "ai_read" as const, code: null, labelJa: null, observationId: itemId, name: { vernacular, scientific: null, rank: null }, locator: { kind: "full" as const } });
+  const place = { place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null };
+  const reading = { recordId: "r", analyzed: true, media: [], recordLevel: { found: [item("a", "ヒメハマキガ科"), item("b", "キク科")], place, placeRead: false } };
+  assert.deepEqual(organismNames(reading), ["ヒメハマキガ科"]);
+  assert.deepEqual(organismNames({ ...reading, primaryItemId: "b" }), ["キク科"]);
 });
