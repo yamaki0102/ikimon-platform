@@ -4033,7 +4033,7 @@ export const worker = {
 
       if (url.pathname.startsWith("/derived-transform/")) {
         if (request.method === "GET" || request.method === "HEAD") {
-          return getPublicDerivedImageTransform(request, url, env);
+          return getPublicDerivedImageTransform(request, url, env, ctx);
         }
         return json({ error: "method_not_allowed" }, 405, {
           allow: "GET, HEAD",
@@ -25241,8 +25241,17 @@ function localizedMaterializedPath(pathname: string, langSegment: string): strin
 }
 
 const PUBLIC_DERIVED_MEDIA_CACHE_CONTROL = "public, max-age=3600";
+const DERIVED_TRANSFORM_PUBLIC_CACHE_CONTROL = "public, max-age=86400";
+const DERIVED_TRANSFORM_OWNER_CACHE_CONTROL = "private, max-age=86400";
+const DERIVED_TRANSFORM_R2_CACHE_PREFIX = "transform-cache";
+function derivedTransformQuality(width: number): number {
+  return width <= 200 ? 60 : width <= 360 ? 70 : 78;
+}
+function derivedTransformR2CacheKey(width: number, format: string, key: string): string {
+  return `${DERIVED_TRANSFORM_R2_CACHE_PREFIX}/w${width}/${format}/${key}`;
+}
 const PUBLIC_DERIVED_MEDIA_MISS_CACHE_CONTROL = "private, no-cache, no-store, must-revalidate";
-const PUBLIC_DERIVED_IMAGE_TRANSFORM_WIDTHS = new Set([320, 360, 640, 680, 1020, 1360]);
+const PUBLIC_DERIVED_IMAGE_TRANSFORM_WIDTHS = new Set([200, 320, 360, 640, 680, 1020, 1360]);
 const HOME_DERIVED_IMAGE_TRANSFORM_WIDTHS = [360, 680, 1020, 1360] as const;
 type PublicDerivedImageTransformFormat = "avif" | "webp" | "jpeg";
 
@@ -25355,7 +25364,7 @@ async function getAssetLedgerThumbRedirect(request: Request, size: number, asset
   });
 }
 
-async function getPublicDerivedImageTransform(request: Request, url: URL, env: Env): Promise<Response> {
+async function getPublicDerivedImageTransform(request: Request, url: URL, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const parsed = parsePublicDerivedImageTransformPath(url.pathname);
   if (!parsed) {
     return json({ error: "not_found" }, 404, { "cache-control": PUBLIC_DERIVED_MEDIA_MISS_CACHE_CONTROL });
@@ -25368,6 +25377,32 @@ async function getPublicDerivedImageTransform(request: Request, url: URL, env: E
   }
 
   const format = selectPublicDerivedImageTransformFormat(accept);
+  const isPublic = access === "public" || access === "public-current";
+  const quality = derivedTransformQuality(parsed.width);
+  const okCacheControl = isPublic ? DERIVED_TRANSFORM_PUBLIC_CACHE_CONTROL : DERIVED_TRANSFORM_OWNER_CACHE_CONTROL;
+  const finish = (body: BodyInit | null, status: number, upstream: Headers, contentType: string | null, resized: string | null): Response => {
+    const headers = new Headers(upstream);
+    headers.set("cache-control", status === 200 ? okCacheControl : PUBLIC_DERIVED_MEDIA_MISS_CACHE_CONTROL);
+    if (contentType) headers.set("content-type", contentType);
+    headers.set("vary", "Accept");
+    headers.set("x-ikimon-image-transform", "cloudflare");
+    headers.set("x-ikimon-image-transform-width", String(parsed.width));
+    if (resized) headers.set("x-ikimon-image-transform-result", resized);
+    return new Response(request.method === "HEAD" ? null : body, { status, headers });
+  };
+  const edgeCache = isPublic && typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+  const edgeKey = new Request(`${url.origin}/derived-transform/w${parsed.width}/${format}/${parsed.key}`);
+  if (edgeCache) {
+    const hit = await edgeCache.match(edgeKey).catch(() => undefined);
+    if (hit) return finish(hit.body, 200, new Headers(), hit.headers.get("content-type"), "edge-hit");
+  }
+  const r2Key = derivedTransformR2CacheKey(parsed.width, format, parsed.key);
+  if (!isPublic) {
+    const cached = await env.ASSET_BUCKET.get(r2Key).catch(() => null);
+    if (cached?.body) {
+      return finish(cached.body, 200, new Headers(), cached.httpMetadata?.contentType ?? `image/${format}`, "r2-hit");
+    }
+  }
   let response: Response;
   if (env.IMAGES) {
     const sourceObject = await env.ASSET_BUCKET.get(parsed.key);
@@ -25377,7 +25412,7 @@ async function getPublicDerivedImageTransform(request: Request, url: URL, env: E
     const output = await env.IMAGES
       .input(sourceObject.body)
       .transform({ fit: "scale-down", width: parsed.width })
-      .output({ format: `image/${format}`, quality: 82, anim: false });
+      .output({ format: `image/${format}`, quality, anim: false });
     response = output.response();
   } else {
     const sourceUrl = new URL(`/${parsed.key}`, url.origin);
@@ -25388,34 +25423,28 @@ async function getPublicDerivedImageTransform(request: Request, url: URL, env: E
         image: {
           fit: "scale-down",
           format,
-          quality: 82,
+          quality,
           width: parsed.width
         }
       }
     } as CloudflareImageFetchInit);
   }
-  const headers = new Headers(response.headers);
-  headers.set(
-    "cache-control",
-    response.ok && access === "public" ? PUBLIC_DERIVED_MEDIA_CACHE_CONTROL : PUBLIC_DERIVED_MEDIA_MISS_CACHE_CONTROL
-  );
-  headers.set("vary", "Accept");
-  headers.set("x-ikimon-image-transform", "cloudflare");
-  headers.set("x-ikimon-image-transform-width", String(parsed.width));
   const resized = response.headers.get("cf-resized");
-  if (resized) headers.set("x-ikimon-image-transform-result", resized);
-  if (request.method === "HEAD") {
-    return new Response(null, {
-      status: response.status,
-      statusText: response.statusText,
-      headers
-    });
+  const contentType = response.headers.get("content-type");
+  if (response.ok && request.method === "GET" && response.body) {
+    const [forClient, forStore] = response.body.tee();
+    const store = (async () => {
+      const bytes = await new Response(forStore).arrayBuffer();
+      if (edgeCache) {
+        await edgeCache.put(edgeKey, new Response(bytes, { headers: { "content-type": contentType ?? `image/${format}`, "cache-control": DERIVED_TRANSFORM_PUBLIC_CACHE_CONTROL } }));
+      } else if (!isPublic) {
+        await env.ASSET_BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: contentType ?? `image/${format}` } });
+      }
+    })().catch(() => undefined);
+    (ctx ?? { waitUntil() {} }).waitUntil(store);
+    return finish(forClient, response.status, new Headers(response.headers), contentType, resized);
   }
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  });
+  return finish(response.body, response.status, new Headers(response.headers), contentType, resized);
 }
 
 async function publicDerivedMediaAccess(

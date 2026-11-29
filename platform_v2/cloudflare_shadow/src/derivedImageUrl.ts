@@ -1,6 +1,6 @@
 import { isSafePublicDerivedImageKey } from "./core/shared";
 
-export type DerivedWidth = 320 | 360 | 680 | 1020 | 1360;
+export type DerivedWidth = 200 | 320 | 360 | 680 | 1020 | 1360;
 
 function key(url: string | null | undefined): string | null {
   if (!url || !url.startsWith("/derived/")) return null;
