@@ -338,6 +338,8 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-report{margin-top:12px;background:#F7F7F3;border-radius:10px;padding:13px 15px}
 .zv2l-rb{font-size:14.5px;color:#3C4A41;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .zv2l-grid{display:grid;grid-template-columns:repeat(4,minmax(0,60px));gap:6px;margin-top:6px}
+.zv2l-fb{display:none}
+.zv2l-nophoto .zv2l-fb{display:block}
 .zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:#EFF3EE;border-radius:8px}
 .zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
@@ -444,7 +446,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (shown.length > 0) {
     const cells = shown.map((m, i) => {
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
-      const img = `<img src="${esc(m.url)}" alt="" loading="lazy">`;
+      const img = `<img src="${esc(m.url)}" alt="" loading="lazy" onerror="var g=this.closest('.zv2l-grid');(this.closest('.zv2l-cellv,.zv2l-cellm')||this).remove();if(g&&!g.querySelector('img')){var a=g.closest('article');g.remove();if(a)a.classList.add('zv2l-nophoto')}">`;
       if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
       return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
     });
@@ -455,7 +457,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const crowParts: string[] = [];
   if (visit.report) crowParts.push(`<span class="zv2l-crow">${ICONS.report}<span class="zv2l-ct">${esc(crowText || (isEn ? "Field report" : "フィールドレポート"))}</span></span>`);
   for (const a of visit.audios) crowParts.push(`<span class="zv2l-crow">${ICONS.audio}<span class="zv2l-ct">${esc(a.title)}</span></span>`);
-  const reportHtml = shown.length === 0 ? crowParts.join("") : "";
+  const reportHtml = shown.length === 0 ? crowParts.join("") : crowParts.length > 0 ? `<div class="zv2l-fb">${crowParts.join("")}</div>` : "";
 
   const typeParts: string[] = [];
   const nAudio = visit.audios.length;
