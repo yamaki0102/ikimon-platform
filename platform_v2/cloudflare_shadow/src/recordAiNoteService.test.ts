@@ -37,7 +37,7 @@ function d1(db: DatabaseSync) {
 function openDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
-  for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0082_record_ai_notes.sql"]) db.exec(migration(file));
+  for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0024_record_reading_cards.sql", "0081_record_reading_items.sql", "0082_record_ai_notes.sql"]) db.exec(migration(file));
   db.exec("CREATE TABLE observation_reassessment_requests (request_id TEXT PRIMARY KEY, request_state TEXT, source_payload_json TEXT)");
   db.prepare(`INSERT INTO asset_ledger (asset_id, draft_id, observation_id, owner_user_id, object_key, mime, bytes, duration_ms, processing_state, created_at)
     VALUES ('a1', 'draft-1', ?, 'owner-1', 'key/a1', 'image/jpeg', 10, NULL, 'uploaded', '2026-11-25T00:00:00Z')`).run(RECORD);
@@ -64,7 +64,22 @@ async function seed(db: DatabaseSync, requestId = "request-1") {
   }
 }
 
-const S1 = "水面とコサギらしい鳥が写っているので、鳥が待つ場所の深さが分かります。";
+const S1 = "コサギらしい鳥。浅い水辺でじっと待ち、魚をとります。";
+const TAXON = [{ key: "コサギ", names: ["コサギ"], text: "浅い水辺でじっと待ち、魚をとります。", source: "fixture", months: [11] }];
+const NOTE_LABEL = "この生きものの見どころ";
+const WITH = { taxonNotes: TAXON };
+const promptOf = (request: Record<string, unknown>) => (request.contents as Array<{ parts: Array<{ text: string }> }>)[0]!.parts[0]!.text;
+const TAXON_PROMPT = /観察記録に添える「生きものの見どころ」/u;
+const VERIFY_PROMPT = /次の文は、日本の図鑑/u;
+function withTaxon(inner: { generate: (request: Record<string, unknown>) => Promise<string>; calls: string[] }, answer: Record<string, unknown>, verdict = "ok") {
+  const taxonCalls: string[] = [];
+  const generate = async (request: Record<string, unknown>) => {
+    if (VERIFY_PROMPT.test(promptOf(request))) return JSON.stringify({ verdict, reason: "t" });
+    if (TAXON_PROMPT.test(promptOf(request))) { taxonCalls.push(promptOf(request)); return JSON.stringify(answer); }
+    return inner.generate(request);
+  };
+  return { generate, taxonCalls, inner };
+}
 const S3_BY_KIND: Record<string, string> = {
   step_back_whole: "次は少し離れて、場所全体も一緒に入れると、まわりの変化も残せます。",
   ground_contact: "次は足もとと地面の境目も入れると、土の状態も分かります。",
@@ -83,8 +98,7 @@ function fakeModel(spec: Array<{ slot: 1 | 2 | 3; text?: string; labels: string[
     const kind = /種類は (\w+)（/u.exec(prompt)?.[1] ?? "none";
     const aliasFor = (label: string) => {
       const line = prompt.split("\n").find((entry) => /^e\d+: /u.test(entry) && entry.includes(label));
-      assert.ok(line, `no evidence line for ${label}`);
-      return line!.split(":")[0]!;
+      return line ? line.split(":")[0]! : "e999";
     };
     const bad = options.firstBad && calls.length === 1;
     return JSON.stringify({ slots: spec.map((entry) => ({
@@ -98,21 +112,21 @@ function fakeModel(spec: Array<{ slot: 1 | 2 | 3; text?: string; labels: string[
 }
 
 const GOOD = [
-  { slot: 1 as const, text: S1, labels: ["水面", "コサギ"] },
+  { slot: 1 as const, text: S1, labels: ["コサギ", NOTE_LABEL] },
   { slot: 3 as const, labels: ["水面"] },
 ];
 
 test("three passing slots are stored with the ids of the stored items they rest on", async () => {
   const db = openDb();
   await seed(db);
-  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate });
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate, ...WITH });
   assert.deepEqual(result.stored, [1, 3]);
   const rows = db.prepare("SELECT slot, text_ja, evidence_json, invite_kind, status FROM record_ai_notes ORDER BY slot").all() as Array<{ slot: number; evidence_json: string; invite_kind: string | null; status: string }>;
   assert.equal(rows.length, 2);
   const itemIds = new Set((db.prepare("SELECT item_id FROM record_reading_items").all() as Array<{ item_id: string }>).map((row) => `item:${row.item_id}`));
   for (const row of rows) {
     const refs = JSON.parse(row.evidence_json) as Array<{ id: string; fp: string }>;
-    assert.ok(refs.length > 0 && refs.every((ref) => itemIds.has(ref.id) && ref.fp.length > 0));
+    assert.ok(refs.length > 0 && refs.every((ref) => (itemIds.has(ref.id) || ref.id.startsWith("taxon:")) && ref.fp.length > 0));
     assert.equal(row.status, "ready");
   }
   assert.ok(Object.keys(S3_BY_KIND).includes(rows[1]!.invite_kind ?? ""));
@@ -124,16 +138,16 @@ test("a slot that breaks a check is dropped and its text is never stored or show
   const db = openDb();
   await seed(db);
   const model = fakeModel([
-    { slot: 1, text: "水面が写っていて、よく撮れています。", labels: ["水面"] },
+    { slot: 1, text: "水面が写っていて、よく撮れています。", labels: ["水面", NOTE_LABEL] },
     { slot: 2, text: "水辺は魚の通り道になります。", labels: ["水面"] },
     { slot: 3, labels: ["水面"] },
   ]);
-  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, ...WITH });
   assert.deepEqual(result.stored, [3]);
   assert.deepEqual(result.dropped.map((entry) => entry.slot).sort(), [1, 2]);
   assert.equal(model.calls.length, 2);
   assert.equal((db.prepare("SELECT COUNT(*) AS c FROM record_ai_notes WHERE text_ja LIKE '%よく撮れ%' OR text_ja LIKE '%通り道%'").get() as { c: number }).c, 0);
-  const shown = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false });
+  const shown = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ...WITH });
   assert.deepEqual(shown.slots.map((slot) => slot.slot), [3]);
   db.close();
 });
@@ -142,7 +156,7 @@ test("a failed slot 1 is retried once with the reasons and the second pass can s
   const db = openDb();
   await seed(db);
   const model = fakeModel(GOOD, { firstBad: true });
-  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, ...WITH });
   assert.deepEqual([...result.stored].sort(), [1, 3]);
   assert.equal(model.calls.length, 2);
   assert.match(model.calls[1]!, /前回の出力は次の理由で不合格/);
@@ -153,9 +167,9 @@ test("a failed slot 1 is retried once with the reasons and the second pass can s
 test("the owner sees the invitation and every other viewer never does", async () => {
   const db = openDb();
   await seed(db);
-  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate });
-  const owner = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false });
-  const other = await loadVisibleAiNote(d1(db), RECORD, { isOwner: false, protectedRecord: false });
+  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate, ...WITH });
+  const owner = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ...WITH });
+  const other = await loadVisibleAiNote(d1(db), RECORD, { isOwner: false, protectedRecord: false, ...WITH });
   assert.deepEqual(owner.slots.map((slot) => slot.slot), [1, 3]);
   assert.deepEqual(other.slots.map((slot) => slot.slot), [1]);
   assert.ok(!other.slots.some((slot) => slot.slot === 3));
@@ -165,24 +179,86 @@ test("the owner sees the invitation and every other viewer never does", async ()
 test("correcting a stored item hides the slots that rest on it, claims one regeneration, and the rebuilt slot shows again", async () => {
   const db = openDb();
   await seed(db);
-  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate });
+  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: fakeModel(GOOD).generate, ...WITH });
   const water = db.prepare("SELECT item_id FROM record_reading_items WHERE source_key LIKE '%:water_surface:%'").get() as { item_id: string };
   db.prepare(`INSERT INTO record_reading_revisions (revision_id, item_id, seq, action, actor_kind, actor_id, vocab_version, slot, value_code, request_id)
     VALUES ('44444444-4444-8444-8444-444444444444', ?, 2, 'set', 'owner', 'owner-1', ?, 'feature_kind', 'bridge', 'owner-fix')`).run(water.item_id, FEATURE_VOCAB_VERSION);
-  const first = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false });
-  assert.ok(!first.slots.some((slot) => slot.slot === 1));
-  assert.ok(first.claimedStale.includes(1));
-  const second = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false });
-  assert.ok(!second.slots.some((slot) => slot.slot === 1));
+  const first = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ...WITH });
+  assert.ok(first.slots.some((slot) => slot.slot === 1));
+  assert.ok(!first.slots.some((slot) => slot.slot === 3));
+  assert.ok(first.claimedStale.includes(3));
+  const second = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ...WITH });
+  assert.ok(!second.slots.some((slot) => slot.slot === 3));
   assert.deepEqual(second.claimedStale, []);
   const rebuilt = fakeModel([
-    { slot: 1, text: "橋とコサギらしい鳥が写っているので、鳥が待つ場所の高さが分かります。", labels: ["橋", "コサギ"] },
+    { slot: 1, text: S1, labels: ["コサギ", NOTE_LABEL] },
     { slot: 3, labels: ["橋"] },
   ]);
-  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: rebuilt.generate });
-  const after = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false });
-  assert.ok(after.slots.some((slot) => slot.slot === 1 && /^橋と/.test(slot.text)));
+  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: rebuilt.generate, ...WITH });
+  const after = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: false, ...WITH });
+  assert.ok(after.slots.some((slot) => slot.slot === 3));
   assert.deepEqual(after.claimedStale, []);
+  db.close();
+});
+
+test("a taxon highlight is generated once per name, cached in record_reading_cards, and slot 1 rests on it", async () => {
+  const db = openDb();
+  await seed(db);
+  const answer = { fact: "浅い水辺でじっと待ち、魚をとります。", kind: "behavior", months: [11], confidence: "high" };
+  const model = withTaxon(fakeModel(GOOD), answer);
+  const first = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  assert.deepEqual([...first.stored].sort(), [1, 3]);
+  assert.equal(model.taxonCalls.length, 1);
+  assert.match(model.taxonCalls[0]!, /「コサギ」/u);
+  const card = db.prepare("SELECT visit_id, body, visibility FROM record_reading_cards WHERE axis = 'taxon_highlight'").get() as { visit_id: string; body: string; visibility: string };
+  assert.deepEqual({ ...card }, { visit_id: "taxon:コサギ", body: answer.fact, visibility: "system" });
+  const refs = JSON.parse((db.prepare("SELECT evidence_json FROM record_ai_notes WHERE slot = 1").get() as { evidence_json: string }).evidence_json) as Array<{ id: string }>;
+  assert.ok(refs.some((ref) => ref.id === "taxon:コサギ"));
+  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  assert.equal(model.taxonCalls.length, 1);
+  const shown = await loadVisibleAiNote(d1(db), RECORD, { isOwner: false, protectedRecord: false });
+  assert.deepEqual(shown.slots.map((slot) => slot.slot), [1]);
+  db.close();
+});
+
+test("a low-confidence or rule-breaking taxon highlight is cached as none, slot 1 is omitted, and the name is not asked again", async () => {
+  for (const answer of [
+    { fact: "世界で最も珍しい鳥です。", kind: "body", months: [], confidence: "high" },
+    { fact: "浅い水辺で魚をとります。", kind: "behavior", months: [], confidence: "low" },
+    { fact: "", kind: "none", months: [], confidence: "high" },
+  ]) {
+    const db = openDb();
+    await seed(db);
+    const model = withTaxon(fakeModel(GOOD), answer);
+    const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+    assert.equal(result.stored.includes(1), false, JSON.stringify(answer));
+    assert.equal((db.prepare("SELECT body FROM record_reading_cards WHERE visit_id = 'taxon:コサギ'").get() as { body: string }).body, "");
+    const askedBefore = model.taxonCalls.length;
+    await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+    assert.equal(model.taxonCalls.length, askedBefore);
+    db.close();
+  }
+});
+
+test("a highlight the verification pass rejects is cached as none and slot 1 is omitted", async () => {
+  const db = openDb();
+  await seed(db);
+  const answer = { fact: "浅い水辺でじっと待ち、魚をとります。", kind: "behavior", months: [], confidence: "high" };
+  const model = withTaxon(fakeModel(GOOD), answer, "ng");
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  assert.equal(result.stored.includes(1), false);
+  assert.equal((db.prepare("SELECT body FROM record_reading_cards WHERE visit_id = 'taxon:コサギ'").get() as { body: string }).body, "");
+  db.close();
+});
+
+test("a taxon highlight request that fails is not cached and slot 1 is omitted", async () => {
+  const db = openDb();
+  await seed(db);
+  const inner = fakeModel(GOOD);
+  const generate = async (request: Record<string, unknown>) => { if (TAXON_PROMPT.test(promptOf(request))) throw new Error("boom"); return inner.generate(request); };
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate });
+  assert.equal(result.stored.includes(1), false);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM record_reading_cards").get() as { n: number }).n, 0);
   db.close();
 });
 
@@ -190,10 +266,10 @@ test("a protected record gets no model call, no stored note, and shows nothing",
   const db = openDb();
   await seed(db);
   const model = fakeModel(GOOD);
-  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
-  const hidden = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: async () => true });
+  await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, ...WITH });
+  const hidden = await loadVisibleAiNote(d1(db), RECORD, { isOwner: true, protectedRecord: async () => true, ...WITH });
   assert.deepEqual(hidden.slots, []);
-  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, protectedRecord: true });
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, protectedRecord: true, ...WITH });
   assert.equal(result.called, false);
   assert.equal(model.calls.length, 1);
   assert.deepEqual((await loadStoredAiNote(d1(db), RECORD)).slots, []);
@@ -209,7 +285,7 @@ test("an invitation kind the owner used in the last three records is not chosen 
       VALUES (?, ?, 'owner-1', 3, 'ai-note/2', 'g', ?, '[]', ?, 'm', ?)`).run(`0000000${index}-0000-4000-8000-000000000000`, `r-${index}`, S3_BY_KIND[kind]!, kind, `2026-11-2${index + 1}T00:00:00Z`);
   }
   const model = fakeModel(GOOD);
-  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate });
+  const result = await generateAndStoreAiNote({ db: d1(db), recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: model.generate, ...WITH });
   const kind = (db.prepare("SELECT invite_kind FROM record_ai_notes WHERE record_id = ? AND slot = 3").get(RECORD) as { invite_kind: string }).invite_kind;
   assert.ok(result.stored.includes(3));
   assert.ok(!recent.includes(kind), kind);

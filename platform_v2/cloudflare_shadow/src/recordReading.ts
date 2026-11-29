@@ -446,6 +446,7 @@ export type RecordReading = {
   analyzed: boolean;
   media: RecordReadingMedia[];
   recordLevel: { found: ReadingFoundItem[]; place: ReadingPlaceFields; placeRead: boolean };
+  primaryItemId?: string | null;
 };
 
 const emptyPlace = (): ReadingPlaceFields => ({ place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null });
@@ -579,6 +580,8 @@ export async function readRecordReading(query: ReadingQuery, recordId: string): 
   const byAsset = new Map(media.map((entry) => [entry.assetId, entry]));
   const recordLevel: RecordReading["recordLevel"] = { found: [], place: emptyPlace(), placeRead: false };
 
+  let primaryItemId: string | null = null;
+  let primaryPinned = false;
   for (const item of items) {
     const itemId = str(item.item_id) ?? "";
     const kind = str(item.kind);
@@ -594,6 +597,7 @@ export async function readRecordReading(query: ReadingQuery, recordId: string): 
         ? { vernacular: str(organism.accepted_name), scientific: str(organism.accepted_scientific), rank: str(organism.accepted_rank) }
         : { vernacular: str(organism.ai_name), scientific: str(organism.ai_scientific), rank: str(organism.ai_rank) };
       const base = { itemId, kind: "organism" as const, state: accepted ? "confirmed" as const : computed.state, code: null, labelJa: null, observationId, name, ...proposalView };
+      if (primaryItemId === null || (computed.ownerPinned && !primaryPinned)) { primaryItemId = itemId; primaryPinned = computed.ownerPinned; }
       const organismLinks = linksByObservation.get(observationId) ?? [];
       const placed = organismLinks.filter((link) => byAsset.has(link.mediaId));
       if (placed.length === 0) recordLevel.found.push({ ...base, locator: { kind: "full" } });
@@ -619,5 +623,5 @@ export async function readRecordReading(query: ReadingQuery, recordId: string): 
       target.placeRead = true;
     }
   }
-  return { recordId, analyzed: items.length > 0, media, recordLevel };
+  return { recordId, analyzed: items.length > 0, media, recordLevel, primaryItemId };
 }

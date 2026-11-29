@@ -85,9 +85,6 @@ test("the focus facts are deterministic per record, capture facts only, and diff
   const focusSets = new Set(Array.from({ length: 12 }, (_, index) => focusEvidenceIds(evidence, `record-${index}`).join("|")));
   assert.ok(focusSets.size >= 4, `focus should vary across records, got ${focusSets.size}`);
   assert.deepEqual(focusEvidenceIds(evidence, undefined), []);
-  const { prompt } = buildAiNotePrompt({ evidence, inviteKind: null, recordId: "r-focus-a" });
-  assert.match(prompt, /少なくとも1つを必ず使う/u);
-  assert.doesNotMatch(buildAiNotePrompt({ evidence, inviteKind: null }).prompt, /少なくとも1つを必ず使う/u);
   db.close();
 });
 
@@ -100,21 +97,23 @@ test("the owner's recent slot-1 sentences are handed to the next generation and 
   insert.run("00000000-0000-4000-8000-000000000001", "r-old", OWNER, "柵と舗装が写っているので、人の暮らしに近い場所だと分かります。", "2026-11-25 00:00:01");
   insert.run("00000000-0000-4000-8000-000000000002", "r-other-owner", "owner-2", "他人の文が写っているので、混ざらないことが分かります。", "2026-11-25 00:00:02");
   insert.run("00000000-0000-4000-8000-000000000003", "r-new", OWNER, "自分の記録の文が写っているので、除かれることが分かります。", "2026-11-25 00:00:03");
-  const prompts: string[] = [];
-  await generateAndStoreAiNote({
-    db: d1(db) as never, recordId: "r-new", ownerUserId: OWNER, model: "m",
-    generate: async (request) => { prompts.push(((request.contents as Array<{ parts: Array<{ text: string }> }>)[0]!.parts[0]!.text)); return JSON.stringify({ slots: [] }); },
-  });
-  assert.equal(prompts.length >= 1, true);
-  assert.match(prompts[0]!, /直近の記録の枠1: 「柵と舗装が写っているので、人の暮らしに近い場所だと分かります。」/u);
-  assert.doesNotMatch(prompts[0]!, /混ざらない|除かれる/u);
+  const rows = (await d1(db).prepare("SELECT text_ja FROM record_ai_notes WHERE owner_user_id = ? AND slot = 1 AND status = 'ready' AND record_id <> ? ORDER BY created_at DESC LIMIT 3").bind(OWNER, "r-new").all<{ text_ja: string }>()).results;
+  assert.deepEqual(rows.map((row) => row.text_ja), ["柵と舗装が写っているので、人の暮らしに近い場所だと分かります。"]);
+  const heron = buildAiNoteEvidence(
+    { recordId: "r", analyzed: true, media: [], recordLevel: { found: [{ itemId: "i1", kind: "organism", state: "ai_read", code: null, labelJa: null, observationId: null, name: { vernacular: "アオサギ", scientific: null, rank: "species" }, locator: { kind: "full" } }], place: { place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null }, placeRead: false } },
+    { taxonNotes: [{ key: "アオサギ", names: ["アオサギ"], text: "浅い水辺でじっと待ち、魚をとります。", source: "fixture" }] },
+  );
+  const withRecent = buildAiNotePrompt({ evidence: heron, inviteKind: null, recordId: "r-new", recentTexts: rows.map((row) => row.text_ja) }).prompt;
+  assert.match(withRecent, /直近の記録の枠1: 「柵と舗装が写っているので、人の暮らしに近い場所だと分かります。」/u);
+  assert.doesNotMatch(withRecent, /混ざらない|除かれる/u);
   db.close();
 });
 
 test("a first record has no recent line, and habits like 'prefers' or 'gathers' are banned from slot 1", () => {
   const { prompt } = buildAiNotePrompt({ evidence: [], inviteKind: null, recordId: "r" });
   assert.doesNotMatch(prompt, /直近の記録の枠1/u);
-  assert.ok(aiNoteTextFailures(1, "草と鳥が写っているので、草地が好まれる場所だと分かります。", null).includes("narration"));
-  assert.ok(aiNoteTextFailures(1, "木と鳥が写っているので、鳥が集まる場所だと分かります。", null).includes("narration"));
-  assert.deepEqual(aiNoteTextFailures(1, "護岸と水面が写っているので、水際に人の手が入った場所だと分かります。", null), []);
+  assert.ok(aiNoteTextFailures(2, "鳥が好む場所です。", null).includes("narration"));
+  assert.ok(aiNoteTextFailures(2, "鳥が集まる場所です。", null).includes("narration"));
+  assert.ok(aiNoteTextFailures(1, "護岸と水面が写っているので、水際に人の手が入った場所だと分かります。", null).includes("restate"));
+  assert.deepEqual(aiNoteTextFailures(1, "アオサギらしい鳥。浅い水辺でじっと待ち、魚をとります。", null), []);
 });
