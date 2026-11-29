@@ -347,8 +347,9 @@ export async function loadPlaceFacts(db: FactsDb, observationId: string): Promis
 
 export async function recordTerrainForObservation(db: FactsDb, observationId: string, fetchImpl: FetchLike): Promise<boolean> {
   try {
-    const row = await db.prepare("SELECT exact_lat, exact_lng FROM observations WHERE observation_id = ?1").bind(observationId).first<{ exact_lat: number | null; exact_lng: number | null }>();
+    const row = await db.prepare("SELECT exact_lat, exact_lng, visibility, emergency_hidden FROM observations WHERE observation_id = ?1").bind(observationId).first<{ exact_lat: number | null; exact_lng: number | null; visibility: string | null; emergency_hidden: number | null }>();
     if (!row || typeof row.exact_lat !== "number" || typeof row.exact_lng !== "number") return false;
+    if (row.visibility !== "public" || row.emergency_hidden) return false;
     const terrain = await computeTerrain(row.exact_lat, row.exact_lng, fetchImpl);
     await savePlaceFacts(db, observationId, { terrain });
     return true;
@@ -381,6 +382,7 @@ export async function runPlaceFactsBackfill(
               f.observation_id AS has_row, f.elevation_m AS elevation_m, f.source_json AS source_json
          FROM observations o LEFT JOIN observation_place_facts f ON f.observation_id = o.observation_id
         WHERE o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
+          AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
           AND (f.observation_id IS NULL
                OR (json_extract(f.source_json, '$.water.checked') IS NOT 1 AND (COALESCE(json_extract(f.source_json, '$.water.attempts'), 0) < ?2 OR json_extract(f.source_json, '$.water.lastError') IS NULL))
                OR json_extract(f.source_json, '$.dem.checked') IS NOT 1)
