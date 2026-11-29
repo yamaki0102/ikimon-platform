@@ -64,6 +64,18 @@ function safeInternalHref(href: string | undefined, fallback: string): string {
   return href.startsWith("/") && !href.startsWith("//") ? href : fallback;
 }
 
+export const ZUKAN_STATUS_BAND_CSS = `
+.zt-status-band{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;min-height:44px;box-sizing:border-box;border-radius:var(--radius-md,12px);border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:var(--text-sm,14px)}
+.zt-status-band[data-tone="info"]{background:var(--surface-2)}
+.zt-status-band[data-tone="success"]{background:var(--surface-2);border-color:var(--green)}
+.zt-status-band[data-tone="warn"]{background:#fff8e6;border-color:#e0c26b}
+.zt-status-band[data-tone="error"]{background:var(--danger-bg,#fdeceb);border-color:#e3b9b5;color:var(--danger,#9b2c25)}
+.zt-status-copy{display:grid;gap:2px;min-width:0}
+.zt-status-copy strong{font-size:var(--text-sm,14px);line-height:1.4}
+.zt-status-copy span{font-size:var(--text-xs,12px);color:var(--muted)}
+.zt-status-act,.zt-status-act:visited{min-height:44px;padding:0 14px;border-radius:var(--radius-pill,999px);border:1.5px solid var(--green);background:#fff;color:var(--green);font-weight:700;font-size:var(--text-sm,14px);text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+`;
+
 export const ZUKAN_SHELL_FOUNDATION_CSS = `
     :root{
       --font-sans:"Noto Sans JP",system-ui,-apple-system,sans-serif;
@@ -81,15 +93,7 @@ export const ZUKAN_SHELL_FOUNDATION_CSS = `
     .zt-sheet-head h2{margin:0;font-size:var(--text-lg);line-height:1.4}
     .zt-sheet-body{display:grid;gap:12px}
     .zt-sheet-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
-    .zt-status-band{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;border-radius:var(--radius-md);border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:var(--text-sm)}
-    .zt-status-band[data-tone="info"]{background:var(--surface-2)}
-    .zt-status-band[data-tone="success"]{background:var(--surface-2);border-color:var(--green)}
-    .zt-status-band[data-tone="warn"]{background:#fff8e6;border-color:#e0c26b}
-    .zt-status-band[data-tone="error"]{background:var(--danger-bg);border-color:#e3b9b5;color:var(--danger)}
-    .zt-status-copy{display:grid;gap:2px;min-width:0}
-    .zt-status-copy strong{font-size:var(--text-sm);line-height:1.4}
-    .zt-status-copy span{font-size:var(--text-xs);color:var(--muted)}
-    .zt-status-act,.zt-status-act:visited{min-height:44px;padding:0 14px;border-radius:var(--radius-pill);border:1.5px solid var(--green);background:#fff;color:var(--green);font-weight:700;font-size:var(--text-sm);text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+    ${ZUKAN_STATUS_BAND_CSS}
     .zt-skeleton-list{display:grid;gap:14px}
     .zt-skeleton-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--bg)}
     .zt-skeleton,.zt-skeleton-line,.zt-skeleton-thumb{border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--surface) 25%,var(--surface-2) 50%,var(--surface) 75%);background-size:200% 100%;animation:zt-shimmer var(--motion-slow) linear infinite}
