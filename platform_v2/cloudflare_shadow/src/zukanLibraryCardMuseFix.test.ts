@@ -121,14 +121,14 @@ test("empty-state links use the green palette incl. visited", () => {
 
 const nominatimMock = (calls: string[]) => (async (url: string) => {
   calls.push(String(url));
-  return new Response(JSON.stringify({ address: { country_code: "jp", state: "静岡県", city: "浜松市" } }), { status: 200 });
+  return new Response(JSON.stringify({ address: { country_code: "jp", state: "静岡県", city: "浜松市", suburb: "佐鳴台" } }), { status: 200 });
 }) as unknown as typeof fetch;
 
 test("save path without municipality but with lat/lng resolves and stores the label", async () => {
   const calls: string[] = [];
   const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls));
   assert.equal(calls.length, 1);
-  assert.ok(label && label.includes("浜松市"));
+  assert.ok(label && label.includes("佐鳴台"));
   const bound: unknown[][] = [];
   const env = { OBS_DB: { prepare: () => ({ bind: (...a: unknown[]) => { bound.push(a); return { run: async () => ({}) }; } }) } } as never;
   await saveOwnerAreaLabel(env, "obs1", label);
@@ -149,7 +149,7 @@ test("backfill inserts labels for unlabeled rows idempotently with a bounded bat
   const calls: string[] = [];
   const inserts: unknown[][] = [];
   const env = { OBS_DB: { prepare: (sql: string) => ({ bind: (...a: unknown[]) => ({
-    all: async () => ({ results: [
+    all: async () => ({ results: /JOIN observations o ON/.test(sql) ? [] : [
       { observation_id: "a", public_cell: null, lat2: 34.71, lng2: 137.73 },
       { observation_id: "b", public_cell: null, lat2: 34.71, lng2: 137.73 },
     ] }),
@@ -159,4 +159,17 @@ test("backfill inserts labels for unlabeled rows idempotently with a bounded bat
   assert.equal(calls.length, 1);
   assert.equal(r.inserted, 2);
   assert.equal(inserts.length, 2);
+});
+
+test("backfill replaces bare city labels only when a finer label resolves", async () => {
+  const updates: unknown[][] = [];
+  const env = { OBS_DB: { prepare: (sql: string) => ({ bind: (...a: unknown[]) => ({
+    all: async () => ({ results: /JOIN observations o ON/.test(sql) ? [{ observation_id: "c", public_cell: null, lat2: 34.71, lng2: 137.73, label: "浜松市" }] : [] }),
+    run: async () => { assert.ok(/UPDATE owner_area_label_cache SET label = \?2.*AND label = \?3/.test(sql)); updates.push(a); return {}; },
+  }) }) } } as never;
+  const coarseOnly = (async () => new Response(JSON.stringify({ address: { country_code: "jp", state: "静岡県", city: "浜松市" } }), { status: 200 })) as unknown as typeof fetch;
+  assert.equal((await backfillOwnerAreaLabels(env, coarseOnly)).replaced, 0);
+  const r = await backfillOwnerAreaLabels(env, nominatimMock([]));
+  assert.equal(r.replaced, 1);
+  assert.deepEqual(updates[0], ["c", "佐鳴台", "浜松市"]);
 });

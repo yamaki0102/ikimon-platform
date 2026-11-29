@@ -48,6 +48,15 @@ WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
   AND NOT EXISTS (SELECT 1 FROM owner_area_label_cache c WHERE c.observation_id = o.observation_id)
 ORDER BY o.observation_id`;
 
+export const OWNER_AREA_COARSE_SQL = `SELECT o.observation_id, o.public_cell, ROUND(o.exact_lat, 2) AS lat2, ROUND(o.exact_lng, 2) AS lng2, c.label AS label
+FROM owner_area_label_cache c
+JOIN observations o ON o.observation_id = c.observation_id
+WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
+  AND o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
+  AND (c.label LIKE '%市' OR c.label LIKE '%区' OR c.label LIKE '%町' OR c.label LIKE '%村')
+  AND LENGTH(c.label) <= 6 AND c.label NOT LIKE '%丁目%'
+ORDER BY o.observation_id`;
+
 export type OwnerAreaBackfillRow = { observation_id: string; public_cell: string | null; lat2: number | null; lng2: number | null };
 
 export function ownerAreaCellKey(row: OwnerAreaBackfillRow): string | null {
@@ -68,10 +77,21 @@ export function buildOwnerAreaBackfillSql(entries: ReadonlyArray<{ observationId
 export function ownerAreaLabelFromNominatim(response: unknown): string | null {
   const address = (response as { address?: Record<string, string | undefined> } | null)?.address;
   if (!address || typeof address !== "object" || String(address.country_code ?? "").toLowerCase() !== "jp") return null;
-  const city = String(address.city || address.town || address.village || address.municipality || address.county || "").trim();
-  const ward = String(address.city_district || address.borough || address.district || address.ward || "").trim();
-  const municipality = /市$/u.test(city) && /区$/u.test(ward) && !ward.startsWith(city) ? city + ward : city;
-  return resolveSafePublicAreaLabel({ municipality, prefecture: String(address.state || address.province || address.region || "").trim() });
+  const pick = (...keys: string[]): string => {
+    for (const k of keys) {
+      const v = String(address[k] ?? "").trim();
+      if (v) return v;
+    }
+    return "";
+  };
+  const city = pick("city", "town", "village", "municipality", "county");
+  const ward = pick("city_district", "borough", "district", "ward");
+  const fine = pick("neighbourhood", "quarter", "suburb", "hamlet", "city_block");
+  const wardPart = /区$/u.test(ward) ? ward : "";
+  const finePart = fine && fine !== city && fine !== ward ? fine : "";
+  const label = finePart ? (wardPart && !finePart.startsWith(wardPart) ? wardPart + finePart : finePart) : "";
+  if (!label) return wardPart && /市$/u.test(city) && !wardPart.startsWith(city) ? normalizeSafePublicAreaLabelCandidate(city + wardPart) : null;
+  return normalizeSafePublicAreaLabelCandidate(label);
 }
 
 export async function resolveAreaLabelByCoordinates(
@@ -86,7 +106,7 @@ export async function resolveAreaLabelByCoordinates(
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   try {
     const response = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=14&accept-language=ja&lat=${lat.toFixed(3)}&lon=${lng.toFixed(3)}`,
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=ja&lat=${lat.toFixed(3)}&lon=${lng.toFixed(3)}`,
       { headers: { "user-agent": "zukan-area-label/1.0" }, signal: AbortSignal.timeout(timeoutMs) }
     );
     if (!response.ok) return null;
@@ -100,7 +120,7 @@ export async function backfillOwnerAreaLabels(
   env: Env,
   fetchImpl: typeof fetch = fetch,
   options: { rowLimit?: number; cellLimit?: number } = {}
-): Promise<{ scanned: number; inserted: number }> {
+): Promise<{ scanned: number; inserted: number; replaced: number }> {
   const rowLimit = options.rowLimit ?? 60;
   const cellLimit = options.cellLimit ?? 4;
   try {
@@ -129,9 +149,32 @@ export async function backfillOwnerAreaLabels(
         inserted += 1;
       }
     }
-    return { scanned: rows.length, inserted };
+    let replaced = 0;
+    const coarse = await env.OBS_DB.prepare(`${OWNER_AREA_COARSE_SQL} LIMIT ?1`).bind(rowLimit).all<OwnerAreaBackfillRow & { label: string }>();
+    const coarseByCell = new Map<string, Array<OwnerAreaBackfillRow & { label: string }>>();
+    for (const row of coarse.results ?? []) {
+      const key = ownerAreaCellKey(row);
+      if (!key) continue;
+      const list = coarseByCell.get(key) ?? [];
+      list.push(row);
+      coarseByCell.set(key, list);
+    }
+    for (const [key, list] of coarseByCell) {
+      if (looked >= cellLimit * 2) break;
+      looked += 1;
+      const [lat, lng] = key.split(",");
+      const label = await resolveAreaLabelByCoordinates(lat, lng, fetchImpl);
+      if (!label) continue;
+      for (const row of list) {
+        await env.OBS_DB.prepare(
+          "UPDATE owner_area_label_cache SET label = ?2, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?1 AND label = ?3"
+        ).bind(row.observation_id, label, row.label).run();
+        replaced += 1;
+      }
+    }
+    return { scanned: rows.length, inserted, replaced };
   } catch {
-    return { scanned: 0, inserted: 0 };
+    return { scanned: 0, inserted: 0, replaced: 0 };
   }
 }
 
