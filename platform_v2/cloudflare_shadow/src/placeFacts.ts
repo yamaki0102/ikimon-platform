@@ -2,7 +2,8 @@ export const PLACE_FACTS_FLAG = "PLACE_FACTS_ENABLED";
 export const PLACE_FACTS_RULE_VERSION = "pf-1";
 export const BACKFILL_BATCH = 10;
 export const BACKFILL_GAP_MS = 2000;
-export const WATER_MAX_ATTEMPTS = 3;
+export const WATER_MAX_ATTEMPTS = 6;
+export const OVERPASS_TIMEOUT_MS = 15000;
 export const WATER_MAX_M = 900;
 
 const Z = 14;
@@ -11,7 +12,12 @@ const TILE = 256;
 const GRID = 3 * TILE;
 const NA_RAW = 8388608;
 const UA = { "User-Agent": "zukan-place-facts/1" };
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+export const OVERPASS_URLS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+const OVERPASS_UA = { "User-Agent": "zukan-place-facts/2 (+https://zukan.earth)" };
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export type ReliefKind = "valley" | "flat" | "ridge";
@@ -213,12 +219,31 @@ export function overpassBbox(lat: number, lng: number): string {
   return [s - g, w - g, s + 2 * g, w + 2 * g].map((v) => v.toFixed(2)).join(",");
 }
 
-export async function fetchOverpassElements(bbox: string, fetchImpl: FetchLike): Promise<OsmElement[]> {
+export class OverpassError extends Error {
+  constructor(public code: string) { super(code); }
+}
+
+function overpassErrorCode(error: unknown): string {
+  const e = error as { name?: string; message?: string } | null;
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return "overpass_timeout";
+  if (e?.message && /^overpass_/u.test(e.message)) return e.message;
+  return "overpass_network";
+}
+
+export async function fetchOverpassElements(bbox: string, fetchImpl: FetchLike, urls: readonly string[] = OVERPASS_URLS): Promise<OsmElement[]> {
   const q = `[out:json][timeout:25];(way["waterway"~"^(river|stream|canal|drain|ditch)$"](${bbox});way["natural"="water"](${bbox});way["natural"="coastline"](${bbox}););out geom tags;`;
-  const r = await fetchImpl(OVERPASS_URL, { method: "POST", headers: { ...UA, "Content-Type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(q)}` });
-  if (!r.ok) throw new Error(`overpass_${r.status}`);
-  const j = (await r.json()) as { elements?: OsmElement[] };
-  return Array.isArray(j.elements) ? j.elements : [];
+  const codes: string[] = [];
+  for (const url of urls) {
+    try {
+      const r = await fetchImpl(url, { method: "POST", headers: { ...OVERPASS_UA, "Content-Type": "application/x-www-form-urlencoded" }, body: `data=${encodeURIComponent(q)}`, signal: AbortSignal.timeout(OVERPASS_TIMEOUT_MS) });
+      if (!r.ok) { codes.push(`overpass_${r.status}`); continue; }
+      const j = (await r.json()) as { elements?: OsmElement[] };
+      return Array.isArray(j.elements) ? j.elements : [];
+    } catch (error) {
+      codes.push(overpassErrorCode(error));
+    }
+  }
+  throw new OverpassError(codes[codes.length - 1] ?? "overpass_network");
 }
 
 export async function computeNearestWater(lat: number, lng: number, fetchImpl: FetchLike, cellCache?: Map<string, OsmElement[]>): Promise<WaterFacts> {
@@ -284,12 +309,12 @@ export function renderPlaceFactsHtml(f: Partial<PlaceFactsRow> | null | undefine
 type Stmt = { bind(...v: unknown[]): Stmt; all<T>(): Promise<{ results?: T[] }>; first<T>(): Promise<T | null>; run(): Promise<unknown> };
 export type FactsDb = { prepare(sql: string): Stmt };
 
-export type SavedSource = { dem?: { z: number; checked: true }; water?: { checked: boolean; attempts: number } };
+export type SavedSource = { dem?: { z: number; checked: true }; water?: { checked: boolean; attempts: number; lastError?: string } };
 
 export async function savePlaceFacts(
   db: FactsDb,
   observationId: string,
-  patch: { terrain?: TerrainFacts; water?: WaterFacts | null; waterAttempted?: boolean },
+  patch: { terrain?: TerrainFacts; water?: WaterFacts | null; waterAttempted?: boolean; waterError?: string },
   now: Date = new Date(),
 ): Promise<void> {
   const prev = await db.prepare(
@@ -301,7 +326,7 @@ export async function savePlaceFacts(
   const w: WaterFacts = patch.water ?? { water_distance_m: prev?.water_distance_m ?? null, water_kind: prev?.water_kind ?? null };
   if (patch.terrain) source.dem = { z: Z, checked: true };
   if (patch.water) source.water = { checked: true, attempts: (source.water?.attempts ?? 0) + 1 };
-  else if (patch.waterAttempted) source.water = { checked: false, attempts: (source.water?.attempts ?? 0) + 1 };
+  else if (patch.waterAttempted) source.water = { checked: false, attempts: (source.water?.attempts ?? 0) + 1, lastError: patch.waterError ?? "unknown" };
   await db.prepare(
     `INSERT INTO observation_place_facts (observation_id, elevation_m, slope_deg, relief_m, relief_kind, water_distance_m, water_kind, rule_version, source_json, computed_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -333,6 +358,12 @@ export async function recordTerrainForObservation(db: FactsDb, observationId: st
   }
 }
 
+export function waterRetryable(w: SavedSource["water"]): boolean {
+  if (w?.checked) return false;
+  if (!w || w.lastError === undefined) return true;
+  return w.attempts < WATER_MAX_ATTEMPTS;
+}
+
 export type BackfillResult = { scanned: number; terrain: number; water: number; failed: number };
 
 export async function runPlaceFactsBackfill(
@@ -351,7 +382,7 @@ export async function runPlaceFactsBackfill(
          FROM observations o LEFT JOIN observation_place_facts f ON f.observation_id = o.observation_id
         WHERE o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
           AND (f.observation_id IS NULL
-               OR (json_extract(f.source_json, '$.water.checked') IS NOT 1 AND COALESCE(json_extract(f.source_json, '$.water.attempts'), 0) < ?2)
+               OR (json_extract(f.source_json, '$.water.checked') IS NOT 1 AND (COALESCE(json_extract(f.source_json, '$.water.attempts'), 0) < ?2 OR json_extract(f.source_json, '$.water.lastError') IS NULL))
                OR json_extract(f.source_json, '$.dem.checked') IS NOT 1)
         ORDER BY o.created_at DESC LIMIT ?1`,
     ).bind(limit, WATER_MAX_ATTEMPTS).all<{ observation_id: string; lat: number; lng: number; has_row: string | null; source_json: string | null }>()).results ?? [];
@@ -374,7 +405,8 @@ export async function runPlaceFactsBackfill(
       }
       let water: WaterFacts | undefined;
       let waterAttempted = false;
-      if (!source.water?.checked && (source.water?.attempts ?? 0) < WATER_MAX_ATTEMPTS) {
+      let waterError: string | undefined;
+      if (waterRetryable(source.water)) {
         const cached = cells.has(overpassBbox(row.lat, row.lng));
         if (!first && !cached) await sleep(BACKFILL_GAP_MS);
         if (!cached) first = false;
@@ -383,13 +415,14 @@ export async function runPlaceFactsBackfill(
           result.water += 1;
         } catch (error) {
           waterAttempted = true;
+          waterError = error instanceof Error ? error.message : "unknown";
           result.failed += 1;
           console.warn("[place-facts] backfill water failed", error instanceof Error ? error.message : String(error));
         }
       }
       if (terrain || water || waterAttempted) {
         try {
-          await savePlaceFacts(env.OBS_DB, row.observation_id, { terrain, water, waterAttempted });
+          await savePlaceFacts(env.OBS_DB, row.observation_id, { terrain, water, waterAttempted, waterError });
         } catch (error) {
           result.failed += 1;
           console.warn("[place-facts] backfill save failed", error instanceof Error ? error.message : String(error));
