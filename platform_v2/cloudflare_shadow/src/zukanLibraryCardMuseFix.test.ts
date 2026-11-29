@@ -43,7 +43,7 @@ test("sort pills use palette colors only and never purple", () => {
 
 test("visit meta shows real place and time range; generic place is omitted", () => {
   const html = page([visit({ placeName: "連理の木の下で" })]);
-  assert.match(html, /<div class="zv2l-vmeta[^"]*"><span class="nw">連理の木の下で<\/span> ・ <span class="nw">9:10〜10:40<\/span> ・ <span class="nw">写真1枚<\/span><\/div>/);
+  assert.match(html, /<div class="zv2l-vmeta[^"]*"><span class="nw">連理の木の下で<\/span> ・ <span class="nw">9:10〜10:40<\/span><\/div>/);
   const gen = page([visit()]);
   assert.ok(!gen.slice(gen.indexOf('data-library-visit="v1"')).includes("身近な場所"));
 });
@@ -67,10 +67,10 @@ test("private card hides 自分のみ and public card shows 公開していま�
   assert.ok(pub.includes("公開しています"));
 });
 
-test("single photo card shows 写真1枚 once in the meta line", () => {
+test("single photo card shows its count once, beside the date only", () => {
   const html = page([visit()]);
-  const body = html.slice(html.indexOf('data-library-visit="v1"'));
-  assert.equal((body.match(/写真1枚/g) ?? []).length, 1);
+  assert.equal((html.match(/data-library-day-count="1">1枚</g) ?? []).length, 1);
+  assert.ok(!html.slice(html.indexOf('data-library-visit="v1"')).includes("写真1枚"));
 });
 
 test("same-day same-place photos group into one visit with place and time range", async () => {
@@ -94,16 +94,18 @@ test("default statuses are not repeated on every card", () => {
 const photosN = (n: number) => Array.from({ length: n }, (_, i) => ({ observationId: `o${i}`, url: `/p/${i}.jpg`, isVideo: false }) as never);
 const visitHtml = (html: string) => html.slice(html.indexOf('data-library-visit="v1"'));
 
-test("photo count is shown in the meta line for every visit with media", () => {
+test("photo count is shown beside the date for every visit with media, not in the meta line", () => {
   for (const n of [1, 3]) {
-    const html = visitHtml(page([visit({ placeName: "連理の木の下で", photos: photosN(n) })]));
-    assert.match(html, new RegExp(`<span class="nw">写真${n}枚</span></div>`));
+    const full = page([visit({ placeName: "連理の木の下で", photos: photosN(n) })]);
+    assert.match(full, new RegExp(`data-library-day-count="${n}">${n}枚<`));
+    assert.ok(!visitHtml(full).includes(`写真${n}枚`));
   }
 });
 
 test("20 photos show the count exactly once", () => {
-  const html = visitHtml(page([visit({ placeName: "連理の木の下で", photos: photosN(20) })]));
-  assert.equal((html.match(/写真20枚/g) ?? []).length, 1);
+  const full = page([visit({ placeName: "連理の木の下で", photos: photosN(20) })]);
+  assert.equal((full.match(/>20枚</g) ?? []).length, 1);
+  assert.ok(!full.includes("写真20枚"));
 });
 
 test("null placeName with areaLabel shows the area label", () => {

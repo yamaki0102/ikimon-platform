@@ -435,10 +435,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const faceIsReport = reportTitle !== "";
   const generic = (v: string): string => (v === "身近な場所" ? "" : v);
   const metaPlace = generic((visit.placeName ?? "").trim()) || generic((visit.areaLabel ?? "").trim()) || (isEn ? "No place set" : "場所未設定");
-  const countParts: string[] = [];
-  if (visit.photos.length > 0) countParts.push(isEn ? `${visit.photos.length} ${visit.photos.length === 1 ? "photo" : "photos"}` : `写真${visit.photos.length}枚`);
-  if (visit.videos.length > 0) countParts.push(isEn ? `${visit.videos.length} ${visit.videos.length === 1 ? "video" : "videos"}` : `動画${visit.videos.length}本`);
-  const metaParts = [metaPlace, visit.timeRangeLabel, ...countParts].filter(Boolean);
+  const metaParts = [metaPlace, visit.timeRangeLabel].filter(Boolean);
   const mediaAll = [...visit.photos, ...visit.videos];
   const hasMore = mediaAll.length > 4;
   const shown = hasMore ? (visit.videos.length > 0 ? [...visit.photos.slice(0, 2), visit.videos[0]!] : mediaAll.slice(0, 3)) : mediaAll;
