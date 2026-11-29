@@ -73,3 +73,71 @@ export function ownerAreaLabelFromNominatim(response: unknown): string | null {
   const municipality = /市$/u.test(city) && /区$/u.test(ward) && !ward.startsWith(city) ? city + ward : city;
   return resolveSafePublicAreaLabel({ municipality, prefecture: String(address.state || address.province || address.region || "").trim() });
 }
+
+export async function resolveAreaLabelByCoordinates(
+  latitude: unknown,
+  longitude: unknown,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 2500
+): Promise<string | null> {
+  if (latitude === null || latitude === undefined || latitude === "" || longitude === null || longitude === undefined || longitude === "") return null;
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  try {
+    const response = await fetchImpl(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=14&accept-language=ja&lat=${lat.toFixed(3)}&lon=${lng.toFixed(3)}`,
+      { headers: { "user-agent": "zukan-area-label/1.0" }, signal: AbortSignal.timeout(timeoutMs) }
+    );
+    if (!response.ok) return null;
+    return ownerAreaLabelFromNominatim(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function backfillOwnerAreaLabels(
+  env: Env,
+  fetchImpl: typeof fetch = fetch,
+  options: { rowLimit?: number; cellLimit?: number } = {}
+): Promise<{ scanned: number; inserted: number }> {
+  const rowLimit = options.rowLimit ?? 60;
+  const cellLimit = options.cellLimit ?? 4;
+  try {
+    const found = await env.OBS_DB.prepare(`${OWNER_AREA_BACKFILL_SQL} LIMIT ?1`).bind(rowLimit).all<OwnerAreaBackfillRow>();
+    const rows = found.results ?? [];
+    const byCell = new Map<string, OwnerAreaBackfillRow[]>();
+    for (const row of rows) {
+      const key = ownerAreaCellKey(row);
+      if (!key) continue;
+      const list = byCell.get(key) ?? [];
+      list.push(row);
+      byCell.set(key, list);
+    }
+    let inserted = 0;
+    let looked = 0;
+    for (const [key, list] of byCell) {
+      if (looked >= cellLimit) break;
+      looked += 1;
+      const [lat, lng] = key.split(",");
+      const label = await resolveAreaLabelByCoordinates(lat, lng, fetchImpl);
+      if (!label) continue;
+      for (const row of list) {
+        await env.OBS_DB.prepare(
+          "INSERT OR IGNORE INTO owner_area_label_cache (observation_id, label, updated_at) VALUES (?1, ?2, CURRENT_TIMESTAMP)"
+        ).bind(row.observation_id, label).run();
+        inserted += 1;
+      }
+    }
+    return { scanned: rows.length, inserted };
+  } catch {
+    return { scanned: 0, inserted: 0 };
+  }
+}
+
+export async function ownerAreaLabelForSave(
+  input: { municipality?: unknown; prefecture?: unknown; latitude?: unknown; longitude?: unknown },
+  fetchImpl: typeof fetch = fetch
+): Promise<string | null> {
+  return ownerAreaLabelFromInput(input) ?? (await resolveAreaLabelByCoordinates(input.latitude, input.longitude, fetchImpl));
+}

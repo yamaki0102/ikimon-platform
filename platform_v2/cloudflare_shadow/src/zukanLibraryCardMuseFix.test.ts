@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderLibraryV2Page, type LibraryV2Visit } from "./zukanLibraryV2";
+import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 
 function visit(extra: Partial<LibraryV2Visit> = {}): LibraryV2Visit {
   return {
@@ -42,7 +43,7 @@ test("sort pills use palette colors only and never purple", () => {
 
 test("visit meta shows real place and time range; generic place is omitted", () => {
   const html = page([visit({ placeName: "連理の木の下で" })]);
-  assert.match(html, /<div class="zv2l-vmeta[^"]*"><span class="nw">連理の木の下で<\/span> ・ <span class="nw">9:10〜10:40<\/span><\/div>/);
+  assert.match(html, /<div class="zv2l-vmeta[^"]*"><span class="nw">連理の木の下で<\/span> ・ <span class="nw">9:10〜10:40<\/span> ・ <span class="nw">写真1枚<\/span><\/div>/);
   const gen = page([visit()]);
   assert.ok(!gen.slice(gen.indexOf('data-library-visit="v1"')).includes("身近な場所"));
 });
@@ -66,10 +67,10 @@ test("private card hides 自分のみ and public card shows 公開していま�
   assert.ok(pub.includes("公開しています"));
 });
 
-test("single photo card has no 写真1枚 chip", () => {
+test("single photo card shows 写真1枚 once in the meta line", () => {
   const html = page([visit()]);
   const body = html.slice(html.indexOf('data-library-visit="v1"'));
-  assert.ok(!body.includes("写真1枚"));
+  assert.equal((body.match(/写真1枚/g) ?? []).length, 1);
 });
 
 test("same-day same-place photos group into one visit with place and time range", async () => {
@@ -87,5 +88,73 @@ test("same-day same-place photos group into one visit with place and time range"
 test("default statuses are not repeated on every card", () => {
   const html = page([visit({ visitKey: "v1" }), visit({ visitKey: "v2", observationIds: ["o2"] })]);
   const body = html.slice(html.indexOf('data-library-visit="v1"'));
-  assert.ok(!body.includes("自分のみ") && !body.includes("写真1枚") && !body.includes("自分の記録"));
+  assert.ok(!body.includes("自分のみ") && !body.includes("自分の記録"));
+});
+
+const photosN = (n: number) => Array.from({ length: n }, (_, i) => ({ observationId: `o${i}`, url: `/p/${i}.jpg`, isVideo: false }) as never);
+const visitHtml = (html: string) => html.slice(html.indexOf('data-library-visit="v1"'));
+
+test("photo count is shown in the meta line for every visit with media", () => {
+  for (const n of [1, 3]) {
+    const html = visitHtml(page([visit({ placeName: "連理の木の下で", photos: photosN(n) })]));
+    assert.match(html, new RegExp(`<span class="nw">写真${n}枚</span></div>`));
+  }
+});
+
+test("20 photos show the count exactly once", () => {
+  const html = visitHtml(page([visit({ placeName: "連理の木の下で", photos: photosN(20) })]));
+  assert.equal((html.match(/写真20枚/g) ?? []).length, 1);
+});
+
+test("null placeName with areaLabel shows the area label", () => {
+  const html = visitHtml(page([visit({ placeName: null as never, areaLabel: "浜松市" })]));
+  assert.ok(html.includes("浜松市"));
+});
+
+test("empty-state links use the green palette incl. visited", () => {
+  const html = page([]);
+  assert.match(html, /\.zv2l-zlink\{[^}]*color:var\(--green\)!important/);
+  assert.match(html, /\.zv2l-zlink:visited\{color:var\(--green\)/);
+});
+
+const nominatimMock = (calls: string[]) => (async (url: string) => {
+  calls.push(String(url));
+  return new Response(JSON.stringify({ address: { country_code: "jp", state: "静岡県", city: "浜松市" } }), { status: 200 });
+}) as unknown as typeof fetch;
+
+test("save path without municipality but with lat/lng resolves and stores the label", async () => {
+  const calls: string[] = [];
+  const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls));
+  assert.equal(calls.length, 1);
+  assert.ok(label && label.includes("浜松市"));
+  const bound: unknown[][] = [];
+  const env = { OBS_DB: { prepare: () => ({ bind: (...a: unknown[]) => { bound.push(a); return { run: async () => ({}) }; } }) } } as never;
+  await saveOwnerAreaLabel(env, "obs1", label);
+  assert.equal(bound[0]?.[0], "obs1");
+});
+
+test("save path with municipality does not call the resolver and failures never throw", async () => {
+  const calls: string[] = [];
+  const label = await ownerAreaLabelForSave({ prefecture: "静岡県", municipality: "浜松市", latitude: 34.7, longitude: 137.7 }, nominatimMock(calls));
+  assert.equal(calls.length, 0);
+  assert.ok(label);
+  const failing = (async () => { throw new Error("net"); }) as unknown as typeof fetch;
+  assert.equal(await ownerAreaLabelForSave({ latitude: 34.7, longitude: 137.7 }, failing), null);
+  assert.equal(await ownerAreaLabelForSave({}, failing), null);
+});
+
+test("backfill inserts labels for unlabeled rows idempotently with a bounded batch", async () => {
+  const calls: string[] = [];
+  const inserts: unknown[][] = [];
+  const env = { OBS_DB: { prepare: (sql: string) => ({ bind: (...a: unknown[]) => ({
+    all: async () => ({ results: [
+      { observation_id: "a", public_cell: null, lat2: 34.71, lng2: 137.73 },
+      { observation_id: "b", public_cell: null, lat2: 34.71, lng2: 137.73 },
+    ] }),
+    run: async () => { assert.ok(/INSERT OR IGNORE/.test(sql)); inserts.push(a); return {}; },
+  }) }) } } as never;
+  const r = await backfillOwnerAreaLabels(env, nominatimMock(calls));
+  assert.equal(calls.length, 1);
+  assert.equal(r.inserted, 2);
+  assert.equal(inserts.length, 2);
 });
