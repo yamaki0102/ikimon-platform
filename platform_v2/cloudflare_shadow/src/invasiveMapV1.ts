@@ -422,7 +422,7 @@ export function shell(options: {
   <title>${esc(options.seo?.title ?? `${options.title} — ZUKAN`)}</title>${options.seo ? `\n  ${seoHeadHtml(options.seo, options.lang)}` : ""}
   <style${nonceAttr}>${BASE_CSS}${options.extraCss ?? ""}</style>
 </head>
-<body>
+<body data-zk-nav="off">
   <div class="zt-shell">
     ${chrome.sidebarHtml}
     <div>
