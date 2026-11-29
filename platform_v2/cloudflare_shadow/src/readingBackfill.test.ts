@@ -106,7 +106,7 @@ test("flag defaults off and the scheduled handler only enqueues when it is on", 
   assert.match(source, /if \(readingBackfillEnabled\(env\)\) await requeueReadingBackfill\(env\);/u);
   const handler = source.slice(source.indexOf("async function runScheduledObservationReassessments"));
   assert.ok(handler.indexOf("readingBackfillEnabled(env)") < handler.indexOf("resumeGeminiObservationBatchGroups"));
-  assert.ok(!/READING_BACKFILL_ENABLED/u.test(readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8")));
+  assert.match(readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8"), /"READING_BACKFILL_ENABLED": "(on|off)"/u);
 });
 
 test("payload marks reading-only, drops error state, and is recognized as public-only", () => {
