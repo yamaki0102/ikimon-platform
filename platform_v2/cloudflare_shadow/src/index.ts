@@ -33207,16 +33207,37 @@ async function finalizeReadingOnlyReassessment(prepared: PreparedGeminiObservati
   const observationId = request.observation_id;
   const aiRunId = newId("gemini_reading_run");
   const completedAt = new Date().toISOString();
-  const mutations = await buildReadingOnlyMutations({
-    recordId: observationId,
-    requestId: request.request_id,
-    aiRunId,
-    mediaIds: prepared.assets.map((asset) => asset.asset_id),
-    merged,
-    cueIndexUnknown: true,
-    model: CARD_ID_MODEL,
-    promptVersion: CARD_PROMPT_VERSION,
-  });
+  const mediaIds = prepared.assets.map((asset) => asset.asset_id);
+  const photo = recordReadingInputs(merged, mediaIds.length, true);
+  let provisionalObservationIds: string[] = [];
+  let mutations: Array<{ sql: string; values: Array<string | number | null> }>;
+  if (observationDualWriteEnabled(env)) {
+    const plan = await buildObservationAiDualWritePlan({
+      recordId: observationId,
+      ownerUserId: prepared.record.owner_user_id,
+      mediaIds,
+      mediaMeta: mediaIds.map(() => ({ durationMs: null })),
+      legacyOccurrenceId: `occ:${observationId}:0`,
+      requestId: request.request_id,
+      aiRunId,
+      candidate: merged.candidate,
+      features: photo.features,
+      place: photo.place,
+    });
+    provisionalObservationIds = plan.observationIds;
+    mutations = plan.mutations;
+  } else {
+    mutations = await buildReadingOnlyMutations({
+      recordId: observationId,
+      requestId: request.request_id,
+      aiRunId,
+      mediaIds,
+      merged,
+      cueIndexUnknown: true,
+      model: CARD_ID_MODEL,
+      promptVersion: CARD_PROMPT_VERSION,
+    });
+  }
   const completedPayload = reassessmentPayloadWithResult(request.source_payload_json, {
     executionStatus: "completed",
     commitToken: crypto.randomUUID(),
@@ -33227,6 +33248,7 @@ async function finalizeReadingOnlyReassessment(prepared: PreparedGeminiObservati
     ruleVersion: GEMINI_OBSERVATION_RULE_VERSION,
     recordClass: merged.recordClass,
     readingItemCount: mutations.length,
+    provisionalObservationIds,
     completedAt,
   });
   const completionGuard = `EXISTS (

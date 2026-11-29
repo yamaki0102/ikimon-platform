@@ -118,11 +118,57 @@ async function resolvePlaceSeason(deps: BandDeps, recordId: string): Promise<Res
 
 export const AI_NOTE_PLACE_SEASON_COUNT_ID = "count:place-season";
 
+export const AI_NOTE_COUNT_MIN_POSTERS = 2;
+export const AI_NOTE_COUNT_MIN_DATES = 2;
+export const AI_NOTE_PLACE_SEASON_COUNT_LABEL = "この場所とこの季節の公開記録";
+
+async function ownersOf(query: BandQuery, ids: string[]): Promise<Map<string, string>> {
+  const owners = new Map<string, string>();
+  for (const part of chunk([...new Set(ids)], 80)) {
+    const rows = await query(`SELECT observation_id AS id, owner_user_id AS owner FROM observations WHERE observation_id IN (${part.map(() => "?").join(",")})`, part);
+    for (const row of rows) owners.set(String(row.id), String(row.owner ?? ""));
+  }
+  return owners;
+}
+
+const spread = (rows: BandPublicRow[], owners: Map<string, string>) => ({
+  posters: new Set(rows.map((row) => owners.get(row.observation_id)).filter((value): value is string => Boolean(value))).size,
+  dates: new Set(rows.map((row) => row.observed_at.slice(0, 10))).size,
+});
+const meaningfulSpread = (rows: BandPublicRow[], owners: Map<string, string>): boolean => {
+  const { posters, dates } = spread(rows, owners);
+  return posters >= AI_NOTE_COUNT_MIN_POSTERS && dates >= AI_NOTE_COUNT_MIN_DATES;
+};
+
+async function recordOrganismNames(query: BandQuery, recordId: string): Promise<string[]> {
+  try {
+    const rows = await query(
+      `SELECT s.proposed_name AS ai_name, c.accepted_name AS accepted_name
+         FROM record_observations ro
+         LEFT JOIN observation_ai_suggestions s ON s.observation_id = ro.observation_id AND s.suggestion_status = 'active'
+         LEFT JOIN observation_identification_claims c ON c.observation_id = ro.observation_id AND c.identification_id = ro.accepted_identification_id
+        WHERE ro.record_runtime = 'cloudflare_d1' AND ro.record_id = ? AND ro.lifecycle_status = 'active'`,
+      [recordId],
+    );
+    return [...new Set(rows.flatMap((row) => [row.accepted_name, row.ai_name]).filter((value): value is string => typeof value === "string" && value.trim() !== "").map((value) => value.trim()))];
+  } catch {
+    return [];
+  }
+}
+
 export async function readPlaceSeasonCountFacts(deps: BandDeps, recordId: string): Promise<AiNoteCountFact[]> {
   try {
     const resolved = await resolvePlaceSeason(deps, recordId);
     if (!resolved || resolved.rows.length < BAND_MIN_PUBLIC_COUNT) return [];
-    return [{ id: AI_NOTE_PLACE_SEASON_COUNT_ID, label: "この場所とこの季節の確認済み記録", count: resolved.rows.length }];
+    const owners = await ownersOf(deps.query, resolved.rows.map((row) => row.observation_id));
+    for (const name of await recordOrganismNames(deps.query, recordId)) {
+      const same = resolved.rows.filter((row) => row.taxon_label?.trim() === name);
+      if (same.length >= AI_NOTE_COUNT_MIN_POSTERS && meaningfulSpread(same, owners)) {
+        return [{ id: AI_NOTE_PLACE_SEASON_COUNT_ID, label: `この場所とこの季節の「${name}」の公開記録`, count: same.length }];
+      }
+    }
+    if (!meaningfulSpread(resolved.rows, owners)) return [];
+    return [{ id: AI_NOTE_PLACE_SEASON_COUNT_ID, label: AI_NOTE_PLACE_SEASON_COUNT_LABEL, count: resolved.rows.length }];
   } catch {
     return [];
   }

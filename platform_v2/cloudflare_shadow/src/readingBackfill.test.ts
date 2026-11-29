@@ -6,12 +6,14 @@ import test from "node:test";
 import {
   READING_BACKFILL_MAX_PER_TICK,
   READING_BACKFILL_SELECT_SQL,
+  READING_BACKFILL_VERSION,
   buildReadingBackfillPayload,
   buildReadingOnlyMutations,
   isPublicOnlyReassessmentPayload,
   isReadingOnlyPayload,
   readingBackfillEnabled,
 } from "./readingBackfill";
+import { buildObservationAiDualWritePlan } from "./cloudflareObservationAiDualWrite";
 import { buildReadingReplay, inlineSql, replayTableCounts } from "./readingReplay";
 
 const MIGRATIONS = [
@@ -79,13 +81,29 @@ test("backlog skips in-flight, failed and already reading-only requests, private
   addRecord(db, "pending", { request: { state: "pending", payload: "{}" } });
   addRecord(db, "processing", { request: { state: "processing", payload: "{}" } });
   addRecord(db, "failed", { request: { state: "failed", payload: "{}" } });
-  addRecord(db, "ro-done", { request: { state: "completed", payload: JSON.stringify({ readingOnly: true }) } });
+  addRecord(db, "ro-done", { request: { state: "completed", payload: JSON.stringify({ readingOnly: true, readingBackfillVersion: READING_BACKFILL_VERSION }) } });
   addRecord(db, "private");
   db.prepare("UPDATE observations SET visibility = 'private' WHERE observation_id = 'private'").run();
   addRecord(db, "withdrawn");
   db.prepare("UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = 'withdrawn'").run();
   addRecord(db, "ok");
   assert.deepEqual(select(db).map((row) => row.observation_id), ["ok"]);
+  db.close();
+});
+
+test("records processed by the old reading-only pass without an organism row are queued again, once", () => {
+  const db = database();
+  const old = JSON.stringify({ readingOnly: true, readingBackfillVersion: "reading-backfill/v1" });
+  addRecord(db, "old-no-organism", { request: { state: "completed", payload: old } });
+  addRecord(db, "old-with-organism", { request: { state: "completed", payload: old } });
+  db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, assertion_status, verification_status, lifecycle_status, data_use_scope, subject_type, individual_certainty, captive_context, count_mode, display_order, context_json, provenance_json)
+    VALUES ('00000000-0000-4000-8000-0000000000aa', 'cloudflare_d1', 'old-with-organism', 'owner-old-with-organism', 'k', 'ai', 'provisional', 'unreviewed', 'active', 'personal_only', 'organism', 'unknown', 'unknown', 'unknown', 0, '{}', '{}')`).run();
+  addRecord(db, "new-pass", { request: { state: "completed", payload: JSON.stringify({ readingOnly: true, readingBackfillVersion: READING_BACKFILL_VERSION }) } });
+  assert.deepEqual(select(db).map((row) => row.observation_id), ["old-no-organism"]);
+  const row = select(db)[0] as unknown as { source_payload_json: string };
+  const requeued = buildReadingBackfillPayload(row.source_payload_json, "2026-11-29T00:00:00Z");
+  assert.equal((JSON.parse(requeued) as Record<string, unknown>).readingBackfillVersion, READING_BACKFILL_VERSION);
+  assert.ok(isPublicOnlyReassessmentPayload(old, "other"));
   db.close();
 });
 
@@ -142,7 +160,25 @@ test("reading-only mutations touch only reading tables and never taxon, assertio
   const source = readFileSync(path.join(process.cwd(), "src", "index.ts"), "utf8");
   const body = source.slice(source.indexOf("async function finalizeReadingOnlyReassessment"), source.indexOf("async function finalizeGeminiObservationReassessment"));
   assert.ok(body.length > 200);
-  assert.doesNotMatch(body, /observation_ai_review_targets|record_observations|buildObservationAiDualWritePlan|observation_environment_records|identification/u);
+  assert.doesNotMatch(body, /observation_ai_review_targets|observation_environment_records|identification|taxon_label|UPDATE observations/u);
+  assert.match(body, /buildObservationAiDualWritePlan\(\{[\s\S]*candidate: merged\.candidate,[\s\S]*features: photo\.features,[\s\S]*place: photo\.place/u);
+});
+
+test("reading-only now saves the organism candidate as an AI-provisional row plus suggestion, and never touches human identification, taxon_label or accepted assertions", async () => {
+  const plan = await buildObservationAiDualWritePlan({
+    recordId: "rec", ownerUserId: "owner", mediaIds: ["a1"], legacyOccurrenceId: "occ:rec:0", requestId: "req", aiRunId: "run",
+    candidate: { candidateKey: null, vernacularName: "アオサギ", scientificName: "Ardea cinerea", rank: "species", confidence: 0.7, visualEvidence: ["青灰色の羽"], needsMoreEvidence: [], subjectLocator: {}, nonBiological: false, coexistingSubjects: [] } as never,
+    features: [{ kind: "rock" }],
+    place: [],
+  });
+  assert.equal(plan.observationIds.length, 1);
+  const sql = plan.mutations.map((mutation) => mutation.sql).join(" ");
+  assert.match(sql, /INSERT INTO record_observations[\s\S]*'ai', 'provisional'/u);
+  assert.match(sql, /INSERT INTO observation_ai_suggestions/u);
+  assert.match(sql, /INSERT INTO record_reading_items/u);
+  assert.doesNotMatch(sql, /observation_identifications|observation_identification_claims|taxon_label|UPDATE observations|DELETE FROM/u);
+  const updates = plan.mutations.map((mutation) => mutation.sql).filter((statement) => /UPDATE record_observations/u.test(statement));
+  for (const statement of updates) assert.match(statement, /origin = 'ai'[\s\S]*assertion_status = 'provisional'[\s\S]*accepted_identification_id IS NULL/u);
 });
 
 const fixtureRow = (patch: Record<string, unknown> = {}) => ({

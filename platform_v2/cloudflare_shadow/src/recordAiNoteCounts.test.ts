@@ -45,7 +45,7 @@ async function openSeeded(): Promise<DatabaseSync> {
   return db;
 }
 
-const COUNT_LABEL = "この場所とこの季節の確認済み記録";
+const COUNT_LABEL = "この場所とこの季節の公開記録";
 const countFact = (count: number) => ({ id: "count:place-season", label: COUNT_LABEL, count });
 const S1 = "水面と柵が写っているので、水際に人の手が入った場所だと分かります。";
 
@@ -68,24 +68,26 @@ const run = async (db: DatabaseSync, slot2: string, count: number) => {
   return { result, fake };
 };
 
-test("with 6 confirmed records the frequency sentence is stored for slot 2 and cites the count", async () => {
+test("with 6 public records a plain count sentence is stored for slot 2 and cites the count, and the prompt forbids frequency wording", async () => {
   const db = await openSeeded();
-  const { result, fake } = await run(db, "この場所の秋の確認済みの記録は6件で、よく見られます。", 6);
+  const { result, fake } = await run(db, "この場所の秋の公開記録は6件あります。", 6);
   assert.ok(result.stored.includes(2), JSON.stringify(result.dropped));
   const row = db.prepare("SELECT evidence_json FROM record_ai_notes WHERE slot = 2").get() as { evidence_json: string };
   assert.ok((JSON.parse(row.evidence_json) as Array<{ id: string }>).some((ref) => ref.id === "count:place-season"));
-  assert.match(fake.prompts[0]!, /e\d+: この場所とこの季節の確認済み記録: 6件/u);
-  assert.match(fake.prompts[0]!, /頻度の言い方は、件数の根拠が5件以上の時だけ/u);
+  assert.match(fake.prompts[0]!, /e\d+: この場所とこの季節の公開記録: 6件/u);
+  assert.match(fake.prompts[0]!, /頻度の言い方は決して使わない/u);
   db.close();
 });
 
-test("with 4 confirmed records a frequency sentence is dropped and the plain count sentence is kept", async () => {
+test("a frequency sentence or a 確認済み claim from a record count is dropped at any count, and the plain count sentence is kept", async () => {
   const db = await openSeeded();
-  const frequent = await run(db, "この場所の秋の確認済みの記録は4件で、よく見られます。", 4);
+  const frequent = await run(db, "この場所の秋の公開記録は60件で、よく見られます。", 60);
   assert.equal(frequent.result.stored.includes(2), false);
   assert.ok(frequent.result.dropped.some((entry) => entry.slot === 2 && entry.failures.includes("frequency")));
+  const confirmed = await run(db, "この場所の秋の確認済みの記録は4件あります。", 4);
+  assert.ok(confirmed.result.dropped.some((entry) => entry.slot === 2 && entry.failures.includes("confirmed_claim")));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM record_ai_notes WHERE slot = 2").get() as { n: number }).n, 0);
-  const plain = await run(db, "この場所の秋の確認済みの記録は4件あります。", 4);
+  const plain = await run(db, "この場所の秋の公開記録は4件あります。", 4);
   assert.ok(plain.result.stored.includes(2), JSON.stringify(plain.result.dropped));
   db.close();
 });
@@ -107,7 +109,7 @@ test("without any count fact a frequency sentence is never stored", async () => 
 
 test("a stored count slot stays visible only while the count is the same, and the loader runs only when a slot cites a count", async () => {
   const db = await openSeeded();
-  await run(db, "この場所の秋の確認済みの記録は6件で、よく見られます。", 6);
+  await run(db, "この場所の秋の公開記録は6件あります。", 6);
   const calls: number[] = [];
   const load = (count: number | null) => loadVisibleAiNote(d1(db) as never, RECORD, {
     isOwner: false, protectedRecord: false,
@@ -132,10 +134,10 @@ function bandDb() {
   for (const file of ["0001_observation_write_contract.sql", "0030_observation_data_rights.sql", "0043_civic_observation_contexts.sql", "0049_observation_detail_edit_runtime.sql", "0052_public_area_label_readmodel.sql"]) db.exec(migration(file));
   return db;
 }
-function put(db: DatabaseSync, id: string, day: number, visibility = "public") {
+function put(db: DatabaseSync, id: string, day: number, visibility = "public", owner = "u", taxon = "アオサギ") {
   const at = `2025-10-${String(day).padStart(2, "0")}T09:00:00+09:00`;
-  db.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, taxon_label, public_cell, visibility, emergency_hidden) VALUES (?,?,?,?,?,?,?,0)").run(id, `d-${id}`, "u", at, "アオサギ", CELL, visibility);
-  db.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, public_area_label) VALUES (?,?,?,?,?)").run(id, CELL, at, "アオサギ", "みなと川の土手");
+  db.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, taxon_label, public_cell, visibility, emergency_hidden) VALUES (?,?,?,?,?,?,?,0)").run(id, `d-${id}`, owner, at, taxon, CELL, visibility);
+  db.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, public_area_label) VALUES (?,?,?,?,?)").run(id, CELL, at, taxon, "みなと川の土手");
 }
 const depsOf = (db: DatabaseSync): BandDeps => ({
   query: async (sql, values) => db.prepare(sql).all(...(values as Array<string | number | null>)) as Array<Record<string, unknown>>,
@@ -143,17 +145,44 @@ const depsOf = (db: DatabaseSync): BandDeps => ({
   nowMs: Date.parse("2026-11-25T12:00:00+09:00"),
 });
 
-test("the count fact is the number of confirmed public records of the same place and season, and absent below 3", async () => {
+test("the count fact needs 3+ public records from 2+ posters on 2+ dates, and is worded as public records", async () => {
   const db = bandDb();
   put(db, "r1", 1);
   put(db, "r2", 2);
   assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r1"), []);
   put(db, "r3", 3);
   put(db, "r4", 4);
+  assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r1"), [], "single poster");
+  db.prepare("UPDATE observations SET owner_user_id = 'v' WHERE observation_id = 'r4'").run();
   put(db, "r-private", 5, "private");
   assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r1"), [{ id: "count:place-season", label: COUNT_LABEL, count: 4 }]);
   assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r-private"), []);
   assert.deepEqual(await readPlaceSeasonCountFacts({ ...depsOf(db), publicRows: async () => { throw new Error("boom"); } }, "r1"), []);
+  db.close();
+});
+
+test("the count fact is absent when all records are on one day even with several posters", async () => {
+  const db = bandDb();
+  put(db, "a1", 3, "public", "u");
+  put(db, "a2", 3, "public", "v");
+  put(db, "a3", 3, "public", "w");
+  assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "a1"), []);
+  db.close();
+});
+
+test("when the record has an organism name the same-name count is the basis, else the general count", async () => {
+  const db = bandDb();
+  put(db, "n1", 1, "public", "u", "アオサギ");
+  put(db, "n2", 2, "public", "v", "アオサギ");
+  put(db, "n3", 3, "public", "u", "コサギ");
+  const named = (name: string): BandDeps => ({
+    ...depsOf(db),
+    query: async (sql, values) => /FROM record_observations ro/u.test(sql)
+      ? [{ ai_name: name, accepted_name: null }]
+      : db.prepare(sql).all(...(values as Array<string | number | null>)) as Array<Record<string, unknown>>,
+  });
+  assert.deepEqual(await readPlaceSeasonCountFacts(named("アオサギ"), "n1"), [{ id: "count:place-season", label: "この場所とこの季節の「アオサギ」の公開記録", count: 2 }]);
+  assert.deepEqual(await readPlaceSeasonCountFacts(named("コサギ"), "n1"), [{ id: "count:place-season", label: COUNT_LABEL, count: 3 }]);
   db.close();
 });
 

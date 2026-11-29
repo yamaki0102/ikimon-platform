@@ -5,6 +5,7 @@ import {
   AI_NOTE_SLOT_NUMBERS,
   DEFAULT_TAXON_NOTES,
   buildAiNoteEvidence,
+  hasNoteSubjectEvidence,
   autoCitedEvidence,
   buildAiNotePrompt,
   checkAiNoteSlot,
@@ -86,7 +87,7 @@ export async function loadVisibleAiNote(
     if (!resolvedOwnerId) return none;
     const reading = await readRecordReading(d1ReadingQuery(db as unknown as Parameters<typeof d1ReadingQuery>[0]), recordId);
     const evidence = buildAiNoteEvidence(reading, { taxonNotes: options.taxonNotes });
-    if (!reading.analyzed || !evidence.some((item) => item.capture)) return none;
+    if (!reading.analyzed || !hasNoteSubjectEvidence(evidence)) return none;
     const claimId = await deterministicUuid(`record-ai-note-row:${recordId}:1`);
     const claim = await db.prepare(
       `INSERT INTO record_ai_notes (note_id, record_runtime, record_id, owner_user_id, slot, rule_version, generation_id, text_ja, evidence_json, invite_kind, model, status)
@@ -160,7 +161,8 @@ const FAILURE_HINT_JA: Record<string, string> = {
   evidence_missing: "文に出した名前やものの記号を evidence に入れる",
   capture_fact_missing: "写っているもの・場所のようすの記号を evidence に入れる",
   number: "根拠一覧にない数字や数え方を使わない",
-  frequency: "「よく見られます」などの頻度の言い方は、件数の根拠が5件以上の時だけ使う",
+  frequency: "「よく見られます」などの頻度の言い方は使わない（件数は公開記録の数として書く）",
+  confirmed_claim: "「確認済み」は根拠に確認済みと書かれたものだけに使う",
   invite_form: "「次は〜すると、〜も残せます／〜が分かります」の形にする（近づく・巣・餌は不可）",
   invite_kind: "決められた種類の誘いにする",
 };
@@ -174,7 +176,7 @@ export async function generateAndStoreAiNote(input: GenerateAiNoteInput): Promis
   const dropped: GenerateAiNoteResult["dropped"] = [];
   const keep = new Map<AiNoteSlotNo, { text: string; refs: AiNoteEvidenceRef[]; invite: string | null }>();
   let called = false;
-  if (!input.protectedRecord && reading.analyzed && evidence.some((item) => item.capture)) {
+  if (!input.protectedRecord && reading.analyzed && hasNoteSubjectEvidence(evidence)) {
     const avoid = await recentInviteKinds(db, ownerUserId, recordId);
     const recentTexts = await recentSlotOneTexts(db, ownerUserId, recordId);
     const inviteKind = chooseInviteKind(eligibleInviteKinds(reading), recordId, avoid);
