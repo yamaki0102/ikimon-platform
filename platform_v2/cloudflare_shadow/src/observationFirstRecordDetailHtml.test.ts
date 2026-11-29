@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { renderPlaceFactsHtml } from "./placeFacts";
 import test from "node:test";
 import type { ObservationFirstRecordDetail } from "./cloudflareObservationReadModel";
 import type { OwnerPublicationReturn } from "../../src/services/publicationSyndication";
@@ -1608,6 +1609,13 @@ test("record page omits the band without data and never renders the owner chip f
   const ownerOnly = renderMain({ ...detail, owner: true }, { ...mockPresentation, viewerAuthenticated: true, countBand: { text: "あなたの記録では、初めての水辺です", href: null } });
   assert.match(ownerOnly, /<div class="of-band" data-count-band>/);
   assert.doesNotMatch(ownerOnly, /<a class="of-band"/);
+});
+
+test("record page renders the place facts block only when supplied", () => {
+  const on = renderMain({ ...detail, owner: false }, { ...mockPresentation, placeFactsHtml: renderPlaceFactsHtml({ elevation_m: 74, slope_deg: 1.2, relief_m: 0.5, relief_kind: "flat", water_distance_m: 160, water_kind: "waterway" }) });
+  assert.match(on, /data-place-facts[\s\S]*この場所の地形と水辺[\s\S]*標高[\s\S]*約75m/);
+  const off = renderMain({ ...detail, owner: false }, { ...mockPresentation });
+  assert.doesNotMatch(off, /data-place-facts|この場所の地形と水辺/);
 });
 
 test("multi-photo record keeps per-photo switching with a counter chip", () => {
