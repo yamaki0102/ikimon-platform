@@ -19,8 +19,9 @@ export function renderZukanCommonShell(options: {
   bodyHtml: string;
   pathname?: string;
   extraCss?: string;
+  cspNonce?: string;
 }): string {
-  const chrome = renderZukanChrome(options);
+  const chrome = renderZukanChrome({ ...options, nonce: options.cspNonce });
   return `<!doctype html>
 <html lang="${escapeHtml(options.lang)}">
 <head>
