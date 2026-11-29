@@ -3,9 +3,10 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createHmac, randomBytes, createHash } from "node:crypto";
-import { hashSync } from "bcryptjs";
+import * as bcryptModule from "bcryptjs";
+const bcrypt = ((bcryptModule as unknown as { default?: typeof bcryptModule }).default ?? bcryptModule) as typeof bcryptModule;
 import { worker } from "./index";
-import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
+import { handleJourneySession, journeyReadOnlyGuard, ACCEPTANCE_DISPLAY_NAME, ACCEPTANCE_EMAIL, ACCEPTANCE_IDENTITY, ACCEPTANCE_USER_ID, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
 
 const secret = randomBytes(32).toString("base64url");
 type WorkerEnv = Parameters<typeof worker.fetch>[1];
@@ -321,8 +322,9 @@ test("zero-byte Content-Length: 0 and empty streams are accepted; any byte is re
 
 test("ordinary password login keeps its 30-day Expires cookie and session TTL unchanged", async t => {
   const { sqlite, env } = database(); t.after(() => sqlite.close());
+  const ordinaryHash = await bcrypt.hash("ordinary-qa-password", 4);
   sqlite.prepare("INSERT INTO auth_users(user_id,email,password_hash,display_name) VALUES ('ordinary-user','ordinary@example.com',?,'Ordinary')")
-    .run(hashSync("ordinary-qa-password", 4));
+    .run(ordinaryHash);
   const before = Date.now();
   const response = await worker.fetch(new Request("https://zukan.earth/api/v1/auth/login", {
     method: "POST", headers: { origin: "https://zukan.earth", "content-type": "application/json" },
@@ -335,4 +337,84 @@ test("ordinary password login keeps its 30-day Expires cookie and session TTL un
   const cookie = response.headers.get("set-cookie")!;
   assert.equal(cookie.includes("Max-Age"), false, "ordinary cookies retain their existing Expires-only contract");
   assert.ok(cookie.includes(`Expires=${new Date(expiry).toUTCString()}`));
+});
+
+function seedAcceptance(sqlite: DatabaseSync, banned = 0) {
+  sqlite.prepare("INSERT INTO users(user_id) VALUES (?)").run(ACCEPTANCE_USER_ID);
+  sqlite.prepare("INSERT INTO auth_users(user_id,email,password_hash,display_name,role_name,rank_label,banned) VALUES (?,?,NULL,?,'Observer',NULL,?)")
+    .run(ACCEPTANCE_USER_ID, ACCEPTANCE_EMAIL, ACCEPTANCE_DISPLAY_NAME, banned);
+}
+const acceptanceOptions = { identity: ACCEPTANCE_IDENTITY, workId: "ZUKAN-ACCEPTANCE-QA" };
+
+test("acceptance mint issues a 600s session for the seeded principal and audits identity/work_id", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const before = Date.now();
+  const response = await worker.fetch(signed(acceptanceOptions), env);
+  assert.equal(response.status, 200); privacy(response);
+  assert.deepEqual(await response.json(), { identity: ACCEPTANCE_IDENTITY, expires_in: 600, schema: "zukan.journey-session/v1" });
+  assert.ok(response.headers.get("set-cookie")!.includes("Max-Age=600"));
+  const session = sqlite.prepare("SELECT * FROM auth_sessions").get()!;
+  assert.equal(session.user_id, ACCEPTANCE_USER_ID);
+  assert.ok(Date.parse(String(session.expires_at)) >= before + 600_000);
+  assert.ok(Date.parse(String(session.expires_at)) <= Date.now() + 600_000);
+  const payload = JSON.parse(String(audits(sqlite)[0]!.payload_json));
+  assert.equal(payload.outcome, "accepted"); assert.equal(payload.identity, ACCEPTANCE_IDENTITY); assert.equal(payload.work_id, "ZUKAN-ACCEPTANCE-QA");
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_users").get()!.n, 1);
+});
+
+test("acceptance mint is 404 not_provisioned when unseeded and never creates the principal", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  const response = await worker.fetch(signed(acceptanceOptions), env);
+  assert.equal(response.status, 404); assert.deepEqual(await response.json(), { error: "acceptance_not_provisioned" }); privacy(response);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_users").get()!.n, 0);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
+  assert.equal(JSON.parse(String(audits(sqlite)[0]!.payload_json)).outcome, "denied");
+});
+
+test("acceptance mint is 403 disabled when banned and issues no session; drift is 503", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite, 1);
+  const response = await worker.fetch(signed(acceptanceOptions), env);
+  assert.equal(response.status, 403); assert.deepEqual(await response.json(), { error: "acceptance_disabled" });
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
+  sqlite.prepare("UPDATE auth_users SET banned=0, role_name='Admin'").run();
+  assert.equal((await worker.fetch(signed(acceptanceOptions), env)).status, 503);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
+});
+
+test("acceptance cookie is read-only on write verbs, GET passes, logout allowed", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const cookie = (await worker.fetch(signed(acceptanceOptions), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+  for (const path of ["/api/v1/saved-items", "/library"]) for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const response = await worker.fetch(new Request(`https://zukan.earth${path}`, { method, headers: { cookie } }), env);
+    assert.equal(response.status, 403); assert.deepEqual(await response.json(), { error: "journey_read_only" });
+  }
+  assert.equal((await worker.fetch(new Request("https://zukan.earth/healthz", { headers: { cookie } }), env)).status, 200);
+  const logout = await worker.fetch(new Request("https://zukan.earth/api/v1/auth/session/logout", { method: "POST", headers: { cookie, origin: "https://zukan.earth" } }), env);
+  assert.equal(logout.status, 200);
+});
+
+test("revoke SQL kills issued acceptance cookies and blocks new mints", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const cookie = (await worker.fetch(signed(acceptanceOptions), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+  sqlite.exec(`UPDATE auth_users SET banned=1 WHERE user_id='${ACCEPTANCE_USER_ID}';
+    UPDATE auth_sessions SET expires_at='1970-01-01T00:00:00.000Z' WHERE user_id='${ACCEPTANCE_USER_ID}'`);
+  const write = await worker.fetch(new Request("https://zukan.earth/api/v1/saved-items", { method: "POST", headers: { cookie } }), env);
+  assert.notEqual((await write.json().catch(() => ({}))).error, "journey_read_only");
+  const page = await worker.fetch(new Request("https://zukan.earth/library", { headers: { cookie } }), env);
+  assert.ok(!(await page.text()).includes(ACCEPTANCE_DISPLAY_NAME));
+  assert.equal((await worker.fetch(signed(acceptanceOptions), env)).status, 403);
+});
+
+test("signature for journey-synthetic cannot be replayed under the acceptance identity", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const request = signed();
+  request.headers.set("X-Zukan-Journey-Identity", ACCEPTANCE_IDENTITY);
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 403); assert.deepEqual(await response.json(), { error: "journey_signature_invalid" });
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
 });
