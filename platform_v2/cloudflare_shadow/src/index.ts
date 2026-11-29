@@ -323,6 +323,7 @@ import {
 } from "./cloudflareObservationAi";
 import { buildObservationAiDualWritePlan, guardObservationAiMutation } from "./cloudflareObservationAiDualWrite";
 import { recordReadingInputs } from "./recordReadingInputs";
+import { READING_BACKFILL_MAX_PER_TICK, READING_BACKFILL_MAX_SCAN_PER_TICK, READING_BACKFILL_SELECT_SQL, buildReadingBackfillPayload, buildReadingOnlyMutations, isPublicOnlyReassessmentPayload, isReadingOnlyPayload, READING_BACKFILL_REVALIDATE_SQL, readingBackfillEnabled, type ReadingBackfillTargetRow } from "./readingBackfill";
 import { VIDEO_READ_MODEL, VIDEO_READ_PROMPT_VERSION, candidateWithVideoSubjects, mergedFromVideoReadings, readVideos, videoReadingInputs, type VideoAssetSource, type VideoReadResult } from "./recordVideoReading";
 import { d1ReadingQuery, readRecordReading, writeRecordMediaOrder } from "./recordReading";
 import { buildRecordPageSections, recordPageSectionsJson } from "./recordPageSections";
@@ -393,6 +394,7 @@ import {
   callCardDecision,
   callCardGemini,
   runObservationCardPipeline,
+  runObservationCardReadingOnly,
   type CardDeps,
   type CardStats,
 } from "./observationCardMode";
@@ -31905,6 +31907,7 @@ async function upgradeLegacyImageDerivativesForObservation(observationId: string
 async function runScheduledObservationReassessments(env: Env): Promise<void> {
   if (!env.GEMINI_API_KEY) return;
   if (!observationCardModeEnabled(env)) await requeuePublicPhotoAiQualityBacklog(env);
+  if (readingBackfillEnabled(env)) await requeueReadingBackfill(env);
   await resumeGeminiObservationBatchGroups(env);
   await submitGeminiObservationReassessmentGroups([], env);
 }
@@ -31940,6 +31943,33 @@ async function requeuePublicPhotoAiQualityBacklog(env: Env): Promise<void> {
         .run();
     const changes = Number((result as { meta?: { changes?: number } }).meta?.changes ?? 0);
     if (changes > 0) remaining -= 1;
+  }
+}
+
+async function requeueReadingBackfill(env: Env): Promise<void> {
+  const active = await env.OBS_DB.prepare(
+    `SELECT COUNT(*) AS active_count FROM observation_reassessment_requests
+      WHERE request_kind = 'standard' AND request_state IN ('pending', 'processing')`
+  ).first<{ active_count: number }>();
+  let remaining = Math.min(READING_BACKFILL_MAX_PER_TICK, GEMINI_QUALITY_BACKLOG_MAX_ACTIVE - Number(active?.active_count ?? 0));
+  if (remaining <= 0) return;
+  const rows = (await env.OBS_DB.prepare(READING_BACKFILL_SELECT_SQL)
+    .bind(READING_BACKFILL_MAX_SCAN_PER_TICK)
+    .all<ReadingBackfillTargetRow>()).results;
+  for (const row of rows) {
+    if (remaining <= 0) break;
+    const safety = await publicSafetyGateForObservation(row.observation_id, env).catch(() => ({ blocked: true }));
+    if (safety.blocked) continue;
+    const payload = buildReadingBackfillPayload(row.source_payload_json, new Date().toISOString());
+    const result = row.request_id
+      ? await env.OBS_DB.prepare(OBSERVATION_AI_QUALITY_BACKLOG_CAS_SQL)
+        .bind(payload, row.request_id, row.source_payload_json, GEMINI_QUALITY_BACKLOG_MAX_ACTIVE)
+        .run()
+      : await env.OBS_DB.prepare(OBSERVATION_AI_QUALITY_BACKLOG_INSERT_SQL)
+        .bind(`reassess:${row.observation_id}:standard:${row.owner_user_id}`, row.observation_id,
+          row.owner_user_id, payload, GEMINI_QUALITY_BACKLOG_MAX_ACTIVE)
+        .run();
+    if (Number((result as { meta?: { changes?: number } }).meta?.changes ?? 0) > 0) remaining -= 1;
   }
 }
 
@@ -32268,8 +32298,8 @@ function geminiBatchExecution(sourcePayloadJson: string): GeminiBatchExecution |
     : null;
 }
 
-async function assertPublicQualityBacklogEligibility(observationId: string, env: Env): Promise<void> {
-  const eligible = await env.OBS_DB.prepare(OBSERVATION_AI_QUALITY_BACKLOG_REVALIDATE_SQL)
+async function assertPublicQualityBacklogEligibility(observationId: string, env: Env, readingOnly = false): Promise<void> {
+  const eligible = await env.OBS_DB.prepare(readingOnly ? READING_BACKFILL_REVALIDATE_SQL : OBSERVATION_AI_QUALITY_BACKLOG_REVALIDATE_SQL)
     .bind(observationId).first<{ eligible: number }>();
   if (!eligible) throw new Error("public_quality_backlog_no_longer_eligible");
   const safety = await publicSafetyGateForObservation(observationId, env);
@@ -32277,10 +32307,10 @@ async function assertPublicQualityBacklogEligibility(observationId: string, env:
 }
 
 async function loadPreparedGeminiObservation(request: ObservationReassessmentRequestRow, env: Env, options: { allowVideoOnly?: boolean } = {}): Promise<PreparedGeminiObservation> {
-  const isPublicQualityBacklog = reassessmentPayload(request.source_payload_json).qualityBacklogVersion
-    === GEMINI_QUALITY_BACKLOG_VERSION;
+  const isPublicQualityBacklog = isPublicOnlyReassessmentPayload(request.source_payload_json, GEMINI_QUALITY_BACKLOG_VERSION);
+  const isReadingOnly = isReadingOnlyPayload(request.source_payload_json);
   if (isPublicQualityBacklog) {
-    await assertPublicQualityBacklogEligibility(request.observation_id, env);
+    await assertPublicQualityBacklogEligibility(request.observation_id, env, isReadingOnly);
   }
   const record = await env.OBS_DB.prepare(
     "SELECT owner_user_id, observed_at, exact_lat, exact_lng, public_cell FROM observations WHERE observation_id = ?"
@@ -32304,7 +32334,7 @@ async function loadPreparedGeminiObservation(request: ObservationReassessmentReq
   for (const asset of selection.assets) {
     images.push(await observationAiImageInput(asset, env, isPublicQualityBacklog));
   }
-  if (isPublicQualityBacklog) await assertPublicQualityBacklogEligibility(request.observation_id, env);
+  if (isPublicQualityBacklog) await assertPublicQualityBacklogEligibility(request.observation_id, env, isReadingOnly);
   return {
     request,
     record,
@@ -32612,7 +32642,52 @@ async function submitCardObservationReassessment(request: ObservationReassessmen
   }
 }
 
+async function submitReadingOnlyReassessment(request: ObservationReassessmentRequestRow, env: Env): Promise<void> {
+  let prepared: PreparedGeminiObservation;
+  try {
+    prepared = await loadPreparedGeminiObservation(request, env, { allowVideoOnly: false });
+  } catch (error) {
+    await failPendingDirectGeminiReassessment(request, error, env);
+    return;
+  }
+  if (prepared.videoOnly || prepared.images.length === 0) {
+    await failPendingDirectGeminiReassessment(request, new Error("reading_only_no_photo"), env);
+    return;
+  }
+  const payload = reassessmentPayload(request.source_payload_json);
+  delete payload.errorCode;
+  delete payload.failedAt;
+  delete payload.batchExecution;
+  const nextPayload = JSON.stringify({
+    ...payload,
+    executionStatus: "processing",
+    attemptCount: reassessmentAttemptCount(request.source_payload_json) + 1,
+    providerMode: "card_v1",
+    modelStack: [CARD_ID_MODEL],
+    promptVersion: CARD_PROMPT_VERSION,
+    ruleVersion: GEMINI_OBSERVATION_RULE_VERSION,
+    startedAt: new Date().toISOString(),
+  });
+  const claimed = await env.OBS_DB.prepare(
+    `UPDATE observation_reassessment_requests SET request_state = 'processing', source_payload_json = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE request_id = ? AND request_state IN ('pending', 'failed') AND source_payload_json = ?`
+  ).bind(nextPayload, request.request_id, request.source_payload_json).run() as { meta?: { changes?: number } };
+  if (Number(claimed.meta?.changes ?? 0) !== 1) return;
+  prepared.request.request_state = "processing";
+  prepared.request.source_payload_json = nextPayload;
+  try {
+    const result = await runObservationCardReadingOnly({ observedAt: prepared.record.observed_at, images: prepared.images }, { gemini: (model, parts, options) => callCardGemini(env.GEMINI_API_KEY!, model, parts, options) });
+    await finalizeGeminiObservationReassessment(prepared, result.merged, env, { mode: "card_v1", source: "observation_card_v1_reading_only", card: { stats: { subjects: 0, tileCalls: 0, tileFound: 0, tileError: null, secondCheck: "skipped", cardsUsed: 0, cardsCreated: 0 } } });
+  } catch (error) {
+    await failGeminiReassessment(prepared.request, error, env);
+  }
+}
+
 async function submitInteractiveObservationReassessment(request: ObservationReassessmentRequestRow, env: Env): Promise<void> {
+  if (isReadingOnlyPayload(request.source_payload_json)) {
+    await submitReadingOnlyReassessment(request, env);
+    return;
+  }
   if (observationCardModeEnabled(env) && reassessmentAttemptCount(request.source_payload_json) < 2) {
     await submitCardObservationReassessment(request, env);
     return;
@@ -33127,14 +33202,65 @@ async function resumeGeminiObservationBatchGroup(rows: ObservationReassessmentRe
   }
 }
 
+async function finalizeReadingOnlyReassessment(prepared: PreparedGeminiObservation, merged: GeminiMergedObservation, env: Env): Promise<void> {
+  const request = prepared.request;
+  const observationId = request.observation_id;
+  const aiRunId = newId("gemini_reading_run");
+  const completedAt = new Date().toISOString();
+  const mutations = await buildReadingOnlyMutations({
+    recordId: observationId,
+    requestId: request.request_id,
+    aiRunId,
+    mediaIds: prepared.assets.map((asset) => asset.asset_id),
+    merged,
+    cueIndexUnknown: true,
+    model: CARD_ID_MODEL,
+    promptVersion: CARD_PROMPT_VERSION,
+  });
+  const completedPayload = reassessmentPayloadWithResult(request.source_payload_json, {
+    executionStatus: "completed",
+    commitToken: crypto.randomUUID(),
+    providerMode: "card_v1",
+    aiRunId,
+    models: [CARD_ID_MODEL],
+    promptVersion: CARD_PROMPT_VERSION,
+    ruleVersion: GEMINI_OBSERVATION_RULE_VERSION,
+    recordClass: merged.recordClass,
+    readingItemCount: mutations.length,
+    completedAt,
+  });
+  const completionGuard = `EXISTS (
+      SELECT 1 FROM observation_reassessment_requests
+       WHERE request_id = ? AND request_state = 'completed' AND source_payload_json = ?
+    )`;
+  await env.OBS_DB.batch([
+    env.OBS_DB.prepare(
+      `UPDATE observation_reassessment_requests SET request_state = 'completed', source_payload_json = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE request_id = ? AND request_state = 'processing' AND source_payload_json = ?`
+    ).bind(completedPayload, request.request_id, request.source_payload_json),
+    ...mutations.map((mutation) => {
+      const guarded = guardObservationAiMutation(mutation.sql, mutation.values, completionGuard, request.request_id, completedPayload);
+      return env.OBS_DB.prepare(guarded.sql).bind(...guarded.values);
+    }),
+  ]);
+  if (!["person", "document", "object", "food"].includes(merged.recordClass) && observationDualWriteEnabled(env)) {
+    await refreshRecordAiNote(env, observationId, prepared.record.owner_user_id);
+  }
+}
+
 async function finalizeGeminiObservationReassessment(
   prepared: PreparedGeminiObservation,
   merged: GeminiMergedObservation,
   env: Env,
   provider: GeminiProviderMetadata = { mode: "batch", source: "google_gemini_batch_observation_reassessment" },
 ): Promise<void> {
-  if (reassessmentPayload(prepared.request.source_payload_json).qualityBacklogVersion === GEMINI_QUALITY_BACKLOG_VERSION) {
-    await assertPublicQualityBacklogEligibility(prepared.request.observation_id, env);
+  const readingOnly = isReadingOnlyPayload(prepared.request.source_payload_json);
+  if (isPublicOnlyReassessmentPayload(prepared.request.source_payload_json, GEMINI_QUALITY_BACKLOG_VERSION)) {
+    await assertPublicQualityBacklogEligibility(prepared.request.observation_id, env, readingOnly);
+  }
+  if (readingOnly) {
+    await finalizeReadingOnlyReassessment(prepared, merged, env);
+    return;
   }
   const request = prepared.request;
   const observationId = request.observation_id;
