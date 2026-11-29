@@ -218,6 +218,7 @@ import { SPECIES_SURFACE_V1_FLAG, loadSpeciesSurfaceData, renderSpeciesSurfacePa
 import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts";
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
+import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPlaceFactsHtml, runPlaceFactsBackfill } from "./placeFacts";
 import { isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
@@ -233,6 +234,7 @@ import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
 const regionSeasonOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SEASON_FLAG, v.principalId, v.role); };
+const placeFactsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_FACTS_FLAG, v.principalId, v.role); };
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
@@ -5022,7 +5024,14 @@ export const worker = {
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/observations/upsert") {
-        return upsertLegacyCompatibleObservation(request, env);
+        const upsertResponse = await upsertLegacyCompatibleObservation(request, env);
+        if (upsertResponse.ok) {
+          ctx.waitUntil(upsertResponse.clone().json().then((body) => {
+            const id = (body as { visitId?: unknown } | null)?.visitId;
+            return typeof id === "string" && id ? recordTerrainForObservation(env.OBS_DB, id, (input, init) => fetch(input, init)) : null;
+          }).catch(() => null));
+        }
+        return upsertResponse;
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/ops/staging/record-feedback-loop/cleanup") {
@@ -5627,6 +5636,7 @@ export const worker = {
     ctx.waitUntil(runScheduledGbifAreaSummaryRefresh(env, controller));
     ctx.waitUntil(runRecordHealthCheck(env).catch(() => null));
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
+    ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
   },
 
   async queue(batch: { messages: Array<{ body: MediaJob | AlertDeliveryJob }> }, env: Env): Promise<void> {
@@ -26751,6 +26761,16 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
             ])
           : Promise.resolve(null),
       ]);
+      const placeFactsHtml = recordLang === "ja" && placeFactsOn(env, session)
+        ? await (async () => {
+            try {
+              if (!observationFirst.detail.owner && (await publicSafetyGateForObservation(detail.visitId, env)).blocked) return "";
+              return renderPlaceFactsHtml(await loadPlaceFacts(env.OBS_DB, detail.visitId));
+            } catch {
+              return "";
+            }
+          })()
+        : "";
       const editAndCorrectionHtml = !observationCorrectionOn(env, session) ? "" : renderObservationEditAndCorrectionHtml({
         observationId: detail.visitId,
         lang: recordLang,
@@ -26832,6 +26852,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         inlineEditEnvironment: recordLang === "ja" && recordInlineEditOn(env, session)
           ? { fields: (Object.keys(COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS) as CompatibleEnvironmentRecordField[]).map((field) => ({ field, label: COMPATIBLE_ENVIRONMENT_RECORD_FIELD_LABELS[field], options: COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS[field] })) }
           : null,
+        placeFactsHtml,
         countBand,
         canonicalUrl: new URL(canonicalObservationPath, url.origin).toString(),
         shareUrl: new URL(appendSharedArrivalContext(canonicalObservationPath, sharedArrivalContext), url.origin).toString(),
