@@ -97,7 +97,7 @@ test("open visit keeps single primary publish action with description", () => {
 test("library list uses small square thumbnails, max 4 per visit, no full-width hero", () => {
   const html = render();
   for (const m of html.matchAll(/data-library-thumbs="(\d+)"/g)) assert.ok(Number(m[1]) <= 4);
-  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,80px\)\)/);
+  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,60px\)\)/);
   assert.match(html, /aspect-ratio:1\/1/);
   assert.doesNotMatch(html, /zv2l-grid one|grid-template-columns:1fr\}/);
   assert.match(html, /class="zv2l-crow"/);

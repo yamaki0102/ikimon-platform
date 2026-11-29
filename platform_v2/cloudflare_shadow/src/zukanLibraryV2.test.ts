@@ -676,3 +676,24 @@ test("visit card event link has no default blue", async () => {
   assert.match(rule, /color:var\(--green\)/);
   assert.ok(!/var\(--link\)/.test(rule));
 });
+
+test("library v2 list density: 60px mobile thumbs and visit block within 125px budget", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./zukanLibraryV2.ts", import.meta.url), "utf8");
+  const rule = (sel: string): string => src.split("\n").find((l) => l.startsWith(sel))!;
+  assert.match(rule(".zv2l-grid{"), /repeat\(4,minmax\(0,60px\)\);gap:6px/);
+  assert.match(src, /@media \(min-width:768px\)\{\.zv2l-grid\{grid-template-columns:repeat\(4,minmax\(0,96px\)\)/);
+  const px = (r: string, re: RegExp): number => Number(r.match(re)![1]);
+  const dsep = rule(".zv2l-dsep{");
+  const visit = rule(".zv2l-visit{");
+  const meta = rule(".zv2l-vmeta{");
+  const grid = rule(".zv2l-grid{");
+  const dsepH = px(dsep, /padding:(\d+)px 0 0/) + 15 * px(dsep, /line-height:([\d.]+)/);
+  const [pt, pb] = visit.match(/padding:(\d+)px 0 (\d+)px/)!.slice(1).map(Number) as [number, number];
+  const metaH = px(meta, /margin-top:(\d+)px/) + 13 * px(meta, /line-height:([\d.]+)/);
+  const gridH = px(grid, /margin-top:(\d+)px/) + 60;
+  assert.match(meta, /font-size:13px/);
+  const total = dsepH + pt + pb + 1 + metaH + gridH;
+  assert.ok(total <= 125, `block height ${total}`);
+  assert.ok(pt + pb <= 12);
+});
