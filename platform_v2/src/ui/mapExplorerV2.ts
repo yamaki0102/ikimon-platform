@@ -170,7 +170,8 @@ a,button{font:inherit;color:inherit}
 .zv2-zb+.zv2-zb{border-top:1px solid #E4E9E4}
 .zv2-inv-legend{position:absolute;left:12px;top:116px;z-index:18;background:rgba(255,255,255,.96);color:#8A4B00;border:1px solid #e6c9a8;border-radius:12px;padding:8px 12px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(9,25,16,.18)}
 .zv2-inv-legend[hidden]{display:none}
-.zv2-mz-chips{position:absolute;left:12px;right:12px;top:124px;z-index:19;display:flex;gap:7px;overflow-x:auto;scrollbar-width:none}
+.zv2-mz-chips{position:absolute;left:12px;right:12px;top:124px;z-index:22;display:flex;align-items:center;gap:7px;overflow-x:auto;scrollbar-width:none;pointer-events:auto;touch-action:manipulation}
+.zv2-mz-site{flex:none;max-width:44vw;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.92);color:#143F2E;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 6px rgba(9,25,16,.2)}
 .zv2-mz-chips::-webkit-scrollbar{display:none}
 .zv2-mz-chips[hidden],.zv2-mz-card[hidden]{display:none}
 .zv2-mz-card{position:absolute;left:12px;right:12px;bottom:84px;z-index:25;background:#fff;border-radius:16px;box-shadow:0 4px 18px rgba(23,33,27,.18);padding:14px 16px;color:#17211B}
@@ -290,7 +291,7 @@ a,button{font:inherit;color:inherit}
   .zv2-mapbtns{bottom:18px;right:18px}
   .zv2-attrib{left:384px;bottom:14px}
   .zv2-inv-legend{top:16px;left:16px}
-  .zv2-mz-chips{top:16px;left:16px;right:auto;max-width:calc(100% - 100px)}
+  .zv2-mz-chips{top:80px;left:388px;right:auto;max-width:calc(100% - 500px)}
   .zv2-mz-card{left:16px;right:auto;bottom:18px;width:360px}
 }
 
@@ -398,9 +399,9 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       <div>${isEn ? "Records that include designated invasive species (do not take them home or move them)" : "特定外来生物を含む記録（持ち帰らない・動かさない）"}</div>
       <a href="${options.lang === "en" ? "/en" : "/ja"}/learn/invasive-species">${isEn ? "How to identify invasive species and what to watch for" : "外来種の見分け方と注意点"}</a>
     </div>
-    <div class="zv2-mz-chips" id="zv2-mz-chips" role="group" aria-label="${isEn ? "Site layers" : "サイトの表示"}" hidden></div>
     <div class="zv2-mz-card" id="zv2-mz-card" hidden></div>
   </div>
+    <div class="zv2-mz-chips" id="zv2-mz-chips" role="group" aria-label="${isEn ? "Site layers" : "サイトの表示"}" hidden></div>
 
   <div class="zv2-topbar" id="zv2-topbar">
     <label class="zv2-sfield">
@@ -1426,11 +1427,33 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     }).join('');
   }
 
+  function mzVisibleSite() {
+    var m = state.map;
+    if (!m || typeof m.getBounds !== 'function') return null;
+    var b = m.getBounds();
+    var w = b.getWest(), e = b.getEast(), so = b.getSouth(), n = b.getNorth();
+    var inBox = function (lng, lat) { return lng >= w && lng <= e && lat >= so && lat <= n; };
+    for (var i = 0; i < MZ.sites.length; i++) {
+      var s = MZ.sites[i];
+      var hit = (s.points || []).some(function (p) { return inBox(p.lng, p.lat); });
+      if (!hit && s.boundary) {
+        var rings = s.boundary.type === 'Polygon' ? [s.boundary.coordinates] : (s.boundary.coordinates || []);
+        var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        rings.forEach(function (poly) { (poly[0] || []).forEach(function (c) { x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]); y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]); }); });
+        hit = x0 <= e && x1 >= w && y0 <= n && y1 >= so;
+      }
+      if (hit) return s;
+    }
+    return null;
+  }
+
   function mzRenderChips() {
     var el = document.getElementById('zv2-mz-chips');
     if (!el) return;
-    el.hidden = MZ.sites.length === 0;
-    el.innerHTML = mzChipsHtml();
+    var vis = mzVisibleSite();
+    el.hidden = !vis;
+    if (!vis) { el.innerHTML = ''; return; }
+    el.innerHTML = '<span class="zv2-mz-site">' + esc(vis.label || vis.name || '') + '</span>' + mzChipsHtml();
     el.querySelectorAll('[data-zv2-mz]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-zv2-mz');
@@ -1753,6 +1776,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       fetchMonitoringSites();
     });
     map.on('moveend', function () {
+      mzRenderChips();
       clearTimeout(state.areaTimer);
       state.areaTimer = setTimeout(fetchAreaPolygons, 300);
       clearTimeout(state.moveTimer);
