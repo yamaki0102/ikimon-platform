@@ -52,29 +52,32 @@ test("api: other path or method is not handled", async () => {
   assert.equal(await call(OWNER, "allowlist", fake([]), "POST"), null);
 });
 
-test("api: owner gets boundary, only positioned points, in-range records at mesh precision, sensitive dropped", async () => {
+test("api: owner gets boundary, only positioned points, in-range record count only (no coordinates), sensitive dropped", async () => {
   const db = fake(
     [rec(137.7311234, 34.8125678, "アジサイ"), rec(137.7311239, 34.8125671, "アジサイ"), rec(137.7345, 34.8155, "外"), rec(137.7312, 34.8128, "希少種"), rec(137.7315, 34.8131, null)],
     ["希少種"],
   );
   const res = await call(OWNER, "allowlist", db);
   assert.equal(res?.status, 200);
-  const body = (await res!.json()) as { sites: { siteId: string; boundary: unknown; points: { id: string; lat: number }[]; records: { lat: number; lng: number }[] }[] };
+  const text = await res!.text();
+  const body = JSON.parse(text) as { sites: { siteId: string; boundary: unknown; points: { id: string; lat: number }[]; recordCount: number; recordsCapped: boolean; records?: unknown }[] };
   assert.equal(body.sites.length, 1);
   const s = body.sites[0]!;
   assert.equal(s.siteId, SITE.siteId);
   assert.ok(s.boundary);
   assert.deepEqual(s.points.map((p) => p.id), ["p1"]);
-  assert.deepEqual(s.records, [{ lat: 34.813, lng: 137.731 }, { lat: 34.813, lng: 137.732 }]);
-  for (const r of s.records) assert.ok(String(r.lat).split(".")[1]!.length <= 3 && String(r.lng).split(".")[1]!.length <= 3);
+  assert.equal(s.recordCount, 3);
+  assert.equal(s.recordsCapped, false);
+  assert.equal(s.records, undefined);
+  assert.ok(!text.includes("34.8125678") && !text.includes("137.7311"));
 });
 
 test("api: missing db and boundary still yield point-only site, no throw", async () => {
   const res = await call(OWNER, "allowlist", null);
-  const body = (await res!.json()) as { sites: { boundary: unknown; points: unknown[]; records: unknown[] }[] };
+  const body = (await res!.json()) as { sites: { boundary: unknown; points: unknown[]; recordCount: number }[] };
   assert.equal(body.sites[0]!.boundary, null);
   assert.equal(body.sites[0]!.points.length, 1);
-  assert.deepEqual(body.sites[0]!.records, []);
+  assert.equal(body.sites[0]!.recordCount, 0);
 });
 
 const guide = new Function(`${MONITORING_GUIDE_CLIENT_JS}; return MZG;`)() as {
@@ -124,7 +127,7 @@ test("map page: layer is off by default and wired only when api is given", () =>
   assert.match(off, /id="zv2-mz-card"[^>]*hidden/);
   const on = renderMapExplorerV2Document({ ...base, monitoringMapApi: MONITORING_MAP_API_PATH });
   assert.match(on, /"monitoringMapApi":"\/api\/v1\/monitoring\/map-sites"/);
-  for (const needle of ["zv2-mz-range-line", "zv2-mz-pt", "data-zv2-mz", "範囲", "重なりポイント", "記録", "ここへ行く", "向きが分からない", "zv2-bnd-line"]) assert.ok(on.includes(needle), needle);
+  for (const needle of ["zv2-mz-range-line", "zv2-mz-pt", "data-zv2-mz", "範囲", "重なりポイント", "ここへ行く", "向きが分からない", "zv2-bnd-line"]) assert.ok(on.includes(needle), needle);
   assert.match(on, /if \(!CFG\.monitoringMapApi \|\| MZ\.loaded\) return;/);
   assert.match(on, /if \(!d \|\| !Array\.isArray\(d\.sites\) \|\| d\.sites\.length === 0\) return;/);
 });
@@ -144,4 +147,20 @@ test("map page: site chips sit above topbar, outside mapwrap, and show only when
   assert.match(on, /map\.on\('moveend', function \(\) \{\s*mzRenderChips\(\);/);
   assert.match(on, /zv2-mz-site/);
   assert.match(on, /vis\.label/);
+});
+
+test("map page: no grid-snapped record dots or record chip; count goes into the site label; points drawn on top", () => {
+  const on = renderMapExplorerV2Document({ ...base, monitoringMapApi: MONITORING_MAP_API_PATH });
+  for (const gone of ["zv2-mz-rec", "records: true", "'Records'"]) assert.ok(!on.includes(gone), gone);
+  assert.match(on, /vis\.recordCount/);
+  assert.match(on, /記録' \+ rcN/);
+  assert.match(on, /m\.moveLayer\(id\)/);
+});
+
+test("place boundary: the verified higher-confidence polygon wins over an approximate import circle", async () => {
+  const { loadPlaceBoundaries } = await import("./placeBoundary");
+  let sql = "";
+  const db = { prepare(q: string) { sql ||= q; return { bind() { return { async all() { return { results: [] }; } }; } }; } };
+  await loadPlaceBoundaries(db as never, ["plc_x"]);
+  assert.match(sql, /ORDER BY is_primary DESC, COALESCE\(confidence, 0\) DESC, boundary_version DESC/);
 });
