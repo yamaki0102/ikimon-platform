@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { loadOwnerAreaLabels } from "./ownerAreaLabel";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
+import { sizedImgAttrs } from "./derivedImageUrl";
 import { ZUKAN_STATUS_BAND_CSS } from "./zukanShell";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
 
@@ -17,6 +18,7 @@ export type LibraryV2ObservationInput = {
   mediaKind: "photo" | "video" | "audio" | null;
   photoUrl: string | null;
   audioTitle?: string | null;
+  extraMedia?: { url: string; isVideo: boolean; durationMs: number | null }[];
   durationMs: number | null;
   visibility: "public" | "private" | "limited";
   zukanPublished: boolean;
@@ -241,7 +243,20 @@ export function groupObservationsIntoVisitsV2(items: readonly LibraryV2Observati
           });
         }
         eligibleSet.add(item.observationId);
-      } else if (item.mediaKind === "audio") {
+      }
+      for (const x of item.extraMedia ?? []) {
+        if (!x.url || seenUrls.has(x.url)) continue;
+        seenUrls.add(x.url);
+        (x.isVideo ? videos : photos).push({
+          observationId: item.observationId,
+          url: x.url,
+          isVideo: x.isVideo,
+          durationLabel: x.isVideo && x.durationMs ? formatDurationMs(x.durationMs) : null,
+          timeLabel: wall.hhmm,
+        });
+        eligibleSet.add(item.observationId);
+      }
+      if (item.mediaKind === "audio") {
         audios.push({
           observationId: item.observationId,
           title: (item.audioTitle ?? "").trim() || "現地の音",
@@ -338,7 +353,9 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-report{margin-top:12px;background:#F7F7F3;border-radius:10px;padding:13px 15px}
 .zv2l-rb{font-size:14.5px;color:#3C4A41;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .zv2l-grid{display:grid;grid-template-columns:repeat(4,minmax(0,60px));gap:6px;margin-top:6px}
-.zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:#EFF3EE;border-radius:8px}
+.zv2l-grid img,.zv2l-photolist img,.zv2l-vidwrap img{background-color:#EFF3EE;background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%239DB4A6%27 stroke-width=%271.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Ccircle cx=%278.5%27 cy=%2710%27 r=%271.5%27/%3E%3Cpath d=%27m21 16-5-5-9 8%27/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center;background-size:40% auto}
+.zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;border-radius:8px}
+img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
 .zv2l-vbadge svg{width:12px;height:12px}
@@ -399,9 +416,9 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-repbox .rb{font-size:15.5px;line-height:1.8;color:#26332A;margin-top:8px;white-space:pre-line}
 .zv2l-repbox .rm{font-size:14px;color:#55615A;margin-top:10px}
 .zv2l-photolist{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.zv2l-photolist img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block;background:#EFF3EE}
+.zv2l-photolist img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block}
 .zv2l-vidwrap{position:relative}
-.zv2l-vidwrap img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;display:block;background:#EFF3EE}
+.zv2l-vidwrap img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;display:block}
 .zv2l-pnote{font-size:14px;color:#55615A;line-height:1.6;margin-top:8px}
 .zv2l-card{border:1px solid #E4E9E4;border-radius:16px;padding:18px;margin-top:8px;background:#fff}
 .zv2l-card hr{border:none;border-top:1px solid #EDF0EC;margin:16px 0}
@@ -422,6 +439,12 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-it{font-size:16px;font-weight:800}
 .zv2l-id{font-size:14px;color:#55615A;margin-top:2px}
 `;
+
+const IMG_FAIL_JS = `(function(){function m(i){i.classList.add("zv2l-imgfail")}document.querySelectorAll("img[data-zv2l-img]").forEach(function(i){if(i.complete&&i.naturalWidth===0&&i.getAttribute("src"))m(i);i.addEventListener("error",function(){m(i)})});})();`;
+
+function imgFailScript(nonceAttr: string): string {
+  return `<script${nonceAttr}>${IMG_FAIL_JS}</script>`;
+}
 
 function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false): string {
   const soleMedia = visit.photos.length + visit.videos.length === 1 && visit.audios.length === 0 && !visit.report
@@ -444,7 +467,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (shown.length > 0) {
     const cells = shown.map((m, i) => {
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
-      const img = `<img src="${esc(m.url)}" alt="" loading="lazy">`;
+      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" data-zv2l-img>`;
       if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
       return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
     });
@@ -585,6 +608,7 @@ export function renderLibraryV2Page(options: {
       parts.push(loadMoreScript({ list: "[data-library-feed]", more: "[data-library-more]", loading: t("読み込み中…", "Loading…") }).replace("<script data-load-more-script>", `<script${nonceAttr} data-load-more-script>`));
       parts.push(`<script${nonceAttr}>(function(){var f=document.querySelector("[data-library-feed]");if(!f||!window.MutationObserver)return;var d=function(){var p="";f.querySelectorAll("[data-library-date]").forEach(function(e){var k=e.getAttribute("data-library-date");if(k===p)e.remove();else p=k;});};new MutationObserver(d).observe(f,{childList:true});})();</script>`);
     }
+    parts.push(imgFailScript(nonceAttr));
     listContent = parts.join("\n");
   }
 
@@ -754,11 +778,11 @@ export function renderLibraryV2VisitDetailPage(
   }
   if (visit.photos.length > 0) {
     sections.push(`<div class="zv2l-sect">写真（${visit.photos.length}枚）</div>
-    <div class="zv2l-photolist">${visit.photos.map((p) => `<a href="${esc(`${prefix}/observations/${encodeURIComponent(p.observationId)}`)}"><img src="${esc(p.url)}" alt="" loading="lazy"></a>`).join("")}</div>`);
+    <div class="zv2l-photolist">${visit.photos.map((p) => `<a href="${esc(`${prefix}/observations/${encodeURIComponent(p.observationId)}`)}"><img ${sizedImgAttrs(p.url, 680, [360, 680], "(min-width:768px) 380px, 50vw", esc)} alt="" loading="lazy" data-zv2l-img></a>`).join("")}</div>`);
   }
   if (visit.videos.length > 0) {
     sections.push(`<div class="zv2l-sect">動画（${visit.videos.length}本）</div>
-    ${visit.videos.map((v) => `<a class="zv2l-vidwrap" href="${esc(`${prefix}/observations/${encodeURIComponent(v.observationId)}`)}"><img src="${esc(v.url)}" alt="" loading="lazy"><span class="zv2l-vbadge">${ICONS.play}</span></a>`).join("")}
+    ${visit.videos.map((v) => `<a class="zv2l-vidwrap" href="${esc(`${prefix}/observations/${encodeURIComponent(v.observationId)}`)}"><img ${sizedImgAttrs(v.url, 680, [360, 680], "(min-width:768px) 760px, 100vw", esc)} alt="" loading="lazy" data-zv2l-img><span class="zv2l-vbadge">${ICONS.play}</span></a>`).join("")}
     <div class="zv2l-pnote">動画は自動では再生されません</div>`);
   }
   if (visit.audios.length > 0) {
@@ -831,6 +855,7 @@ export function renderLibraryV2VisitDetailPage(
     </div>
   </div>
   ${chrome.bottomNavHtml}
+  ${imgFailScript(nonceAttr)}
   <script${nonceAttr} id="zv2l-open-cfg" type="application/json">${cfg}</script>
   <script${nonceAttr}>
     (function(){
@@ -1121,6 +1146,23 @@ export async function loadUserLibraryV2Data(
     } catch { /* optional table in tests */ }
   }
 
+  const extraByObs = new Map<string, { url: string; isVideo: boolean; durationMs: number | null }[]>();
+  try {
+    const xRes = await env.OBS_DB.prepare(
+      `SELECT observation_id, mime, duration_ms, public_derivative_key
+         FROM asset_ledger
+        WHERE observation_id IN (${placeholders}) AND processing_state = 'uploaded' AND public_derivative_key IS NOT NULL
+        ORDER BY COALESCE(uploaded_at, '') ASC, asset_id ASC`,
+    ).bind(...obsIds).all<{ observation_id: string; mime: string | null; duration_ms: number | null; public_derivative_key: string }>();
+    for (const x of xRes.results ?? []) {
+      const m = String(x.mime ?? "").toLowerCase();
+      if (m.startsWith("audio/")) continue;
+      const list = extraByObs.get(x.observation_id) ?? [];
+      list.push({ url: `/${String(x.public_derivative_key).replace(/^\/+/, "")}`, isVideo: m.startsWith("video/"), durationMs: typeof x.duration_ms === "number" ? x.duration_ms : null });
+      extraByObs.set(x.observation_id, list);
+    }
+  } catch { /* optional */ }
+
   const ownerLabels = await loadOwnerAreaLabels(env, sliced.filter((r) => !(r.public_area_label ?? "").trim()).map((r) => r.observation_id)).catch(() => new Map<string, string>());
 
   const pubByObs = new Map<string, boolean>();
@@ -1201,6 +1243,7 @@ export async function loadUserLibraryV2Data(
       mediaKind,
       photoUrl: r.derivative_key ? `/${String(r.derivative_key).replace(/^\/+/, "")}` : null,
       audioTitle: taxonLabel || aiLabel || null,
+      extraMedia: extraByObs.get(r.observation_id) ?? [],
       durationMs: typeof r.duration_ms === "number" ? r.duration_ms : null,
       visibility: r.visibility === "public" ? "public" : "private",
       zukanPublished: pubByObs.get(r.observation_id) === true || pubByGroup.get(legacyKey) === true,
