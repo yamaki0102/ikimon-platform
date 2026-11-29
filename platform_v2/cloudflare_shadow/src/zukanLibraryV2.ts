@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { loadOwnerAreaLabels } from "./ownerAreaLabel";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
+import { ZUKAN_STATUS_BAND_CSS } from "./zukanShell";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
 
 export type LibraryV2ObservationInput = {
@@ -313,6 +314,7 @@ const WAVE_BARS = [13, 26, 18, 9, 21, 27, 15, 11, 19, 24, 12, 17, 8, 20, 14, 23,
 
 const LIBRARY_V2_CSS = `
 ${ZUKAN_SHELL_CSS}
+${ZUKAN_STATUS_BAND_CSS}
 svg.zv2l-ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 svg.zv2l-playic{fill:currentColor;stroke:none}
 .nw{white-space:nowrap}
@@ -355,9 +357,9 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-wave i{width:3px;border-radius:2px;background:#9DB4A6;display:block}
 .zv2l-types{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;font-size:14.5px;color:#3C4A41;margin-top:10px;line-height:1.45}
 .zv2l-types svg.zv2l-ic{width:16px;height:16px;color:#55615A}
-.zv2l-vt{display:inline-flex;align-items:center;gap:5px}
+.zv2l-vt{display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 5px;max-width:100%}
 .zv2l-sep{color:#B9C2B9}
-.zv2l-evlink,.zv2l-evlink:link,.zv2l-evlink:visited,.zv2l-evlink:hover,.zv2l-evlink:active{color:var(--green);font-weight:400;text-decoration:none;display:inline-flex;align-items:center;gap:2px;min-height:44px}
+.zv2l-evlink,.zv2l-evlink:link,.zv2l-evlink:visited,.zv2l-evlink:hover,.zv2l-evlink:active{color:var(--green);font-weight:400;text-decoration:none;display:inline-flex;align-items:center;gap:2px;min-height:44px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .zv2l-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;font-size:14px;font-weight:400;color:#55615A;margin-top:5px;line-height:1.45}
 .zv2l-status svg.zv2l-ic{width:15px;height:15px}
 .zv2l-st{display:inline-flex;align-items:center;gap:5px}
