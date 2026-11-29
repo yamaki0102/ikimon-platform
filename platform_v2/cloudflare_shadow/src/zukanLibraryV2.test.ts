@@ -661,3 +661,9 @@ test("library v2 emits infinite-scroll hooks only when nextCursor exists", () =>
   assert.match(noMore, /data-library-feed="1"/);
   assert.doesNotMatch(noMore, /data-library-more|data-load-more/);
 });
+
+test("library v2 zero-record state links to everyone's public records", () => {
+  const html = renderLibraryV2Page({ visits: [], lang: "ja", authenticated: true, displayName: "ゆい", nextCursor: null });
+  assert.match(html, /data-library-empty="1"/);
+  assert.match(html, /data-library-empty-public="1" href="\/ja\/records\?view=public"/);
+});

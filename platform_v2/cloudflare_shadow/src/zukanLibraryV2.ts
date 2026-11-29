@@ -553,6 +553,7 @@ export function renderLibraryV2Page(options: {
       </div>
       <a class="zv2l-btn-main" href="${esc(`${prefix}/record`)}">${t("記録をはじめる", "Start a record")}</a>
       <a class="zv2l-zlink" href="${esc(`${prefix}/map`)}"><span>${t("近くの場所を見てみる", "See places nearby")}</span>${ICONS.chev}</a>
+      <a class="zv2l-zlink" data-library-empty-public="1" href="${esc(`${prefix}/records?view=public`)}"><span>${t("みんなの記録を見る", "See everyone's records")}</span>${ICONS.chev}</a>
     </section>`;
     }
   } else {

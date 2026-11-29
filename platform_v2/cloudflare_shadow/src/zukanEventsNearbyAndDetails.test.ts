@@ -95,3 +95,13 @@ test("F5 nearby page and F6 event details page render in zukanShell", async (t) 
   assert.match(f6Html, /佐鳴湖の観察会/);
   assert.match(f6Html, /href="\/ja\/events\/evt-near\/confirm"/);
 });
+
+test("F5 nearby empty state points to everyone's public records, not the personal library", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec("CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT NOT NULL, organizer_user_id TEXT NOT NULL, location_lat REAL, location_lng REAL, started_at TEXT NOT NULL, ended_at TEXT);");
+  const res = await handleNearbyEventsPageRoute(new URL("https://ikimon.life/ja/events/nearby?lat=34.71&lng=137.72"), "ja", null, sqliteObsDb(sqlite));
+  const html = await res.text();
+  assert.match(html, /href="\/ja\/records\?view=public"[^>]*>みんなの記録を見る</);
+  assert.doesNotMatch(html, /href="\/ja\/library"[^>]*>みんなの記録を見る</);
+});

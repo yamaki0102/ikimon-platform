@@ -196,6 +196,7 @@ export const REGION_SEASON_CSS = `
 .sn-row{display:flex;align-items:center;gap:14px;min-height:56px;margin-top:10px;padding:12px 14px;border-radius:14px;background:#fff;border:1px solid var(--line);color:var(--ink);text-decoration:none}
 .sn-row img,.sn-row .sn-ph{flex:none;width:56px;height:56px;border-radius:12px;object-fit:cover;background:var(--surface)}
 .sn-row .sn-t{font-size:16px;font-weight:800}
+.sn-place{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;font-size:14px;font-weight:700;color:var(--green);text-decoration:none;white-space:nowrap}
 .sn-row .sn-d{margin-top:2px;font-size:14px;color:var(--muted);font-weight:600}
 `;
 
@@ -223,7 +224,7 @@ export function renderSeasonShelf(L: Lang, base: string, prefix: string, data: R
 
 export type CalendarRecord = { id: string; label: string | null; at: string; placeId: string | null };
 export type CalendarPair = { placeId: string; name: string; thisYear: { id: string; url: string; at: string }; before: { id: string; url: string; at: string }; label: string | null };
-export type CalendarFind = { id: string; placeName: string | null; label: string; at: string; url: string | null };
+export type CalendarFind = { id: string; placeId?: string | null; placeName: string | null; label: string; at: string; url: string | null };
 export type RegionCalendarData = { area: string; month: number; year: number; monthCounts: number[]; pairs: CalendarPair[]; finds: CalendarFind[]; nearest: number[] };
 
 export async function loadRegionCalendar(db: SeasonDb, area: string, month: number, now: Date, photoLoader: PhotoLoader, blocked: BlockedCheck): Promise<RegionCalendarData> {
@@ -298,7 +299,17 @@ export async function loadRegionCalendar(db: SeasonDb, area: string, month: numb
     const url = photos.get(r.id);
     const showUrl = url && !used.has(url) ? url : null;
     if (showUrl) used.add(showUrl);
-    out.finds.push({ id: r.id, placeName: r.placeId ? names.get(r.placeId) ?? null : null, label, at: r.at, url: showUrl });
+    out.finds.push({ id: r.id, placeId: r.placeId && names.has(r.placeId) ? r.placeId : null, placeName: r.placeId ? names.get(r.placeId) ?? null : null, label, at: r.at, url: showUrl });
+  }
+  if (out.pairs.length === 0 && out.finds.length === 0) {
+    for (const r of recs) {
+      if (out.finds.length >= 30) break;
+      if (await blocked(r.id).catch(() => true)) continue;
+      const url = photos.get(r.id);
+      const showUrl = url && !used.has(url) ? url : null;
+      if (showUrl) used.add(showUrl);
+      out.finds.push({ id: r.id, placeId: r.placeId && names.has(r.placeId) ? r.placeId : null, placeName: r.placeId ? names.get(r.placeId) ?? null : null, label: "", at: r.at, url: showUrl });
+    }
   }
   return out;
 }
@@ -323,8 +334,9 @@ export function renderRegionCalendarPage(options: {
     const beforeLabel = yb === data.year - 1 ? tr(L, `去年・${mo}月`, `Last year · ${mo}`) : tr(L, `${yb}年・${mo}月`, `${yb} · ${mo}`);
     return `<a class="sn-card" data-region-calendar-pair="${esc(p.placeId)}" href="${esc(`${prefix}/places/${encodeURIComponent(p.placeId)}`)}"><div class="sn-pair"><figure><img src="${esc(p.thisYear.url)}" alt="" loading="lazy" width="320" height="320"><figcaption>${tr(L, `今年・${mo}月`, `This year · ${mo}`)}</figcaption></figure><figure><img src="${esc(p.before.url)}" alt="" loading="lazy" width="320" height="320"><figcaption>${esc(beforeLabel)}</figcaption></figure></div><div class="sn-b"><div class="sn-nm">${esc(p.name)}</div><div class="sn-m">${tr(L, `同じ場所の、今年と${yb === data.year - 1 ? "去年" : `${yb}年`}の${mo}月。${dateText(p.thisYear.at, L)}と${dateText(p.before.at, L)}の記録`, `The same place in ${mo}: ${dateText(p.thisYear.at, L)} and ${dateText(p.before.at, L)}`)}</div></div></a>`;
   }).join("");
-  const finds = data.finds.map((f) => `<a class="sn-row" data-region-calendar-find="${esc(f.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(f.id)}`)}">${f.url ? `<img src="${esc(f.url)}" alt="" loading="lazy" width="56" height="56">` : `<span class="sn-ph" aria-hidden="true"></span>`}<span><div class="sn-t">${esc(f.label)}</div><div class="sn-d">${esc([f.placeName, dateText(f.at, L)].filter(Boolean).join("・"))}</div></span></a>`).join("");
+  const finds = data.finds.map((f) => `<a class="sn-row" data-region-calendar-find="${esc(f.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(f.id)}`)}">${f.url ? `<img src="${esc(f.url)}" alt="" loading="lazy" width="56" height="56">` : `<span class="sn-ph" aria-hidden="true"></span>`}<span><div class="sn-t">${esc(f.label || tr(L, "名前をまだ決めていない記録", "A record not yet named"))}</div><div class="sn-d">${esc([f.placeName, dateText(f.at, L)].filter(Boolean).join("・"))}</div></span></a>${f.placeId && f.placeName ? `<a class="sn-place" data-region-calendar-find-place="${esc(f.placeId)}" href="${esc(`${prefix}/places/${encodeURIComponent(f.placeId)}`)}">${tr(L, `${esc(f.placeName)}のページを見る`, `See ${esc(f.placeName)}`)}</a>` : ""}`).join("");
   const empty = data.pairs.length === 0 && data.finds.length === 0;
+  const monthCount = data.monthCounts[mo - 1] ?? 0;
   const others = data.monthCounts.map((n, i) => ({ m: i + 1, n })).filter((x) => x.n > 0 && x.m !== mo);
   const nearestList = (data.nearest.length ? others.filter((x) => data.nearest.includes(x.m)) : others.slice(0, 3));
   const otherRows = nearestList.map((x) => `<a class="sn-go" data-region-calendar-other="${x.m}" href="${esc(`${base}/calendar/${x.m}`)}">${tr(L, `${esc(data.area)}の${x.m}月`, `${esc(data.area)} · month ${x.m}`)}<span>${tr(L, `記録 ${x.n}件`, `${x.n} records`)}${CHEV_ICON}</span></a>`).join("");
@@ -336,7 +348,7 @@ export function renderRegionCalendarPage(options: {
     <a class="rs-all" data-region-calendar-back="1" href="${esc(base)}">${tr(L, `${esc(data.area)}のページへ戻る`, `Back to ${esc(data.area)}`)}</a>
     ${nearHint}${pairs}
     ${finds ? `<div class="rs-shelf-h sn-h"><h2>${tr(L, "今月の発見", "Finds this month")}</h2></div>${finds}` : ""}
-    ${empty && !data.nearest.length ? `<p class="rs-foot" data-region-calendar-empty="1">${tr(L, "この月の記録はまだありません", "No records this month yet.")}</p>` : ""}
+    ${empty && !data.nearest.length ? (monthCount > 0 ? `<p class="rs-foot" data-region-calendar-empty="1">${tr(L, `この月の記録は${monthCount}件あります。名前や写真がそろうと、ここに並びます`, `${monthCount} records this month. They will appear here once named or photographed.`)}</p>` : `<p class="rs-foot" data-region-calendar-empty="1">${tr(L, "この月の記録はまだありません", "No records this month yet.")}</p>`) : ""}
     ${otherRows ? `<div class="rs-shelf-h sn-h"><h2>${tr(L, "ほかの月", "Other months")}</h2></div>${otherRows}` : ""}
   </div>`;
   const title = tr(L, `${data.area}の観察暦 ${mo}月`, `${data.area} observation calendar, month ${mo}`);

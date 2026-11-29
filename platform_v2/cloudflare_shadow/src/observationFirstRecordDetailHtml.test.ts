@@ -2189,3 +2189,13 @@ test("coarse AI stop displays AIの見立て：落葉広葉樹類（ここまで
   assert.match(html, /葉の表裏.*枝.*花や実/u);
   assert.doesNotMatch(html, /未同定/u);
 });
+
+test("record page links to the identify page for signed-in viewers and owners only", () => {
+  const base = { title: "庭の観察", observedLabel: "2026年7月22日 18:00", note: null, media: [], actionNonce: "n" };
+  const viewer = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: true });
+  assert.match(viewer, /<a href="\/ja\/identify" data-of-link="identify">同定ページへ<\/a>/);
+  const owner = renderObservationFirstRecordDetailHtml(detail, { ...base, viewerAuthenticated: true });
+  assert.match(owner, /data-of-link="identify">同定ページへ</);
+  const anon = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: false });
+  assert.doesNotMatch(anon, /data-of-link="identify"/);
+});

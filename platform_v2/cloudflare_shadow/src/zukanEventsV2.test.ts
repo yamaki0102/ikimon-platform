@@ -25,7 +25,7 @@ const day = (offsetDays: number, hour = 9) => {
   return `${ymd}T${String(hour).padStart(2, "0")}:00:00+09:00`;
 };
 
-function fixture(t: test.TestContext) {
+function fixture(t: test.TestContext, empty = false) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(`
@@ -45,6 +45,7 @@ function fixture(t: test.TestContext) {
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, processing_state TEXT, uploaded_at TEXT, mime TEXT, public_derivative_key TEXT);
     INSERT INTO places VALUES ('pl1', 'みなと通り');
   `);
+  if (empty) return sqliteObsDb(sqlite);
   const ev = sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, location_lat, location_lng, started_at, ended_at, config_json, field_id) VALUES (?,?,?,?,?,?,?,?,?,?)");
   const cfg = JSON.stringify({ meetingPoint: "北口 7:50", bring: "買い物袋・飲み物", nearestStation: "浜松駅", parking: "公園の駐車場（無料）", cautions: "足元に注意", capacity: 15, eventKind: "観察会", schedule: ["8:00 集合", { time: "8:30", title: "朝市を歩く" }] });
   ev.run("up2", "c-up2", "二つ目の朝市", "org", 35.0, 139.0, day(10), day(10, 11), cfg, "pl1");
@@ -164,4 +165,12 @@ test("detail en/es/pt-br chrome has no Japanese labels and scripts parse", async
   }
   const ja = await (await handleEventsV2Detail("td", "ja", { userId: "u1" }, db)).text();
   assert.match(ja, /チェックインする/);
+});
+
+test("events list empty state points to everyone's public records, not the personal library", async (t) => {
+  const db = fixture(t, true);
+  const html = await (await handleEventsV2List(new URL("https://x.test/ja/community/events"), "ja", null, db)).text();
+  assert.match(html, /data-events-empty="1"/);
+  assert.match(html, /href="\/ja\/records\?view=public"[^>]*>みんなの記録を見る</);
+  assert.doesNotMatch(html, /href="\/ja\/library"[^>]*>みんなの記録を見る</);
 });

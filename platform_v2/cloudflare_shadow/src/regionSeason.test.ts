@@ -232,3 +232,22 @@ test("season shelf fallback: places with a record in this month fill in after pe
   const zero = await loadRegionSeason(db as never, AREA, NOW, async () => new Map(), never);
   assert.equal(zero.cards.length, 0);
 });
+
+test("calendar: a month with a counted record never says there are no records (count and page agree)", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "u1n", "2026-11-12T09:00:00+09:00", "", "pA");
+  const data = await loadRegionCalendar(db as never, AREA, 11, NOW, photosFor({}), never);
+  assert.equal(data.monthCounts[10], 1);
+  assert.equal(data.finds.length, 1);
+  assert.equal(data.finds[0]!.placeId, "pA");
+  const html = renderRegionCalendarPage({ data, lang: "ja", authenticated: false });
+  assert.doesNotMatch(html, /この月の記録はまだありません/);
+  assert.match(html, /名前をまだ決めていない記録/);
+  assert.match(html, /data-region-calendar-find-place="pA"/);
+  const blockedData = await loadRegionCalendar(db as never, AREA, 11, NOW, photosFor({}), async () => true);
+  const blockedHtml = renderRegionCalendarPage({ data: blockedData, lang: "ja", authenticated: false });
+  assert.doesNotMatch(blockedHtml, /この月の記録はまだありません/);
+  assert.match(blockedHtml, /この月の記録は1件あります/);
+});

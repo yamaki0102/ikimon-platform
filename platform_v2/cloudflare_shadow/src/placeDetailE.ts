@@ -164,7 +164,7 @@ export function renderPlaceE(input: PlaceEInput): string {
   const primary = (label: string) => `<a class="gpd-primary" href="${e(input.recordHref)}" data-pe-record>${CAMERA}<span>${e(label)}</span></a>`;
 
   const hostLink = input.nocosilEventHref ? `<p class="pe-host" data-pe-host-event><a href="${e(input.nocosilEventHref)}" rel="noopener">${e(c.hostEvent)}</a></p>` : "";
-  const regionHtml = input.regionLink ? `<p class="pe-host" data-pe-region><a href="${e(input.regionLink.href)}">${e(input.regionLink.label)}</a></p>` : "";
+  const regionHtml = input.regionLink ? `<p class="pe-host" data-pe-region><a href="${e(input.regionLink.href)}">${e(input.regionLink.label)}</a> <a data-pe-events href="${e(`${input.regionLink.href}/events`)}">${/^\/ja/.test(input.regionLink.href) ? "この地域のイベント" : "Events in this region"}</a></p>` : "";
   let main: string;
   if (!input.hasRecords) {
     main = `<section class="pe-empty" data-pe-empty><i>${IMG}</i><h2>${e(input.suppressed ? c.pendingTitle : c.emptyTitle)}</h2><p>${e(input.suppressed ? c.pendingBody : c.emptyBody)}</p><div class="pe-actions">${primary(input.suppressed ? c.record : c.first)}</div></section>${hostLink}${regionHtml}`;
