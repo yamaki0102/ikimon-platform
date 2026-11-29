@@ -697,3 +697,37 @@ test("library v2 list density: 60px mobile thumbs and visit block within 125px b
   assert.ok(total <= 125, `block height ${total}`);
   assert.ok(pt + pb <= 12);
 });
+
+test("library v2 loads every photo of a record: 4 small thumbs + +1, day count equals photo total, fallback icon", async () => {
+  const { loadUserLibraryV2Data } = await import("./zukanLibraryV2");
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, note TEXT, exact_lat REAL, exact_lng REAL, public_area_label TEXT, visibility TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, duration_ms INTEGER, processing_state TEXT, public_derivative_key TEXT, uploaded_at TEXT);
+  `);
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, public_area_label, visibility) VALUES (?,?,?,?,?)").run("o-multi", "u1", "2026-11-20T10:00:00+09:00", "浜松市", "private");
+  for (let i = 1; i <= 5; i += 1) {
+    sqlite.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?)").run(`a${i}`, "o-multi", "image/webp", null, "uploaded", `derived/o-multi-${i}/display.webp`, `2026-11-20T01:0${i}:00Z`);
+  }
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+      };
+      return stmt;
+    },
+  } as unknown as Env["OBS_DB"];
+  const env = { OBS_DB: db, CORE_DB: db } as unknown as Env;
+  const { visits } = await loadUserLibraryV2Data(env, "u1");
+  assert.equal(visits.length, 1);
+  assert.equal(visits[0]!.photos.length, 5);
+  const html = renderLibraryV2Page({ visits, lang: "ja", authenticated: true, cspNonce: "n1" });
+  assert.equal((html.match(/<img [^>]*data-zv2l-img/g) ?? []).length, 4);
+  assert.match(html, /zv2l-more-ov">\+1</);
+  assert.match(html, /data-library-day-count="5"/);
+  assert.match(html, /<img src="\/derived-transform\/w360\/derived\/o-multi-\d\/display\.webp"/);
+  assert.match(html, /data:image\/svg\+xml/);
+  assert.match(html, /<script nonce="n1">\(function\(\)\{function m\(i\)\{i\.classList\.add\("zv2l-imgfail"\)/);
+});
