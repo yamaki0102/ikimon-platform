@@ -3,7 +3,8 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createHmac, randomBytes, createHash } from "node:crypto";
-import * as bcrypt from "bcryptjs";
+import * as bcryptModule from "bcryptjs";
+const bcrypt = ((bcryptModule as unknown as { default?: typeof bcryptModule }).default ?? bcryptModule) as typeof bcryptModule;
 import { worker } from "./index";
 import { handleJourneySession, journeyReadOnlyGuard, ACCEPTANCE_DISPLAY_NAME, ACCEPTANCE_EMAIL, ACCEPTANCE_IDENTITY, ACCEPTANCE_USER_ID, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
 
