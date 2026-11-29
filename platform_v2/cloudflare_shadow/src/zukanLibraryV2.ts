@@ -375,7 +375,8 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-btn-main{display:flex;align-items:center;justify-content:center;min-height:48px;width:100%;max-width:320px;margin:22px auto 0;padding:12px 18px;border-radius:999px;background:var(--green);color:#fff!important;font-size:16px;font-weight:800;text-decoration:none;border:0;cursor:pointer}
 .zv2l-btn-sub,.zv2l-btn-sub:visited{display:flex;align-items:center;justify-content:center;min-height:48px;width:100%;max-width:320px;margin:12px auto 0;padding:12px 18px;border-radius:999px;border:1.5px solid var(--green);background:#fff;color:var(--green);font-weight:700;text-decoration:none;white-space:nowrap}
 .zv2l-btn-main svg{width:20px;height:20px;margin-right:8px}
-.zv2l-zlink{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:44px;margin-top:14px;font-size:15px;font-weight:700;color:var(--link)!important;text-decoration:none}
+.zv2l-zlink{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:44px;margin-top:14px;font-size:15px;font-weight:700;color:var(--green)!important;text-decoration:none}
+.zv2l-zlink:visited{color:var(--green)!important}
 .zv2l-sort{display:flex;gap:8px;margin-top:10px}
 .zv2l-sort a.zv2l-sp,.zv2l-sort a.zv2l-sp:link,.zv2l-sort a.zv2l-sp:visited,.zv2l-sort a.zv2l-sp:hover,.zv2l-sort a.zv2l-sp:active,.zv2l-sort a.zv2l-sp:focus-visible,body[data-zukan-app-experience] .zv2l-sort a.zv2l-sp:visited,body[data-zukan-design] .zv2l-sort a.zv2l-sp:visited{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid #DDE2DC;background:#fff;color:#3C4A41;font-size:14px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;text-decoration:none}
 .zv2l-sort a.zv2l-sp.on,.zv2l-sort a.zv2l-sp.on:link,.zv2l-sort a.zv2l-sp.on:visited,.zv2l-sort a.zv2l-sp.on:hover,.zv2l-sort a.zv2l-sp.on:active,body[data-zukan-app-experience] .zv2l-sort a.zv2l-sp.on:visited,body[data-zukan-design] .zv2l-sort a.zv2l-sp.on:visited{border-color:var(--green);color:var(--green);background:#EFF3EE}
@@ -433,8 +434,11 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const faceTitle = reportTitle;
   const faceIsReport = reportTitle !== "";
   const generic = (v: string): string => (v === "身近な場所" ? "" : v);
-  const metaPlace = generic(visit.placeName.trim()) || generic(visit.areaLabel.trim()) || (isEn ? "No place set" : "場所未設定");
-  const metaParts = [metaPlace, visit.timeRangeLabel].filter(Boolean);
+  const metaPlace = generic((visit.placeName ?? "").trim()) || generic((visit.areaLabel ?? "").trim()) || (isEn ? "No place set" : "場所未設定");
+  const countParts: string[] = [];
+  if (visit.photos.length > 0) countParts.push(isEn ? `${visit.photos.length} ${visit.photos.length === 1 ? "photo" : "photos"}` : `写真${visit.photos.length}枚`);
+  if (visit.videos.length > 0) countParts.push(isEn ? `${visit.videos.length} ${visit.videos.length === 1 ? "video" : "videos"}` : `動画${visit.videos.length}本`);
+  const metaParts = [metaPlace, visit.timeRangeLabel, ...countParts].filter(Boolean);
   const mediaAll = [...visit.photos, ...visit.videos];
   const hasMore = mediaAll.length > 4;
   const shown = hasMore ? (visit.videos.length > 0 ? [...visit.photos.slice(0, 2), visit.videos[0]!] : mediaAll.slice(0, 3)) : mediaAll;
@@ -462,11 +466,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
     : "";
 
   const typeParts: string[] = [];
-  const nPhoto = visit.photos.length;
-  const nVideo = visit.videos.length;
   const nAudio = visit.audios.length;
-  if (nPhoto > 0 && hasMore) typeParts.push(`<span class="zv2l-vt">${ICONS.photo}<span class="nw">${isEn ? `${nPhoto} ${nPhoto === 1 ? "photo" : "photos"}` : `写真${nPhoto}枚`}</span></span>`);
-  if (nVideo > 0 && hasMore) typeParts.push(`<span class="zv2l-vt">${ICONS.video}<span class="nw">${isEn ? `${nVideo} ${nVideo === 1 ? "video" : "videos"}` : `動画${nVideo}本`}</span></span>`);
   if (nAudio > 0) typeParts.push(`<span class="zv2l-vt">${ICONS.audio}<span class="nw">${isEn ? `${nAudio} ${nAudio === 1 ? "sound" : "sounds"}` : `音${nAudio}つ`}</span></span>`);
   if (visit.report) typeParts.push(`<span class="zv2l-vt">${ICONS.report}<span class="nw">${isEn ? "Field report" : "フィールドレポート"}</span></span>`);
   if (visit.eventParticipation) {

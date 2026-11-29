@@ -14,7 +14,7 @@ import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
 import { checkFieldNameAvailability, getWaitlistStatusForEmail } from "./zukanEntryScreens";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
-import { ownerAreaLabelFromInput, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
   isWeakTaxonLabel,
@@ -5637,6 +5637,7 @@ export const worker = {
     ctx.waitUntil(runRecordHealthCheck(env).catch(() => null));
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
+    ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
   },
 
   async queue(batch: { messages: Array<{ body: MediaJob | AlertDeliveryJob }> }, env: Env): Promise<void> {
@@ -30294,7 +30295,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   const placeId = normalizeOptionalId(input.siteId) ?? `place:${publicCell}`;
   const visibility = input.visibility === "private" || locationUnset ? "private" : "public";
   const publicAreaLabel = visibility === "public" && locationShareMode !== "hidden"
-    ? resolveSafePublicAreaLabel(input)
+    ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input)))
     : null;
   const dataRights = normalizeObservationDataRightsNative(input.dataRights ?? input.sourcePayload?.dataRights);
   const civicContext = buildObservationCivicContextNative(input, visitId, occurrenceId);
@@ -30498,7 +30499,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   observationBatchIssued = true;
   await env.OBS_DB.batch(observationBatch);
   if (visibility === "private" && !locationUnset) {
-    await saveOwnerAreaLabel(env, visitId, ownerAreaLabelFromInput(input));
+    await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input));
   }
 
   if (!locationUnset) await insertCompatibleAutoEnvironmentRecordIfPresent({
