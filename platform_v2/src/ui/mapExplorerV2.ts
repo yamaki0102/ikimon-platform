@@ -308,6 +308,17 @@ a.zv2-prow{text-decoration:none;color:inherit}
   .zv2-pt .zv2-sheet{position:fixed}
   .zv2-pt .zv2-sheet:not([data-has-detail="1"]){display:none}
 }
+@media(max-width:767px){
+  .zv2-pt .zv2-stage{height:calc(100vh - 166px - env(safe-area-inset-bottom));height:calc(100dvh - 166px - env(safe-area-inset-bottom));min-height:300px}
+  .zv2-pt .zv2-plist{position:fixed;left:0;right:0;bottom:calc(70px + env(safe-area-inset-bottom));z-index:28;flex:none;height:96px;overflow:hidden;padding:0 16px;border-radius:20px 20px 0 0;box-shadow:0 -3px 18px rgba(9,25,16,.22);transition:height 240ms cubic-bezier(.2,.8,.2,1)}
+  .zv2-pt .zv2-plist[data-open="1"]{height:52vh;height:52dvh;overflow-y:auto;padding-bottom:16px}
+  .zv2-pt .zv2-plist:not([data-open="1"]) .zv2-pcount,.zv2-pt .zv2-plist:not([data-open="1"]) .zv2-prow,.zv2-pt .zv2-plist:not([data-open="1"]) .zv2-psec{display:none}
+  .zv2-plgrab{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;border:0;background:#fff;padding:0;cursor:pointer}
+  .zv2-plgrab::before{content:"";width:44px;height:5px;border-radius:3px;background:#DDE2DC}
+  .zv2-chips{flex-wrap:nowrap;align-items:center}
+  .zv2-chips-div{flex:none;width:1px;height:24px;background:#B9C4BB}
+  .zv2-mz-chips.zv2-mz-merged{display:none}
+}
 .zv2-stage{display:contents}
 `;
 
@@ -408,7 +419,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       ${ICON_SEARCH}
       <input id="zv2-search-m" class="zv2-sinput" type="search" placeholder="${isEn ? "Search places or records" : "場所や記録を探す"}" aria-label="${isEn ? "Search places or records" : "場所や記録を探す"}" />
     </label>
-    <div class="zv2-chips" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
+    <div class="zv2-chips" id="zv2-chips-m" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
     <div class="zv2-sdrop" id="zv2-sdrop" role="listbox" hidden></div>
   </div>
 
@@ -604,7 +615,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     var zeroRows = top.filter(function (r) { return rcOf(r.p) === 0; });
     function dist(r) { return '<span style="white-space:nowrap">' + (EN ? fmtDist(r.d) + ' away' : 'ここから ' + fmtDist(r.d)) + '</span>'; }
     function href(p) { return esc(placeHref(p.placeId)); }
-    var h = '<h2 class="zv2-st">' + t('近くの場所', 'Nearby places') + '</h2>';
+    var plLbl = t('近くの場所を開閉', 'Toggle nearby places');
+    var h = '<button type="button" class="zv2-plgrab" data-zv2-pl-toggle="1" aria-label="' + plLbl + '"></button><h2 class="zv2-st">' + t('近くの場所', 'Nearby places') + '</h2>';
     h += '<div class="zv2-pcount">' + t('地図に出ている場所です。近い順に並んでいます。', 'Places shown on the map, nearest first.') + '</div>';
     h += recRows.map(function (r) {
       var p = r.p;
@@ -1222,6 +1234,10 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         renderUI();
         return;
       }
+      if (t.hasAttribute('data-zv2-pl-toggle') && plistEl) {
+        plistEl.setAttribute('data-open', plistEl.getAttribute('data-open') === '1' ? '0' : '1');
+        return;
+      }
       var selId = t.getAttribute('data-zv2-select-place');
       if (selId) { selectPlace(selId); return; }
       if (t.hasAttribute('data-zv2-zero-toggle')) {
@@ -1445,13 +1461,28 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   function mzRenderChips() {
     var el = document.getElementById('zv2-mz-chips');
     if (!el) return;
+    var cm = document.getElementById('zv2-chips-m');
+    var mob = !!(window.matchMedia && window.matchMedia('(max-width:767px)').matches) && !!cm;
+    if (cm) cm.querySelectorAll('.zv2-mzin').forEach(function (n) { n.remove(); });
     var vis = mzVisibleSite();
+    el.classList.toggle('zv2-mz-merged', mob);
     el.hidden = !vis;
     if (!vis) { el.innerHTML = ''; return; }
     var rcN = typeof vis.recordCount === 'number' ? vis.recordCount : 0;
     var rcTxt = rcN > 0 ? (EN ? ' · ' + rcN + (vis.recordsCapped ? '+' : '') + ' records' : '・記録' + rcN + (vis.recordsCapped ? '件以上' : '件')) : '';
-    el.innerHTML = '<span class="zv2-mz-site">' + esc((vis.label || vis.name || '') + rcTxt) + '</span>' + mzChipsHtml();
-    el.querySelectorAll('[data-zv2-mz]').forEach(function (b) {
+    var host = mob ? cm : el;
+    if (mob) {
+      el.innerHTML = '';
+      var wrap = document.createElement('span');
+      wrap.className = 'zv2-mzin';
+      wrap.style.display = 'contents';
+      wrap.innerHTML = '<span class="zv2-chips-div" aria-hidden="true"></span>' + mzChipsHtml();
+      cm.appendChild(wrap);
+      host = wrap;
+    } else {
+      el.innerHTML = '<span class="zv2-mz-site">' + esc((vis.label || vis.name || '') + rcTxt) + '</span>' + mzChipsHtml();
+    }
+    host.querySelectorAll('[data-zv2-mz]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-zv2-mz');
         MZ.show[k] = !MZ.show[k];

@@ -83,3 +83,24 @@ test("no request loop from list rendering", () => {
   const fetchCalls = script.match(/fetchPlaces\(\)/g) ?? [];
   assert.ok(fetchCalls.length <= 4);
 });
+
+test("mobile: collapsed list peek, map-dominant stage, single chip row", () => {
+  const html = renderMapExplorerV2Document({ ...base, placeTab: true });
+  const m = html.match(/@media\(max-width:767px\)\{([\s\S]*?)\n\}/);
+  assert.ok(m);
+  const css = m![1]!;
+  assert.match(css, /\.zv2-pt \.zv2-stage\{height:calc\(100vh - 166px[^}]*height:calc\(100dvh - 166px/);
+  assert.match(css, /\.zv2-pt \.zv2-plist\{position:fixed[^}]*height:96px/);
+  assert.match(css, /\.zv2-plist\[data-open="1"\]\{height:52vh;height:52dvh/);
+  assert.match(css, /\.zv2-plgrab\{[^}]*min-height:44px/);
+  assert.match(css, /\.zv2-chips\{flex-wrap:nowrap/);
+  assert.match(css, /\.zv2-mz-chips\.zv2-mz-merged\{display:none\}/);
+  assert.ok(html.includes('id="zv2-chips-m"'));
+  const vh = 812, stage = vh - 166;
+  assert.ok(stage / vh >= 0.6);
+  assert.ok((stage - 124) / vh >= 0.6 - 0.2);
+  assert.ok(!/data-open="1"/.test(html.slice(html.indexOf('id="zv2-plist"') - 40, html.indexOf('id="zv2-plist"') + 80)));
+  const script = clientScript(html);
+  assert.ok(script.includes("data-zv2-pl-toggle"));
+  assert.ok(script.includes("zv2-chips-m"));
+});
