@@ -84,7 +84,7 @@ export async function handleNearbyEventsPageRoute(
         })
         .join("")}</ul>`
     : `<p class="ze-empty">${isEn ? "No events are open for joining right now. Browse everyone's records in the meantime." : "いま参加できるイベントはまだありません。それまで、みんなの記録を見てみましょう。"}</p>
-       <a class="ze-btn" href="${escapeHtml(`${prefix}/library`)}">${isEn ? "See everyone's records" : "みんなの記録を見る"}</a>`;
+       <a class="ze-btn" href="${escapeHtml(`${prefix}/records?view=public`)}">${isEn ? "See everyone's records" : "みんなの記録を見る"}</a>`;
 
   const bodyHtml = `<style>${ZUKAN_EVENT_CSS}</style><div class="ze" data-event-view="f5" style="max-width:720px">
     <h1 style="margin:0;font-size:1.5rem">${isEn ? "Nearby events" : "近くのイベント"}</h1>

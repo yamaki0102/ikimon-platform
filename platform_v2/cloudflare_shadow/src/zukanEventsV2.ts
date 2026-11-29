@@ -457,7 +457,7 @@ export async function handleEventsV2List(url: URL, lang: Lang, session: SessionL
       : q
         ? `<p class="ze-empty" data-events-empty="1">${en ? `No events match "${escapeHtml(q)}". Try different words.` : `「${escapeHtml(q)}」に合う行事は見つかりませんでした。ことばを変えて探してみてください。`}</p>`
         : `<p class="ze-empty" data-events-empty="1">${t("近くでは、まだ行事が開かれていません。行事が開かれたら、ここに出ます。それまで、みんなの記録を見てみましょう。", "No events are being held nearby yet. They will appear here once scheduled. In the meantime, browse everyone's records.")}</p>
-         <a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/library`)}">${t("みんなの記録を見る", "See everyone's records")}</a>`;
+         <a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/records?view=public`)}">${t("みんなの記録を見る", "See everyone's records")}</a>`;
   const recentHtml = recent.length > 0
     ? `<section class="zev-sec"><h2>${t("最近の観察会", "Recent observation events")}</h2><ul class="ze-list" data-events-recent="1">${recent.map((e) => listRow(prefix, e, lang)).join("")}</ul></section>`
     : "";
