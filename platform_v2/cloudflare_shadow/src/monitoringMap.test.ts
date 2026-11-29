@@ -134,3 +134,14 @@ test("map page: unset points never reach the client (api filters, page has no co
   assert.ok(!on.includes(SITE.siteId));
   assert.ok(!on.includes("小川の橋"));
 });
+
+test("map page: site chips sit above topbar, outside mapwrap, and show only when a site is in view", () => {
+  const on = renderMapExplorerV2Document({ ...base, monitoringMapApi: MONITORING_MAP_API_PATH });
+  assert.match(on, /\.zv2-mz-chips\{[^}]*z-index:22[^}]*pointer-events:auto/);
+  assert.ok(on.indexOf('id="zv2-mz-chips"') > on.indexOf('id="zv2-mz-card"'));
+  assert.match(on, /id="zv2-mz-card"[^>]*><\/div>\s*<\/div>\s*<div class="zv2-mz-chips"/);
+  assert.match(on, /function mzVisibleSite\(\)/);
+  assert.match(on, /map\.on\('moveend', function \(\) \{\s*mzRenderChips\(\);/);
+  assert.match(on, /zv2-mz-site/);
+  assert.match(on, /vis\.label/);
+});
