@@ -339,14 +339,16 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-vmeta.first{margin-top:0}
 .zv2l-report{margin-top:12px;background:#F7F7F3;border-radius:10px;padding:13px 15px}
 .zv2l-rb{font-size:14.5px;color:#3C4A41;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.zv2l-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:12px}
-.zv2l-grid.one{grid-template-columns:1fr}
-.zv2l-grid.one img{aspect-ratio:4/3;height:auto;max-height:none;object-fit:cover}
-.zv2l-grid img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#EFF3EE;border-radius:8px}
-.zv2l-cellv{position:relative;display:block}
-.zv2l-vbadge{position:absolute;left:8px;bottom:8px;width:30px;height:30px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
-.zv2l-vbadge svg{width:15px;height:15px}
-.zv2l-more-tile{aspect-ratio:4/3;background:#F7F7F3;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;line-height:1.35;color:var(--green);font-size:15px;font-weight:800}
+.zv2l-grid{display:grid;grid-template-columns:repeat(4,minmax(0,80px));gap:6px;margin-top:10px}
+.zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:#EFF3EE;border-radius:8px}
+.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1}
+.zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
+.zv2l-vbadge svg{width:12px;height:12px}
+.zv2l-more-ov{position:absolute;inset:0;border-radius:8px;background:rgba(9,25,16,.58);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;white-space:nowrap}
+.zv2l-crow{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:10px;padding:0 10px;background:#F7F7F3;border-radius:8px;color:#3C4A41;font-size:14.5px;line-height:1.4}
+.zv2l-crow svg.zv2l-ic{width:18px;height:18px;flex:none;color:var(--green)}
+.zv2l-crow .zv2l-ct{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:768px){.zv2l-grid{grid-template-columns:repeat(4,minmax(0,120px));gap:8px}}
 .zv2l-arow{display:flex;align-items:center;gap:12px;background:#F7F7F3;border-radius:12px;padding:12px 14px;margin-top:8px}
 .zv2l-vmeta+.zv2l-arow,.zv2l-vmeta+.zv2l-visit-link .zv2l-arow{margin-top:12px}
 .zv2l-aplay{width:44px;height:44px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
@@ -437,30 +439,25 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const metaPlace = generic((visit.placeName ?? "").trim()) || generic((visit.areaLabel ?? "").trim()) || (isEn ? "No place set" : "場所未設定");
   const metaParts = [metaPlace, visit.timeRangeLabel].filter(Boolean);
   const mediaAll = [...visit.photos, ...visit.videos];
-  const hasMore = mediaAll.length > 4;
-  const shown = hasMore ? (visit.videos.length > 0 ? [...visit.photos.slice(0, 2), visit.videos[0]!] : mediaAll.slice(0, 3)) : mediaAll;
+  const maxThumbs = 4;
+  const shown = mediaAll.slice(0, maxThumbs);
+  const restCount = mediaAll.length - shown.length;
   let gridHtml = "";
   if (shown.length > 0) {
-    const cells = shown.map((m) =>
-      m.isVideo
-        ? `<span class="zv2l-cellv"><img src="${esc(m.url)}" alt="" loading="lazy"><span class="zv2l-vbadge">${ICONS.play}</span></span>`
-        : `<img src="${esc(m.url)}" alt="" loading="lazy">`,
-    );
-    if (hasMore) {
-      const restItems = mediaAll.filter((m) => !shown.includes(m));
-      const restVideos = restItems.filter((m) => m.isVideo).length;
-      const restPhotos = restItems.length - restVideos;
-      const labels: string[] = [];
-      if (restPhotos > 0) labels.push(isEn ? `${restPhotos} more ${restPhotos === 1 ? "photo" : "photos"}` : `あと写真${restPhotos}枚`);
-      if (restVideos > 0) labels.push(isEn ? `${restVideos} more ${restVideos === 1 ? "video" : "videos"}` : `${restPhotos > 0 ? "" : "あと"}動画${restVideos}本`);
-      cells.push(`<span class="zv2l-more-tile">${labels.map((l) => `<span class="nw">${l}</span>`).join("")}${ICONS.chev}</span>`);
-    }
-    gridHtml = `<div class="${mediaAll.length === 1 ? "zv2l-grid one" : "zv2l-grid"}">${cells.join("")}</div>`;
+    const cells = shown.map((m, i) => {
+      const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
+      const img = `<img src="${esc(m.url)}" alt="" loading="lazy">`;
+      if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
+      return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
+    });
+    gridHtml = `<div class="zv2l-grid" data-library-thumbs="${shown.length}">${cells.join("")}</div>`;
   }
 
-  const reportHtml = visit.report?.body
-    ? `<div class="zv2l-report"><div class="zv2l-rb">${esc(visit.report.body)}</div></div>`
-    : "";
+  const crowText = visit.report ? (visit.report.body || visit.report.title || "") : "";
+  const crowParts: string[] = [];
+  if (visit.report) crowParts.push(`<span class="zv2l-crow">${ICONS.report}<span class="zv2l-ct">${esc(crowText || (isEn ? "Field report" : "フィールドレポート"))}</span></span>`);
+  for (const a of visit.audios) crowParts.push(`<span class="zv2l-crow">${ICONS.audio}<span class="zv2l-ct">${esc(a.title)}</span></span>`);
+  const reportHtml = shown.length === 0 ? crowParts.join("") : "";
 
   const typeParts: string[] = [];
   const nAudio = visit.audios.length;
