@@ -119,6 +119,7 @@ export interface Env extends PrototypeEnvironment {
   PLACE_DB?: D1Database;
   EXTERNAL_FETCH_ENABLED?: string;
   PLACE_CATEGORY_BACKFILL?: string;
+  PLACE_FACTS_BACKFILL?: string;
   ASSET_BUCKET: R2Bucket;
   IMAGES?: ImagesBinding;
   AI?: WorkersAiBinding;
