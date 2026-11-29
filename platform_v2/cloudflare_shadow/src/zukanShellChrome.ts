@@ -164,8 +164,9 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     : "";
   const feedbackFootHtml = `<p class="zt-feedback-foot"><a data-zukan-otayori-menu="1" href="${feedbackHref}">${feedbackLabel}</a></p>`;
   const prefetchUrls = [...items.filter((it) => it[0] !== options.activeNav).map((it) => it[1]), `${prefix}/record`].filter((u, i, a) => a.indexOf(u) === i && u !== options.pathname);
-  const prefetchHtml = options.nonce && prefetchUrls.length
-    ? `<script type="speculationrules" nonce="${esc(options.nonce)}">${JSON.stringify({ prefetch: [{ source: "list", urls: prefetchUrls, eagerness: "eager" }] }).replace(/</g, "\\u003c")}</script>`
+  const specNonceAttr = options.nonce ? ` nonce="${esc(options.nonce)}"` : "";
+  const prefetchHtml = prefetchUrls.length
+    ? `<script type="speculationrules"${specNonceAttr}>${JSON.stringify({ prerender: [{ source: "list", urls: prefetchUrls.filter((u) => u !== `${prefix}/record`), eagerness: "moderate" }], prefetch: [{ source: "list", urls: prefetchUrls, eagerness: "eager" }] }).replace(/</g, "\\u003c")}</script>`
     : "";
   return { sidebarHtml, topbarHtml, searchHtml, bottomNavHtml: `${bottomNavHtml}${avatarScriptHtml}${prefetchHtml}`, feedbackFootHtml };
 }
