@@ -667,3 +667,12 @@ test("library v2 zero-record state links to everyone's public records", () => {
   assert.match(html, /data-library-empty="1"/);
   assert.match(html, /data-library-empty-public="1" href="\/ja\/records\?view=public"/);
 });
+
+test("visit card event link has no default blue", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./zukanLibraryV2.ts", import.meta.url), "utf8");
+  const rule = src.split("\n").find((l) => l.startsWith(".zv2l-evlink"))!;
+  assert.match(rule, /\.zv2l-evlink:visited/);
+  assert.match(rule, /color:var\(--green\)/);
+  assert.ok(!/var\(--link\)/.test(rule));
+});

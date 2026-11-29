@@ -44,3 +44,12 @@ test("revoke expires issued sessions and bans; enable unbans", () => {
   assert.equal(core.prepare("SELECT banned FROM auth_users").get().banned, 0);
   assert.equal(core.prepare("SELECT count(*) AS n FROM operation_audit WHERE operation_type LIKE 'acceptance.%'").get().n, 2);
 });
+
+test("reseed-media is scoped to acceptance rows and sources exist", async () => {
+  const { buildReseedMediaSql } = await import("./acceptance-identity.mjs");
+  const sql = buildReseedMediaSql().trim().split("\n");
+  assert.equal(sql.length, 4);
+  for (const l of sql) assert.match(l, /^UPDATE asset_ledger SET .* WHERE asset_id='acceptance-v1-asset-\d\d' AND asset_id LIKE 'acceptance-v1-asset-%';$/);
+  assert.ok(!/DELETE|INSERT/.test(sql.join("")));
+  assert.match(sql.join(""), /acceptance-v1b/);
+});
