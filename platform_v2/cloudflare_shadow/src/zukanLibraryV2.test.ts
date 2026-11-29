@@ -727,7 +727,7 @@ test("library v2 loads every photo of a record: 4 small thumbs + +1, day count e
   assert.equal((html.match(/<img [^>]*data-zv2l-img/g) ?? []).length, 4);
   assert.match(html, /zv2l-more-ov">\+1</);
   assert.match(html, /data-library-day-count="5"/);
-  assert.match(html, /<img src="\/derived-transform\/w360\/derived\/o-multi-\d\/display\.webp"/);
+  assert.match(html, /<img src="\/derived-transform\/w200\/derived\/o-multi-\d\/display\.webp" srcset="[^"]*200w, [^"]*360w" sizes="60px" width="60" height="60" alt="" decoding="async" loading="eager" fetchpriority="high"/);
   assert.match(html, /data:image\/svg\+xml/);
   assert.match(html, /<script nonce="n1">\(function\(\)\{function m\(i\)\{i\.classList\.add\("zv2l-imgfail"\)/);
 });

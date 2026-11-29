@@ -448,7 +448,7 @@ function imgFailScript(nonceAttr: string): string {
   return `<script${nonceAttr}>${IMG_FAIL_JS}</script>`;
 }
 
-function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false): string {
+function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false, eager: { left: number } = { left: 0 }): string {
   const soleMedia = visit.photos.length + visit.videos.length === 1 && visit.audios.length === 0 && !visit.report
     ? [...visit.photos, ...visit.videos][0]!
     : null;
@@ -469,7 +469,9 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (shown.length > 0) {
     const cells = shown.map((m, i) => {
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
-      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" data-zv2l-img>`;
+      const hi = eager.left > 0;
+      if (hi) eager.left -= 1;
+      const img = `<img ${sizedImgAttrs(m.url, 200, [200, 360], "60px", esc)} width="60" height="60" alt="" decoding="async" ${hi ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} data-zv2l-img>`;
       if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
       return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
     });
@@ -596,12 +598,13 @@ export function renderLibraryV2Page(options: {
       dayTotals.set(v.dateDay, cur);
     }
     const feed: string[] = [];
+    const eagerThumbs = { left: 8 };
     for (const v of options.visits) {
       if (v.dateDay !== prevDay) {
         feed.push(renderDateDividerHtml(v, isEn, dayTotals));
         prevDay = v.dateDay;
       }
-      feed.push(renderVisitCardHtml(v, prefix, isEn));
+      feed.push(renderVisitCardHtml(v, prefix, isEn, eagerThumbs));
     }
     parts.push(`<div class="zv2l-feed" data-library-feed="1">${feed.join("\n")}</div>`);
     if (options.nextCursor) {

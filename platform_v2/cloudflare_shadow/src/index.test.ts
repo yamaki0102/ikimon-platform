@@ -24300,7 +24300,7 @@ test("production public derived image transform route is bounded and copy-free",
     }), productionEnv);
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "tiny-webp");
-    assert.equal(response.headers.get("cache-control"), "public, max-age=3600");
+    assert.equal(response.headers.get("cache-control"), "public, max-age=86400");
     assert.equal(response.headers.get("vary"), "Accept");
     assert.equal(response.headers.get("x-ikimon-image-transform"), "cloudflare");
     assert.equal(response.headers.get("x-ikimon-image-transform-width"), "680");
@@ -24310,7 +24310,7 @@ test("production public derived image transform route is bounded and copy-free",
     assert.equal(fetchCalls[0]?.init.cf?.image?.width, 680);
     assert.equal(fetchCalls[0]?.init.cf?.image?.fit, "scale-down");
     assert.equal(fetchCalls[0]?.init.cf?.image?.format, "avif");
-    assert.equal(fetchCalls[0]?.init.cf?.image?.quality, 82);
+    assert.equal(fetchCalls[0]?.init.cf?.image?.quality, 78);
     assert.equal(new Headers(fetchCalls[0]?.init.headers).get("accept"), "image/avif,image/webp");
 
     const headResponse = await worker.fetch(new Request("https://ikimon.life/derived-transform/w360/derived/import/20260615/observation_photo/asset-public-cache/display.webp", {
@@ -24522,13 +24522,24 @@ test("public derived image transform reads R2 through Images binding and preserv
     assert.equal(publicResponse.status, 200);
     assert.equal(await publicResponse.text(), "transformed-avif");
     assert.equal(publicResponse.headers.get("content-type"), "image/avif");
-    assert.equal(publicResponse.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+    assert.equal(publicResponse.headers.get("cache-control"), "public, max-age=86400");
     assert.equal(publicResponse.headers.get("vary"), "Accept");
     assert.equal(publicResponse.headers.get("x-ikimon-image-transform-result"), "internal=ok");
     assert.deepEqual(imageCalls, [
       { kind: "transform", options: { fit: "scale-down", width: 680 } },
-      { kind: "output", options: { format: "image/avif", quality: 82, anim: false } }
+      { kind: "output", options: { format: "image/avif", quality: 78, anim: false } }
     ]);
+    imageCalls.length = 0;
+    const thumbResponse = await worker.fetch(new Request(`https://staging.zukan.earth/derived-transform/w200/${publicKey}`, {
+      headers: { accept: "image/avif,image/webp" }
+    }), productionEnv);
+    assert.equal(thumbResponse.status, 200);
+    assert.equal(thumbResponse.headers.get("cache-control"), "public, max-age=86400");
+    assert.deepEqual(imageCalls, [
+      { kind: "transform", options: { fit: "scale-down", width: 200 } },
+      { kind: "output", options: { format: "image/avif", quality: 60, anim: false } }
+    ]);
+    assert.equal(await env.ASSET_BUCKET.get(`transform-cache/w200/avif/${publicKey}`), null);
 
     const unauthenticatedPrivateResponse = await worker.fetch(new Request(`https://staging.zukan.earth/derived-transform/w680/${privateKey}`, {
       headers: { accept: "image/avif,image/webp" }
