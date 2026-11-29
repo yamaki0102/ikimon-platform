@@ -227,6 +227,7 @@ import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvas
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
 import { handleMonitoringRoute } from "./monitoringRoutes";
+import { handleWalkRoute } from "./monitoringCandidatesPage";
 import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
@@ -4147,6 +4148,7 @@ export const worker = {
       }
 
       if (nativePathname === MONITORING_MAP_API_PATH) { const monitoringMapResponse = await handleMonitoringMapApi(request, nativePathname, { env, obsDb: env.OBS_DB, readSession: () => readCompatibleSession(request, env) }); if (monitoringMapResponse) return monitoringMapResponse; }
+      if (nativePathname.startsWith("/walks/") || nativePathname.startsWith("/api/v1/monitoring/walks/")) { const walkNonce = createHtmlCspNonce(); const walkResponse = await handleWalkRoute(request, nativePathname, { env, obsDb: env.OBS_DB, cspNonce: walkNonce, readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(walkNonce, env.ENVIRONMENT === "production") }); if (walkResponse) return walkResponse; }
       if (nativePathname.startsWith("/sites/")) { const monitoringNonce = createHtmlCspNonce(); const monitoringResponse = await handleMonitoringRoute(request, nativePathname, { env, obsDb: env.OBS_DB, cspNonce: monitoringNonce, readSession: () => readCompatibleSession(request, env), headers: () => browserSecurityHeaders(monitoringNonce, env.ENVIRONMENT === "production") }); if (monitoringResponse) return monitoringResponse; }
 
       const parcelPageMatch = nativePathname.match(/^\/parcels\/([^/]+)$/);
