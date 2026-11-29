@@ -29,7 +29,9 @@ function render(items: LibraryV2ObservationInput[]): string {
 
 test("thumbnails carry a load-failure fallback hook", () => {
   const html = render([obs(1, true), obs(2, true)]);
-  assert.match(html, /<img src="\/img\/1\.webp" alt="" loading="lazy" onerror="[^"]*zv2l-grid[^"]*zv2l-nophoto/);
+  assert.ok(!/\sonerror=/.test(html), "inline handlers are blocked by CSP");
+  assert.match(html, /<img src="\/img\/1\.webp" alt="" loading="lazy" data-zv2l-img>/);
+  assert.match(html, /<script[^>]*>[^<]*zv2l-imgfail[^<]*zv2l-grid[^<]*zv2l-nophoto/);
   assert.match(html, /\.zv2l-nophoto \.zv2l-fb\{display:block\}/);
 });
 
