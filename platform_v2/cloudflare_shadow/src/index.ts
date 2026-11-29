@@ -248,7 +248,7 @@ const mapInvasiveRequested = async (request: Request, url: URL, env: Env): Promi
   return mapInvasiveOn(env, session) || mapInvasiveTopChipOn(env, session) || invasiveMapV1On(env, session);
 };
 import { handleZukanPublicParticipationReceiver } from "./zukanPublicParticipationReceiver";
-import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, JOURNEY_USER_ID, withJourneyPrivacy } from "./journeyAuth";
+import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPrincipal, withJourneyPrivacy } from "./journeyAuth";
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
@@ -2798,7 +2798,7 @@ export const worker = {
           let journeySession: SessionSnapshot | null;
           try { journeySession = await readCompatibleSession(request, env, false); }
           catch { return json({ error: "auth_store_unavailable" }, 503, { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow, noarchive" }); }
-          journeyReadOnly = journeySession?.userId === JOURNEY_USER_ID;
+          journeyReadOnly = isReadOnlyPrincipal(journeySession?.userId);
           const journeyGuard = journeyReadOnlyGuard(request, journeySession);
           if (journeyGuard) return journeyGuard;
         }
