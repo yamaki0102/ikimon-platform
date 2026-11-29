@@ -324,10 +324,6 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-sync{margin:12px 0 0}
 .zv2l-sync[hidden]{display:none}
 .zv2l-sync .zt-status-band{margin-top:8px}
-.zv2l-sync-bar{display:block;height:4px;border-radius:2px;background:#eadfb8;overflow:hidden;margin-top:6px;width:160px;max-width:100%}
-.zv2l-sync-bar b{display:block;height:100%;width:40%;background:var(--green);animation:zv2l-sync-slide 1.4s ease-in-out infinite}
-@keyframes zv2l-sync-slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
-@media (prefers-reduced-motion:reduce){.zv2l-sync-bar b{animation:none;width:60%}}
 .zv2l-dsep{display:flex;align-items:center;gap:12px;padding:22px 0 0}
 .zv2l-sync+.zv2l-feed>.zv2l-dsep:first-child{padding-top:6px}
 .zv2l-dt{font-size:15px;font-weight:800;color:#55615A;white-space:nowrap}
@@ -700,7 +696,7 @@ export function renderLibraryV2Page(options: {
         if (failed) {
           html = '<div class="zt-status-band" data-tone="error" data-sync-state="failed" role="status"><div class="zt-status-copy"><strong></strong><span></span></div><a class="zt-status-act" data-sync-retry="1" href="' + retryHref + '">' + L.retry + '</a></div>';
         } else {
-          html = '<div class="zt-status-band" data-tone="warn" data-sync-state="sending" role="status"><div class="zt-status-copy"><strong></strong><span></span><i class="zv2l-sync-bar"><b></b></i></div></div>';
+          html = '<div class="zt-status-band" data-tone="warn" data-sync-state="sending" role="status"><div class="zt-status-copy"><strong></strong><span></span></div></div>';
         }
         box.innerHTML = html;
         box.querySelector('strong').textContent = failed ? failed + L.failed : sending + L.sending;
