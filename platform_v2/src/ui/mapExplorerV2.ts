@@ -171,7 +171,7 @@ a,button{font:inherit;color:inherit}
 .zv2-inv-legend{position:absolute;left:12px;top:116px;z-index:18;background:rgba(255,255,255,.96);color:#8A4B00;border:1px solid #e6c9a8;border-radius:12px;padding:8px 12px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(9,25,16,.18)}
 .zv2-inv-legend[hidden]{display:none}
 .zv2-mz-chips{position:absolute;left:12px;right:12px;top:124px;z-index:22;display:flex;align-items:center;gap:7px;overflow-x:auto;scrollbar-width:none;pointer-events:auto;touch-action:manipulation}
-.zv2-mz-site{flex:none;max-width:44vw;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.92);color:#143F2E;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 6px rgba(9,25,16,.2)}
+.zv2-mz-site{flex:none;max-width:70vw;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.92);color:#143F2E;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 6px rgba(9,25,16,.2)}
 .zv2-mz-chips::-webkit-scrollbar{display:none}
 .zv2-mz-chips[hidden],.zv2-mz-card[hidden]{display:none}
 .zv2-mz-card{position:absolute;left:12px;right:12px;bottom:84px;z-index:25;background:#fff;border-radius:16px;box-shadow:0 4px 18px rgba(23,33,27,.18);padding:14px 16px;color:#17211B}
@@ -1374,20 +1374,17 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
 
   ${MONITORING_GUIDE_CLIENT_JS}
 
-  var MZ = { sites: [], show: { range: true, points: true, records: true }, sel: null, loaded: false };
+  var MZ = { sites: [], show: { range: true, points: true }, sel: null, loaded: false };
 
   function mzData() {
-    var range = [], pts = [], recs = [];
+    var range = [], pts = [];
     MZ.sites.forEach(function (s) {
       if (s.boundary) range.push({ type: 'Feature', geometry: s.boundary, properties: { siteId: s.siteId } });
       (s.points || []).forEach(function (p) {
         pts.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { siteId: s.siteId, pid: p.id, seq: String(p.seq), sel: MZ.sel && MZ.sel.id === p.id ? 1 : 0 } });
       });
-      (s.records || []).forEach(function (r) {
-        recs.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [r.lng, r.lat] }, properties: {} });
-      });
     });
-    return { range: range, pts: pts, recs: recs };
+    return { range: range, pts: pts };
   }
 
   function mzSync() {
@@ -1397,7 +1394,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     var set = function (id, feats) { var src = m.getSource(id); if (src) src.setData({ type: 'FeatureCollection', features: feats }); };
     set('zv2-mz-range', MZ.show.range ? d.range : []);
     set('zv2-mz-pts', MZ.show.points ? d.pts : []);
-    set('zv2-mz-rec', MZ.show.records ? d.recs : []);
+    ['zv2-mz-pt-hit', 'zv2-mz-pt', 'zv2-mz-pt-num'].forEach(function (id) { try { if (m.getLayer(id)) m.moveLayer(id); } catch (_) {} });
   }
 
   function mzAddLayers() {
@@ -1405,14 +1402,12 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     if (!m || m.getSource('zv2-mz-range')) return;
     var empty = { type: 'FeatureCollection', features: [] };
     m.addSource('zv2-mz-range', { type: 'geojson', data: empty });
-    m.addSource('zv2-mz-rec', { type: 'geojson', data: empty });
     m.addSource('zv2-mz-pts', { type: 'geojson', data: empty });
     m.addLayer({ id: 'zv2-mz-range-fill', type: 'fill', source: 'zv2-mz-range', paint: { 'fill-color': '#245C3A', 'fill-opacity': 0.14 } });
     m.addLayer({ id: 'zv2-mz-range-line', type: 'line', source: 'zv2-mz-range', paint: { 'line-color': '#245C3A', 'line-width': 2.5 } });
-    m.addLayer({ id: 'zv2-mz-rec-dot', type: 'circle', source: 'zv2-mz-rec', paint: { 'circle-color': '#B4492B', 'circle-radius': 4, 'circle-opacity': 0.75 } });
     m.addLayer({ id: 'zv2-mz-pt-hit', type: 'circle', source: 'zv2-mz-pts', paint: { 'circle-radius': 24, 'circle-opacity': 0.001 } });
-    m.addLayer({ id: 'zv2-mz-pt', type: 'circle', source: 'zv2-mz-pts', paint: { 'circle-color': ['case', ['==', ['get', 'sel'], 1], '#143F2E', '#7C9484'], 'circle-radius': ['case', ['==', ['get', 'sel'], 1], 15, 12], 'circle-stroke-width': 3, 'circle-stroke-color': '#ffffff' } });
-    m.addLayer({ id: 'zv2-mz-pt-num', type: 'symbol', source: 'zv2-mz-pts', layout: { 'text-field': ['get', 'seq'], 'text-size': 13, 'text-allow-overlap': true }, paint: { 'text-color': '#ffffff' } });
+    m.addLayer({ id: 'zv2-mz-pt', type: 'circle', source: 'zv2-mz-pts', paint: { 'circle-color': ['case', ['==', ['get', 'sel'], 1], '#0B2A1E', '#143F2E'], 'circle-radius': ['case', ['==', ['get', 'sel'], 1], 17, 14], 'circle-stroke-width': 3, 'circle-stroke-color': '#ffffff' } });
+    m.addLayer({ id: 'zv2-mz-pt-num', type: 'symbol', source: 'zv2-mz-pts', layout: { 'text-field': ['get', 'seq'], 'text-size': 14, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ffffff' } });
     m.on('click', 'zv2-mz-pt-hit', function (ev) {
       var f = ev.features && ev.features[0];
       if (!f || !f.properties) return;
@@ -1421,7 +1416,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   }
 
   function mzChipsHtml() {
-    var items = [['range', t('範囲', 'Range')], ['points', t('重なりポイント', 'Spots')], ['records', t('記録', 'Records')]];
+    var items = [['range', t('範囲', 'Range')], ['points', t('重なりポイント', 'Spots')]];
     return items.map(function (it) {
       return '<button type="button" class="zv2-fchip' + (MZ.show[it[0]] ? ' on' : '') + '" data-zv2-mz="' + it[0] + '" aria-pressed="' + (MZ.show[it[0]] ? 'true' : 'false') + '" style="white-space:nowrap">' + it[1] + '</button>';
     }).join('');
@@ -1453,7 +1448,9 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     var vis = mzVisibleSite();
     el.hidden = !vis;
     if (!vis) { el.innerHTML = ''; return; }
-    el.innerHTML = '<span class="zv2-mz-site">' + esc(vis.label || vis.name || '') + '</span>' + mzChipsHtml();
+    var rcN = typeof vis.recordCount === 'number' ? vis.recordCount : 0;
+    var rcTxt = rcN > 0 ? (EN ? ' · ' + rcN + (vis.recordsCapped ? '+' : '') + ' records' : '・記録' + rcN + (vis.recordsCapped ? '件以上' : '件')) : '';
+    el.innerHTML = '<span class="zv2-mz-site">' + esc((vis.label || vis.name || '') + rcTxt) + '</span>' + mzChipsHtml();
     el.querySelectorAll('[data-zv2-mz]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-zv2-mz');

@@ -43,7 +43,7 @@ export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[])
          FROM place_boundaries
         WHERE place_id IN (${marks0}) AND valid_to IS NULL AND superseded_by_boundary_id IS NULL
           AND geometry_kind IN ('Polygon','MultiPolygon')
-        ORDER BY is_primary DESC, boundary_version DESC`,
+        ORDER BY is_primary DESC, COALESCE(confidence, 0) DESC, boundary_version DESC, boundary_id`,
     ).bind(...ids).all<{ place_id: string; boundary_geojson: string }>();
     for (const row of canon.results ?? []) {
       if (out.has(row.place_id)) continue;
