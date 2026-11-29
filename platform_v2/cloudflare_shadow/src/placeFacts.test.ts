@@ -7,7 +7,7 @@ import * as flagDef from "./flags/PLACE_FACTS_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import {
   classifyRelief, classifyWaterKind, computeTerrain, decodeDemTile, decodePngRgb, demRawToMeters, loadPlaceFacts, nearestWaterFromElements,
-  overpassBbox, placeFactsDisplayRows, recordTerrainForObservation, reliefText, renderPlaceFactsHtml, roundElevation, runPlaceFactsBackfill,
+  overpassBbox, fetchOverpassElements, OVERPASS_URLS, OverpassError, placeFactsDisplayRows, recordTerrainForObservation, reliefText, renderPlaceFactsHtml, roundElevation, runPlaceFactsBackfill,
   savePlaceFacts, slopeText, terrainFromGrid, waterDistanceText, worldPixel, type FetchLike,
 } from "./placeFacts";
 
@@ -256,7 +256,7 @@ test("backfill: off by default, bounded, fills terrain+water, caches by grid cel
   assert.equal((await runPlaceFactsBackfill(env, { fetchImpl, sleep })).scanned, 0);
   insertObservation(sqlite, "late", 35.0, 138.0, "2026-12-01T00:00:00Z");
   overpassFail = true;
-  for (let i = 0; i < 3; i++) await runPlaceFactsBackfill(env, { fetchImpl, sleep });
+  for (let i = 0; i < 6; i++) await runPlaceFactsBackfill(env, { fetchImpl, sleep });
   assert.equal((await runPlaceFactsBackfill(env, { fetchImpl, sleep })).scanned, 0);
   const late = await loadPlaceFacts(db as never, "late");
   assert.ok(late!.elevation_m !== null);
@@ -295,4 +295,53 @@ test("record page wiring: flag, ja only, safety gate unless owner; upsert and cr
   assert.match(index, /placeFactsHtml,\n\s+countBand,/);
   assert.match(index, /ctx\.waitUntil\(runPlaceFactsBackfill\(env\)/);
   assert.match(index, /recordTerrainForObservation\(env\.OBS_DB, id,/);
+});
+
+test("overpass: falls back through endpoints in order, UA has site url, signal set", async () => {
+  const seen: string[] = [];
+  let ua = "", hasSignal = false;
+  const fetchImpl: FetchLike = async (url, init) => {
+    seen.push(url);
+    ua = String((init?.headers as Record<string, string>)["User-Agent"]);
+    hasSignal = !!init?.signal;
+    if (seen.length === 1) return new Response("x", { status: 429 });
+    if (seen.length === 2) throw new Error("boom");
+    return new Response(JSON.stringify({ elements: [{ tags: {} }] }));
+  };
+  const els = await fetchOverpassElements("1,2,3,4", fetchImpl);
+  assert.equal(els.length, 1);
+  assert.deepEqual(seen, [...OVERPASS_URLS]);
+  assert.ok(ua.includes("https://zukan.earth") && !ua.includes("@"));
+  assert.ok(hasSignal);
+});
+
+test("overpass: all endpoints fail -> last error code; timeout mapped", async () => {
+  await assert.rejects(fetchOverpassElements("1,2,3,4", async () => new Response("", { status: 504 })), (e: Error) => e instanceof OverpassError && e.message === "overpass_504");
+  await assert.rejects(
+    fetchOverpassElements("1,2,3,4", async () => { throw new DOMException("t", "TimeoutError"); }),
+    (e: Error) => e.message === "overpass_timeout",
+  );
+});
+
+test("backfill records water.lastError and allows legacy (no lastError) rows to retry", async () => {
+  const { sqlite, db } = migratedDb();
+  insertObservation(sqlite, "e1", 34.71, 137.72, "2026-11-01T00:00:01Z");
+  insertObservation(sqlite, "legacy", 34.81, 137.82, "2026-11-01T00:00:02Z");
+  const png = demPng(() => 20);
+  let fail = true;
+  const fetchImpl: FetchLike = async (url) => {
+    if (String(url).includes("overpass")) return fail ? new Response("", { status: 429 }) : new Response(JSON.stringify({ elements: [] }));
+    return new Response(new Uint8Array(png));
+  };
+  const env = { PLACE_FACTS_BACKFILL: "on", OBS_DB: db as never };
+  const sleep = async () => {};
+  await runPlaceFactsBackfill(env, { fetchImpl, sleep });
+  const src = (id: string) => JSON.parse((sqlite.prepare("SELECT source_json FROM observation_place_facts WHERE observation_id = ?").get(id) as { source_json: string }).source_json);
+  assert.equal(src("e1").water.lastError, "overpass_429");
+  assert.equal(src("e1").water.attempts, 1);
+  sqlite.prepare("UPDATE observation_place_facts SET source_json = ? WHERE observation_id = ?").run(JSON.stringify({ dem: { z: 14, checked: true }, water: { checked: false, attempts: 2 } }), "legacy");
+  fail = false;
+  const r = await runPlaceFactsBackfill(env, { fetchImpl, sleep });
+  assert.ok(r.water >= 1);
+  assert.equal(src("legacy").water.checked, true);
 });
