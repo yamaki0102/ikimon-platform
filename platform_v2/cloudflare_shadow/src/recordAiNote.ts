@@ -1,9 +1,9 @@
 import { FEATURE_TERMS, PLACE_SLOTS, type PlaceSlot, type RecordReading, type ReadingFoundItem, type ReadingPlaceValue } from "./recordReading";
 
-export const AI_NOTE_RULE_VERSION = "ai-note/3";
+export const AI_NOTE_RULE_VERSION = "ai-note/4";
 export type AiNoteSlotNo = 1 | 2 | 3;
 export const AI_NOTE_SLOT_NUMBERS: readonly AiNoteSlotNo[] = [1, 2, 3];
-export const AI_NOTE_SLOT_MAX_CHARS: Record<AiNoteSlotNo, number> = { 1: 45, 2: 45, 3: 50 };
+export const AI_NOTE_SLOT_MAX_CHARS: Record<AiNoteSlotNo, number> = { 1: 60, 2: 45, 3: 50 };
 export const AI_NOTE_TOTAL_MAX_CHARS = 140;
 export const AI_NOTE_FREQUENCY_MIN_COUNT = 5;
 export const AI_NOTE_DISCLOSURE_KEY = "aiGeneratedTitleAndNote";
@@ -22,7 +22,7 @@ const INVITE_HINT_JA: Record<InviteKind, string> = {
   sound: "音も一緒に残す",
 };
 
-export type AiNoteEvidenceKind = "organism" | "feature" | "place" | "photo_fact" | "taxon_note" | "count";
+export type AiNoteEvidenceKind = "organism" | "feature" | "place" | "photo_fact" | "taxon_note" | "count" | "season";
 export type AiNoteEvidence = {
   id: string;
   kind: AiNoteEvidenceKind;
@@ -35,11 +35,12 @@ export type AiNoteEvidence = {
   aiRead: boolean;
   terms: string[];
   focus?: boolean;
+  noteText?: string;
 };
 export type AiNoteEvidenceRef = { id: string; fp: string };
 export type AiNoteSlotDraft = { slot: AiNoteSlotNo; text: string; evidence: string[]; invite: string | null };
 
-export type TaxonNote = { key: string; names: readonly string[]; text: string; source: string };
+export type TaxonNote = { key: string; names: readonly string[]; text: string; source: string; months?: readonly number[] };
 export type AiNoteCountFact = { id: string; label: string; count: number };
 export const DEFAULT_TAXON_NOTES: readonly TaxonNote[] = [];
 
@@ -56,9 +57,9 @@ const STATE_JA = { ai_read: "AIの読み取り", proposed: "提案あり", confi
 
 export type AiNoteFailure =
   | "evidence_missing" | "evidence_unknown" | "evidence_stale" | "capture_fact_missing"
-  | "banned" | "narration" | "fluency" | "reveal_missing" | "length" | "number" | "frequency" | "hedge" | "learning_basis" | "confirmed_claim" | "invite_form" | "invite_kind";
+  | "banned" | "narration" | "fluency" | "reveal_missing" | "length" | "number" | "frequency" | "hedge" | "restate" | "highlight_missing" | "highlight_mismatch" | "season_unfounded" | "count_phrase" | "learning_basis" | "confirmed_claim" | "invite_form" | "invite_kind";
 
-export type AiNoteEvidenceOptions = { taxonNotes?: readonly TaxonNote[]; counts?: readonly AiNoteCountFact[] };
+export type AiNoteEvidenceOptions = { taxonNotes?: readonly TaxonNote[]; counts?: readonly AiNoteCountFact[]; month?: number | null };
 
 const termsOf = (label: string): string[] => label.split(/[・や、]/u).map((part) => part.trim()).filter((part) => [...part].length >= 2);
 const fp = (...parts: Array<string | null | undefined>): string => parts.map((part) => part ?? "").join("|");
@@ -83,9 +84,16 @@ export function buildAiNoteEvidence(reading: RecordReading, options: AiNoteEvide
       const note = notes.find((entry) => entry.names.some((name) => name === vernacular || name === scientific));
       if (note) {
         put({
-          id: `note:${found.itemId}:${note.key}`, kind: "taxon_note", fp: fp("n", note.key, note.text), capture: false, number: null,
-          organismItemId: found.itemId, nameJa: null, aiRead: false, terms: [], label: `保存済みの解説（${nameJa ?? scientific}）: ${note.text}`,
+          id: `taxon:${note.key}`, kind: "taxon_note", fp: fp("n", note.key, note.text), capture: false, number: null,
+          organismItemId: found.itemId, nameJa: null, aiRead: false, terms: [], noteText: note.text,
+          label: `この生きものの見どころ（${nameJa ?? scientific}）: ${note.text}`,
         });
+        if (options.month && note.months?.includes(options.month)) {
+          put({
+            id: `season:${note.key}`, kind: "season", fp: fp("s", note.key, String(options.month)), capture: false, number: null,
+            organismItemId: found.itemId, nameJa: null, aiRead: false, terms: [], label: `季節: この記録の時期は、${nameJa ?? scientific}が目立つ時期にあたる`,
+          });
+        }
       }
       return;
     }
@@ -124,6 +132,7 @@ export function buildAiNoteEvidence(reading: RecordReading, options: AiNoteEvide
   return [...out.values()];
 }
 
+export const hasHighlightEvidence = (evidence: readonly AiNoteEvidence[]): boolean => evidence.some((item) => item.kind === "taxon_note");
 export const hasNoteSubjectEvidence = (evidence: readonly AiNoteEvidence[]): boolean =>
   evidence.some((item) => item.capture || item.kind === "organism");
 
@@ -150,6 +159,8 @@ const BANNED_PATTERNS: readonly RegExp[] = [
 const BEHAVIOR_PATTERN = /過ごし|歩い|飛ん|泳い|食べ|休ん|鳴い|活動する|生息|好ま|好む|集ま|棲|すみか|住み/u;
 const VAGUE_REVEAL = /環境|様子|状況|性質|雰囲気|生息|特徴|入っていない|手つかず|自然のまま|ありのまま|自然の広がり|静か|雨水|隠れ場所|混ざり合う/u;
 const NARRATION_PATTERN = /収め[まて]|記録され|記録しま|撮影され|撮影しま|撮られて|写真に|枚の写真|写真が\d|写真は\d|\d+枚|写っており|写ってお|が見られます|が見られる|見受けられ|確認できます|確認できる/u;
+const RESTATE_PATTERN = /写っ|写り|映っ|写る|ので、|から、|ため、|だと分かり|が分かり|場所です|場所だ/u;
+const COUNT_AWKWARD = /の数があり|記録の数|件の公開|件の記録の数|数があります/u;
 const FLUENCY_PATTERN = /よう(?:です|で|だ|な)|といえ|と言え|である。|でしょう/u;
 const REVEAL_PATTERN = /^[^。、]{2,24}(?:、[^。、]{2,16})?(?:ので|から|ため)、[^。、]{3,28}(?:分かります|わかります|読み取れます|確かめられます|たどれます|残せます|見えてきます)。$/u;
 const FACT_CLAUSE_END = /(?:写っている|写る|写り込んでいる|見える|入っている|ある|あり|映っている|広がっている|並んでいる|生えている|残っている|流れている|見られる|っている)(?:の)?$/u;
@@ -200,14 +211,13 @@ export function aiNoteTextFailures(slot: AiNoteSlotNo, text: string, invite: str
   const failures: AiNoteFailure[] = [];
   const normalized = text.normalize("NFKC");
   if (BANNED_PATTERNS.some((pattern) => pattern.test(normalized))) failures.push("banned");
-  if (NARRATION_PATTERN.test(normalized) || BEHAVIOR_PATTERN.test(normalized)) failures.push("narration");
+  if (NARRATION_PATTERN.test(normalized) || (slot !== 1 && BEHAVIOR_PATTERN.test(normalized))) failures.push("narration");
+  if (slot === 2 && COUNT_AWKWARD.test(normalized)) failures.push("count_phrase");
   if (FLUENCY_PATTERN.test(normalized)) failures.push("fluency");
   const length = [...text].length;
-  if (!/^[^。\n]+。$/u.test(text) || length > AI_NOTE_SLOT_MAX_CHARS[slot]) failures.push("length");
-  if (slot === 1) {
-    const fact = text.split(/ので、|から、|ため、/u)[0] ?? "";
-    if (!REVEAL_PATTERN.test(text) || !FACT_CLAUSE_END.test(fact) || VAGUE_REVEAL.test(text) || isTautology(text)) failures.push("reveal_missing");
-  }
+  const shape = slot === 1 ? /^[^。\n]+。(?:[^。\n]+。)?$/u : /^[^。\n]+。$/u;
+  if (!shape.test(text) || length > AI_NOTE_SLOT_MAX_CHARS[slot]) failures.push("length");
+  if (slot === 1 && (RESTATE_PATTERN.test(normalized) || !/(?:です|ます)。$/u.test(text))) failures.push("restate");
   if (slot === 3) {
     if (!INVITE_PATTERN.test(text) || INVITE_UNSAFE.test(text)) failures.push("invite_form");
     if (!options.skipKind) {
@@ -223,7 +233,18 @@ export function checkAiNoteSlot(draft: AiNoteSlotDraft, evidence: ReadonlyMap<st
   if (draft.evidence.length === 0) failures.push("evidence_missing");
   if (cited.some((item) => !item)) failures.push("evidence_unknown");
   const known = cited.filter((item): item is AiNoteEvidence => Boolean(item));
-  if (draft.slot === 1 && !hasNoteSubjectEvidence(known)) failures.push("capture_fact_missing");
+  if (draft.slot === 1) {
+    const notes = known.filter((item) => item.kind === "taxon_note");
+    if (notes.length === 0) failures.push("highlight_missing");
+    else {
+      if (!notes.some((item) => item.noteText && draft.text.includes(item.noteText))) failures.push("highlight_mismatch");
+      const subjectIds = new Set(notes.map((item) => item.organismItemId));
+      const named = [...evidence.values()].some((item) => item.kind === "organism" && item.nameJa && subjectIds.has(item.organismItemId) && draft.text.includes(item.nameJa));
+      if (!named) failures.push("evidence_missing");
+      const seasonWord = /[春夏秋冬]/u.exec(draft.text)?.[0];
+      if (seasonWord && !notes.some((item) => (item.noteText ?? "").includes(seasonWord)) && !known.some((item) => item.kind === "season")) failures.push("season_unfounded");
+    }
+  }
   const allowed = new Set(known.flatMap((item) => (item.number === null ? [] : [item.number])));
   if (numbersInText(draft.text).some((value) => !allowed.has(value))) failures.push("number");
   if (FREQUENCY_PATTERN.test(draft.text) && !known.some((item) => item.kind === "taxon_note")) failures.push("frequency");
@@ -336,37 +357,36 @@ export function focusEvidenceIds(evidence: readonly AiNoteEvidence[], recordId: 
 export function buildAiNotePrompt(input: AiNotePromptInput): { prompt: string; aliases: Map<string, string>; allowSlot2: boolean } {
   const aliases = new Map<string, string>();
   const shown = promptEvidence(input.evidence);
-  const focus = new Set(focusEvidenceIds(input.evidence, input.recordId));
-  const focusAliases: string[] = [];
   const lines = shown.map((item, index) => {
     const alias = `e${index + 1}`;
     aliases.set(alias, item.id);
-    if (focus.has(item.id)) focusAliases.push(alias);
     return `${alias}: ${item.label}`;
   });
-  const allowSlot2 = input.evidence.some((item) => item.kind === "taxon_note" || item.kind === "count");
+  const allowSlot2 = input.evidence.some((item) => item.kind === "count");
+  const highlight = hasHighlightEvidence(input.evidence);
+  const evidenceHasSeason = input.evidence.some((item) => item.kind === "season");
   const prompt = [
-    "記録ページに置く短い日本語を作ってください。使える材料は下の根拠一覧だけです。一覧にない事実・名前・数・習性を足さないでください。",
-    "枠1（必須）: 「写っている具体的な事実」＋「ので、それで分かること」を1文で書く。形は『〇〇が写っているので、△△が分かります。』。45字以内、句点は文末に1つだけ、1つの主語と1つの述語で自然な日本語にする。",
-    "文に出す名前・もの・場所のようすは、必ずその一覧の記号を evidence に入れる（入れ忘れた文は捨てられる）。名前が「AIの読み取り」のものは、必ず「〇〇らしい〇〇」の形にする。名前が長くなる時は、名前を出さず「鳥」「虫」「草」「木」とだけ書いてよい（その方が自然）。",
-    "枠1の良い例: 「サギの仲間らしい鳥が写っているので、水際で出会った記録だと分かります。」（生きものの名前が根拠にある時の形。水際は根拠にある場合だけ）「水面と足もとまで写っているので、鳥が待つ場所の深さが分かります。」「柵と低い草が写っているので、人の手が入った草地だと分かります。」「木の茂みと日陰が写っているので、日差しの少ない林だと分かります。」「護岸と水面が写っているので、水際に人の手が入った場所だと分かります。」「岩と砂利が写っているので、足もとが固く乾いた場所だと分かります。」「橋と案内板が写っているので、人が行き来する場所だと分かります。」",
-    ...((input.recentTexts?.length ?? 0) > 0
-      ? [`この投稿者の直近の記録の枠1: ${input.recentTexts!.map((text) => `「${text}」`).join("")}。別の根拠や別の「分かること」を選べる時は、同じ言い回し・同じ書き出しを繰り返さない（材料が同じで言い換えられない時は、同じでよい）。`]
+    "記録ページに置く短い日本語を作ってください。使える材料は下の根拠一覧だけです。一覧にない事実・名前・数・習性を足さないでください。「生きものの見どころ」は、その生きもの自体の確かな話です。",
+    highlight
+      ? "枠1（必須）: 根拠の「この生きものの見どころ」にある事実を使い、その生きものの見どころを書く。形は必ず『〇〇らしい〇〇。（見どころの文を一字一句そのまま）』の2文にする（例: 「モンキチョウらしい虫。幼虫はシロツメクサなどマメ科の葉を食べます。」）。60字以内。見どころの文は言い換えず、その後ろに何も足さない。名前が「AIの読み取り」のものは必ず「〇〇らしい〇〇」の形にする（長い名前は「〇〇らしい虫」のように種類を添える）。"
+      : "枠1は出さない（この記録には、生きものの見どころの根拠が無い）。",
+    highlight
+      ? "枠1で絶対に書かないこと: 写っているものを言い直す文（「〜が写っているので」「〜が写っている」）、「〜な場所だと分かります」「〜が分かります」のような場所の結論、写真の枚数、「写真に」「収めました」「記録されています」、「〜のようです」。評価・称賛・命令・感嘆符・英字・数字。"
+      : "",
+    ...(highlight && evidenceHasSeason
+      ? ["根拠に「季節」がある時は、この記録の時期が見どころの時期と重なると、見どころの文に絡めて言ってよい（例: 「秋に成虫が増えるので、この時期の記録は季節どおりです。」のような形。季節の語は見どころか根拠にあるものだけ）。季節の根拠が無い時は季節に触れない。"]
       : []),
-    focusAliases.length > 0
-      ? `枠1の材料は、次の根拠のうち少なくとも1つを必ず使う（この記録を他の記録と区別する材料）: ${focusAliases.join("、")}。同じ言い回しを避け、その記録の材料に合う「分かること」を選ぶ。`
-      : "枠1は、よくある言い回しに寄せず、その記録の材料に合う「分かること」を選ぶ。",
-    "「分かること」は、写っているものから一歩で言えることにする。例: 草刈りの跡・柵・建物・案内板→人の手が入った場所、木の茂みと日陰→日差しの少ない林、水面→水辺、低い草や草むら→草地、岩や土→足もとが固く開けた場所（根拠にある語を繰り返す答えは避ける）。木と低い草→緑の多い場所、濡れている・水が流れている→水気のある場所、日が当たって開けている→日当たりのよい開けた場所。場所の種類の名前を、そのまま「分かること」として繰り返さない。「〜が入っていない」「〜がない」のような否定で締めない。「環境」「様子」「状況」「性質」「特徴」のような曖昧な言葉で締めない。",
-    "根拠一覧に「見つかったもの」（生きものの名前）がある時は、枠1の主語は必ずその生きもの（名前が「AIの読み取り」なら「〇〇らしい鳥」「〇〇の仲間らしい虫」のように推定の言い方）にして、場所や足もとの話だけで済ませない。「分かること」には、その生きものと一緒に写っている場所や物（根拠にあるもの）との関わりを書く。生きものの名前が無い時だけ、場所や物を主語にしてよい。どの写真にも言える一般的な場所の結論は書かず、その記録だけの材料から言えることを選ぶ。",
-    "枠1で守ること: 「分かること」は、根拠の内容から言えることだけにする。写真の枚数、「写真に」「収めました」「記録されています」のような説明の言い方は使わない。「〜のようです」は使わない。生きものの動き・行動・習性（過ごす、歩く、飛ぶ、食べる、好む、集まる等）は書かない。根拠から言えない環境の評価（自然のまま、手つかず、静か、豊か等）や、根拠にない天気・水の話（雨水等）も書かない。",
+    ...(highlight && (input.recentTexts?.length ?? 0) > 0
+      ? [`この投稿者の直近の記録の枠1: ${input.recentTexts!.map((text) => `「${text}」`).join("")}。別の見どころ・別の書き出しにできる時は繰り返さない（同じ生きものなら同じでよい）。`]
+      : []),
     allowSlot2
-      ? "枠2（任意）: 根拠の「保存済みの解説」「件数」にある内容だけで、その生きもの・場所の学びを1文（45字以内）で書く。言い換えや場所の説明の繰り返しにはしない。件数は「公開された記録の数」として根拠に書かれた数のまま使い、「よく見られます」「多く見られます」のような頻度の言い方は決して使わない。「確認済み」とは書かない（根拠に確認済みと書かれたものだけ可）。"
+      ? "枠2（任意）: 根拠の「件数」の内容だけで、1文（45字以内）を書く。必ず『このあたりの〇〇（季節）には、公開された記録が△件あります。』の形にし、「記録の数があります」「数があります」のような言い方は使わない。件数は根拠に書かれた数のまま使う。「よく見られます」「多く見られます」のような頻度の言い方、「確認済み」は使わない。"
       : "枠2は出さない（保存済みの解説も件数も無い）。",
     input.inviteKind
       ? `枠3: 次の一歩の誘いを1文（50字以内）。種類は ${input.inviteKind}（${INVITE_HINT_JA[input.inviteKind]}）に決まっている。「次は〜すると、〜も残せます」または「次は〜すると、〜が分かります」の形だけ。命令にしない。生きものの名前は書かず「この生きもの」と書く。近づく・触る・捕まえる・巣や餌に関わる誘いは書かない。`
       : "枠3は出さない。",
     "禁止: 評価・称賛（よく撮れています、上手ですね、素敵、貴重等）、正解や不正解の判定、命令（〜してください）、言い切り（絶対・確実）、感嘆符、絵文字、英字、内部の番号。「あなたは」で始めない。数字は根拠一覧に書かれた数だけ。",
-    "各枠には、根拠として使った一覧の記号（e1など）を evidence に入れる。枠1は「写っているもの」または場所のようすの根拠を必ず含める。材料が足りない枠は出力しない（slotsに含めない）。invite_kindは枠3だけ決まった種類、他は none。",
+    "各枠には、根拠として使った一覧の記号（e1など）を evidence に入れる。枠1は「この生きものの見どころ」の根拠を必ず含める。材料が足りない枠は出力しない（slotsに含めない）。invite_kindは枠3だけ決まった種類、他は none。",
     "根拠一覧:",
     ...lines,
   ].join("\n");

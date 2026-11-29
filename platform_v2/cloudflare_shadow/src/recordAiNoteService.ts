@@ -3,9 +3,9 @@ import {
   AI_NOTE_OUTPUT_SCHEMA,
   AI_NOTE_RULE_VERSION,
   AI_NOTE_SLOT_NUMBERS,
-  DEFAULT_TAXON_NOTES,
   buildAiNoteEvidence,
   hasNoteSubjectEvidence,
+  hasHighlightEvidence,
   autoCitedEvidence,
   buildAiNotePrompt,
   checkAiNoteSlot,
@@ -24,9 +24,27 @@ import {
   type TaxonNote,
   type VisibleAiNoteSlot,
 } from "./recordAiNote";
-import { d1ReadingQuery, deterministicUuid, readRecordReading } from "./recordReading";
+import { d1ReadingQuery, deterministicUuid, readRecordReading, type RecordReading } from "./recordReading";
+import { organismNames, resolveTaxonNotes } from "./recordTaxonHighlight";
 
 type NoteDb = Pick<D1Database, "prepare" | "batch">;
+
+async function observedMonth(db: NoteDb, recordId: string): Promise<number | null> {
+  try {
+    const row = await db.prepare("SELECT observed_at FROM observations WHERE observation_id = ?").bind(recordId).first<{ observed_at: string | null }>();
+    const match = /^d{4}-(d{2})/u.exec(row?.observed_at ?? "");
+    const month = match ? Number(match[1]) : 0;
+    return month >= 1 && month <= 12 ? month : null;
+  } catch {
+    return null;
+  }
+}
+
+async function noteContext(db: NoteDb, reading: RecordReading, recordId: string, taxonNotes: readonly TaxonNote[] | undefined, generation?: { model: string; generate: AiNoteGenerate }) {
+  const resolved = taxonNotes ? { notes: taxonNotes, checked: new Set(organismNames(reading)) } : await resolveTaxonNotes(db, reading, generation);
+  const month = resolved.notes.some((note) => (note.months?.length ?? 0) > 0) ? await observedMonth(db, recordId) : null;
+  return { taxonNotes: resolved.notes, checked: resolved.checked, month };
+}
 export type AiNoteGenerate = (request: Record<string, unknown>) => Promise<string>;
 export const AI_NOTE_RECENT_INVITE_WINDOW = 3;
 export const AI_NOTE_RETRY_AFTER_SQL = "-1 hour";
@@ -86,7 +104,8 @@ export async function loadVisibleAiNote(
   if (stored.slots.length === 0) {
     if (!resolvedOwnerId) return none;
     const reading = await readRecordReading(d1ReadingQuery(db as unknown as Parameters<typeof d1ReadingQuery>[0]), recordId);
-    const evidence = buildAiNoteEvidence(reading, { taxonNotes: options.taxonNotes });
+    const context = await noteContext(db, reading, recordId, options.taxonNotes);
+    const evidence = buildAiNoteEvidence(reading, { taxonNotes: context.taxonNotes, month: context.month });
     if (!reading.analyzed || !hasNoteSubjectEvidence(evidence)) return none;
     const claimId = await deterministicUuid(`record-ai-note-row:${recordId}:1`);
     const claim = await db.prepare(
@@ -106,7 +125,8 @@ export async function loadVisibleAiNote(
   const reading = await readRecordReading(d1ReadingQuery(db as unknown as Parameters<typeof d1ReadingQuery>[0]), recordId);
   const needsCounts = stored.slots.some((slot) => slot.evidence.some((ref) => ref.id.startsWith("count:")));
   const counts = typeof options.counts === "function" ? (needsCounts ? await options.counts().catch(() => []) : []) : options.counts;
-  const current = buildAiNoteEvidence(reading, { taxonNotes: options.taxonNotes, counts });
+  const context = await noteContext(db, reading, recordId, options.taxonNotes);
+  const current = buildAiNoteEvidence(reading, { taxonNotes: context.taxonNotes, counts, month: context.month });
   const { visible, staleSlots } = visibleAiNoteSlots(stored.slots, current, { owner: options.isOwner });
   const claimedStale: AiNoteSlotNo[] = [];
   for (const slot of staleSlots) {
@@ -152,8 +172,12 @@ export type GenerateAiNoteInput = {
 };
 export const AI_NOTE_MAX_ATTEMPTS = 2;
 const FAILURE_HINT_JA: Record<string, string> = {
-  reveal_missing: "「〇〇が写っているので、△△が分かります。」の形にし、△△は〇〇の言い換えや曖昧語（環境・様子・特徴）、否定（入っていない）にしない",
-  length: "1文・句点は最後に1つだけ、枠1と枠2は45字以内、枠3は50字以内にする",
+  restate: "写っているものの言い直し（「〜が写っているので」「〜な場所だと分かります」）をやめ、見どころの事実を書く",
+  highlight_missing: "根拠の「この生きものの見どころ」の記号を evidence に入れる",
+  highlight_mismatch: "見どころの文を一字一句そのまま使い、後ろに何も足さない",
+  season_unfounded: "季節の語は見どころか「季節」の根拠にあるものだけを使う",
+  count_phrase: "「記録の数があります」ではなく「公開された記録が△件あります」の形にする",
+  length: "枠1は1〜2文・60字以内、枠2は1文45字以内、枠3は1文50字以内にする（句点は文末）",
   narration: "枚数・「写真に」・行動（過ごす、歩く等）の言い方を使わない",
   hedge: "AIの読み取りの名前は「〇〇らしい鳥」の形にするか、名前を出さず「鳥」「虫」「草」「木」と書く",
   banned: "評価・称賛・命令・英字を使わない",
@@ -171,7 +195,9 @@ export type GenerateAiNoteResult = { stored: AiNoteSlotNo[]; dropped: Array<{ sl
 export async function generateAndStoreAiNote(input: GenerateAiNoteInput): Promise<GenerateAiNoteResult> {
   const { db, recordId, ownerUserId } = input;
   const reading = await readRecordReading(d1ReadingQuery(db as unknown as Parameters<typeof d1ReadingQuery>[0]), recordId);
-  const evidence = buildAiNoteEvidence(reading, { taxonNotes: input.taxonNotes ?? DEFAULT_TAXON_NOTES, counts: input.counts });
+  const context = await noteContext(db, reading, recordId, input.taxonNotes, input.protectedRecord ? undefined : { model: input.model, generate: input.generate });
+  const evidence = buildAiNoteEvidence(reading, { taxonNotes: context.taxonNotes, counts: input.counts, month: context.month });
+  const wantHighlight = hasHighlightEvidence(evidence);
   const map = evidenceMap(evidence);
   const dropped: GenerateAiNoteResult["dropped"] = [];
   const keep = new Map<AiNoteSlotNo, { text: string; refs: AiNoteEvidenceRef[]; invite: string | null }>();
@@ -180,9 +206,9 @@ export async function generateAndStoreAiNote(input: GenerateAiNoteInput): Promis
     const avoid = await recentInviteKinds(db, ownerUserId, recordId);
     const recentTexts = await recentSlotOneTexts(db, ownerUserId, recordId);
     const inviteKind = chooseInviteKind(eligibleInviteKinds(reading), recordId, avoid);
-    called = true;
+    called = wantHighlight || inviteKind !== null;
     let feedback = "";
-    for (let attempt = 0; attempt < AI_NOTE_MAX_ATTEMPTS; attempt += 1) {
+    for (let attempt = 0; called && attempt < AI_NOTE_MAX_ATTEMPTS; attempt += 1) {
       const { prompt, aliases } = buildAiNotePrompt({ evidence, inviteKind, recordId, recentTexts });
       const raw = await input.generate({
         contents: [{ role: "user", parts: [{ text: feedback ? `${prompt}\n${feedback}` : prompt }] }],
@@ -197,6 +223,7 @@ export async function generateAndStoreAiNote(input: GenerateAiNoteInput): Promis
       for (const draft of parseAiNoteOutput(raw, aliases)) {
         if (keep.has(draft.slot)) continue;
         if (draft.slot === 1) draft.evidence = autoCitedEvidence(draft.text, draft.evidence, evidence);
+        if (draft.slot === 1 && !wantHighlight) continue;
         if (draft.slot === 3 && inviteKind) draft.evidence = [...new Set([...draft.evidence, ...inviteBasisIds(inviteKind, evidence)])];
         const failures = checkAiNoteSlot(draft, map) as string[];
         if (draft.slot === 3 && (!inviteKind || draft.invite !== inviteKind)) failures.push("invite_not_missing");
@@ -205,7 +232,7 @@ export async function generateAndStoreAiNote(input: GenerateAiNoteInput): Promis
       }
       dropped.length = 0;
       dropped.push(...failed.filter((entry) => !keep.has(entry.slot)));
-      const missing = ([1, ...(inviteKind ? [3] : [])] as AiNoteSlotNo[]).filter((slot) => !keep.has(slot));
+      const missing = ([...(wantHighlight ? [1] : []), ...(inviteKind ? [3] : [])] as AiNoteSlotNo[]).filter((slot) => !keep.has(slot));
       if (missing.length === 0) break;
       feedback = `前回の出力は次の理由で不合格でした。直して、全ての枠をもう一度出力してください。\n${dropped.map((entry) => `枠${entry.slot}「${entry.text}」: ${entry.failures.map((code) => FAILURE_HINT_JA[code] ?? code).join(" / ")}`).join("\n") || missing.map((slot) => `枠${slot}が出力されませんでした。`).join("\n")}`;
     }

@@ -47,7 +47,6 @@ async function openSeeded(): Promise<DatabaseSync> {
 
 const COUNT_LABEL = "この場所とこの季節の公開記録";
 const countFact = (count: number) => ({ id: "count:place-season", label: COUNT_LABEL, count });
-const S1 = "水面と柵が写っているので、水際に人の手が入った場所だと分かります。";
 
 function model(slot2: string) {
   const prompts: string[] = [];
@@ -56,7 +55,6 @@ function model(slot2: string) {
     prompts.push(prompt);
     const alias = (label: string) => prompt.split("\n").find((line) => /^e\d+: /u.test(line) && line.includes(label))!.split(":")[0]!;
     return JSON.stringify({ slots: [
-      { slot: 1, text: S1, evidence: [alias("水面"), alias("柵")], invite_kind: "none" },
       { slot: 2, text: slot2, evidence: [alias(COUNT_LABEL)], invite_kind: "none" },
     ] });
   };
@@ -70,12 +68,12 @@ const run = async (db: DatabaseSync, slot2: string, count: number) => {
 
 test("with 6 public records a plain count sentence is stored for slot 2 and cites the count, and the prompt forbids frequency wording", async () => {
   const db = await openSeeded();
-  const { result, fake } = await run(db, "この場所の秋の公開記録は6件あります。", 6);
+  const { result, fake } = await run(db, "このあたりの秋には、公開された記録が6件あります。", 6);
   assert.ok(result.stored.includes(2), JSON.stringify(result.dropped));
   const row = db.prepare("SELECT evidence_json FROM record_ai_notes WHERE slot = 2").get() as { evidence_json: string };
   assert.ok((JSON.parse(row.evidence_json) as Array<{ id: string }>).some((ref) => ref.id === "count:place-season"));
   assert.match(fake.prompts[0]!, /e\d+: この場所とこの季節の公開記録: 6件/u);
-  assert.match(fake.prompts[0]!, /頻度の言い方は決して使わない/u);
+  assert.match(fake.prompts[0]!, /頻度の言い方/u);
   db.close();
 });
 
@@ -87,7 +85,7 @@ test("a frequency sentence or a 確認済み claim from a record count is droppe
   const confirmed = await run(db, "この場所の秋の確認済みの記録は4件あります。", 4);
   assert.ok(confirmed.result.dropped.some((entry) => entry.slot === 2 && entry.failures.includes("confirmed_claim")));
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM record_ai_notes WHERE slot = 2").get() as { n: number }).n, 0);
-  const plain = await run(db, "この場所の秋の公開記録は4件あります。", 4);
+  const plain = await run(db, "このあたりの秋には、公開された記録が4件あります。", 4);
   assert.ok(plain.result.stored.includes(2), JSON.stringify(plain.result.dropped));
   db.close();
 });
@@ -98,12 +96,19 @@ test("without any count fact a frequency sentence is never stored", async () => 
     const prompt = ((request.contents as Array<{ parts: Array<{ text: string }> }>)[0]!.parts[0]!.text);
     const alias = prompt.split("\n").find((line) => /^e\d+: 写っているもの: 水面/u.test(line))!.split(":")[0]!;
     return JSON.stringify({ slots: [
-      { slot: 1, text: S1, evidence: [alias], invite_kind: "none" },
       { slot: 2, text: "この場所では、よく見られます。", evidence: [alias], invite_kind: "none" },
     ] });
   };
   const result = await generateAndStoreAiNote({ db: d1(db) as never, recordId: RECORD, ownerUserId: "owner-1", model: "m", generate });
   assert.equal(result.stored.includes(2), false);
+  db.close();
+});
+
+test("the awkward counting sentence is dropped and never stored", async () => {
+  const db = await openSeeded();
+  const awkward = await run(db, "この場所とこの季節には、65件の公開された記録の数があります。", 65);
+  assert.equal(awkward.result.stored.includes(2), false);
+  assert.ok(awkward.result.dropped.some((entry) => entry.slot === 2 && entry.failures.includes("count_phrase")));
   db.close();
 });
 
@@ -116,14 +121,15 @@ test("a stored count slot stays visible only while the count is the same, and th
     counts: async () => { calls.push(1); return count === null ? [] : [countFact(count)]; },
   });
   const same = await load(6);
-  assert.deepEqual(same.slots.map((slot) => slot.slot), [1, 2]);
+  assert.deepEqual(same.slots.map((slot) => slot.slot), [2]);
   const changed = await load(7);
-  assert.deepEqual(changed.slots.map((slot) => slot.slot), [1]);
+  assert.deepEqual(changed.slots.map((slot) => slot.slot), []);
   assert.deepEqual(changed.claimedStale, [2]);
   db.prepare("DELETE FROM record_ai_notes WHERE slot = 2").run();
   calls.length = 0;
+  await generateAndStoreAiNote({ db: d1(db) as never, recordId: RECORD, ownerUserId: "owner-1", model: "m", generate: async () => JSON.stringify({ slots: [] }) });
   const noCountSlot = await load(6);
-  assert.deepEqual(noCountSlot.slots.map((slot) => slot.slot), [1]);
+  assert.deepEqual(noCountSlot.slots.map((slot) => slot.slot), []);
   assert.equal(calls.length, 0);
   db.close();
 });
@@ -186,9 +192,9 @@ test("when the record has an organism name the same-name count is the basis, els
   db.close();
 });
 
-test("the record page and the refresh path both hand the count to the AI note", () => {
+test("the record page reads the count only for stored count slots, and the refresh path no longer asks for a count slot", () => {
   const index = src("index.ts");
-  assert.match(index, /counts: gate\.blocked \? \[\] : await readPlaceSeasonCountFacts\(recordCountBandDeps\(env\), recordId\)/u);
+  assert.doesNotMatch(index, /counts: gate\.blocked/u);
   assert.match(index, /counts: \(\) => readPlaceSeasonCountFacts\(recordCountBandDeps\(env\), recordId\)/u);
   assert.match(index, /handleRecordCountBandRoute\(recordCountBandDeps\(env\)/u);
 });

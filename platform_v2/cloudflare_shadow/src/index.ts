@@ -26986,7 +26986,6 @@ async function refreshRecordAiNote(
       ownerUserId,
       model: GEMINI_SUMMARY_MODEL,
       protectedRecord: gate.blocked,
-      counts: gate.blocked ? [] : await readPlaceSeasonCountFacts(recordCountBandDeps(env), recordId),
       generate: async (request) => (await generateGeminiContent(apiKey, GEMINI_SUMMARY_MODEL, request)).text,
     });
     if (!gate.blocked) await runObservationGuide(env, recordId, ownerUserId, apiKey);
