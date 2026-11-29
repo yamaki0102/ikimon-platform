@@ -377,7 +377,12 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-btn-main svg{width:20px;height:20px;margin-right:8px}
 .zv2l-zlink{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:44px;margin-top:14px;font-size:15px;font-weight:700;color:var(--link)!important;text-decoration:none}
 .zv2l-sort{display:flex;gap:8px;margin-top:10px}
-.zv2l-sort a,.zv2l-sort a:link,.zv2l-sort a:visited,.zv2l-sort a:hover,.zv2l-sort a:active,.zv2l-sort a:focus-visible{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid #DDE2DC;background:#fff;color:#3C4A41;font-size:14px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;text-decoration:none}
+.zv2l-sort a.zv2l-sp,.zv2l-sort a.zv2l-sp:link,.zv2l-sort a.zv2l-sp:visited,.zv2l-sort a.zv2l-sp:hover,.zv2l-sort a.zv2l-sp:active,.zv2l-sort a.zv2l-sp:focus-visible,body[data-zukan-app-experience] .zv2l-sort a.zv2l-sp:visited,body[data-zukan-design] .zv2l-sort a.zv2l-sp:visited{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid #DDE2DC;background:#fff;color:#3C4A41;font-size:14px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;text-decoration:none}
+.zv2l-sort a.zv2l-sp.on,.zv2l-sort a.zv2l-sp.on:link,.zv2l-sort a.zv2l-sp.on:visited,.zv2l-sort a.zv2l-sp.on:hover,.zv2l-sort a.zv2l-sp.on:active,body[data-zukan-app-experience] .zv2l-sort a.zv2l-sp.on:visited,body[data-zukan-design] .zv2l-sort a.zv2l-sp.on:visited{border-color:var(--green);color:var(--green);background:#EFF3EE}
+.zv2l-sort a:visited{color:#3C4A41}
+.zv2l-sort a.zv2l-sp:not(.on):hover,.zv2l-sort a.zv2l-sp:not(.on):active{background:#EFF3EE;color:#3C4A41}
+.zv2l-dn{font-size:13px;font-weight:700;color:#5B6B60;white-space:nowrap}
+.zv2l-sort a:focus-visible{min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid #DDE2DC;background:#fff;color:#3C4A41;font-size:14px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;text-decoration:none}
 .zv2l-sort a.on,.zv2l-sort a.on:link,.zv2l-sort a.on:visited,.zv2l-sort a.on:hover,.zv2l-sort a.on:active{border-color:var(--green);color:var(--green);background:#EFF3EE}
 .zv2l-sort a:hover,.zv2l-sort a:active{background:#EFF3EE;color:#3C4A41}
 .zv2l-sort a:focus-visible{outline:2px solid var(--green);outline-offset:2px}
@@ -428,7 +433,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const faceTitle = reportTitle;
   const faceIsReport = reportTitle !== "";
   const generic = (v: string): string => (v === "身近な場所" ? "" : v);
-  const metaPlace = generic(visit.placeName) || generic(visit.areaLabel);
+  const metaPlace = generic(visit.placeName.trim()) || generic(visit.areaLabel.trim()) || (isEn ? "No place set" : "場所未設定");
   const metaParts = [metaPlace, visit.timeRangeLabel].filter(Boolean);
   const mediaAll = [...visit.photos, ...visit.videos];
   const hasMore = mediaAll.length > 4;
@@ -498,9 +503,13 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   </article>`;
 }
 
-function renderDateDividerHtml(visit: LibraryV2Visit, isEn: boolean): string {
+function renderDateDividerHtml(visit: LibraryV2Visit, isEn: boolean, dayTotals: ReadonlyMap<string, { media: number; photos: number }>): string {
   const label = isEn ? enDayLabel(visit.dateDay, visit.dateLabel) : visit.dateLabel;
-  return `<div class="zv2l-dsep" data-library-date="${esc(visit.dateDay)}"><span class="zv2l-dt"><span class="nw">${esc(label)}</span></span><span class="zv2l-dl"></span></div>`;
+  const tot = dayTotals.get(visit.dateDay);
+  const countHtml = tot && tot.media > 0
+    ? `<span class="zv2l-dn" data-library-day-count="${tot.media}">${isEn ? `${tot.media} ${tot.photos === tot.media ? (tot.media === 1 ? "photo" : "photos") : (tot.media === 1 ? "item" : "items")}` : `${tot.media}${tot.photos === tot.media ? "枚" : "件"}`}</span>`
+    : "";
+  return `<div class="zv2l-dsep" data-library-date="${esc(visit.dateDay)}"><span class="zv2l-dt"><span class="nw">${esc(label)}</span></span><span class="zv2l-dl"></span>${countHtml}</div>`;
 }
 
 export function renderLibraryV2Page(options: {
@@ -562,10 +571,17 @@ export function renderLibraryV2Page(options: {
       parts.push(`<div class="zv2l-search-meta" data-library-search-summary="1"><span>${isEn ? `Results for "${esc(trimmedSearch)}" (${options.visits.length})` : `「${esc(trimmedSearch)}」の検索結果（${options.visits.length}件）`}</span><a href="${esc(`${prefix}/library${sort === "old" ? "?sort=old" : ""}`)}">${t("検索をリセット", "Reset search")}</a></div>`);
     }
     let prevDay = "";
+    const dayTotals = new Map<string, { media: number; photos: number }>();
+    for (const v of options.visits) {
+      const cur = dayTotals.get(v.dateDay) ?? { media: 0, photos: 0 };
+      cur.media += v.photos.length + v.videos.length;
+      cur.photos += v.photos.length;
+      dayTotals.set(v.dateDay, cur);
+    }
     const feed: string[] = [];
     for (const v of options.visits) {
       if (v.dateDay !== prevDay) {
-        feed.push(renderDateDividerHtml(v, isEn));
+        feed.push(renderDateDividerHtml(v, isEn, dayTotals));
         prevDay = v.dateDay;
       }
       feed.push(renderVisitCardHtml(v, prefix, isEn));
@@ -608,7 +624,7 @@ export function renderLibraryV2Page(options: {
     if (k === "old") qs.push("sort=old");
     return `${prefix}/library${qs.length ? `?${qs.join("&")}` : ""}`;
   };
-  const sortHtml = `<nav class="zv2l-sort" data-library-sort="${sort}" aria-label="${t("並び順", "Sort order")}"><a href="${esc(sortHref("new"))}" data-library-sort-new="1"${sort === "new" ? ' aria-current="true" class="on"' : ""}>${t("新しい順", "Newest")}</a><a href="${esc(sortHref("old"))}" data-library-sort-old="1"${sort === "old" ? ' aria-current="true" class="on"' : ""}>${t("古い順", "Oldest")}</a></nav>`;
+  const sortHtml = `<nav class="zv2l-sort" data-library-sort="${sort}" aria-label="${t("並び順", "Sort order")}"><a href="${esc(sortHref("new"))}" data-library-sort-new="1"${sort === "new" ? ' aria-current="true" class="zv2l-sp on"' : ' class="zv2l-sp"'}>${t("新しい順", "Newest")}</a><a href="${esc(sortHref("old"))}" data-library-sort-old="1"${sort === "old" ? ' aria-current="true" class="zv2l-sp on"' : ' class="zv2l-sp"'}>${t("古い順", "Oldest")}</a></nav>`;
 
   const body = `<div class="zv2l-col" data-library-v2="1">
     <div class="zv2l-headbar">
