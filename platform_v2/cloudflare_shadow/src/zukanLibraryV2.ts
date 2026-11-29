@@ -442,7 +442,7 @@ img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-id{font-size:14px;color:#55615A;margin-top:2px}
 `;
 
-const IMG_FAIL_JS = `(function(){function m(i){i.classList.add("zv2l-imgfail")}document.querySelectorAll("img[data-zv2l-img]").forEach(function(i){if(i.complete&&i.naturalWidth===0&&i.getAttribute("src"))m(i);i.addEventListener("error",function(){m(i)})});})();`;
+const IMG_FAIL_JS = `(function(){function m(i){i.classList.add("zv2l-imgfail");var g=i.closest(".zv2l-grid");if(!g)return;(i.closest(".zv2l-cellv,.zv2l-cellm")||i).remove();if(!g.querySelector("img")){var a=g.closest("article");g.remove();if(a)a.classList.add("zv2l-nophoto")}}document.querySelectorAll("img[data-zv2l-img]").forEach(function(i){if(i.complete&&i.naturalWidth===0&&i.getAttribute("src"))m(i);i.addEventListener("error",function(){m(i)})});})();`;
 
 function imgFailScript(nonceAttr: string): string {
   return `<script${nonceAttr}>${IMG_FAIL_JS}</script>`;
@@ -469,7 +469,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (shown.length > 0) {
     const cells = shown.map((m, i) => {
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
-      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" onerror="var g=this.closest('.zv2l-grid');(this.closest('.zv2l-cellv,.zv2l-cellm')||this).remove();if(g&&!g.querySelector('img')){var a=g.closest('article');g.remove();if(a)a.classList.add('zv2l-nophoto')}" data-zv2l-img>`;
+      const img = `<img ${sizedImgAttrs(m.url, 360, [360, 680], "60px", esc)} alt="" loading="lazy" data-zv2l-img>`;
       if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
       return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
     });
