@@ -1180,7 +1180,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
 <title>${titleMap[data.view]} - ZUKAN</title>
 <style${nonceAttr}>${IDENTIFY_V3_CSS}</style>
 </head>
-<body>
+<body data-zk-nav="off">
   <div class="zt-shell">
     ${chrome.sidebarHtml}
     <div>
