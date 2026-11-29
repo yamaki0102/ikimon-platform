@@ -359,7 +359,7 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-types svg.zv2l-ic{width:16px;height:16px;color:#55615A}
 .zv2l-vt{display:inline-flex;align-items:center;gap:5px}
 .zv2l-sep{color:#B9C2B9}
-.zv2l-evlink{color:var(--link);font-weight:400;text-decoration:none;display:inline-flex;align-items:center;gap:2px;min-height:44px}
+.zv2l-evlink,.zv2l-evlink:link,.zv2l-evlink:visited,.zv2l-evlink:hover,.zv2l-evlink:active{color:var(--green);font-weight:400;text-decoration:none;display:inline-flex;align-items:center;gap:2px;min-height:44px}
 .zv2l-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;font-size:14px;font-weight:400;color:#55615A;margin-top:5px;line-height:1.45}
 .zv2l-status svg.zv2l-ic{width:15px;height:15px}
 .zv2l-st{display:inline-flex;align-items:center;gap:5px}

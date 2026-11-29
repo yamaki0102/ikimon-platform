@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,15 +17,17 @@ const OBS = "ikimon_prod_observations_2026_06";
 const BUCKET = "ikimon-prod-media";
 const WOOD = "検証の森（架空）", POND = "検証の池（架空）", RIVER = "検証の川原（架空）", GARDEN = "検証の庭（架空）";
 const L = "assets/img/landing/";
+const E = "public/assets/event-discovery/";
+const V1B = new Set(["04", "05", "07", "08"]);
 const ROWS = [
   [1, "2026-05-03T09:10", WOOD, [34.71, 137.73], [34.71, 137.73], "アオサギ", L + "zukan-guest-v2-heron.webp", null],
   [2, "2026-05-03T09:40", WOOD, [34.7102, 137.7302], [34.71, 137.73], null, L + "zukan-guest-v2-pond.webp", null],
   [3, "2026-05-03T10:05", WOOD, [34.7101, 137.7301], [34.71, 137.73], "シロツメクサ", null, "写真なしの記録（検証用）"],
-  [4, "2026-08-15T10:20", POND, [34.72, 137.74], [34.72, 137.74], "シオカラトンボ", L + "zukan-guest-v2-place.webp", null],
-  [5, "2026-08-15T11:00", POND, [34.7201, 137.7401], [34.72, 137.74], null, L + "zukan-guest-v2-record.webp", null],
+  [4, "2026-08-15T10:20", POND, [34.72, 137.74], [34.72, 137.74], "シオカラトンボ", E + "ryuyo-photo-dragonfly-e6c8709084c5.webp", null],
+  [5, "2026-08-15T11:00", POND, [34.7201, 137.7401], [34.72, 137.74], null, E + "ryuyo-photo-pond-4c2957c4bb1a.webp", null],
   [6, "2026-10-20T14:30", RIVER, [34.735, 137.755], [34.74, 137.76], "ススキ", L + "home-daily-place.webp", null],
-  [7, "2026-11-28T08:15", GARDEN, null, null, null, "public/assets/event-discovery/ryuyo-discovery.webp", null],
-  [8, "2026-11-28T08:40", GARDEN, null, null, "ジョウビタキ", "public/assets/biosecurity/photo-watch.webp", null],
+  [7, "2026-11-28T08:15", GARDEN, null, null, null, E + "ryuyo-photo-butterfly-24ed2129e469.webp", null],
+  [8, "2026-11-28T08:40", GARDEN, null, null, "ジョウビタキ", E + "ryuyo-photo-mantis-a263162fb3fc.webp", null],
   [9, "2025-11-28T09:00", WOOD, [34.71, 137.73], [34.71, 137.73], "アオサギ", L + "zukan-guest-v2-heron.webp", null],
 ].map(([n, jst, area, coords, cell, taxon, photo, note]) => {
   const nn = String(n).padStart(2, "0");
@@ -35,7 +37,8 @@ const ROWS = [
 
 const q = v => v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replaceAll("'", "''")}'`;
 const sha = b => createHash("sha256").update(b).digest("hex");
-const keys = nn => ({ derived: `derived/acceptance-v1/obs-${nn}/display.webp`, original: `original/acceptance-v1/obs-${nn}/original.webp` });
+const keys = nn => { const v = V1B.has(nn) ? "acceptance-v1b" : "acceptance-v1"; return { derived: `derived/${v}/obs-${nn}/display.webp`, original: `original/${v}/obs-${nn}/original.webp` }; };
+const srcBytes = r => { const f = join(assets, r.photo); if (!existsSync(f)) throw new Error(`missing source file: ${f}`); const b = readFileSync(f); if (b.length < 1000) throw new Error(`source too small: ${f}`); return b; };
 const photos = () => ROWS.filter(r => r.photo).map(r => ({ ...r, file: join(assets, r.photo), keys: keys(r.nn) }));
 const stamp = utc => utc.slice(0, 10) + " " + new Date(Date.parse(utc) + 300000).toISOString().slice(11, 19);
 
@@ -54,7 +57,7 @@ export function buildSeedSql() {
     obs.push(`INSERT OR IGNORE INTO observations (observation_id, draft_id, owner_user_id, observed_at, taxon_label, note, exact_lat, exact_lng, location_accuracy_m, public_cell, visibility, emergency_hidden, processing_state, created_at, partition_month, public_area_label) VALUES (${q(id)}, ${q(draft)}, ${q(UID)}, ${q(r.utc)}, ${q(r.taxon)}, ${q(r.note)}, ${q(lat)}, ${q(lng)}, ${q(acc)}, ${q(r.cell)}, 'private', 0, 'accepted', ${q(r.utc)}, ${q(r.month)}, ${q(r.area)});`);
     obs.push(`INSERT OR IGNORE INTO draft_observations (draft_id, owner_user_id, observed_at, exact_lat, exact_lng, location_accuracy_m, public_cell, visibility, processing_state, created_at, finalized_at, partition_month) VALUES (${q(draft)}, ${q(UID)}, ${q(r.utc)}, ${q(lat)}, ${q(lng)}, ${q(acc)}, ${q(r.cell)}, 'private', 'finalized', ${q(r.utc)}, ${q(r.utc)}, ${q(r.month)});`);
     if (r.photo) {
-      const bytes = readFileSync(join(assets, r.photo));
+      const bytes = srcBytes(r);
       const k = keys(r.nn), h = sha(bytes), ts = stamp(r.utc);
       obs.push(`INSERT OR IGNORE INTO asset_ledger (asset_id, draft_id, observation_id, owner_user_id, object_key, sha256, mime, bytes, visibility, processing_state, created_at, uploaded_at, public_derivative_key, public_derivative_sha256, exif_scrub_state, public_ready_at, partition_month, public_derivative_verified_at, public_derivative_metadata_json) VALUES (${q(`acceptance-v1-asset-${r.nn}`)}, ${q(draft)}, ${q(id)}, ${q(UID)}, ${q(k.original)}, ${q(h)}, 'image/webp', ${bytes.length}, 'private', 'uploaded', ${q(ts)}, ${q(ts)}, ${q(k.derived)}, ${q(h)}, 'scrubbed', ${q(ts)}, ${q(r.month)}, ${q(ts)}, ${q('{"tool":"acceptance-fixture-v1","contentType":"image/webp"}')});`);
     }
@@ -66,6 +69,18 @@ export function buildSeedSql() {
     obs.push(`INSERT OR IGNORE INTO observation_event_participants (participant_id, session_id, user_id, display_name, role, status, checked_in_at, created_at, updated_at) VALUES (${q("acceptance-v1-part-" + k)}, ${q("acceptance-v1-event-" + k)}, ${q(UID)}, ${q(NAME)}, 'participant', 'registered', ${q(k === "past" ? "2026-08-15T00:30:00.000Z" : null)}, ${q(T0)}, ${q(T0)});`);
   }
   return { core: core.join("\n") + "\n", obs: obs.join("\n") + "\n" };
+}
+
+export function buildReseedMediaSql() {
+  return photos().filter(r => V1B.has(r.nn)).map(r => {
+    const b = srcBytes(r), h = sha(b);
+    return `UPDATE asset_ledger SET object_key=${q(r.keys.original)}, sha256=${q(h)}, bytes=${b.length}, public_derivative_key=${q(r.keys.derived)}, public_derivative_sha256=${q(h)} WHERE asset_id=${q(`acceptance-v1-asset-${r.nn}`)} AND asset_id LIKE 'acceptance-v1-asset-%';`;
+  }).join("\n") + "\n";
+}
+
+function putR2(p) {
+  for (const key of [p.keys.derived, p.keys.original])
+    wrangler(["r2", "object", "put", `${BUCKET}/${key}`, "--file", p.file, "--content-type", "image/webp", "--remote"]);
 }
 
 export function buildRevokeSql(action, now = new Date().toISOString()) {
@@ -129,8 +144,18 @@ function main(argv) {
     if (process.env.ZUKAN_ACCEPTANCE_SEED_APPROVED !== "1") throw new Error("ZUKAN_ACCEPTANCE_SEED_APPROVED=1 required");
     d1File(CORE, sql.core);
     d1File(OBS, sql.obs);
-    for (const p of photos()) for (const key of [p.keys.derived, p.keys.original])
-      wrangler(["r2", "object", "put", `${BUCKET}/${key}`, "--file", p.file, "--content-type", "image/webp", "--remote"]);
+    for (const p of photos()) putR2(p);
+    status();
+  } else if (cmd === "reseed-media") {
+    const sql = buildReseedMediaSql();
+    const targets = photos().filter(r => V1B.has(r.nn));
+    if (!execute) {
+      console.log("dry-run (ikimon_prod_observations_2026_06):\n" + sql + `R2 puts: ${targets.length * 2} objects -> ${targets.flatMap(p => [p.keys.derived, p.keys.original]).join(", ")}\nUse --execute with ZUKAN_ACCEPTANCE_SEED_APPROVED=1`);
+      return;
+    }
+    if (process.env.ZUKAN_ACCEPTANCE_SEED_APPROVED !== "1") throw new Error("ZUKAN_ACCEPTANCE_SEED_APPROVED=1 required");
+    for (const p of targets) putR2(p);
+    d1File(OBS, sql);
     status();
   } else if (cmd === "status") status();
   else if (cmd === "revoke" || cmd === "enable") { d1File(CORE, buildRevokeSql(cmd)); status(); }
@@ -140,7 +165,7 @@ function main(argv) {
     d1File(OBS, sql.obs); d1File(CORE, sql.core);
     for (const p of photos()) for (const key of [p.keys.derived, p.keys.original])
       wrangler(["r2", "object", "delete", `${BUCKET}/${key}`, "--remote"]);
-  } else throw new Error("usage: sql <core|obs> | seed [--execute] | status | revoke | enable | unseed --execute");
+  } else throw new Error("usage: sql <core|obs> | seed [--execute] | reseed-media [--execute] | status | revoke | enable | unseed --execute");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));
