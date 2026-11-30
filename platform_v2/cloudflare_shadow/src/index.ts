@@ -418,6 +418,7 @@ import {
   type ObservationFirstRecordDetail,
   type RecordObservationReadSnapshot,
 } from "./cloudflareObservationReadModel";
+import { resolveRecordPosterName } from "./recordPosterName";
 import { extractSignboardQuote, isObservationDetectionEvidence, isSignboardRecord, renderObservationFirstRecordDetailHtml, resolveObservationFirstDetectionState } from "./observationFirstRecordDetailHtml";
 import {
   handleGetObservationCorrections,
@@ -26911,6 +26912,14 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         canonicalUrl: new URL(canonicalObservationPath, url.origin).toString(),
         shareUrl: new URL(appendSharedArrivalContext(canonicalObservationPath, sharedArrivalContext), url.origin).toString(),
         actionNonce: crypto.randomUUID(),
+        posterName: recordLang === "ja"
+          ? await resolveRecordPosterName({
+              owner: observationFirst.detail.owner,
+              visibility: observationFirst.detail.visibility,
+              ownerUserId: observationFirst.ownerUserId,
+              lookup: async (userId) => (await env.CORE_DB.prepare("SELECT display_name FROM auth_users WHERE user_id = ? AND banned = 0 LIMIT 1").bind(userId).first<{ display_name: string | null }>())?.display_name ?? null,
+            })
+          : null,
         processingMessage: recordLang === "ja" && ownerStatus && isObservationProcessingPending(ownerStatus) ? ownerStatus.message : null,
         processingStatusPanel: ownerStatus && isObservationProcessingPending(ownerStatus) ? renderObservationProcessingStatusPanel(ownerStatus, cspNonce) : null,
         aiFeedback: detail.feedback,
