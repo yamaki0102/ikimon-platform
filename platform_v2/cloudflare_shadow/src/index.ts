@@ -109,8 +109,11 @@ import {
   handleSearchResultsRoute,
 } from "./zukanSearchResults";
 import {
+  ensureOtayoriTable,
   normalizeOtayoriStatus,
+  purgeExpiredOtayoriLetters,
   renderOtayoriPage,
+  sanitizeOtayoriPagePath,
   shouldNotifyOtayoriStatus,
   type OtayoriLetterRow,
 } from "./otayori";
@@ -4429,6 +4432,13 @@ export const worker = {
       if (request.method === "GET" && otayoriGetMatch?.[1]) {
         return handleGetOtayoriRequest(request, env, decodeURIComponent(otayoriGetMatch[1]));
       }
+      if (request.method === "DELETE" && otayoriGetMatch?.[1]) {
+        return handleDeleteOtayoriRequest(request, env, decodeURIComponent(otayoriGetMatch[1]));
+      }
+      const otayoriDeleteMatch = url.pathname.match(/^\/api\/v1\/otayori\/([^/]+)\/delete$/);
+      if (request.method === "POST" && otayoriDeleteMatch?.[1]) {
+        return handleDeleteOtayoriRequest(request, env, decodeURIComponent(otayoriDeleteMatch[1]));
+      }
       const otayoriStatusMatch = url.pathname.match(/^\/api\/v1\/otayori\/([^/]+)\/(?:status|reply)$/);
       if ((request.method === "PATCH" || request.method === "POST") && otayoriStatusMatch?.[1]) {
         return handleUpdateOtayoriStatusRequest(request, env, decodeURIComponent(otayoriStatusMatch[1]));
@@ -5775,6 +5785,7 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
+    ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
   },
 
   async queue(batch: { messages: Array<{ body: MediaJob | AlertDeliveryJob }> }, env: Env): Promise<void> {
@@ -39363,23 +39374,6 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
   );
 }
 
-async function ensureOtayoriTable(db: D1Database): Promise<void> {
-  await db.prepare(
-    `CREATE TABLE IF NOT EXISTS zukan_otayori_letters (
-      letter_id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      sender_name TEXT NOT NULL,
-      body TEXT NOT NULL,
-      page_path TEXT NOT NULL,
-      status TEXT NOT NULL,
-      reply_text TEXT,
-      replied_at TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`
-  ).run();
-}
-
 async function handleOtayoriPageRequest(request: Request, url: URL, env: Env): Promise<Response> {
   const session = await readCompatibleSession(request, env).catch(() => null);
   const lang = publicLangFromPath(url.pathname) ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja";
@@ -39404,8 +39398,9 @@ async function handleOtayoriPageRequest(request: Request, url: URL, env: Env): P
       lang,
       authenticated: Boolean(session && !session.banned),
       letters,
-      fromPath: url.searchParams.get("from") ?? "/",
+      fromPath: sanitizeOtayoriPagePath(url.searchParams.get("from")),
       sent: url.searchParams.get("sent") === "1",
+      deleted: url.searchParams.get("deleted") === "1",
       error: url.searchParams.get("error"),
       displayName: session && !session.banned ? session.displayName : null,
     }),
@@ -39430,12 +39425,11 @@ async function handleCreateOtayoriRequest(request: Request, env: Env): Promise<R
   if (isJsonCall) {
     const parsed = await readJson<{ body?: unknown; pagePath?: unknown }>(request);
     rawBody = typeof parsed.body === "string" ? parsed.body.trim() : "";
-    rawPath = typeof parsed.pagePath === "string" && parsed.pagePath.startsWith("/") ? parsed.pagePath.slice(0, 200) : "/";
+    rawPath = sanitizeOtayoriPagePath(parsed.pagePath);
   } else {
     const form = await request.formData().catch(() => null);
     rawBody = typeof form?.get("body") === "string" ? String(form.get("body")).trim() : "";
-    const p = typeof form?.get("pagePath") === "string" ? String(form.get("pagePath")) : "/";
-    rawPath = p.startsWith("/") ? p.slice(0, 200) : "/";
+    rawPath = sanitizeOtayoriPagePath(form?.get("pagePath"));
   }
   const formLang = /^\/(ja|en|es|pt-br)(?=\/|$)/.exec(rawPath)?.[1] ?? "ja";
   if (!rawBody || rawBody.length > 1000) {
@@ -39453,6 +39447,34 @@ async function handleCreateOtayoriRequest(request: Request, env: Env): Promise<R
   ).bind(letterId, session.userId, senderName, rawBody, rawPath, now, now).run();
   if (!isJsonCall) return redirectTo(`/${formLang}/otayori?sent=1`);
   return json({ ok: true, letterId, status: "received", notifyUser: false }, 201, { "cache-control": "no-store" });
+}
+
+async function handleDeleteOtayoriRequest(request: Request, env: Env, letterId: string): Promise<Response> {
+  const sameOriginError = assertSameOriginRequest(request);
+  if (sameOriginError) return sameOriginError;
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  const contentType = request.headers.get("content-type") ?? "";
+  const isFormCall = contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data");
+  const redirectTo = (location: string) => new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
+  let formLang = "ja";
+  if (isFormCall) {
+    const form = await request.formData().catch(() => null);
+    const candidateLang = typeof form?.get("lang") === "string" ? String(form.get("lang")) : "ja";
+    if (candidateLang === "en" || candidateLang === "es" || candidateLang === "pt-br") formLang = candidateLang;
+  }
+  if (!session || session.banned) {
+    if (isFormCall) return redirectTo(`/${formLang}/login?redirect=${encodeURIComponent(`/${formLang}/otayori`)}`);
+    return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+  }
+  await ensureOtayoriTable(env.CORE_DB);
+  const delRes = await env.CORE_DB.prepare(
+    "DELETE FROM zukan_otayori_letters WHERE letter_id = ? AND user_id = ?"
+  ).bind(letterId, session.userId).run() as { meta?: { changes?: number } } | undefined;
+  if (Number(delRes?.meta?.changes ?? 0) === 0) {
+    return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+  }
+  if (isFormCall) return redirectTo(`/${formLang}/otayori?deleted=1`);
+  return json({ ok: true, deleted: true, letterId }, 200, { "cache-control": "no-store" });
 }
 
 async function handleGetOtayoriRequest(request: Request, env: Env, letterId: string): Promise<Response> {

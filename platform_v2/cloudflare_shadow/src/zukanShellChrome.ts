@@ -122,8 +122,9 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   const homeLabel = options.authenticated ? (isEn ? "Library" : "ライブラリ") : (isEn ? "Home" : "ホーム");
   const cur = (key: ZukanShellNavKey) => (options.activeNav === key ? ' aria-current="page"' : "");
   const initial = esc(Array.from(options.displayName || (isEn ? "Me" : "自分"))[0] ?? "");
-  const feedbackHref = esc(`${prefix}/otayori?from=${encodeURIComponent(options.pathname ?? `${prefix}/`)}`);
-  const feedbackLabel = isEn ? "Feedback" : "改善のご要望";
+  const feedbackPathname = (options.pathname ?? `${prefix}/`).split(/[?#]/)[0] || `${prefix}/`;
+  const feedbackHref = esc(`${prefix}/otayori?from=${encodeURIComponent(feedbackPathname)}`);
+  const feedbackLabel = isEn ? "Letters" : "おたより";
   const logoImg = `<img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN" width="121" height="26">`;
   const meLabel = esc(options.displayName || (isEn ? "Me" : "自分"));
   const captureLabel = isEn ? "Capture" : "撮る";
