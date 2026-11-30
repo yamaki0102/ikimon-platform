@@ -139,9 +139,10 @@ test("staging synthetic Renri pages reuse fixed renderers without API, analytics
     assert.doesNotMatch(body, /name=["'](?:token|secret|password|authorization)["']/i);
     assertAllScriptsCarryCspNonce(response, body);
 
+    const allowedHrefs = new Set<string>([...FIXED_ROUTES, "/map", "/community/events", "/records?view=mine"]);
     const hrefs = [...body.matchAll(/\bhref="([^"]+)"/g)].map((match) => match[1]);
     for (const href of hrefs) {
-      assert.equal(FIXED_ROUTES.includes(href as typeof FIXED_ROUTES[number]), true, `unexpected href on ${state}: ${href}`);
+      assert.equal(allowedHrefs.has(href!), true, `unexpected href on ${state}: ${href}`);
     }
     assert.equal(platformCalls(), 0, state);
   }

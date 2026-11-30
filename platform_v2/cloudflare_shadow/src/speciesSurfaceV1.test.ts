@@ -54,7 +54,7 @@ test("region species list puts coarse names in a quiet group and links species t
   assert.match(html, /\/ja\/observations\/c1/);
   const list = html.split('data-region-species-list="1"')[1]!.split("</div>")[0]!;
   assert.doesNotMatch(list, /植物界|アリ科/);
-  assert.equal((html.split("<body>")[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
+  assert.equal((html.split(/<body\b[^>]*>/)[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
   assert.match(html, /種 1種/);
   const off = renderRegionSpeciesListPage({ data: region(), group: null, lang: "ja", authenticated: false });
   assert.doesNotMatch(off, /\/ja\/species\//);
@@ -73,7 +73,7 @@ test("species surface has the four parts, one hero and no duplicate photos", () 
   assert.match(html, /\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82/);
   assert.match(html, /data-region-map="1"/);
   assert.match(html, /rel="canonical"|canonical/);
-  for (const url of ["/p/1.webp", "/p/2.webp"]) assert.equal((html.split("<body>")[1]!.match(new RegExp(url.replace(/\./g, "\\."), "g")) ?? []).length, 1, url);
+  for (const url of ["/p/1.webp", "/p/2.webp"]) assert.equal((html.split(/<body\b[^>]*>/)[1]!.match(new RegExp(url.replace(/\./g, "\\."), "g")) ?? []).length, 1, url);
   assert.doesNotMatch(html, /data-species-invasive/);
   const en = renderSpeciesSurfacePage({ data: species({ invasiveSlug: "alternanthera-philoxeroides", scientificName: "Alternanthera philoxeroides" }), lang: "en", authenticated: false, invasiveAvailable: true });
   assert.match(en, /Basic information/);
@@ -84,7 +84,7 @@ test("species surface has the four parts, one hero and no duplicate photos", () 
 
 test("species surface inline script parses", () => {
   const html = renderSpeciesSurfacePage({ data: species(), lang: "ja", authenticated: true, cspNonce: "n" });
-  const bodies = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+  const bodies = [...html.matchAll(/<script\b(?![^>]*\btype=["'](?:speculationrules|application\/json)["'])[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
   assert.ok(bodies.length > 0);
   for (const b of bodies) new vm.Script(`(function(){\n${b}\n})`);
 });

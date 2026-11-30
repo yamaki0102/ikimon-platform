@@ -255,7 +255,7 @@ test("invasive faces carry back/share, per-species links, biosecurity link and n
   const zero = renderRegionInvasivePage({ area: "ゼロ町", records: [], lang: "ja", authenticated: false });
   assert.match(zero, /href="\/ja\/biosecurity"/);
   for (const html of [region, species, zero]) {
-    const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+    const m = html.match(/<script\b(?![^>]*\btype=["'](?:speculationrules|application\/json)["'])[^>]*>([\s\S]*?)<\/script>/);
     assert.ok(m);
     assert.doesNotThrow(() => new Function(m![1]!));
   }
