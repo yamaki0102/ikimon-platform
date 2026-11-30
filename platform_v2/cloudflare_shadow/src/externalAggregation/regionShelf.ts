@@ -97,6 +97,7 @@ export async function loadRegionEventShelfV2(
   options: {
     limit?: number;
     candidateLimit?: number;
+    deepFetch?: boolean;
     portal?: boolean;
     filter?: EventPurposeFilter | null;
     photoLoader?: PhotoUrlLoader;
@@ -105,7 +106,9 @@ export async function loadRegionEventShelfV2(
 ): Promise<RegionEventShelfV2> {
   const empty: RegionEventShelfV2 = { items: [], total: 0, extTotal: 0, zukanTotal: 0 };
   const cap = options.candidateLimit ? Math.max(1, Math.min(300, Math.trunc(options.candidateLimit))) : SHELF_V2_LIMIT;
-  const limit = Math.max(1, Math.min(cap, Math.trunc(options.limit ?? cap)));
+  const deep = Boolean(options.deepFetch || options.filter);
+  const fetchCap = deep ? 5000 : cap;
+  const limit = options.deepFetch ? fetchCap : Math.max(1, Math.min(cap, Math.trunc(options.limit ?? cap)));
   const day = jstDay(now);
   const candidates: RegionEventShelfV2Item[] = [];
   let extTotal = 0;
@@ -129,7 +132,7 @@ export async function loadRegionEventShelfV2(
          JOIN ext_sources ss ON ss.source_id=rr.source_id
          WHERE ${extWhere}
          ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ?3`,
-      ).bind(city.code, day, cap).all<ShelfV2ExtRow>()).results ?? [];
+      ).bind(city.code, day, fetchCap).all<ShelfV2ExtRow>()).results ?? [];
       for (const r of extRows) {
         if (eventJstDay(r.ends_at ?? r.starts_at) < day) continue;
         const meta = parseRawFactMeta(r.raw_json);
@@ -184,7 +187,7 @@ export async function loadRegionEventShelfV2(
           AND s.field_id IN (SELECT place_id FROM places WHERE ${PLACE_AREA_SQL})
         ORDER BY s.started_at ASC, s.session_id ASC
         LIMIT ?3`,
-    ).bind(area, day, cap).all<ZukanSessionRow>()).results ?? [];
+    ).bind(area, day, fetchCap).all<ZukanSessionRow>()).results ?? [];
     for (const z of zRows) {
       if (eventJstDay(z.ended_at ?? z.started_at) < day) continue;
       zukanTotal += 1;
