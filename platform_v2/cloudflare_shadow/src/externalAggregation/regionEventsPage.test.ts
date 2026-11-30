@@ -85,3 +85,27 @@ test("english heading and missing tables render empty page", async () => {
   assert.equal(broken.items.length, 0);
   assert.match(renderRegionEventsPage({ list: broken, area: "浜松市", lang: "ja", authenticated: false }), /この条件の行事はありません/);
 });
+
+test("B2 loadRegionEventList supports ?f= purpose filters only when extEventsV2 is enabled", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')")
+    .run("e-v2", "o1", "p1", "屋内無料子ども行事", "こそだて", "2026-11-28T10:00:00+09:00", "active", "22130");
+  sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("r-v2", "S1", "v2", "https://x/v2", "event", JSON.stringify({
+      fee_free: true, kids: true, indoor: true, apply_required: false,
+    }), "h", "2026-11-20", "2026-11-27T01:00:00Z");
+  sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run("e-v2", "r-v2");
+
+  // Flag OFF: ?f is ignored and existing behavior is unchanged
+  const off = await loadRegionEventList(db, "浜松市", NOW, { f: "free" });
+  assert.deepEqual(off.items.map((i) => i.event_id), ["e-v2", "e-ok"]);
+  assert.equal(off.f ?? null, null);
+
+  for (const chip of ["today", "weekend", "free", "kids", "rain", "noreserve"] as const) {
+    const filtered = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, f: chip });
+    assert.equal(filtered.f, chip);
+    // p1 ("市民会館") is itself an indoor venue, so e-ok also matches "rain" alongside e-v2.
+    assert.deepEqual(filtered.items.map((i) => i.event_id), chip === "rain" ? ["e-v2", "e-ok"] : ["e-v2"], `chip=${chip}`);
+  }
+});

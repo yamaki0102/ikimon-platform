@@ -1,5 +1,27 @@
 import { tr } from "../invasiveMapV1";
+import { PLACE_AREA_SQL } from "../regionCounts";
 import { eventTiming } from "../zukanEventUi";
+import {
+  EXT_EVENTS_V2_FLAG,
+  EVENT_PURPOSE_FILTERS,
+  JST_MS,
+  REP,
+  SOURCED,
+  computeEventTags,
+  eventJstDay,
+  jstDay,
+  loadFirstPhotoByPlaceId,
+  parseEventPurposeFilter,
+  parseEventSortMs,
+  parseRawFactMeta,
+  resolveEventFeeText,
+  type EventPurposeFilter,
+  type PhotoUrlLoader,
+  type ProtectedCheck,
+} from "./eventFacts";
+
+export { EXT_EVENTS_V2_FLAG, EVENT_PURPOSE_FILTERS, parseEventPurposeFilter };
+export type { EventPurposeFilter };
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results?: T[] }>; first<T>(): Promise<T | null> } } };
@@ -19,16 +41,189 @@ export type ExtEventCard = {
 export const EXTERNAL_SHELVES_FLAG = "EXTERNAL_SHELVES_ENABLED";
 export type RegionExternalEvents = { items: ExtEventCard[]; total: number };
 
-const JST_MS = 9 * 3600 * 1000;
-const jstDay = (now: Date): string => new Date(now.getTime() + JST_MS).toISOString().slice(0, 10);
+export type RegionEventShelfV2Kind = "ext_event" | "zukan_event";
+export type RegionEventShelfV2Item = {
+  id: string;
+  kind: RegionEventShelfV2Kind;
+  title: string;
+  starts_at: string;
+  ends_at: string | null;
+  all_day: boolean;
+  venue_name: string | null;
+  zukan_place_id: string | null;
+  organizer_name: string | null;
+  url: string | null;
+  source_name: string | null;
+  fee_text: string | null;
+  apply_required: boolean | null;
+  capacity_text: string | null;
+  tags: EventPurposeFilter[];
+  photo_url: string | null;
+};
+export type RegionEventShelfV2 = {
+  items: RegionEventShelfV2Item[];
+  total: number;
+  extTotal: number;
+  zukanTotal: number;
+};
 
-const SRC_COND = `r.gone_at IS NULL AND s.terms_status<>'blocked' AND r.url LIKE 'http%' AND trim(s.name)<>''`;
-const SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
-  WHERE i.item_kind='event' AND i.item_id=e.event_id AND ${SRC_COND})`;
 const WHERE = `e.city_unit_id=?1 AND e.status='active' AND e.starts_at>=?2 AND ${SOURCED}`;
-const REP = `SELECT r.record_id FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
-  WHERE i.item_kind='event' AND i.item_id=e.event_id AND ${SRC_COND}
-  ORDER BY CASE i.role WHEN 'official' THEN 0 ELSE 1 END, r.record_id LIMIT 1`;
+const SHELF_V2_LIMIT = 40;
+
+type ShelfV2ExtRow = Row & {
+  category: string | null;
+  fee_text: string | null;
+  audience: string | null;
+  zukan_place_id: string | null;
+  raw_json: string | null;
+};
+
+type ZukanSessionRow = {
+  session_id: string;
+  title: string;
+  started_at: string;
+  ended_at: string | null;
+  field_id: string;
+  place_name: string;
+};
+
+export async function loadRegionEventShelfV2(
+  db: Db,
+  area: string,
+  now: Date = new Date(),
+  options: {
+    limit?: number;
+    filter?: EventPurposeFilter | null;
+    photoLoader?: PhotoUrlLoader;
+    isProtected?: ProtectedCheck;
+  } = {},
+): Promise<RegionEventShelfV2> {
+  const empty: RegionEventShelfV2 = { items: [], total: 0, extTotal: 0, zukanTotal: 0 };
+  const limit = Math.max(1, Math.min(SHELF_V2_LIMIT, Math.trunc(options.limit ?? SHELF_V2_LIMIT)));
+  const day = jstDay(now);
+  const candidates: RegionEventShelfV2Item[] = [];
+  let extTotal = 0;
+
+  try {
+    const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
+    if (city) {
+      const extWhere = `e.city_unit_id=?1 AND e.status='active' AND COALESCE(e.ends_at, e.starts_at)>=?2 AND ${SOURCED}`;
+      const extTotalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_events e WHERE ${extWhere}`).bind(city.code, day).first<{ n: number }>();
+      extTotal = Number(extTotalRow?.n ?? 0);
+      const extRows = (await db.prepare(
+        `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.fee_text, e.audience,
+                p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
+                o.display_name AS organizer_name, rr.url AS url, rr.raw_json AS raw_json,
+                ss.name AS source_name, rr.last_seen_at AS fetched_at
+         FROM ext_events e
+         LEFT JOIN ext_places p ON p.place_id=e.place_id
+         LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
+         LEFT JOIN ext_orgs o ON o.org_id=e.org_id
+         JOIN ext_source_records rr ON rr.record_id=(${REP})
+         JOIN ext_sources ss ON ss.source_id=rr.source_id
+         WHERE ${extWhere}
+         ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ?3`,
+      ).bind(city.code, day, SHELF_V2_LIMIT).all<ShelfV2ExtRow>()).results ?? [];
+      for (const r of extRows) {
+        if (eventJstDay(r.ends_at ?? r.starts_at) < day) continue;
+        const meta = parseRawFactMeta(r.raw_json);
+        const venueName = r.place_name ? (r.ward_name ? `${r.place_name}（${r.ward_name}）` : r.place_name) : null;
+        const feeText = resolveEventFeeText({ dbFeeText: r.fee_text, feeBasic: meta.fee_basic, feeFree: meta.fee_free });
+        const tags = computeEventTags({
+          starts_at: r.starts_at,
+          ends_at: r.ends_at,
+          fee_free: meta.fee_free,
+          fee_text: feeText,
+          kids: meta.kids,
+          category: r.category,
+          audience: r.audience,
+          indoor: meta.indoor,
+          venue_name: r.place_name,
+          apply_required: meta.apply_required,
+        }, now);
+        candidates.push({
+          id: r.event_id,
+          kind: "ext_event",
+          title: r.title,
+          starts_at: r.starts_at,
+          ends_at: r.ends_at,
+          all_day: Boolean(r.all_day),
+          venue_name: venueName,
+          zukan_place_id: r.zukan_place_id ?? null,
+          organizer_name: r.organizer_name?.trim() || null,
+          url: r.url,
+          source_name: r.source_name,
+          fee_text: feeText,
+          apply_required: typeof meta.apply_required === "boolean" ? meta.apply_required : null,
+          capacity_text: meta.capacity_text ?? null,
+          tags,
+          photo_url: null,
+        });
+      }
+    }
+  } catch {
+    // Keep going so ZUKAN observation events can still load if ext_* is unavailable.
+  }
+
+  let zukanTotal = 0;
+  try {
+    const zRows = (await db.prepare(
+      `SELECT s.session_id, s.title, s.started_at, s.ended_at, s.field_id, p.canonical_name AS place_name
+         FROM observation_event_sessions s
+         JOIN places p ON p.place_id = s.field_id
+        WHERE s.event_code IS NOT NULL AND trim(s.event_code) <> ''
+          AND s.title IS NOT NULL AND trim(s.title) <> ''
+          AND COALESCE(s.ended_at, s.started_at) >= ?2
+          AND s.field_id IN (SELECT place_id FROM places WHERE ${PLACE_AREA_SQL})
+        ORDER BY s.started_at ASC, s.session_id ASC
+        LIMIT ?3`,
+    ).bind(area, day, SHELF_V2_LIMIT).all<ZukanSessionRow>()).results ?? [];
+    for (const z of zRows) {
+      if (eventJstDay(z.ended_at ?? z.started_at) < day) continue;
+      zukanTotal += 1;
+      candidates.push({
+        id: z.session_id,
+        kind: "zukan_event",
+        title: z.title,
+        starts_at: z.started_at,
+        ends_at: z.ended_at,
+        all_day: !z.started_at.includes("T"),
+        venue_name: z.place_name || null,
+        zukan_place_id: z.field_id,
+        organizer_name: null,
+        url: null,
+        source_name: null,
+        fee_text: null,
+        apply_required: null,
+        capacity_text: null,
+        tags: computeEventTags({ starts_at: z.started_at, ends_at: z.ended_at }, now),
+        photo_url: null,
+      });
+    }
+  } catch {
+    // observation_event_sessions or places unavailable.
+  }
+
+  if (candidates.length === 0) return empty;
+
+  candidates.sort((a, b) => parseEventSortMs(a.starts_at) - parseEventSortMs(b.starts_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const filtered = options.filter ? candidates.filter((item) => item.tags.includes(options.filter!)) : candidates;
+  const sliced = filtered.slice(0, limit);
+  const placeIds = [...new Set(sliced.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
+  const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
+    photoLoader: options.photoLoader,
+    isProtected: options.isProtected,
+  });
+  for (const item of sliced) {
+    if (item.zukan_place_id) item.photo_url = photoMap.get(item.zukan_place_id) ?? null;
+  }
+  return {
+    items: sliced,
+    total: options.filter ? filtered.length : Math.max(filtered.length, extTotal + zukanTotal),
+    extTotal,
+    zukanTotal,
+  };
+}
 
 type Row = {
   event_id: string; title: string; starts_at: string; ends_at: string | null; all_day: number;

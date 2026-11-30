@@ -115,6 +115,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
   } else if (!input.shopType) {
     gateRows.push(kv("駐車場", `<span class="blk">未確認です。</span><span class="blk">分かり次第、出します</span>`));
   }
+  if (data.access) gateRows.unshift(kv("入れる範囲", e(data.access)));
   if (!input.shopType && input.ruleLine) gateRows.push(kv("現地ルール", e(input.ruleLine)));
   const gate = gateRows.length > 0 ? section("gate", "行く前に", `<div class="pv4-panel">${gateRows.join("")}</div>`) : "";
 
@@ -167,7 +168,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     : "";
 
   const recent = input.hasRecords && !input.suppressed && input.recordCards.length > 0
-    ? section("recent", "最近の記録", `<div class="pv4-cards">${input.recordCards.map((c) => `<a class="pv4-rcard" href="${e(c.href)}">${c.mediaUrl ? `<span class="rp"><img src="${e(sizedImageUrl(c.mediaUrl, 680))}" alt="" loading="lazy" decoding="async"></span>` : ""}<span class="rb"><span class="rt">${e(c.title)}</span><span class="rm">${e(c.meta)}</span></span></a>`).join("")}</div>`, `<a class="more" href="${e(input.allRecordsHref)}">すべて見る${CHEV}</a>`)
+    ? section("recent", "最近の記録", `<div class="pv4-cards">${input.recordCards.map((c) => `<a class="pv4-rcard" href="${e(c.href)}">${c.mediaUrl ? `<span class="rp"><img ${sizedImgAttrs(c.mediaUrl, 680, [360, 680, 1020], "(max-width: 959px) 100vw, 360px", e)} alt="" decoding="async"></span>` : ""}<span class="rb"><span class="rt">${e(c.title)}</span><span class="rm">${e(c.meta)}</span></span></a>`).join("")}</div>`, `<a class="more" href="${e(input.allRecordsHref)}">すべて見る${CHEV}</a>`)
     : "";
 
   const seasons = counts && counts.seasons.length > 0
@@ -224,7 +225,8 @@ export const PLACE_V4_STYLES = `
 .pv4-meta .mi{display:flex;align-items:center;gap:7px}
 .pv4-meta svg.ic{width:17px;height:17px;color:#143F2E}
 .pv4-extrow{display:flex;gap:10px;margin-top:16px}
-.pv4-extrow>a{flex:1}
+.pv4-extrow>a{flex:1;min-width:0}
+@media(max-width:639px){.pv4-extrow{flex-direction:column}}
 .pv4-btn-line,.pv4-btn-line:visited{display:flex;align-items:center;justify-content:center;gap:8px;border:1.5px solid #143F2E;color:#143F2E;font-size:15.5px;font-weight:700;border-radius:14px;min-height:48px;padding:12px;background:#fff;text-decoration:none;margin-top:18px}
 .pv4-extrow>a.pv4-btn-line{margin-top:0}
 .pv4-btn-primary,.pv4-btn-primary:visited{display:flex;align-items:center;justify-content:center;gap:8px;background:#143F2E;color:#fff;font-size:16px;font-weight:700;border-radius:14px;min-height:52px;padding:14px;margin-top:18px;text-decoration:none}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadRegionExternalEvents, renderRegionExternalShelf } from "./regionShelf";
+import { loadRegionEventShelfV2, loadRegionExternalEvents, renderRegionExternalShelf } from "./regionShelf";
 import { seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
@@ -50,4 +50,93 @@ test("missing tables or empty data give empty output", async () => {
   assert.equal(renderRegionExternalShelf("ja", empty), "");
   const { db } = migratedDb();
   assert.equal((await loadRegionExternalEvents(db, "浜松市", NOW)).total, 0);
+});
+
+test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 6 purpose chips, and attaches non-protected place photos", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  // 2026-11-28 (Sat) 12:00 JST
+  const satNow = new Date("2026-11-28T03:00:00Z");
+  sqlite.prepare("INSERT INTO places (place_id,canonical_name,canonical_name_normalized,locality_label,place_kind,public_profile_status,municipality) VALUES (?,?,?,?,?,?,?)")
+    .run("zp-public", "佐鳴湖公園", "佐鳴湖公園", "中央区", "park", "published", "浜松市");
+  sqlite.prepare("INSERT INTO places (place_id,canonical_name,canonical_name_normalized,locality_label,place_kind,public_profile_status,municipality) VALUES (?,?,?,?,?,?,?)")
+    .run("zp-protected", "秘匿湿地", "秘匿湿地", "中央区", "forest", "published", "浜松市");
+  sqlite.prepare("INSERT INTO ext_places (place_id,zukan_place_id,name,admin_unit_id,city_unit_id,created_at) VALUES (?,?,?,?,?,?)")
+    .run("p-hall", "zp-public", "浜松科学館", "22131", "22130", "x");
+  sqlite.prepare("INSERT INTO ext_places (place_id,zukan_place_id,name,admin_unit_id,city_unit_id,created_at) VALUES (?,?,?,?,?,?)")
+    .run("p-prot", "zp-protected", "秘匿湿地", "22131", "22130", "x");
+
+  const addExt = (id: string, placeId: string, starts: string, ends: string | null, raw: Record<string, unknown>, category: string | null = null) => {
+    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'x')")
+      .run(id, "o1", placeId, `Title-${id}`, category, starts, ends, "active", "22130");
+    sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(`r-${id}`, "S1", id, `https://x/${id}`, "event", JSON.stringify(raw), "h", "2026-11-20", "2026-11-27T01:00:00Z");
+    sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);
+  };
+
+  addExt("e-span", "p-hall", "2026-11-26", "2026-11-30", {
+    fee_free: true, apply_required: false, kids: true, indoor: true, capacity_text: "30名",
+  }, "こそだて");
+  addExt("e-paid-rain", "p-prot", "2026-11-29T10:00:00+09:00", null, {
+    fee_basic: "500円", fee_free: false, apply_required: true, kids: false, indoor: true,
+  });
+
+  // ZUKAN observation sessions: 1 upcoming valid, 1 past (excluded), 1 missing event_code (excluded)
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,ended_at,field_id) VALUES (?,?,?,?,?,?,?)")
+    .run("zk-1", "ZK-100", "朝の探鳥会", "u-org", "2026-11-29T08:00:00+09:00", null, "zp-public");
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,ended_at,field_id) VALUES (?,?,?,?,?,?,?)")
+    .run("zk-past", "ZK-099", "過去の観察会", "u-org", "2026-11-20T08:00:00+09:00", null, "zp-public");
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,ended_at,field_id) VALUES (?,?,?,?,?,?,?)")
+    .run("zk-nocode", null, "下書き", "u-org", "2026-12-01T08:00:00+09:00", null, "zp-public");
+
+  // Photos at zp-public: newest is protected via civic_observation_contexts, older is safe scrubbed
+  sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
+    .run("obs-prot-ctx", "d-prot-ctx", "u1", "2026-11-27T10:00:00+09:00", "34.70,137.73", "スズメ", "public");
+  sqlite.prepare("INSERT INTO civic_observation_contexts (context_id,visit_id,audience_scope,public_precision,risk_lane) VALUES (?,?,?,?,?)")
+    .run("ctx-1", "obs-prot-ctx", "public", "municipality", "sensitive");
+  sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("a-prot", "d-prot-ctx", "obs-prot-ctx", "u1", "k1", "image/jpeg", 100, "scrubbed", "pub/k1.webp");
+  sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")
+    .run("m-1", "obs-prot-ctx", "zp-public", "manual", "confirmed", "user", "place", "v1");
+
+  sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
+    .run("obs-safe", "d-safe", "u2", "2026-11-25T10:00:00+09:00", "34.70,137.73", "メジロ", "public");
+  sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("a-safe", "d-safe", "obs-safe", "u2", "k2", "image/jpeg", 100, "scrubbed", "pub/k2.webp");
+  sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")
+    .run("m-2", "obs-safe", "zp-public", "manual", "confirmed", "user", "place", "v1");
+
+  // Photo at zp-protected: ONLY a MOE-redlist protected species (no safe photo)
+  sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
+    .run("obs-redlist", "d-redlist", "u3", "2026-11-27T11:00:00+09:00", "34.70,137.73", "caretta caretta", "public");
+  sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("a-redlist", "d-redlist", "obs-redlist", "u3", "k3", "image/jpeg", 100, "scrubbed", "pub/k3.webp");
+  sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")
+    .run("m-3", "obs-redlist", "zp-protected", "manual", "confirmed", "user", "place", "v1");
+
+  const all = await loadRegionEventShelfV2(db, "浜松市", satNow);
+  assert.deepEqual(all.items.map((i) => i.id), ["e-span", "zk-1", "e-paid-rain", "e-ok"]);
+  assert.equal(all.zukanTotal, 1);
+
+  const span = all.items[0]!;
+  assert.equal(span.kind, "ext_event");
+  assert.deepEqual(span.tags, ["today", "weekend", "free", "kids", "rain", "noreserve"]);
+  assert.equal(span.zukan_place_id, "zp-public");
+  assert.equal(span.photo_url, "/thumb/400/a-safe");
+
+  const zukan = all.items[1]!;
+  assert.equal(zukan.kind, "zukan_event");
+  assert.equal(zukan.zukan_place_id, "zp-public");
+  assert.equal(zukan.photo_url, "/thumb/400/a-safe");
+  assert.deepEqual(zukan.tags, ["weekend"]);
+
+  const prot = all.items[2]!;
+  assert.equal(prot.photo_url, null); // protected species excluded!
+
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "today" })).items.map((i) => i.id), ["e-span"]);
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "weekend" })).items.map((i) => i.id), ["e-span", "zk-1", "e-paid-rain"]);
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "free" })).items.map((i) => i.id), ["e-span"]);
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "kids" })).items.map((i) => i.id), ["e-span"]);
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "rain" })).items.map((i) => i.id), ["e-span", "e-paid-rain", "e-ok"]);
+  assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "noreserve" })).items.map((i) => i.id), ["e-span"]);
 });

@@ -13,6 +13,15 @@ export interface ExtractedFact {
   lng: number | null;
   organizer_name: string | null;
   category?: string | null;
+  fee_basic?: string | null;
+  fee_free?: boolean | null;
+  apply_required?: boolean | null;
+  apply_deadline?: string | null;
+  capacity_text?: string | null;
+  kids?: boolean;
+  access_text?: string | null;
+  indoor?: boolean | null;
+  quote?: string | null;
   fetched_at: string;
 }
 

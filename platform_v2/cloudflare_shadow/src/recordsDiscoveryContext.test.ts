@@ -15,7 +15,7 @@ test("four-language public and owner searches return from detail with the same q
     const listUrl = new URL(`/${lang}/records`, origin);
     listUrl.search = new URLSearchParams({ view, q: query, lat: "35.123456", token: "must-not-travel", redirect: "https://other.example" }).toString();
     const list = renderRecordsProductSection([record] as never, listUrl, view, null);
-    const href = decodeHref(list.match(/class="cf-records-native-card" href="([^"]+)"/)![1]!);
+    const href = decodeHref(list.match(/class="cf-records-native-card[^"]*" href="([^"]+)"/)![1]!);
     const next = new URL(href, origin);
     assert.equal(next.origin, origin);
     assert.deepEqual([...next.searchParams.keys()], ["records_view", "records_q"]);

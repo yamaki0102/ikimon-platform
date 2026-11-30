@@ -187,8 +187,9 @@ test("media order without a position appends after the highest one, and a failin
 
 test("the post pages send each photo's position and the server stores it before the AI job is dispatched", () => {
   const indexSource = readFileSync(path.join(process.cwd(), "src", "index.ts"), "utf8");
+  const recordScriptSource = readFileSync(path.join(process.cwd(), "src", "recordPageScriptAsset.ts"), "utf8");
   const recoverySource = readFileSync(path.join(process.cwd(), "src", "recordRecoveryHtml.ts"), "utf8");
-  assert.match(indexSource, /mediaRole: index === 0 \? "primary" : "context",\s*position: index,/u);
+  assert.match(recordScriptSource, /mediaRole: index === 0 \? "primary" : "context",\s*position: index,/u);
   assert.match(recoverySource, /mediaRole: index === 0 \? "primary" : "context",\s*position: index,/u);
   const uploadStart = indexSource.indexOf("async function uploadLegacyCompatiblePhoto");
   const body = indexSource.slice(uploadStart, indexSource.indexOf("const OBSERVATION_PHOTO_EXTENSIONS", uploadStart));
