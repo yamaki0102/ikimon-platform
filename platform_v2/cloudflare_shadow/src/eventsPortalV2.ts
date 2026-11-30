@@ -109,12 +109,12 @@ async function loadZukanOrganizers(db: PortalDb, ids: string[]): Promise<Map<str
   return out;
 }
 
-export async function loadEventsPortalV2(db: PortalDb, now: Date, home: string = PORTAL_HOME_AREA): Promise<PortalData> {
+export async function loadEventsPortalV2(db: PortalDb, now: Date, home: string = PORTAL_HOME_AREA, opts: { deep?: boolean } = {}): Promise<PortalData> {
   const neighbors = PORTAL_NEIGHBORS[home] ?? [];
   const areas = [{ name: home, minutes: null as number | null }, ...neighbors];
   const loaded = await Promise.all(areas.map(async (a) => ({
     area: a,
-    shelf: await loadRegionEventShelfV2(db, a.name, now, { candidateLimit: CANDIDATE_LIMIT, portal: true }).catch(() => ({ items: [], total: 0, extTotal: 0, zukanTotal: 0 })),
+    shelf: await loadRegionEventShelfV2(db, a.name, now, { candidateLimit: CANDIDATE_LIMIT, portal: true, ...(opts.deep ? { deepFetch: true } : {}) }).catch(() => ({ items: [], total: 0, extTotal: 0, zukanTotal: 0 })),
   })));
   const seen = new Set<string>();
   const items: PortalItem[] = [];
@@ -476,7 +476,8 @@ export async function handleEventsPortalV2(input: {
   const f = parseEventPurposeFilters(input.url.searchParams.get("f")).filter((x) => PORTAL_CHIPS.includes(x));
   const q = cleanQuery(input.url.searchParams.get("q"));
   const view: View = q ? "search" : input.url.searchParams.get("view") === "all" ? "all" : "top";
-  const data = await loadEventsPortalV2(input.db, now);
+  const deep = f.length > 0 || Boolean(input.saved && input.session && !input.session.banned);
+  const data = await loadEventsPortalV2(input.db, now, PORTAL_HOME_AREA, { deep });
   const matched = filterPortalItems(data.items, f, view === "search" ? q : "");
   await attachPortalPhotos(input.db, matched.slice(0, view === "top" ? PORTAL_TOP_COUNT : PORTAL_ALL_COUNT), input.deps);
   const nonce = createHtmlCspNonce();

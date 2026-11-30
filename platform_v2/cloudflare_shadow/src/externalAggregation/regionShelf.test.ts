@@ -140,3 +140,24 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 6
   assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "rain" })).items.map((i) => i.id), ["e-span", "e-paid-rain", "e-ok"]);
   assert.deepEqual((await loadRegionEventShelfV2(db, "浜松市", satNow, { filter: "noreserve" })).items.map((i) => i.id), ["e-span"]);
 });
+
+test("deep fetch: purpose filtering sees past the candidate cap", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  const ins = (id: string, starts: string, fee: string | null, audience: string | null) => {
+    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,ends_at,all_day,category,fee_text,audience,status,city_unit_id,updated_at) VALUES (?,?, 'p1', ?, ?, NULL, 0, NULL, ?, ?, 'active', '22130', 'x')").run(id, "o1", `行事${id}`, starts, fee, audience);
+    sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?, 'event', '{}', 'h', '2026-11-20', '2026-11-27T01:00:00Z')").run(`r-${id}`, "S1", id, `https://x/${id}`);
+    sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);
+  };
+  for (let i = 0; i < 130; i++) ins(`p-${i}`, `2026-12-01T${String(i % 24).padStart(2, "0")}:00:00+09:00`, "500円", null);
+  ins("t-1", "2027-02-01T10:00:00+09:00", "無料", "子どもと保護者");
+  ins("t-2", "2027-02-02T10:00:00+09:00", "無料", "子どもと保護者");
+
+  const shallow = await loadRegionEventShelfV2(db, "浜松市", NOW, { candidateLimit: 120, portal: true });
+  assert.equal(shallow.items.some((i) => i.id.startsWith("t-")), false);
+  const deep = await loadRegionEventShelfV2(db, "浜松市", NOW, { candidateLimit: 120, portal: true, deepFetch: true });
+  assert.deepEqual(deep.items.filter((i) => i.id.startsWith("t-")).map((i) => i.id), ["t-1", "t-2"]);
+  const filtered = await loadRegionEventShelfV2(db, "浜松市", NOW, { filter: "free" });
+  assert.deepEqual(filtered.items.map((i) => i.id), ["t-1", "t-2"]);
+  assert.equal(filtered.total, 2);
+});
