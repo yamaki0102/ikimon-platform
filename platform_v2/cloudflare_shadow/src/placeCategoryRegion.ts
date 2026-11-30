@@ -1,6 +1,7 @@
 import { tr } from "./invasiveMapV1";
 import {
-  HIDDEN_CATEGORY, PENDING_CATEGORY, PLACE_CATEGORIES, PLACE_CATEGORY_IDS, classifyPlace, isPlaceCategoryId, placeCategoryDef,
+  HIDDEN_CATEGORY, PENDING_CATEGORY, PLACE_CATEGORIES, PLACE_CATEGORY_IDS, RULE_PENDING_ID,
+  classifyPlace, classifyPlaceSubcategory, isPlaceCategoryId, placeCategoryDef, subcategoriesForCategory,
   type PlaceCategoryId,
 } from "./placeCategories";
 import { PLACE_AREA_SQL } from "./regionCounts";
@@ -10,6 +11,7 @@ type Stmt = { bind(...v: unknown[]): Stmt; all<T>(): Promise<{ results?: T[] }>;
 export type CategoryDb = { prepare(sql: string): Stmt; batch?(statements: Stmt[]): Promise<unknown> };
 
 export const PLACE_CATEGORIES_FLAG = "PLACE_CATEGORIES_ENABLED";
+export const PLACE_CATEGORY_SUBFILTER_FLAG = "PLACE_CATEGORY_SUBFILTER_ENABLED";
 export const BACKFILL_LIMIT = 200;
 export const CATEGORY_LIST_PAGE_SIZE = 30;
 
@@ -25,9 +27,10 @@ export async function runPlaceCategoryBackfill(
     const rows = (await env.OBS_DB.prepare(
       `SELECT p.place_id AS place_id, p.canonical_name AS canonical_name, p.place_kind AS place_kind, p.metadata_json AS metadata_json
          FROM places p LEFT JOIN place_category_assignments a ON a.place_id = p.place_id
-        WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND a.place_id IS NULL
-        ORDER BY p.place_id LIMIT ?1`,
-    ).bind(BACKFILL_LIMIT).all<{ place_id: string; canonical_name: string | null; place_kind: string | null; metadata_json: string | null }>()).results ?? [];
+        WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL
+          AND (a.place_id IS NULL OR (a.primary_category = '${PENDING_CATEGORY}' AND a.source = 'rule' AND COALESCE(a.rule_id, 'none') <> ?1))
+        ORDER BY CASE WHEN a.place_id IS NULL THEN 0 ELSE 1 END, p.place_id LIMIT ?2`,
+    ).bind(RULE_PENDING_ID, BACKFILL_LIMIT).all<{ place_id: string; canonical_name: string | null; place_kind: string | null; metadata_json: string | null }>()).results ?? [];
     const decidedAt = now.toISOString();
     const statements: Stmt[] = [];
     for (const row of rows) {
@@ -37,8 +40,15 @@ export async function runPlaceCategoryBackfill(
       const status = c ? "confirmed" : "candidate";
       if (!c) result.pending += 1; else if (c.primary === HIDDEN_CATEGORY) result.hidden += 1; else result.classified += 1;
       statements.push(env.OBS_DB.prepare(
-        `INSERT OR IGNORE INTO place_category_assignments (place_id, primary_category, status, source, rule_id, confidence, decided_at) VALUES (?1, ?2, ?3, 'rule', ?4, NULL, ?5)`,
-      ).bind(row.place_id, primary, status, c?.rule_id ?? "none", decidedAt));
+        `INSERT INTO place_category_assignments (place_id, primary_category, status, source, rule_id, confidence, decided_at)
+         VALUES (?1, ?2, ?3, 'rule', ?4, NULL, ?5)
+         ON CONFLICT(place_id) DO UPDATE SET
+           primary_category = excluded.primary_category,
+           status = excluded.status,
+           rule_id = excluded.rule_id,
+           decided_at = excluded.decided_at
+         WHERE place_category_assignments.source = 'rule' AND place_category_assignments.primary_category = '${PENDING_CATEGORY}'`,
+      ).bind(row.place_id, primary, status, c?.rule_id ?? RULE_PENDING_ID, decidedAt));
       for (const tag of c?.tags ?? []) {
         statements.push(env.OBS_DB.prepare(`INSERT OR IGNORE INTO place_category_tags (place_id, tag, source) VALUES (?1, ?2, 'rule')`).bind(row.place_id, tag));
       }
@@ -83,14 +93,60 @@ export async function loadRegionCategories(db: CategoryDb, area: string): Promis
 }
 
 export type CategoryPlace = { id: string; name: string; locality: string | null; kind: string };
-export type CategoryPlaceList = { items: CategoryPlace[]; total: number; page: number; pages: number };
+export type CategorySubfilter = { id: string; label: string; labelEn: string; count: number };
+export type CategoryPlaceList = {
+  items: CategoryPlace[];
+  total: number;
+  allTotal?: number;
+  page: number;
+  pages: number;
+  sub?: string | null;
+  subfilters?: CategorySubfilter[];
+};
 
-export async function loadRegionCategoryPlaces(db: CategoryDb, area: string, cat: PlaceCategoryId, page: number): Promise<CategoryPlaceList> {
+export async function loadRegionCategoryPlaces(
+  db: CategoryDb,
+  area: string,
+  cat: PlaceCategoryId,
+  page: number,
+  options: { sub?: string | null; includeSubfilters?: boolean } = {},
+): Promise<CategoryPlaceList> {
   const page0 = Math.max(1, Math.floor(Number(page)) || 1);
   try {
     const scope = `${PLACE_AREA_SQL} AND place_id IN (
       SELECT place_id FROM place_category_assignments WHERE status = 'confirmed' AND primary_category = ?2
       UNION SELECT place_id FROM place_category_tags WHERE tag = ?2)`;
+    if (options.includeSubfilters) {
+      const defs = subcategoriesForCategory(cat);
+      const rows = (await db.prepare(
+        `SELECT place_id, canonical_name, locality_label, place_kind, metadata_json FROM places WHERE ${scope} ORDER BY canonical_name, place_id`,
+      ).bind(area, cat).all<{ place_id: string; canonical_name: string; locality_label: string | null; place_kind: string; metadata_json: string | null }>()).results ?? [];
+      const counts = new Map<string, number>();
+      const tagged = rows.map((r) => {
+        const subId = classifyPlaceSubcategory(cat, r);
+        if (subId) counts.set(subId, (counts.get(subId) ?? 0) + 1);
+        return { row: r, subId };
+      });
+      const subfilters: CategorySubfilter[] = defs
+        .map((d) => ({ id: d.id, label: d.label, labelEn: d.labelEn, count: counts.get(d.id) ?? 0 }))
+        .filter((s) => s.count > 0);
+      const reqSub = (options.sub ?? "").trim();
+      const activeSub = reqSub && subfilters.some((s) => s.id === reqSub) ? reqSub : null;
+      const filtered = activeSub ? tagged.filter((t) => t.subId === activeSub) : tagged;
+      const total = filtered.length;
+      const pages = Math.max(1, Math.ceil(total / CATEGORY_LIST_PAGE_SIZE));
+      const p = Math.min(page0, pages);
+      const slice = filtered.slice((p - 1) * CATEGORY_LIST_PAGE_SIZE, p * CATEGORY_LIST_PAGE_SIZE);
+      return {
+        items: slice.map(({ row: r }) => ({ id: r.place_id, name: r.canonical_name, locality: r.locality_label, kind: r.place_kind })),
+        total,
+        allTotal: rows.length,
+        page: p,
+        pages,
+        sub: activeSub,
+        subfilters,
+      };
+    }
     const total = Number((await db.prepare(`SELECT COUNT(*) AS n FROM places WHERE ${scope}`).bind(area, cat).first<{ n: number }>())?.n ?? 0);
     const pages = Math.max(1, Math.ceil(total / CATEGORY_LIST_PAGE_SIZE));
     const p = Math.min(page0, pages);

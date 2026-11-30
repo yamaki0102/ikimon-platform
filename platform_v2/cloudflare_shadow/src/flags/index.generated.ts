@@ -19,21 +19,22 @@ import * as flag17 from "./NOCOSIL_EVENT_START_LINK_ENABLED";
 import * as flag18 from "./OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
 import * as flag19 from "./PARCEL_LEDGER_ENABLED";
 import * as flag20 from "./PLACE_CATEGORIES_ENABLED";
-import * as flag21 from "./PLACE_E_V2_ENABLED";
-import * as flag22 from "./PLACE_FACTS_ENABLED";
-import * as flag23 from "./PLACE_PAGE_V3_PROTOTYPE_ENABLED";
-import * as flag24 from "./PLACE_PAGE_V4_ENABLED";
-import * as flag25 from "./PLACE_REGISTER_ENABLED";
-import * as flag26 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
-import * as flag27 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
-import * as flag28 from "./RECORD_READER_MODES_ENABLED";
-import * as flag29 from "./REGION_PAGE_V1_ENABLED";
-import * as flag30 from "./REGION_SEASON_ENABLED";
-import * as flag31 from "./REGION_SURFACE_V1_ENABLED";
-import * as flag32 from "./SEARCH_V2_ENABLED";
-import * as flag33 from "./SHOP_PHOTO_PERK_ENABLED";
-import * as flag34 from "./SPECIES_READER_LAYER_ENABLED";
-import * as flag35 from "./SPECIES_SURFACE_V1_ENABLED";
+import * as flag21 from "./PLACE_CATEGORY_SUBFILTER_ENABLED";
+import * as flag22 from "./PLACE_E_V2_ENABLED";
+import * as flag23 from "./PLACE_FACTS_ENABLED";
+import * as flag24 from "./PLACE_PAGE_V3_PROTOTYPE_ENABLED";
+import * as flag25 from "./PLACE_PAGE_V4_ENABLED";
+import * as flag26 from "./PLACE_REGISTER_ENABLED";
+import * as flag27 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
+import * as flag28 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
+import * as flag29 from "./RECORD_READER_MODES_ENABLED";
+import * as flag30 from "./REGION_PAGE_V1_ENABLED";
+import * as flag31 from "./REGION_SEASON_ENABLED";
+import * as flag32 from "./REGION_SURFACE_V1_ENABLED";
+import * as flag33 from "./SEARCH_V2_ENABLED";
+import * as flag34 from "./SHOP_PHOTO_PERK_ENABLED";
+import * as flag35 from "./SPECIES_READER_LAYER_ENABLED";
+import * as flag36 from "./SPECIES_SURFACE_V1_ENABLED";
 
 export const FLAG_DEFINITIONS = [
   { ...flag0, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
@@ -72,6 +73,7 @@ export const FLAG_DEFINITIONS = [
   { ...flag33, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag34, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag35, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
+  { ...flag36, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
 ] as const;
 
 export const PROTOTYPE_FLAGS = [
@@ -111,4 +113,5 @@ export const PROTOTYPE_FLAGS = [
   { flag: flag33.flag, feature: flag33.feature, lane: flag33.lane, path: flag33.path, stagingEnabled: flag33.staging },
   { flag: flag34.flag, feature: flag34.feature, lane: flag34.lane, path: flag34.path, stagingEnabled: flag34.staging },
   { flag: flag35.flag, feature: flag35.feature, lane: flag35.lane, path: flag35.path, stagingEnabled: flag35.staging },
+  { flag: flag36.flag, feature: flag36.feature, lane: flag36.lane, path: flag36.path, stagingEnabled: flag36.staging },
 ] as const;

@@ -22,6 +22,7 @@
 | OBSERVATION_CORRECTION_PROTOTYPE_ENABLED | 記録の訂正と訂正履歴 | zukan_observation_correction | /ja/observations/<自分の記録> |
 | PARCEL_LEDGER_ENABLED | 公図の区画ごとの台帳 | zukan_region | /ja/parcels/test |
 | PLACE_CATEGORIES_ENABLED | 地域ページの目的から探す12の入口（場所の分類） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |
+| PLACE_CATEGORY_SUBFILTER_ENABLED | 地域・目的別場所一覧の2階層目絞り込み | zukan_region | /ja/regions/jp/shizuoka/hamamatsu/places?cat=play |
 | PLACE_E_V2_ENABLED | 場所ページ再設計 v2（E1/E3/E8） | zukan_place | /ja/places/plc_98aaae2aa4bd02fa |
 | PLACE_FACTS_ENABLED | 記録ページの「この場所のようす」（標高・傾き・まわりとの高低・水辺までの距離） | zukan_record_page | /ja/observations/<記録> |
 | PLACE_PAGE_V3_PROTOTYPE_ENABLED | 場所のページ v3 | zukan_place_page | /ja/places/<場所> |
