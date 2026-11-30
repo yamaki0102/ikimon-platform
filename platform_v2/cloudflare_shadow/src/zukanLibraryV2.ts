@@ -358,7 +358,9 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-fb{display:none}
 .zv2l-nophoto .zv2l-fb{display:block}
-.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1}
+.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1;text-decoration:none;color:inherit}
+.zv2l-ident,.zv2l-ident:link,.zv2l-ident:visited{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:12px;padding:0 14px;background:#EFF3EE;border-radius:10px;color:var(--green);font-size:14.5px;font-weight:800;text-decoration:none}
+.zv2l-ident .zv2l-idn{color:#3C4A41;font-weight:700}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
 .zv2l-vbadge svg{width:12px;height:12px}
 .zv2l-more-ov{position:absolute;inset:0;border-radius:8px;background:rgba(9,25,16,.58);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;white-space:nowrap}
@@ -452,9 +454,10 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const soleMedia = visit.photos.length + visit.videos.length === 1 && visit.audios.length === 0 && !visit.report
     ? [...visit.photos, ...visit.videos][0]!
     : null;
+  const groupHref = `${prefix}/library/group?group=${encodeURIComponent(visit.visitKey)}`;
   const href = soleMedia
     ? `${prefix}/observations/${encodeURIComponent(soleMedia.observationId)}`
-    : `${prefix}/library/group?group=${encodeURIComponent(visit.visitKey)}`;
+    : groupHref;
   const reportTitle = visit.report?.title ?? "";
   const faceTitle = reportTitle;
   const faceIsReport = reportTitle !== "";
@@ -471,9 +474,10 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
       const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
       const hi = eager.left > 0;
       if (hi) eager.left -= 1;
+      const cellHref = ov ? groupHref : `${prefix}/observations/${encodeURIComponent(m.observationId)}`;
       const img = `<img ${sizedImgAttrs(m.url, 200, [200, 360], "60px", esc)} width="60" height="60" alt="" decoding="async" ${hi ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} data-zv2l-img>`;
-      if (m.isVideo) return `<span class="zv2l-cellv">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</span>`;
-      return ov ? `<span class="zv2l-cellm">${img}${ov}</span>` : img;
+      if (m.isVideo) return `<a class="zv2l-cellv" data-library-thumb-link="1" href="${esc(cellHref)}">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</a>`;
+      return `<a class="zv2l-cellm" data-library-thumb-link="1" href="${esc(cellHref)}">${img}${ov}</a>`;
     });
     gridHtml = `<div class="zv2l-grid" data-library-thumbs="${shown.length}">${cells.join("")}</div>`;
   }
@@ -513,9 +517,9 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
     <a class="zv2l-visit-link" href="${esc(href)}">
       ${headHtml}
       ${metaHtml}
-      ${gridHtml}
-      ${reportHtml}
     </a>
+    ${gridHtml}
+    ${reportHtml ? `<a class="zv2l-visit-link" href="${esc(href)}">${reportHtml}</a>` : ""}
     ${typesHtml}
     ${statusHtml}
     ${candidateHtml}
@@ -540,6 +544,7 @@ export function renderLibraryV2Page(options: {
   sort?: LibrarySort;
   nextCursor?: string | null;
   cspNonce?: string | null;
+  identifyCount?: number | null;
 }): string {
   const sort = normalizeLibrarySort(options.sort);
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
@@ -647,12 +652,17 @@ export function renderLibraryV2Page(options: {
   };
   const sortHtml = `<nav class="zv2l-sort" data-library-sort="${sort}" aria-label="${t("並び順", "Sort order")}"><a href="${esc(sortHref("new"))}" data-library-sort-new="1"${sort === "new" ? ' aria-current="true" class="zv2l-sp on"' : ' class="zv2l-sp"'}>${t("新しい順", "Newest")}</a><a href="${esc(sortHref("old"))}" data-library-sort-old="1"${sort === "old" ? ' aria-current="true" class="zv2l-sp on"' : ' class="zv2l-sp"'}>${t("古い順", "Oldest")}</a></nav>`;
 
+  const identN = Math.floor(Number(options.identifyCount ?? 0));
+  const identHtml = Number.isFinite(identN) && identN >= 1
+    ? `<a class="zv2l-ident" data-library-identify-entry="1" data-library-identify-count="${identN}" href="${esc(`${prefix}/identify`)}"><span>${t("同定を手伝う", "Help identify")}</span><span class="zv2l-idn">${t(`名前がまだの記録が${identN}件`, `${identN} ${identN === 1 ? "record" : "records"} still without a name`)}</span>${ICONS.chev}</a>`
+    : "";
   const body = `<div class="zv2l-col" data-library-v2="1">
     <div class="zv2l-headbar">
       <h1 class="zv2l-title">${t("ライブラリ", "Library")}</h1>
       <button type="button" class="zv2l-add-btn" data-zv2l-open-add="1">${ICONS.plus}<span>${t("記録を足す", "Add a record")}</span></button>
     </div>
     <p class="zv2l-sub">${t("あなたが残した記録です", "Records you have saved")}</p>
+    ${identHtml}
     ${chrome.searchHtml}
     ${sortHtml}
     <div class="zv2l-sync" id="zv2l-sync" data-library-sync hidden></div>
