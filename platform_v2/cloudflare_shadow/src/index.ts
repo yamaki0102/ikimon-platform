@@ -240,10 +240,12 @@ import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
+import { REGION_PAGE_V1_FLAG, loadDistrictPageData, renderDistrictPage, resolveDistrictRoute } from "./regionDistrictPage";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
+const regionPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_PAGE_V1_FLAG, v.principalId, v.role); };
 import { handleMonitoringRoute } from "./monitoringRoutes";
 import { handleWalkRoute } from "./monitoringCandidatesPage";
 import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
@@ -4031,6 +4033,40 @@ export const worker = {
                   }
                 } else {
                   return handleRegionSurfaceRoute(request, url, env, slugSession, encodeURIComponent(resolved.label), slugSuffix === "/species");
+                }
+              }
+            } else if (!slugCalendar && !slugSuffix) {
+              const districtRoute = resolveDistrictRoute(slugSegments);
+              if (districtRoute) {
+                const distSession = await readCompatibleSession(request, env).catch(() => null);
+                if (regionPageV1On(env, distSession)) {
+                  const distLang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+                  const distData = await loadDistrictPageData(env.OBS_DB, districtRoute, new Date(), {
+                    lang: distLang,
+                    photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids),
+                    isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked,
+                    jobsEnabled: extJobsOn(env, distSession),
+                  });
+                  const cspNonce = createHtmlCspNonce();
+                  const html = renderDistrictPage({
+                    data: distData,
+                    lang: distLang,
+                    authenticated: Boolean(distSession && !distSession.banned),
+                    displayName: distSession?.displayName ?? null,
+                    pathname: url.pathname,
+                    cspNonce,
+                    origin: seoOrigin(env),
+                  });
+                  return new Response(request.method === "HEAD" ? null : html, {
+                    status: 200,
+                    headers: {
+                      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+                      "content-type": "text/html; charset=utf-8",
+                      "cache-control": "private, max-age=120",
+                      vary: "cookie, authorization",
+                      "x-ikimon-cloudflare-native": "region-district-v1",
+                    },
+                  });
                 }
               }
             }
