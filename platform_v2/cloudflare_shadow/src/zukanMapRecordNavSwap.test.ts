@@ -5,7 +5,6 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { chromium } from "playwright-core";
 import { MAPLIBRE_SELF_HOSTED_CSS_PATH, MAPLIBRE_SELF_HOSTED_JS_PATH } from "../../src/ui/mapExplorerAssetPaths.js";
 import { globalRecordEntryAsset } from "../../src/ui/siteShell.js";
 import type { Env } from "./core/env";
@@ -206,6 +205,7 @@ test(
     const port = (server.address() as any).port;
     const baseURL = `http://127.0.0.1:${port}`;
 
+    const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({
       executablePath: exe,
       headless: true,
