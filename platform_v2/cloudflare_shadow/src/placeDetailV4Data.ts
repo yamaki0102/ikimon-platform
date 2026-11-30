@@ -36,6 +36,7 @@ export type PlaceV4Data = {
   fixedPoints: PlaceV4FixedPoint[];
   siteHref: string | null;
   externalMap: PlaceV4ExternalMap | null;
+  access: string | null;
 };
 
 export const PLACE_V4_FACILITY_GROUPS: ReadonlyArray<{ id: string; label: string; items: ReadonlyArray<{ kind: string; label: string }> }> = [
@@ -175,11 +176,17 @@ export type PlaceV4FacilityRow = { facility_kind: string; label: string | null; 
 export function buildPlaceV4Facilities(
   rows: readonly PlaceV4FacilityRow[],
   context: { address: string; boundary: PlaceBoundaryGeometry | null; exposeLocation: boolean },
-): { facilities: PlaceV4Facility[]; parking: PlaceV4Parking[] } {
+): { facilities: PlaceV4Facility[]; parking: PlaceV4Parking[]; access: string | null } {
   const facilities: PlaceV4Facility[] = [];
   const parking: PlaceV4Parking[] = [];
+  let access: string | null = null;
   const placeBox = context.boundary ? placeV4GeometryBbox(context.boundary) : null;
   for (const row of rows) {
+    if (row.facility_kind === "access_scope") {
+      const text = cleanText(row.label, 80) || cleanText(parseDetails(row.details_json).note, 80);
+      if (text && !access) access = text;
+      continue;
+    }
     const known = FACILITY_BY_KIND.get(row.facility_kind);
     const label = known?.label ?? (row.facility_kind === "other" ? cleanText(row.label, 40) : "");
     if (!label) continue;
@@ -216,7 +223,7 @@ export function buildPlaceV4Facilities(
     }
     facilities.push({ kind: row.facility_kind, group: known?.group ?? "other", label, count: positiveInt(details.count), note: cleanText(details.note, 80) || null });
   }
-  return { facilities, parking };
+  return { facilities, parking, access };
 }
 
 async function loadFacilityRows(db: Db, placeId: string): Promise<PlaceV4FacilityRow[]> {
@@ -286,7 +293,7 @@ export async function loadPlaceV4Data(input: {
     if (category === "hidden") continue;
     children.push({ placeId: child.canonicalPlaceId, name: child.canonicalName, categoryLabel: category?.label ?? null });
   }
-  const { facilities, parking } = buildPlaceV4Facilities(facilityRows, { address: input.locality, boundary: input.boundary, exposeLocation: input.exposeLocation });
+  const { facilities, parking, access } = buildPlaceV4Facilities(facilityRows, { address: input.locality, boundary: input.boundary, exposeLocation: input.exposeLocation });
   const center = input.boundary ? placeV4GeometryCenter(input.boundary) : null;
   const externalMap = input.exposeLocation
     ? externalMapLinks(center ? { lat: center.lat, lng: center.lng } : { name: input.name, address: input.locality })
@@ -305,5 +312,6 @@ export async function loadPlaceV4Data(input: {
     fixedPoints,
     siteHref: site ? `/${input.lang}/sites/${encodeURIComponent(site.siteId)}` : null,
     externalMap,
+    access,
   };
 }
