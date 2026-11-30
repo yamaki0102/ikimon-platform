@@ -5647,6 +5647,16 @@ class FakeStatement {
       return row ? ({ field_id: row.field_id, source_payload_json: row.source_payload_json } as T) : null;
     }
 
+    if (normalized.startsWith("SELECT source_payload_json FROM civic_observation_contexts WHERE visit_id = ?")) {
+      const row = [...this.db.civicObservationContexts.values()].find((candidate) => candidate.visit_id === string(v[0]));
+      return row ? ({ source_payload_json: row.source_payload_json } as T) : null;
+    }
+
+    if (normalized.startsWith("SELECT source_payload FROM observation_write_idempotency WHERE visit_id = ?")) {
+      const row = [...this.db.observationWriteIdempotency.values()].find((candidate) => candidate.visit_id === string(v[0]));
+      return row ? ({ source_payload: row.source_payload } as T) : null;
+    }
+
     if (normalized.startsWith("SELECT place_id, source_payload FROM observation_write_idempotency WHERE visit_id = ?")) {
       const row = [...this.db.observationWriteIdempotency.values()].find((candidate) => candidate.visit_id === string(v[0]));
       return row ? ({ place_id: row.place_id, source_payload: row.source_payload } as T) : null;
@@ -18728,6 +18738,40 @@ test("production runtime returns owner observation package from D1 without origi
   assert.equal(fetchCalls, 0);
   assert.equal(core.operationAudit.length, 0);
 });
+
+for (const scenario of [
+  { name: "stored", payload: { complete_checklist_flag: true, effort_minutes: 45 }, complete: true, effort: 45, hasEffort: true },
+  { name: "absent", payload: {}, complete: false, effort: null, hasEffort: false },
+  { name: "out-of-range", payload: { effort_minutes: 5000 }, complete: false, effort: null, hasEffort: false },
+  { name: "fractional", payload: { effort_minutes: 2.5 }, complete: false, effort: null, hasEffort: false }
+]) {
+  test(`observation package reads stored checklist and effort (${scenario.name})`, async () => {
+    const { env, obs } = createEnv();
+    obs.productionVisits.set("visit-effort-1", {
+      visit_id: "visit-effort-1",
+      legacy_observation_id: "legacy-effort-1",
+      place_id: "place-effort-1",
+      user_id: "effort-owner",
+      public_visibility: "public",
+      observed_at: "2026-06-26T01:00:00.000Z"
+    });
+    (obs as any).observationWriteIdempotency.set("effort-key", {
+      visit_id: "visit-effort-1",
+      place_id: "place-effort-1",
+      source_payload: JSON.stringify(scenario.payload)
+    });
+    const response = await worker.fetch(new Request("https://ikimon.life/api/v1/observations/visit-effort-1/package", {
+      headers: { "x-ikimon-write-key": "write-key" }
+    }), { ...env, ENVIRONMENT: "production", V2_PRIVILEGED_WRITE_API_KEY: "write-key" });
+    const payload = await response.json() as any;
+    assert.equal(response.status, 200, JSON.stringify(payload));
+    assert.equal(payload.package.visit.completeChecklistFlag, scenario.complete);
+    assert.equal(payload.package.visit.effortMinutes, scenario.effort);
+    assert.equal(payload.package.methodContext.completeChecklistFlag, scenario.complete);
+    assert.equal(payload.package.methodContext.effortMinutes, scenario.effort);
+    assert.equal(payload.package.methodContext.siteTimeMethodEffortQuality.hasEffort, scenario.hasEffort);
+  });
+}
 
 test("production runtime rejects non-owner observation package reads", async () => {
   const { env, obs } = createEnv();

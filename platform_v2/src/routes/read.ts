@@ -11582,6 +11582,8 @@ export async function registerReadRoutes(app: FastifyInstance): Promise<void> {
               <details class="record-field record-field-wide record-later-details">
                 <summary>${escapeHtml(recordForm.laterSummary)}</summary>
                 <div class="record-later-grid">
+                  <label class="record-field record-field-wide" style="flex-direction:row;align-items:center;gap:10px;min-height:44px"><input name="quickCompleteChecklist" type="checkbox" value="1" style="width:24px;height:24px;flex:none" /><span class="record-label" style="white-space:nowrap">見つけた生きものを全部記録した</span></label>
+                  <label class="record-field record-field-wide"><span class="record-label">調べた時間（分）</span><input name="quickEffortMinutes" type="number" inputmode="numeric" min="1" max="1440" step="1" placeholder="20" style="min-height:44px" /></label>
                   <label class="record-field record-field-wide"><span class="record-label">${escapeHtml(recordForm.localityNoteLabel)}</span><input name="localityNote" type="text" placeholder="${escapeHtml(recordForm.localityNotePlaceholder)}" /></label>
                   <section class="record-field record-field-wide record-place-memory" aria-label="場所の記憶">
                     <div class="record-place-memory-head">
@@ -15741,6 +15743,9 @@ export async function registerReadRoutes(app: FastifyInstance): Promise<void> {
               const checklistCompletion = String(data.get('checklistCompletion') || 'complete');
               const targetTaxaScope = String(data.get('targetTaxaScope') || '').trim();
               const effortMinutes = Number(data.get('effortMinutes'));
+              const quickCompleteChecklist = data.get('quickCompleteChecklist') === '1';
+              const quickEffortRaw = Number(data.get('quickEffortMinutes'));
+              const quickEffortMinutes = Number.isInteger(quickEffortRaw) && quickEffortRaw >= 1 && quickEffortRaw <= 1440 ? quickEffortRaw : null;
               const revisitReason = String(data.get('revisitReason') || '').trim();
               const nextLookFor = String(data.get('nextLookFor') || '').trim();
               const quickCaptureState = String(data.get('quickCaptureState') || 'present');
@@ -15919,6 +15924,8 @@ export async function registerReadRoutes(app: FastifyInstance): Promise<void> {
                   source: 'v2_web',
                   record_mode: recordMode,
                   place_feeling_tags: placeFeelingTags,
+                  complete_checklist_flag: recordMode === 'survey' ? checklistCompletion === 'complete' : quickCompleteChecklist,
+                  effort_minutes: recordMode === 'survey' && Number.isFinite(effortMinutes) ? effortMinutes : quickEffortMinutes,
                   survey_result: recordMode === 'survey' ? surveyResult : null,
                   quick_capture_state: recordMode === 'survey' ? null : quickCaptureState,
                   next_look_for: recordMode === 'survey' ? null : (nextLookFor || null),
@@ -15963,8 +15970,8 @@ export async function registerReadRoutes(app: FastifyInstance): Promise<void> {
                     region_id: regionId || null,
                     prefecture: String(data.get('prefecture') || '').trim() || null,
                     municipality: String(data.get('municipality') || '').trim() || null,
-                    complete_checklist_flag: recordMode === 'survey' && checklistCompletion === 'complete',
-                    effort_minutes: recordMode === 'survey' && Number.isFinite(effortMinutes) ? effortMinutes : null,
+                    complete_checklist_flag: recordMode === 'survey' ? checklistCompletion === 'complete' : quickCompleteChecklist,
+                    effort_minutes: recordMode === 'survey' && Number.isFinite(effortMinutes) ? effortMinutes : quickEffortMinutes,
                   },
                 },
                 dataRights: {

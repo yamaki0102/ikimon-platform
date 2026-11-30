@@ -6915,10 +6915,30 @@ async function getObservationPackageNative(request: Request, url: URL, env: Env,
   });
 }
 
+function effortMinutesOrNull(value: unknown): number | null {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 1440 ? n : null;
+}
+
+async function readStoredVisitEffort(env: Env, visitId: string): Promise<{ completeChecklist: boolean; effortMinutes: number | null }> {
+  const idempotency = await env.OBS_DB.prepare(
+    "SELECT source_payload FROM observation_write_idempotency WHERE visit_id = ? LIMIT 1"
+  ).bind(visitId).first<{ source_payload: string | null }>().catch(() => null);
+  const context = await env.OBS_DB.prepare(
+    "SELECT source_payload_json FROM civic_observation_contexts WHERE visit_id = ? LIMIT 1"
+  ).bind(visitId).first<{ source_payload_json: string | null }>().catch(() => null);
+  const payload = { ...jsonObject(idempotency?.source_payload ?? "{}"), ...jsonObject(context?.source_payload_json ?? "{}") };
+  return {
+    completeChecklist: payload.complete_checklist_flag === true,
+    effortMinutes: effortMinutesOrNull(payload.effort_minutes)
+  };
+}
+
 async function buildD1ObservationPackage(env: Env, observationId: string, targetOccurrenceId: string | null) {
   const target = await resolveD1ObservationPackageTarget(env, observationId);
   if (!target) return null;
   const visit = target.visit;
+  const storedEffort = await readStoredVisitEffort(env, visit.visit_id);
   const occurrenceRows = await env.OBS_DB.prepare(
     `SELECT occurrence_id, visit_id, scientific_name, vernacular_name, taxon_rank,
             confidence_score, quality_grade, created_at
@@ -7007,8 +7027,8 @@ async function buildD1ObservationPackage(env: Env, observationId: string, target
       locationPrecision: visit.coordinate_uncertainty_m != null && visit.coordinate_uncertainty_m <= 30 ? "point_high" : "public_import",
       observedPrefecture: null,
       observedMunicipality: null,
-      completeChecklistFlag: false,
-      effortMinutes: null,
+      completeChecklistFlag: storedEffort.completeChecklist,
+      effortMinutes: storedEffort.effortMinutes,
       distanceMeters: null,
       targetTaxaScope: null,
       visitMode: null,
@@ -7027,15 +7047,15 @@ async function buildD1ObservationPackage(env: Env, observationId: string, target
       methodKind: "casual_photo",
       samplingProtocol: null,
       fixedSurveyTemplate: null,
-      effortMinutes: null,
+      effortMinutes: storedEffort.effortMinutes,
       targetTaxaScope: null,
-      completeChecklistFlag: false,
+      completeChecklistFlag: storedEffort.completeChecklist,
       captureOutcome: null,
       siteTimeMethodEffortQuality: {
         hasSite: Boolean(visit.place_id),
         hasTime: Boolean(visit.observed_at),
         hasMethod: true,
-        hasEffort: false,
+        hasEffort: storedEffort.effortMinutes != null,
         hasQualityEvidence: evidenceAssets.length > 0
       },
       modelReadyBasis: [
@@ -10148,7 +10168,7 @@ async function enqueueD1AreaWatchNotificationsForStoredObservation(
       || sourcePayload.mediaKind === "video",
     photoHashes: clientPhotoHashes.filter((value): value is string => typeof value === "string"),
     completeChecklist: sourcePayload.complete_checklist_flag === true,
-    effortMinutes: numberOrNull(sourcePayload.effort_minutes),
+    effortMinutes: effortMinutesOrNull(sourcePayload.effort_minutes),
     distanceMeters: numberOrNull(sourcePayload.distance_meters)
   }, env);
 }
@@ -29932,7 +29952,7 @@ function legacyObservationAreaWatchPayload(input: LegacyObservationUpsertInput):
       || sourcePayload.media_kind === "video"
       || sourcePayload.mediaKind === "video",
     complete_checklist_flag: sourcePayload.complete_checklist_flag === true,
-    effort_minutes: numberOrNull(sourcePayload.effort_minutes),
+    effort_minutes: effortMinutesOrNull(sourcePayload.effort_minutes),
     distance_meters: numberOrNull(sourcePayload.distance_meters),
   };
 }
@@ -30551,7 +30571,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   await upsertCompatibleWaterRecordIfPresent(env, input.waterRecord, {
     visitId,
     occurrenceId,
-    effortMinutes: numberOrNull(input.sourcePayload?.effort_minutes) ?? null,
+    effortMinutes: effortMinutesOrNull(input.sourcePayload?.effort_minutes),
     targetTaxaScope: normalizeOptionalText(input.targetTaxaScope)
   });
 
@@ -30605,7 +30625,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
         ? input.sourcePayload.client_photo_sha256s.filter((value): value is string => typeof value === "string")
         : [],
       completeChecklist: input.sourcePayload?.complete_checklist_flag === true,
-      effortMinutes: numberOrNull(input.sourcePayload?.effort_minutes),
+      effortMinutes: effortMinutesOrNull(input.sourcePayload?.effort_minutes),
       distanceMeters: numberOrNull(input.sourcePayload?.distance_meters)
     }, env).catch((error) => {
       console.error("[area-watch] native post-save notification failed", error);
