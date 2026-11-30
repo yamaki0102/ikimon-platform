@@ -535,6 +535,9 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
     let ztObjectUrl = new Map();
     let ztSavedInfo = null;
     let ztBooted = false;
+    let ztDisposed = false;
+    let ztWaitTimer = 0;
+    let ztCloseTimer = 0;
     function ztUrlFor(file) {
       let url = ztObjectUrl.get(file);
       if (!url) { url = URL.createObjectURL(file); ztObjectUrl.set(file, url); }
@@ -811,35 +814,49 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       card.hidden = false;
     }
     async function ztBeginCamera() {
+      if (ztDisposed) return;
       const engine = ztEngine();
       if (!engine) return;
       ztSetPhase("boot");
       const kind = ztMode === "video" ? "video" : "photo";
       const state = await engine.begin(kind, ztMode === "closeup");
+      if (ztDisposed) {
+        if (typeof engine.stop === "function") engine.stop();
+        return;
+      }
       ztFrameRatio();
       ztSyncCaps();
       if (ztPhase === "error") return;
       ztSetPhase(state && state.live ? "live" : "idle");
     }
     function ztWaitEngine(done) {
+      if (ztDisposed) return;
       if (ztEngine()) { done(true); return; }
       let finished = false;
-      const finish = (ok) => { if (finished) return; finished = true; document.removeEventListener("ikimon-capture-engine-ready", onReady); done(ok); };
+      const finish = (ok) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(ztWaitTimer);
+        ztWaitTimer = 0;
+        document.removeEventListener("ikimon-capture-engine-ready", onReady);
+        if (!ztDisposed) done(ok);
+      };
       const onReady = () => finish(true);
       document.addEventListener("ikimon-capture-engine-ready", onReady);
-      setTimeout(() => finish(Boolean(ztEngine())), 6000);
+      ztWaitTimer = setTimeout(() => finish(Boolean(ztEngine())), 6000);
     }
     function ztBoot() {
-      if (ztBooted || !ztStage) return;
+      if (ztDisposed || ztBooted || !ztStage) return;
       ztBooted = true;
       ztSetMode(ztMode);
       ztWaitEngine((ok) => {
+        if (ztDisposed) return;
         if (!ok) { ztSetPhase("error"); const body = ztQ("[data-global-record-camera-error-body]"); if (body) body.textContent = ztCopy.noEngine; ztShowCard("engine_missing"); return; }
         void ztBeginCamera();
       });
     }
     function ztResume() {
-      if (!ztStage || document.visibilityState === "hidden") return;
+      if (ztDisposed || !ztStage || document.visibilityState === "hidden") return;
       if (ztPhase === "saved" || ztPhase === "saving" || ztPhase === "boot") return;
       const engine = ztEngine();
       if (!engine) return;
@@ -847,6 +864,28 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       if (state.live) return;
       if (ztPhase === "error" && ztQ("[data-zt-card]") && !ztQ("[data-zt-card]").hidden) return;
       void ztBeginCamera();
+    }
+    function ztDisposeCapture() {
+      if (ztDisposed) return true;
+      if (ztPhase === "saving") return false;
+      ztDisposed = true;
+      clearTimeout(ztFocusTimer);
+      clearTimeout(ztWaitTimer);
+      clearTimeout(ztCloseTimer);
+      clearInterval(ztVideoTimer);
+      ztFocusTimer = 0;
+      ztWaitTimer = 0;
+      ztCloseTimer = 0;
+      ztVideoTimer = 0;
+      let ok = true;
+      try {
+        const engine = ztEngine();
+        if (engine && typeof engine.stop === "function") engine.stop();
+      } catch (_) {
+        ok = false;
+      }
+      try { ztReleaseUrls([]); } catch (_) {}
+      return ok;
     }
     function ztStopCameraForPicker() {
       const engine = ztEngine();
@@ -980,10 +1019,11 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       if (engine) engine.stop();
       document.body.classList.remove("zt-capturing");
       const back = () => {
-        const sameOrigin = document.referrer && document.referrer.indexOf(location.origin) === 0;
+        if (ztDisposed) return;
+        const sameOrigin = (document.referrer && document.referrer.indexOf(location.origin) === 0) || Boolean(history.state && history.state.zk);
         if (sameOrigin && history.length > 1) history.back(); else location.assign(recordPrefix + "/");
       };
-      if (ztReduced()) back(); else setTimeout(back, 240);
+      if (ztReduced()) back(); else ztCloseTimer = setTimeout(back, 240);
     }
     function ztDateLabel(ms) {
       const d = new Date(ms);

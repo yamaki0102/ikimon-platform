@@ -2276,6 +2276,7 @@ ${configPrelude}
   let cameraStartInFlight = false;
   let cameraRequestId = 0;
   let closeupRequired = true;
+  let entryDisposed = false;
   const embeddedCapture = Boolean(document.querySelector('[data-zukan-capture-stage]'));
   const emitCapture = (name, detail) => {
     try { document.dispatchEvent(new CustomEvent(name, { detail: detail || {} })); } catch (_) {}
@@ -3975,7 +3976,7 @@ ${configPrelude}
       const stream = await requestCameraStream(navigator.mediaDevices, constraints, {
         requireFocusMode: activeKind === 'photo' && REQUIRE_CLOSEUP_FOCUS && closeupRequired,
       });
-      if (requestId !== cameraRequestId || !activeKind || (sheet && sheet.hidden)) {
+      if (entryDisposed || requestId !== cameraRequestId || !activeKind || (sheet && sheet.hidden)) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -4798,13 +4799,42 @@ ${configPrelude}
     }
   };
   void restorePhotoPreview().catch(() => undefined);
-  window.addEventListener('online', () => {
-    if (!activeKind && !photoPreviewDismissed) void restorePhotoPreview().catch(() => undefined);
-  });
-  window.addEventListener('pagehide', () => {
+  const disposeGlobalRecordEntry = () => {
+    if (entryDisposed) return true;
+    if (directPostInFlight) return false;
+    entryDisposed = true;
     cameraRequestId += 1;
     cameraStartInFlight = false;
-    stopActiveStream();
+    photoPreviewEpoch += 1;
+    let ok = true;
+    try {
+      stopActiveStream();
+    } catch (_) {
+      ok = false;
+    }
+    try {
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', syncVisualViewportVars);
+        window.visualViewport.removeEventListener('scroll', syncVisualViewportVars);
+      }
+    } catch (_) {}
+    try {
+      capturedPhotoObjectUrls.forEach((url) => { if (url) URL.revokeObjectURL(url); });
+      capturedPhotoObjectUrls = [];
+    } catch (_) {}
+    if (embeddedCapture && window.ikimonCaptureEngine) {
+      try { delete window.ikimonCaptureEngine; } catch (_) { window.ikimonCaptureEngine = undefined; }
+    }
+    return ok;
+  };
+  window.__zkNavCleanups = Array.isArray(window.__zkNavCleanups) ? window.__zkNavCleanups : [];
+  window.__zkNavCleanups.push(disposeGlobalRecordEntry);
+
+  window.addEventListener('online', () => {
+    if (!entryDisposed && !activeKind && !photoPreviewDismissed) void restorePhotoPreview().catch(() => undefined);
+  });
+  window.addEventListener('pagehide', () => {
+    void disposeGlobalRecordEntry();
   });
 })();`;
 }

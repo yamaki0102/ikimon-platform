@@ -83,6 +83,8 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
     const micButtons = document.querySelectorAll("[data-voice-mic-target]");
     let activeRecorder = null;
     let activeStream = null;
+    let activeSpeechRec = null;
+    let voiceDisposed = false;
 
     function appendText(target, text) {
       if (!target || !text) return;
@@ -154,19 +156,22 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
         const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SpeechRec) {
           const rec = new SpeechRec();
+          activeSpeechRec = rec;
           rec.lang = document.documentElement.lang || "ja-JP";
           rec.interimResults = false;
           btn.setAttribute("aria-pressed", "true");
           if (statusEl) statusEl.textContent = "音声を聞いています...";
           rec.onresult = (ev) => {
+            if (voiceDisposed) return;
             const text = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : "";
             appendText(target, text);
             if (statusEl) statusEl.textContent = "音声をメモに入れました。";
           };
           rec.onerror = () => {
-            if (statusEl) statusEl.textContent = "音声入力を使えませんでした。";
+            if (!voiceDisposed && statusEl) statusEl.textContent = "音声入力を使えませんでした。";
           };
           rec.onend = () => {
+            if (activeSpeechRec === rec) activeSpeechRec = null;
             btn.setAttribute("aria-pressed", "false");
           };
           rec.start();
@@ -175,6 +180,25 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
         }
       });
     }
+    window.__zkNavCleanups = Array.isArray(window.__zkNavCleanups) ? window.__zkNavCleanups : [];
+    window.__zkNavCleanups.push(() => {
+      if (voiceDisposed) return true;
+      voiceDisposed = true;
+      let ok = true;
+      if (activeRecorder && activeRecorder.state === "recording") {
+        try { activeRecorder.onstop = null; activeRecorder.stop(); } catch (_) { ok = false; }
+      }
+      activeRecorder = null;
+      if (activeStream) {
+        try { activeStream.getTracks().forEach((t) => t.stop()); } catch (_) { ok = false; }
+        activeStream = null;
+      }
+      if (activeSpeechRec) {
+        try { activeSpeechRec.stop(); } catch (_) {}
+        activeSpeechRec = null;
+      }
+      return ok;
+    });
   })();
 `;
 

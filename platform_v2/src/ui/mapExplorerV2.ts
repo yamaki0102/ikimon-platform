@@ -99,6 +99,7 @@ export type MapExplorerV2Options = {
   invasiveCellsApi?: string | null;
   monitoringMapApi?: string | null;
   placeTab?: boolean;
+  navRouterHtml?: string | null;
 };
 
 const ICON_SEARCH =
@@ -506,6 +507,14 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     map: null,
     selectedMarker: null,
     moveTimer: null,
+    areaTimer: null,
+    blurTimer: null,
+    geoBuildTimer: null,
+    geoWatchId: null,
+    geoWatchTimer: null,
+    docClickHandler: null,
+    vpResizeHandler: null,
+    disposed: false,
     fetchSeq: 0,
     lazyObserver: null
   };
@@ -1079,7 +1088,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     fetch(CFG.placesApi + '?' + params.toString(), { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (seq !== state.fetchSeq || !d || !Array.isArray(d.places)) return;
+        if (state.disposed || seq !== state.fetchSeq || !d || !Array.isArray(d.places)) return;
         state.places = d.places;
         state.nearestRecorded = d.nearestRecorded || null;
         if (appEl) appEl.setAttribute('data-zv2-loaded', '1');
@@ -1219,7 +1228,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       });
     }
 
-    document.addEventListener('click', function (ev) {
+    state.docClickHandler = function (ev) {
       var t = ev.target && ev.target.closest ? ev.target.closest('button') : null;
       if (!t) return;
       if (t.hasAttribute('data-zv2-inv-close')) {
@@ -1274,7 +1283,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         fetchPlaces();
         fetchInvCells();
       }
-    });
+    };
+    document.addEventListener('click', state.docClickHandler);
 
     function renderSearchDrop() {
       if (!sdropEl || !searchM) return;
@@ -1332,7 +1342,10 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     }
     if (searchM) {
       searchM.addEventListener('focus', renderSearchDrop);
-      searchM.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== searchM && sdropEl) sdropEl.hidden = true; }, 0); });
+      searchM.addEventListener('blur', function () {
+        clearTimeout(state.blurTimer);
+        state.blurTimer = setTimeout(function () { if (!state.disposed && document.activeElement !== searchM && sdropEl) sdropEl.hidden = true; }, 0);
+      });
       searchM.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();
@@ -1344,7 +1357,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         renderUI();
         flyToSearchHit();
       });
-      if (window.visualViewport) window.visualViewport.addEventListener('resize', renderSearchDrop);
+      state.vpResizeHandler = renderSearchDrop;
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', state.vpResizeHandler);
     }
 
     function onSearch(val) {
@@ -1562,7 +1576,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   }
 
   function initMap() {
-    if (!window.maplibregl) return;
+    if (state.disposed || !window.maplibregl) return;
     var sp = new URLSearchParams(window.location.search);
     var qLat = parseFloat(sp.get('lat') || '');
     var qLng = parseFloat(sp.get('lng') || '');
@@ -1571,7 +1585,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     var zoomParam = isFinite(qZoom) && qZoom >= 0 && qZoom <= 22 ? qZoom : null;
     var created = false;
     function build(center, zoom) {
-      if (created) return;
+      if (state.disposed || created) return;
       created = true;
       if (locatingEl) locatingEl.hidden = true;
       createMap(center, zoom);
@@ -1581,6 +1595,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       return;
     }
     function applyFix(pos) {
+      if (state.disposed) return;
       var lat = pos.coords.latitude;
       var lng = pos.coords.longitude;
       if (!isFinite(lat) || !isFinite(lng)) return;
@@ -1601,19 +1616,24 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       build([stored.lng, stored.lat], zoomParam !== null ? zoomParam : 15);
     } else if (navigator.geolocation) {
       if (locatingEl) locatingEl.hidden = false;
-      setTimeout(function () { build(CFG.defaultCenter, zoomParam !== null ? zoomParam : CFG.defaultZoom); }, 1500);
+      state.geoBuildTimer = setTimeout(function () { build(CFG.defaultCenter, zoomParam !== null ? zoomParam : CFG.defaultZoom); }, 1500);
     } else {
       build(CFG.defaultCenter, zoomParam !== null ? zoomParam : CFG.defaultZoom);
     }
     if (navigator.geolocation) {
-      var onErr = function () { if (!created) build(CFG.defaultCenter, zoomParam !== null ? zoomParam : CFG.defaultZoom); };
+      var onErr = function () { if (!state.disposed && !created) build(CFG.defaultCenter, zoomParam !== null ? zoomParam : CFG.defaultZoom); };
       navigator.geolocation.getCurrentPosition(applyFix, onErr, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
       try {
         var wid = navigator.geolocation.watchPosition(function (pos) {
           navigator.geolocation.clearWatch(wid);
+          state.geoWatchId = null;
           applyFix(pos);
         }, function () {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 });
-        setTimeout(function () { navigator.geolocation.clearWatch(wid); }, 9000);
+        state.geoWatchId = wid;
+        state.geoWatchTimer = setTimeout(function () {
+          navigator.geolocation.clearWatch(wid);
+          if (state.geoWatchId === wid) state.geoWatchId = null;
+        }, 9000);
       } catch (_) {}
     }
   }
@@ -1828,6 +1848,53 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     }
   }
 
+  function disposeMap() {
+    if (state.disposed) return true;
+    state.disposed = true;
+    state.fetchSeq += 1;
+    state.invSeq += 1;
+    clearTimeout(state.moveTimer);
+    clearTimeout(state.areaTimer);
+    clearTimeout(state.blurTimer);
+    clearTimeout(state.geoBuildTimer);
+    clearTimeout(state.geoWatchTimer);
+    state.moveTimer = null;
+    state.areaTimer = null;
+    state.blurTimer = null;
+    state.geoBuildTimer = null;
+    state.geoWatchTimer = null;
+    if (state.geoWatchId !== null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(state.geoWatchId); } catch (_) {}
+      state.geoWatchId = null;
+    }
+    var ok = true;
+    try { if (typeof MZG !== 'undefined' && MZG && typeof MZG.stop === 'function') MZG.stop(); } catch (_) { ok = false; }
+    if (state.lazyObserver && typeof state.lazyObserver.disconnect === 'function') {
+      try { state.lazyObserver.disconnect(); } catch (_) {}
+      state.lazyObserver = null;
+    }
+    if (state.docClickHandler) {
+      document.removeEventListener('click', state.docClickHandler);
+      state.docClickHandler = null;
+    }
+    if (state.vpResizeHandler && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', state.vpResizeHandler);
+      state.vpResizeHandler = null;
+    }
+    if (state.selectedMarker) {
+      try { state.selectedMarker.remove(); } catch (_) { ok = false; }
+      state.selectedMarker = null;
+    }
+    if (state.map) {
+      try { state.map.remove(); } catch (_) { ok = false; }
+      state.map = null;
+    }
+    return ok;
+  }
+
+  window.__zkNavCleanups = Array.isArray(window.__zkNavCleanups) ? window.__zkNavCleanups : [];
+  window.__zkNavCleanups.push(disposeMap);
+
   bindUiEvents();
   if (window.maplibregl) {
     initMap();
@@ -1840,6 +1907,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   }
 })();
 </script>
+${options.navRouterHtml ?? ""}
 </body>
 </html>`;
 }
