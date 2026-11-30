@@ -207,6 +207,15 @@ const nocosilEventLinkOn = (env: Env, session: Awaited<ReturnType<typeof readCom
 const MAP_PLACE_TAB_FLAG = "MAP_PLACE_TAB_ENABLED";
 const mapPlaceTabOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, MAP_PLACE_TAB_FLAG, v.principalId, v.role); };
 const LIBRARY_V2_FLAG = "LIBRARY_V2_ENABLED";
+async function resolveLibraryIdentifyCount(env: Env, url: URL, session: NonNullable<Awaited<ReturnType<typeof readCompatibleSession>>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<number> {
+  const preview = resolvePreviewIdentCount(url, session);
+  if (preview !== null) return preview;
+  try {
+    return identifyV3On(env, session) ? await loadIdentifyHomeEntryCount(env, session.userId, lang).catch(() => 0) : 0;
+  } catch {
+    return 0;
+  }
+}
 const libraryV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, LIBRARY_V2_FLAG, v.principalId, v.role); };
 const EVENTS_V2_FLAG = "EVENTS_V2_ENABLED";
 const eventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_V2_FLAG, v.principalId, v.role); };
@@ -4249,6 +4258,7 @@ export const worker = {
                 searchQuery,
                 sort: librarySort,
                 nextCursor: v2.nextCursor,
+                identifyCount: before ? null : await resolveLibraryIdentifyCount(env, url, session, lang),
                 cspNonce,
               });
           return new Response(body, {
@@ -23291,6 +23301,7 @@ async function getNativeZukanTopHtmlIfAvailable(
           searchQuery,
           sort: librarySort,
           nextCursor: v2.nextCursor,
+          identifyCount: await resolveLibraryIdentifyCount(env, url, session, lang),
           cspNonce,
         });
     return new Response(body, {
