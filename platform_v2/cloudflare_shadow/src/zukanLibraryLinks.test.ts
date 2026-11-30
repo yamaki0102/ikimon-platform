@@ -27,14 +27,14 @@ function render(n: number, identifyCount?: number | null): string {
   return renderLibraryV2Page({ visits: groupObservationsIntoVisitsV2(Array.from({ length: n }, (_, i) => obs(i + 1))), lang: "ja", authenticated: true, identifyCount });
 }
 
-test("each thumb links to its own observation, +N links to group", () => {
+test("each thumb links to its own observation, remainder tile links to group", () => {
   const html = render(6);
   const grid = html.match(/<div class="zv2l-grid"[\s\S]*?<\/div>/)?.[0] ?? "";
   const hrefs = [...grid.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(hrefs.length, 4);
   assert.ok(hrefs.slice(0, 3).every((h) => /^\/ja\/observations\/o\d+$/.test(h ?? "")));
   assert.match(hrefs[3]!, /^\/ja\/library\/group\?group=/);
-  assert.match(grid, /\+2/);
+  assert.match(grid, /あと3枚/);
   assert.match(html, /<a class="zv2l-visit-link" href="\/ja\/library\/group\?group=/);
 });
 
