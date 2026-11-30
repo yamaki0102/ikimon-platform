@@ -1,4 +1,4 @@
-import { labelToSlugPath, regionPath, resolveRegionSlugPath } from "./regionSlugs";
+import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
 import {
   computePublicLocationView,
   formatPublicDateOnly,
@@ -296,7 +296,7 @@ import {
   isFacePrivacyStaticAssetPath,
   recordableFacePrivacy
 } from "./publicMediaRepair";
-import { renderQuietHome, renderSavedPage, renderSavedControl, renderSavedItemsScript, QUIET_HOME_STYLES, quietHomeCopy } from "./quietHome";
+import { renderQuietHome, renderSavedPage, renderSavedControl, renderSavedItemsScript, savedItemsScriptBody, QUIET_HOME_STYLES, quietHomeCopy } from "./quietHome";
 import { loadPlaceLinkedEvents } from "./placeInvasive";
 import { eventTiming } from "./zukanEventUi";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
@@ -26104,7 +26104,14 @@ async function handleRegionJobDetailRoute(
   const detail = await loadExtJobDetail(env.OBS_DB, jobId, new Date());
   if (!detail || detail.city_name !== area) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
   const cspNonce = createHtmlCspNonce();
-  const page = renderExtJobDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  let jobSaveHtml: string | null = null;
+  let jobSaveScript: string | null = null;
+  if (session && !session.banned) {
+    const current = await getSavedItem(env.CORE_DB, session.userId, "job", jobId).catch(() => null);
+    jobSaveHtml = renderSavedControl({ kind: "job", objectId: jobId, path: `${regionPathNoLang(area)}/jobs/${jobId}`, title: detail.title }, lang, current);
+    jobSaveScript = savedItemsScriptBody(lang);
+  }
+  const page = renderExtJobDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), saveHtml: jobSaveHtml, saveScript: jobSaveScript });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -26129,7 +26136,14 @@ async function handleRegionEventDetailRoute(
   const detail = await loadExtEventDetail(env.OBS_DB, eventId, new Date(), { coreDb: env.CORE_DB, photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   if (!detail || detail.city_name !== area) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
   const cspNonce = createHtmlCspNonce();
-  const page = renderExtEventDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  let eventSaveHtml: string | null = null;
+  let eventSaveScript: string | null = null;
+  if (session && !session.banned) {
+    const current = await getSavedItem(env.CORE_DB, session.userId, "event", eventId).catch(() => null);
+    eventSaveHtml = renderSavedControl({ kind: "event", objectId: eventId, path: `${regionPathNoLang(area, "/events")}/${eventId}`, title: detail.title }, lang, current);
+    eventSaveScript = savedItemsScriptBody(lang);
+  }
+  const page = renderExtEventDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), saveHtml: eventSaveHtml, saveScript: eventSaveScript });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {

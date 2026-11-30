@@ -43,7 +43,7 @@ export const EVENT_DETAIL_V2_CSS = `
 .evd-qbody{margin:0;font-size:15.5px}
 .evd-src{margin:14px 0 0;font-size:13px;color:#55615A}
 .evd-quote .evd-src{margin-top:10px;padding-top:8px;border-top:1px solid #55615A}
-.evd-btn-main,.evd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
+.evd-btn-main,.evd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}.evd-save{margin-top:14px}.evd-save .zs-control{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:9px 16px;border:1px solid #143F2E;border-radius:999px;background:#F7F7F3;color:#143F2E;font:inherit;font-size:14.5px;font-weight:700;cursor:pointer}.evd-save .zs-control svg{width:17px;height:17px;flex:none}.evd-save .zs-control[aria-pressed="true"]{background:#143F2E;color:#F7F7F3}.evd-save .zs-control:disabled{cursor:wait;opacity:.6}.evd .zs-status{font-size:13px;color:#55615A;margin:10px 0 0}
 .evd-btn-sub{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:10px;padding:0 16px;font-size:15.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:14px;text-decoration:none}
 .evd-h2{margin:30px 0 4px;font-size:19px;font-weight:800}
 .evd-rec{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #55615A}
@@ -126,6 +126,8 @@ export function renderExtEventDetailPage(options: {
   displayName?: string | null;
   cspNonce?: string | null;
   origin?: string;
+  saveHtml?: string | null;
+  saveScript?: string | null;
 }): string {
   const { detail: d, area } = options;
   const L = options.lang;
@@ -187,6 +189,7 @@ export function renderExtEventDetailPage(options: {
     <h1 class="evd-h1">${renderTitleUnits(d.title)}</h1>
     ${lastMonthLine(L, d)}
     ${host}
+    ${options.saveHtml ? `<div class="evd-save">${options.saveHtml}</div>` : ""}
     <div class="evd-cols"><div class="evd-main">
     <div class="evd-facts">${fact(tr(L, "日時", "When"), dateTimeValue(L, d))}</div>
     <div class="evd-factwrap"><div class="evd-facts">${placeFacts.join("")}</div>${map}</div>
@@ -213,6 +216,6 @@ export function renderExtEventDetailPage(options: {
     pathname: `${base}/events/${encodeURIComponent(d.event_id)}`,
     body,
     cspNonce: options.cspNonce,
-    script: hasMap ? EVENT_MAP_SCRIPT : undefined,
+    script: [hasMap ? EVENT_MAP_SCRIPT : null, options.saveScript ?? null].filter(Boolean).join("\n") || undefined,
   });
 }

@@ -103,3 +103,13 @@ test("getSavedItem returns the exact desired-state bookmark without exposing ano
   assert.equal(await getSavedItem(db, "traveler-one", "place", "plc_other"), null);
   sqlite.close();
 });
+
+test("region-scoped event and job locators are accepted with the same tail rule", () => {
+  assert.equal(savedReference({ kind: "event", objectId: "xe_1", path: "/regions/jp/shizuoka/hamamatsu/events/xe_1", title: "t" }).path, "/regions/jp/shizuoka/hamamatsu/events/xe_1");
+  assert.equal(savedReference({ kind: "job", objectId: "xj_2", path: "/regions/jp/shizuoka/hamamatsu/jobs/xj_2", title: "t" }).kind, "job");
+  assert.throws(() => savedReference({ kind: "event", objectId: "xe_1", path: "/regions/jp/shizuoka/hamamatsu/events/xe_9", title: "t" }), /saved_path_invalid/);
+  assert.throws(() => savedReference({ kind: "event", objectId: "xe_1", path: "/regions/jp/shizuoka/hamamatsu/jobs/xe_1", title: "t" }), /saved_path_invalid/);
+  assert.throws(() => savedReference({ kind: "place", objectId: "xe_1", path: "/regions/jp/shizuoka/hamamatsu/events/xe_1", title: "t" }), /saved_path_invalid/);
+  assert.throws(() => savedReference({ kind: "event", objectId: "xe_1", path: "/regions/JP/shizuoka/hamamatsu/events/xe_1", title: "t" }), /saved_path_invalid/);
+  assert.throws(() => savedReference({ kind: "event", objectId: "xe_1", path: "/regions/jp/shizuoka/hamamatsu/events/xe_1/extra", title: "t" }), /saved_path_invalid/);
+});

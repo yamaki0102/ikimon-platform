@@ -23,7 +23,7 @@ export const JOB_DETAIL_CSS = `
 .jbd-diff{margin:16px 0 0;padding:12px 14px;font-size:14.5px;font-weight:700;border:2px solid #143F2E;border-radius:14px}
 .jbd-diff p{margin:0}
 .jbd-diff p+p{margin-top:6px}
-.jbd-btn-main,.jbd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
+.jbd-btn-main,.jbd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}.jbd-save{margin-top:14px}.jbd-save .zs-control{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:9px 16px;border:1px solid #143F2E;border-radius:999px;background:#F7F7F3;color:#143F2E;font:inherit;font-size:14.5px;font-weight:700;cursor:pointer}.jbd-save .zs-control svg{width:17px;height:17px;flex:none}.jbd-save .zs-control[aria-pressed="true"]{background:#143F2E;color:#F7F7F3}.jbd-save .zs-control:disabled{cursor:wait;opacity:.6}.jbd .zs-status{font-size:13px;color:#55615A;margin:10px 0 0}
 .jbd-h2{margin:28px 0 4px;font-size:19px;font-weight:800}
 .jbd-src{margin:10px 0 0;padding:12px 14px;border:1.5px solid #55615A;border-radius:14px}
 .jbd-snm{margin:0;font-size:16px;font-weight:800}
@@ -50,6 +50,8 @@ export function renderExtJobDetailPage(options: {
   displayName?: string | null;
   cspNonce?: string | null;
   origin?: string;
+  saveHtml?: string | null;
+  saveScript?: string | null;
 }): string {
   const { detail: d, area } = options;
   const L = options.lang;
@@ -87,6 +89,7 @@ export function renderExtJobDetailPage(options: {
     <span class="jbd-badge">${tr(L, "外部の募集", "External opening")}</span>
     <h1 class="jbd-h1">${renderTitleUnits(d.title)}</h1>
     ${d.organizer_name ? `<p class="jbd-org" data-jbd-org="1">${nb(d.organizer_name)}</p>` : ""}
+    ${options.saveHtml ? `<div class="jbd-save">${options.saveHtml}</div>` : ""}
     ${facts.length ? `<div class="jbd-facts">${facts.join("")}</div>` : ""}
     ${diff}
     <a class="jbd-btn-main" data-jbd-primary="1" href="${esc(primary.url)}" target="_blank" rel="noopener nofollow">${tr(L, "出典元へ", "Go to the source")}</a>
@@ -111,5 +114,6 @@ export function renderExtJobDetailPage(options: {
     pathname: `${base}/jobs/${encodeURIComponent(d.job_id)}`,
     body,
     cspNonce: options.cspNonce,
+    script: options.saveScript ?? undefined,
   });
 }

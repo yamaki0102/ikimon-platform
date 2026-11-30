@@ -40,9 +40,9 @@ export function renderQuietHome(options:{lang:QuietHomeLang;saved:{items:SavedIt
  // Current runtime has records, places and participation. Future peer portals enter only after availability is proven.
  return `<section class="qh" data-zukan-quiet-home data-home-primary-state="explore" data-home-primary-active="true"><style>${QUIET_HOME_STYLES}</style><h1>${c.title}</h1><p class="qh-introduction">${c.lead}</p><form class="qh-search" action="/${lang}/records" method="get" role="search"><input type="hidden" name="view" value="public"><label for="qh-query">${c.search}</label><div class="qh-search-row"><input id="qh-query" type="search" name="q" maxlength="80" placeholder="${c.searchHint}"><button type="submit">${c.submit}</button></div></form><nav class="qh-entrances" aria-label="${c.title}"><a href="/${lang}/map?tab=places">${c.places}</a><a href="/${lang}/community/events">${c.events}</a>${biosecurityEntry}</nav><section class="qh-section"><div class="qh-heading"><h2>${c.saved}</h2><a href="/${lang}/records?view=saved">${c.all}</a></div>${saved===null?`<p>${c.unavailable}</p>`:saved.items.length?`<div class="qh-list">${savedRows(saved.items.slice(0,3),lang,false)}</div>`:`<p>${c.none}</p>`}</section>${recentHtml||options.recordsUnavailable?`<section class="qh-section"><div class="qh-heading"><h2>${c.mine}</h2><a href="/${lang}/records?view=mine">${c.all}</a></div>${options.recordsUnavailable?`<p role="status">${c.recordUnavailable}</p>`:`<div class="qh-recent-grid">${recentHtml}</div>`}</section>`:""}</section>`;
 }
-export function renderSavedItemsScript(lang:QuietHomeLang) {
+export function savedItemsScriptBody(lang:QuietHomeLang) {
  const c=JSON.stringify(quietHomeCopy[lang]).replace(/</g,"\\u003c");
- return `<script>(()=>{
+ return `(()=>{
  const copy=${c};const buttons=document.querySelectorAll('[data-zukan-save]');
  let status=document.querySelector('[data-zukan-saved-status]');
  if(!status&&buttons.length){status=document.createElement('p');status.className='zs-status';status.setAttribute('aria-live','polite');status.setAttribute('data-zukan-saved-status','');buttons[0].parentElement.parentElement.before(status);}
@@ -66,5 +66,9 @@ export function renderSavedItemsScript(lang:QuietHomeLang) {
  const targetState=(row,state,text)=>{const link=row.querySelector('.qh-item-link');const note=row.querySelector('[data-saved-availability]');if(!link||!note)return;note.hidden=false;note.dataset.savedAvailability=state;note.textContent=text;if(state==='withdrawn'){link.dataset.savedTargetDisabled='true';link.setAttribute('aria-disabled','true');link.removeAttribute('href');}else if(state==='available'){link.dataset.savedTargetDisabled='false';link.removeAttribute('aria-disabled');link.setAttribute('href',row.dataset.savedTargetHref||'');}};
  const sourceCopy=lang=>lang==='ja'?{withdrawn:'公開情報は現在利用できません。',check:'公開情報を確認できませんでした。',available:'公開情報を確認しました。'}:{withdrawn:'The public information is currently unavailable.',check:'The public information could not be checked.',available:'The public information is available.'};
  document.querySelectorAll('[data-saved-target-state="unknown"]').forEach(row=>{row.dataset.savedTargetState='checking';const path=row.dataset.savedTargetHref||'';const labels=sourceCopy(${JSON.stringify(lang)});fetch(path,{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'manual'}).then(response=>{if(response.status===404||response.status===410)targetState(row,'withdrawn',labels.withdrawn);else if(response.ok)targetState(row,'available',labels.available);else targetState(row,'unavailable',labels.check);}).catch(()=>targetState(row,'unavailable',labels.check));});
-})();</script>`;
+})();`;
+}
+
+export function renderSavedItemsScript(lang:QuietHomeLang) {
+ return "<script>" + savedItemsScriptBody(lang) + "</script>";
 }
