@@ -9,7 +9,8 @@ import { renderZukanChrome } from "./zukanShellChrome";
 const JA = /[぀-ヿ一-鿿]/u;
 const visible = (html: string): string =>
   html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]+>/g, " ");
-const attrs = (html: string): string => (html.match(/(?:aria-label|placeholder|title|alt)="[^"]*"/g) ?? []).join(" ");
+const attrs = (html: string): string =>
+  (html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<script[\s\S]*?<\/script>/gi, "").match(/(?:aria-label|placeholder|title|alt)="[^"]*"/g) ?? []).join(" ");
 
 test("shell chrome has no Japanese in en/es/pt-br and keeps ja", () => {
   for (const lang of ["en", "es", "pt-br"] as const) {

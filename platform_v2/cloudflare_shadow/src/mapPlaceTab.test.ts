@@ -65,12 +65,13 @@ test("list rows: link, distance order, no duplicate photos, cap", () => {
   run(EN, plistEl, state, CFG, (v: unknown) => String(v), () => "公園", (id: string) => `/ja/places/${id}`, dm, (p: { recordCount: number }) => p.recordCount, () => "EMPTY", places);
   const html = plistEl.innerHTML;
   assert.equal((html.match(/data-zv2-place-row=/g) ?? []).length, 20);
-  assert.ok(html.indexOf('href="/ja/places/p0"') < html.indexOf('href="/ja/places/p1"'));
+  assert.ok(html.indexOf('href="/ja/places/p1"') < html.indexOf('href="/ja/places/p2"'));
+  assert.ok(html.indexOf('href="/ja/places/p0"') < html.indexOf('href="/ja/places/p5"'));
   assert.equal((html.match(/same\.jpg/g) ?? []).length, 1);
   const srcs = [...html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(srcs).size, srcs.length);
   assert.ok(html.includes("ここから 0m"));
-  assert.ok(html.indexOf("記録はまだありません") >= 0 && html.indexOf("記録はまだありません") < html.indexOf("記録 2件"));
+  assert.ok(html.indexOf("記録 2件") >= 0 && html.indexOf("記録 2件") < html.indexOf("まだ記録のない場所") && html.indexOf("まだ記録のない場所") < html.indexOf('href="/ja/places/p0"'));
   assert.ok(html.indexOf('href="/ja/places/p0"') >= 0);
   assert.ok(html.includes("zv2-thumb-ph"));
 });

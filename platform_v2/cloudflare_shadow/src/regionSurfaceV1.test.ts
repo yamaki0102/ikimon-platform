@@ -37,7 +37,7 @@ test("region page shows only shelves with content and never repeats a photo", ()
   assert.match(html, /data-region-guide="1"/);
   assert.match(html, /\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82\/species/);
   assert.match(html, /data-region-invasive="1"/);
-  assert.equal((html.split("<body>")[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
+  assert.equal((html.split(/<body\b[^>]*>/)[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
   assert.doesNotMatch(html, /店<|人<small/);
 });
 
@@ -155,7 +155,7 @@ test("region map card only when cells exist; photo never repeats", () => {
   const withCells = renderRegionSurfacePage({ data: sample({ cells: [{ cell: "34.70,137.70", count: 3 }, { cell: "34.71,137.72", count: 1 }] }), lang: "ja", authenticated: false });
   assert.match(withCells, /data-region-map="1"/);
   assert.match(withCells, /class="iv-col rs-col rs-wide"/);
-  assert.equal((withCells.split("<body>")[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
+  assert.equal((withCells.split(/<body\b[^>]*>/)[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
   const without = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: false });
   assert.doesNotMatch(without, /data-region-map|class="iv-col rs-col rs-wide"/);
 });

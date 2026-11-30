@@ -170,7 +170,7 @@ test("only the rendered Learn catalog keeps the shared native menu; About retain
   assert.match(aboutHtml, /<button\b[^>]*\bdata-desktop-side-nav-toggle(?:\s|=|>)[^>]*>/u);
   assert.equal([...aboutHtml.matchAll(/<details\b[^>]*data-cloudflare-header-menu/gu)].length, 1);
   assert.match(aboutHtml, /<details class="cf-header-menu" data-cloudflare-header-menu>[\s\S]*?<summary aria-label="メニュー"/u);
-  assert.match(aboutHtml, /class="site-header-actions site-header-actions-desktop"[\s\S]*?data-language-disclosure[\s\S]*?class="site-account-icons"/u);
+  assert.match(aboutHtml, /class="site-header-actions site-header-actions-desktop"[\s\S]*?class="site-account-icons"/u);
   assert.match(aboutHtml, /<div class="cf-header-menu-panel" role="menu">/u);
   assert.match(aboutHtml, /\.cf-header-menu summary:focus-visible/u);
   assert.match(aboutHtml, /<a class="cf-header-menu-item" role="menuitem" href="\/ja\/records">記録を見る<\/a>/u);

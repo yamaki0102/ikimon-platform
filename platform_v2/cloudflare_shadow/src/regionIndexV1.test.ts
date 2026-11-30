@@ -87,7 +87,7 @@ test("region page and explore link back to the index, client script parses", () 
   const html = renderRegionSurfacePage({ data: { area: "テスト市", recordTotal: 1, species: [], places: [], placeTotal: 1, events: [], eventTotal: 0 }, lang: "ja", authenticated: false });
   assert.match(html, /data-region-index-link="1" href="\/ja\/regions"/);
   const page = renderRegionIndexPage({ items: [{ area: "浜松市", prefecture: "静岡県", records: 3, species: 1, places: 0 }], lang: "ja", authenticated: false });
-  const scripts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+  const scripts = [...page.matchAll(/<script\b(?![^>]*\btype=["'](?:speculationrules|application\/json)["'])[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
   assert.ok(scripts.length > 0);
   for (const s of scripts) new Function(s);
 });
