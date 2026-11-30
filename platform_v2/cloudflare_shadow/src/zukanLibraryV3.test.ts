@@ -44,7 +44,7 @@ test("counts appear only in kind rows with real numbers; grid caps at 4 cells wi
   const html = render();
   assert.match(html, /音1つ/);
   assert.match(html, /イベントに参加/);
-  assert.match(html, /zv2l-more-ov">\+\d+</);
+  assert.match(html, /zv2l-more" data-library-more-tile="1"[^>]*>あと4枚</);
   assert.doesNotMatch(html, /class="zv2l-aplay"|class="zv2l-arow"/);
   assert.doesNotMatch(html, /<span class="zv2l-sep">・<\/span>/);
   assert.doesNotMatch(html, /class="zv2l-cnt"/);
@@ -79,7 +79,7 @@ test("zero state: one invitation and a single primary action", () => {
 
 test("en copy keeps working", () => {
   const html = render("en");
-  assert.match(html, /zv2l-more-ov">\+\d+</);
+  assert.match(html, /zv2l-more" data-library-more-tile="1"[^>]*>4 more</);
   assert.match(html, /Joined an event/);
   assert.match(html, /Nov 22/);
   const zero = renderLibraryV2Page({ visits: [], lang: "en", authenticated: true, nextCursor: null });
@@ -94,11 +94,10 @@ test("open visit keeps single primary publish action with description", () => {
   assert.doesNotMatch(html, /メモ/);
 });
 
-test("library list uses small square thumbnails, max 4 per visit, no full-width hero", () => {
+test("library list uses the approved v3 photo grid: 2 columns, 4:3 cells, max 4 cells with a ground tile", () => {
   const html = render();
   for (const m of html.matchAll(/data-library-thumbs="(\d+)"/g)) assert.ok(Number(m[1]) <= 4);
-  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,60px\)\)/);
-  assert.match(html, /aspect-ratio:1\/1/);
-  assert.doesNotMatch(html, /zv2l-grid one|grid-template-columns:1fr\}/);
+  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:1fr 1fr/);
+  assert.match(html, /aspect-ratio:4\/3/);
   assert.match(html, /class="zv2l-crow"/);
 });

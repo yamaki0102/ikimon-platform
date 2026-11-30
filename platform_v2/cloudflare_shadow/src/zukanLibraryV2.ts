@@ -352,22 +352,24 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-vmeta.first{margin-top:0}
 .zv2l-report{margin-top:12px;background:#F7F7F3;border-radius:10px;padding:13px 15px}
 .zv2l-rb{font-size:14.5px;color:#3C4A41;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.zv2l-grid{display:grid;grid-template-columns:repeat(4,minmax(0,60px));gap:6px;margin-top:6px}
+.zv2l-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px}
+.zv2l-grid.one>*:first-child{grid-column:1/-1}
+.zv2l-more{aspect-ratio:4/3;background:#F7F7F3;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:3px;color:var(--green);font-size:15px;font-weight:800;text-decoration:none}
+.zv2l-more svg.zv2l-ic{width:17px;height:17px}
 .zv2l-grid img,.zv2l-photolist img,.zv2l-vidwrap img{background-color:#EFF3EE;background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%239DB4A6%27 stroke-width=%271.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Ccircle cx=%278.5%27 cy=%2710%27 r=%271.5%27/%3E%3Cpath d=%27m21 16-5-5-9 8%27/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center;background-size:40% auto}
-.zv2l-grid img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;border-radius:8px}
+.zv2l-grid img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;border-radius:8px}
 img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-fb{display:none}
 .zv2l-nophoto .zv2l-fb{display:block}
-.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:1/1;text-decoration:none;color:inherit}
+.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:4/3;text-decoration:none;color:inherit}
 .zv2l-ident,.zv2l-ident:link,.zv2l-ident:visited{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:12px;padding:0 14px;background:#EFF3EE;border-radius:10px;color:var(--green);font-size:14.5px;font-weight:800;text-decoration:none}
 .zv2l-ident .zv2l-idn{color:#3C4A41;font-weight:700}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
 .zv2l-vbadge svg{width:12px;height:12px}
-.zv2l-more-ov{position:absolute;inset:0;border-radius:8px;background:rgba(9,25,16,.58);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;white-space:nowrap}
 .zv2l-crow{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:10px;padding:0 10px;background:#F7F7F3;border-radius:8px;color:#3C4A41;font-size:14.5px;line-height:1.4}
 .zv2l-crow svg.zv2l-ic{width:18px;height:18px;flex:none;color:var(--green)}
 .zv2l-crow .zv2l-ct{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (min-width:768px){.zv2l-grid{grid-template-columns:repeat(4,minmax(0,96px));gap:8px}}
+@media (min-width:768px){.zv2l-grid{gap:8px}}
 .zv2l-arow{display:flex;align-items:center;gap:12px;background:#F7F7F3;border-radius:12px;padding:12px 14px;margin-top:8px}
 .zv2l-vmeta+.zv2l-arow,.zv2l-vmeta+.zv2l-visit-link .zv2l-arow{margin-top:12px}
 .zv2l-aplay{width:44px;height:44px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
@@ -465,26 +467,28 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   const metaPlace = generic((visit.placeName ?? "").trim()) || generic((visit.areaLabel ?? "").trim()) || (isEn ? "No place set" : "場所未設定");
   const metaParts = [metaPlace, visit.timeRangeLabel].filter(Boolean);
   const mediaAll = [...visit.photos, ...visit.videos];
-  const maxThumbs = 4;
-  const shown = mediaAll.slice(0, maxThumbs);
+  const hasMore = mediaAll.length > 4;
+  const shown = hasMore ? mediaAll.slice(0, 3) : mediaAll;
   const restCount = mediaAll.length - shown.length;
   let gridHtml = "";
   if (shown.length > 0) {
-    const cells = shown.map((m, i) => {
-      const ov = restCount > 0 && i === shown.length - 1 ? `<span class="zv2l-more-ov">+${restCount}</span>` : "";
+    const cells = shown.map((m) => {
       const hi = eager.left > 0;
       if (hi) eager.left -= 1;
-      const cellHref = ov ? groupHref : `${prefix}/observations/${encodeURIComponent(m.observationId)}`;
-      const img = `<img ${sizedImgAttrs(m.url, 200, [200, 360], "60px", esc)} width="60" height="60" alt="" decoding="async" ${hi ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} data-zv2l-img>`;
-      if (m.isVideo) return `<a class="zv2l-cellv" data-library-thumb-link="1" href="${esc(cellHref)}">${img}<span class="zv2l-vbadge">${ICONS.play}</span>${ov}</a>`;
-      return `<a class="zv2l-cellm" data-library-thumb-link="1" href="${esc(cellHref)}">${img}${ov}</a>`;
+      const cellHref = `${prefix}/observations/${encodeURIComponent(m.observationId)}`;
+      const img = `<img ${sizedImgAttrs(m.url, 680, [360, 680], "(min-width:768px) 372px, 50vw", esc)} width="400" height="300" alt="" decoding="async" ${hi ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} data-zv2l-img>`;
+      if (m.isVideo) return `<a class="zv2l-cellv" data-library-thumb-link="1" href="${esc(cellHref)}">${img}<span class="zv2l-vbadge">${ICONS.play}</span></a>`;
+      return `<a class="zv2l-cellm" data-library-thumb-link="1" href="${esc(cellHref)}">${img}</a>`;
     });
-    gridHtml = `<div class="zv2l-grid" data-library-thumbs="${shown.length}">${cells.join("")}</div>`;
+    const tile = hasMore ? `<a class="zv2l-more" data-library-more-tile="1" href="${esc(groupHref)}">${isEn ? `${restCount} more` : `あと${restCount}枚`}${ICONS.chev}</a>` : "";
+    gridHtml = `<div class="zv2l-grid${shown.length === 1 ? " one" : ""}" data-library-thumbs="${shown.length}">${cells.join("")}${tile}</div>`;
   }
 
-  const crowText = visit.report ? (visit.report.body || visit.report.title || "") : "";
+  const reportBody = (visit.report?.body ?? "").trim();
+  const reportBlockHtml = reportBody
+    ? `<div class="zv2l-report" data-library-report="1"><div class="zv2l-rb">${esc(reportBody)}</div></div>`
+    : "";
   const crowParts: string[] = [];
-  if (visit.report) crowParts.push(`<span class="zv2l-crow">${ICONS.report}<span class="zv2l-ct">${esc(crowText || (isEn ? "Field report" : "フィールドレポート"))}</span></span>`);
   for (const a of visit.audios) crowParts.push(`<span class="zv2l-crow">${ICONS.audio}<span class="zv2l-ct">${esc(a.title)}</span></span>`);
   const reportHtml = shown.length === 0 ? crowParts.join("") : crowParts.length > 0 ? `<div class="zv2l-fb">${crowParts.join("")}</div>` : "";
 
@@ -519,6 +523,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
       ${metaHtml}
     </a>
     ${gridHtml}
+    ${reportBlockHtml ? `<a class="zv2l-visit-link" href="${esc(href)}">${reportBlockHtml}</a>` : ""}
     ${reportHtml ? `<a class="zv2l-visit-link" href="${esc(href)}">${reportHtml}</a>` : ""}
     ${typesHtml}
     ${statusHtml}
