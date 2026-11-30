@@ -68,3 +68,24 @@ test("town-level or unknown place codes are recomputed to the current ward", asy
   assert.equal(p.a, "22138");
   assert.ok(ev.place_id);
 });
+
+test("canonicalize populates fee_text and audience and backfills missing rows idempotently", async () => {
+  const { db, sqlite } = migratedDb();
+  add(sqlite, "r1", fact({ external_ref: "f1", fee_basic: "0円", fee_free: true, kids: true }));
+  add(sqlite, "r2", fact({ external_ref: "f2", title: "有料観察会", fee_basic: "500円", fee_free: false, kids: false }));
+  await runCanonicalize(db, NOW);
+  const rows = Object.fromEntries(
+    (sqlite.prepare("SELECT fee_text, audience FROM ext_events ORDER BY event_id").all() as any[]).map((r, i) => [i, r]),
+  );
+  const byFee = sqlite.prepare("SELECT fee_text, audience FROM ext_events").all() as Array<{ fee_text: string | null; audience: string | null }>;
+  assert.ok(byFee.some((r) => r.fee_text === "無料" && r.audience === "子ども向け"));
+  assert.ok(byFee.some((r) => r.fee_text === "500円" && r.audience === null));
+  sqlite.prepare("UPDATE ext_events SET fee_text = NULL, audience = NULL").run();
+  await runCanonicalize(db, NOW);
+  const backfilled = sqlite.prepare("SELECT fee_text, audience FROM ext_events").all() as Array<{ fee_text: string | null; audience: string | null }>;
+  assert.ok(backfilled.some((r) => r.fee_text === "無料" && r.audience === "子ども向け"));
+  assert.ok(backfilled.some((r) => r.fee_text === "500円" && r.audience === null));
+  assert.deepEqual(rows, Object.fromEntries(backfilled.map((r, i) => [i, r])));
+  const again = await runCanonicalize(db, NOW);
+  assert.equal(again.records, 0);
+});
