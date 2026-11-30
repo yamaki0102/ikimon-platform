@@ -357,7 +357,7 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-more{aspect-ratio:4/3;background:#F7F7F3;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:3px;color:var(--green);font-size:15px;font-weight:800;text-decoration:none}
 .zv2l-more svg.zv2l-ic{width:17px;height:17px}
 .zv2l-grid img,.zv2l-photolist img,.zv2l-vidwrap img{background-color:#EFF3EE;background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%239DB4A6%27 stroke-width=%271.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Ccircle cx=%278.5%27 cy=%2710%27 r=%271.5%27/%3E%3Cpath d=%27m21 16-5-5-9 8%27/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center;background-size:40% auto}
-.zv2l-grid img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;border-radius:8px}
+.zv2l-grid img{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;display:block;border-radius:8px}
 img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-fb{display:none}
 .zv2l-nophoto .zv2l-fb{display:block}
