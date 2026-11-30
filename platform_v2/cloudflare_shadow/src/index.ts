@@ -2937,9 +2937,12 @@ export const worker = {
       }
 
       if (request.method === "GET" && isMapAreaPolygonsApiPath(url.pathname)) {
-        const response = await getPublicMapAreaPolygons(url, env);
-        if (response) return response;
-        return getPublicMapEmptyGeoJson("area-polygons");
+        const session = await readCompatibleSession(request, env, false);
+        const isSignedIn = Boolean(session && !session.banned);
+        const response = (await getPublicMapAreaPolygons(url, env)) ?? getPublicMapEmptyGeoJson("area-polygons");
+        return isSignedIn
+          ? withAreaPolygonCacheHeaders(response, true)
+          : await redactAreaPolygonResponseForGuest(response);
       }
 
       if (request.method === "GET" && nativePathname === "/api/v1/map/effort-summary") {
@@ -13188,6 +13191,55 @@ type OverpassAreaElement = {
   center?: { lat?: number; lon?: number };
   bounds?: { minlat: number; minlon: number; maxlat: number; maxlon: number };
 };
+
+function areaPolygonVariantHeaders(sourceHeaders: Headers, status: number, signedIn: boolean): Headers {
+  const headers = new Headers(sourceHeaders);
+  const existingVary = headers.get("vary");
+  if (!existingVary) {
+    headers.set("vary", "cookie");
+  } else if (!/\bcookie\b/i.test(existingVary)) {
+    headers.set("vary", `${existingVary}, cookie`);
+  }
+  if (signedIn && status === 200) {
+    const cacheControl = headers.get("cache-control");
+    if (!cacheControl || !/no-store/i.test(cacheControl)) {
+      headers.set("cache-control", "private, max-age=60");
+    }
+  }
+  return headers;
+}
+
+function withAreaPolygonCacheHeaders(response: Response, signedIn: boolean): Response {
+  const headers = areaPolygonVariantHeaders(response.headers, response.status, signedIn);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function redactAreaPolygonResponseForGuest(response: Response): Promise<Response> {
+  if (!response.ok) return withAreaPolygonCacheHeaders(response, false);
+  const headers = areaPolygonVariantHeaders(response.headers, response.status, false);
+  const payload = await response.json() as {
+    features?: Array<{ properties?: Record<string, unknown> }>;
+  };
+  if (Array.isArray(payload.features)) {
+    for (const feature of payload.features) {
+      const props = feature?.properties;
+      if (!props || props.source !== "user_defined") continue;
+      props.name = "";
+      delete props.owner_url;
+      delete props.official_url;
+      delete props.story_url;
+    }
+  }
+  return new Response(JSON.stringify(payload), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 async function getPublicMapAreaPolygons(url: URL, env: Env, options: PublicMapAreaPolygonOptions = {}): Promise<Response | null> {
   const bbox = parseBboxParam(url.searchParams.get("bbox"));
@@ -23999,17 +24051,9 @@ async function getNativeRecordsProductHtml(request: Request, url: URL, env: Env)
   }
   const query = recordsProductText(recordsSearchQuery(url.searchParams.get("q")));
   const beforeParam = url.searchParams.get("before");
-  const mineBefore = decodePageCursor(beforeParam) ? beforeParam : null;
-  const minePage = requestedMode === "mine"
-    ? await ownerHomeRecordPage(session!.userId, env, RECORDS_PRODUCT_LIMIT, { query: recordsSearchQuery(url.searchParams.get("q")), before: mineBefore }).catch(() => null)
-    : null;
-  const sourceItems = requestedMode === "saved" ? [] : requestedMode === "mine"
-    ? (minePage?.items ?? null)
-    : await recentPublicRecordCards(env, RECORDS_PRODUCT_LIMIT).catch(() => null);
-  const items = requestedMode === "mine" ? (sourceItems ?? []) : (sourceItems ?? []).filter((item) => recordsProductItemMatches(item, query));
-  const moreHref = minePage?.nextCursor
-    ? recordsMoreHref(prefix, recordsSearchQuery(url.searchParams.get("q")), minePage.nextCursor)
-    : null;
+  const sourceItems = requestedMode === "saved" ? [] : await recentPublicRecordCards(env, RECORDS_PRODUCT_LIMIT).catch(() => null);
+  const items = (sourceItems ?? []).filter((item) => recordsProductItemMatches(item, query));
+  const moreHref: string | null = null;
   const cspNonce = createHtmlCspNonce();
   if (!object?.body) {
     const publicSection = renderRecordsProductSection(items, url, "public", session, sourceItems === null,
