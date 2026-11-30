@@ -102,7 +102,7 @@ test("portal renders every section from real data shapes", async (t) => {
   assert.match(feature, /<img src="\/thumb\/400\/a-safe"/);
   assert.deepEqual(ids(html), ["xe_free", "zk-1", "xe_zoo", "xe_iwata"]);
   const zk = html.match(/<article class="ep-row"[^>]*data-event-id="zk-1"[\s\S]*?<\/article>/)![0];
-  assert.match(zk, /主催 佐鳴湖の自然を守る会/);
+  assert.match(zk.replace(/<[^>]+>/g, ""), /主催 佐鳴湖の自然を守る会/);
   assert.match(zk, /ZUKANの行事・参加できます/);
   assert.match(zk, /href="\/ja\/events\/zk-1\/preview"/);
   assert.match(zk, /class="ep-tile"/);
@@ -115,7 +115,7 @@ test("portal renders every section from real data shapes", async (t) => {
   assert.match(zoo, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/events\/xe_zoo"/);
   assert.doesNotMatch(zoo, /<img/);
   const iwata = html.match(/<article class="ep-row"[^>]*data-event-id="xe_iwata"[\s\S]*?<\/article>/)![0];
-  assert.match(iwata, /竜洋海洋公園（磐田市）/);
+  assert.match(iwata.replace(/<[^>]+>/g, ""), /竜洋海洋公園（磐田市）/);
   assert.doesNotMatch(html, /車で約|min by car/);
   assert.match(html, /data-ep-regions/);
   assert.match(html, /data-ep-region="磐田市"[^>]*href="\/ja\/regions\/jp\/shizuoka\/iwata"[\s\S]*?行事 1件/);
@@ -157,6 +157,11 @@ test("purpose chips filter on the server with one selection, dimming and an empt
   assert.match(free, /class="ep-chips has-selection"/);
   assert.match(free, /class="ep-chip selected" data-f="free" href="\/ja\/community\/events" aria-current="true"/);
   assert.deepEqual(ids((await get(env, `${PAGE}?f=kids`)).html), ["xe_free"]);
+  const both = (await get(env, `${PAGE}?f=free,kids`)).html;
+  assert.deepEqual(ids(both), ["xe_free"]);
+  assert.equal((both.match(/class="ep-chip selected"/g) ?? []).length, 2);
+  assert.match(free, /class="ep-chip" data-f="kids" href="\/ja\/community\/events\?f=free,kids"/);
+  assert.deepEqual(ids((await get(env, `${PAGE}?f=free,noreserve`)).html), ["xe_free"]);
   assert.deepEqual(ids((await get(env, `${PAGE}?f=noreserve&view=all`)).html), ["xe_free"]);
   const rain = (await get(env, `${PAGE}?f=rain`)).html;
   assert.match(rain, /data-ep-empty/);
@@ -241,7 +246,7 @@ test("ongoing events sort by today, show an until-date, and never crowd the orde
   assert.match(html, /開催中/);
   assert.match(html, /<span class="ep-w">[日月火水木金土]まで<\/span>/);
   assert.deepEqual(ids(html).slice(0, 2), ["xe_long", "xe_long2"]);
-  assert.equal(filterPortalItems(data.items, "free", "").some((i) => i.id === "xe_long"), true);
+  assert.equal(filterPortalItems(data.items, ["free"], "").some((i) => i.id === "xe_long"), true);
 });
 
 test("candidate limit and portal options leave the default shelf path unchanged", async (t) => {
@@ -314,7 +319,7 @@ test("portal saved row: shown for a logged-in viewer with the flag, with count, 
   assert.equal((await handleEventFilterRequest(savedPost("save", { path: "/ja/community/events", query: "f=free" }), core.db, undefined, session, "save")).status, 200);
   core.sqlite.prepare("UPDATE user_saved_items SET updated_at='2026-11-25T00:00:00.000Z'").run();
   const data = await loadEventsPortalV2(db as never, new Date());
-  const expected = filterPortalItems(data.items, "free", "").length;
+  const expected = filterPortalItems(data.items, ["free"], "").length;
   assert.ok(expected >= 2);
   const row = await portal(PAGE, session);
   assert.match(row, /data-saved-filters="1"/);

@@ -7,8 +7,11 @@ import { esc, jstParts, nb, purposeChipLabel, renderTitleUnits } from "./externa
 import {
   eventJstDay,
   jstDay,
+  joinEventPurposeFilters,
   loadFirstPhotoByPlaceId,
-  parseEventPurposeFilter,
+  matchesEventPurposeFilters,
+  parseEventPurposeFilters,
+  toggleEventPurposeFilter,
   parseEventSortMs,
   type EventPurposeFilter,
   type PhotoUrlLoader,
@@ -131,10 +134,10 @@ export async function loadEventsPortalV2(db: PortalDb, now: Date, home: string =
   return { items, regions, grandTotal: loaded.reduce((n, l) => n + l.shelf.total, 0) };
 }
 
-export function filterPortalItems(items: readonly PortalItem[], f: EventPurposeFilter | null, q: string): PortalItem[] {
+export function filterPortalItems(items: readonly PortalItem[], f: readonly EventPurposeFilter[], q: string): PortalItem[] {
   const words = q.normalize("NFKC").toLowerCase().split(/\s+/u).filter(Boolean);
   return items.filter((i) => {
-    if (f && !i.tags.includes(f)) return false;
+    if (f.length && !matchesEventPurposeFilters(i.tags, f)) return false;
     if (words.length === 0) return true;
     const hay = [i.title, i.venue ?? "", i.organizer ?? "", i.city].join(" ").normalize("NFKC").toLowerCase();
     return words.every((w) => hay.includes(w));
@@ -233,7 +236,7 @@ export function dedupePlace(venueRaw: string | null, organizerRaw: string | null
 
 function placeLines(ctx: Ctx, i: PortalItem): string {
   const { venue, organizer } = dedupePlace(i.venue, i.organizer);
-  const parts = [venue ? nb(venue) : "", organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${organizer}`, `Hosted by ${organizer}`) : organizer) : ""].filter(Boolean);
+  const parts = [venue ? renderTitleUnits(venue) : "", organizer ? renderTitleUnits(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${organizer}`, `Hosted by ${organizer}`) : organizer) : ""].filter(Boolean);
   const line = parts.length ? `<p class="ep-pl">${parts.join(ctx.lang === "ja" ? "・" : " · ")}</p>` : "";
   const drive = "";
   return line + drive;
@@ -273,19 +276,19 @@ function renderCard(ctx: Ctx, i: PortalItem): string {
 
 type View = "top" | "all" | "search";
 
-function chipHref(base: string, view: View, f: EventPurposeFilter | null): string {
+function chipHref(base: string, view: View, f: readonly EventPurposeFilter[]): string {
   const p: string[] = [];
   if (view === "all") p.push("view=all");
-  if (f) p.push(`f=${f}`);
+  if (f.length) p.push(`f=${joinEventPurposeFilters(f)}`);
   return p.length ? `${base}?${p.join("&")}` : base;
 }
 
-function renderChips(lang: Lang, base: string, view: View, selected: EventPurposeFilter | null): string {
+function renderChips(lang: Lang, base: string, view: View, selected: readonly EventPurposeFilter[]): string {
   const chips = PORTAL_CHIPS.map((f) => {
-    const on = selected === f;
-    return `<a class="ep-chip${on ? " selected" : ""}" data-f="${f}" href="${esc(chipHref(base, view, on ? null : f))}"${on ? ' aria-current="true"' : ""}>${esc(purposeChipLabel(lang, f))}</a>`;
+    const on = selected.includes(f);
+    return `<a class="ep-chip${on ? " selected" : ""}" data-f="${f}" href="${esc(chipHref(base, view, toggleEventPurposeFilter(selected, f)))}"${on ? ' aria-current="true"' : ""}>${esc(purposeChipLabel(lang, f))}</a>`;
   }).join("");
-  return `<div class="ep-chips${selected ? " has-selection" : ""}" data-ep-chips role="group" aria-label="${tr(lang, "目的で絞る", "Filter by purpose")}">${chips}</div>`;
+  return `<div class="ep-chips${selected.length ? " has-selection" : ""}" data-ep-chips role="group" aria-label="${tr(lang, "目的で絞る", "Filter by purpose")}">${chips}</div>`;
 }
 
 const CHEV = '<svg class="ep-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -295,7 +298,7 @@ export function renderEventsPortalBody(input: {
   lang: Lang;
   data: PortalData;
   view: View;
-  f: EventPurposeFilter | null;
+  f: readonly EventPurposeFilter[];
   q: string;
   extDetail: boolean;
   nonce: string;
@@ -313,7 +316,7 @@ export function renderEventsPortalBody(input: {
   const search = `<form class="ep-search" role="search" method="get" action="${esc(base)}" data-ep-search><input type="search" name="q" value="${esc(q)}" placeholder="${tr(lang, "行事の名前・場所・主催者で探す", "Search by event name, place or host")}" aria-label="${tr(lang, "行事を探す", "Search events")}" maxlength="60" enterkeyhint="search"><button type="button" class="ep-mic" data-ep-mic hidden aria-label="${tr(lang, "声で探す", "Search by voice")}">${MIC}</button><button type="submit" class="ep-sr">${tr(lang, "探す", "Search")}</button></form>`;
   const back = view === "top" ? "" : `<a class="ep-back" data-ep-back href="${esc(base)}">${tr(lang, "‹ 行事にもどる", "‹ Back to events")}</a>`;
   const locLine = tr(lang, `${home}と近くの市・日付の近い順`, `${home} and nearby cities, soonest first`);
-  const filterName = f ? purposeChipLabel(lang, f) : "";
+  const filterName = f.map((x) => purposeChipLabel(lang, x)).join(lang === "ja" ? "・" : " · ");
 
   let heading: string;
   let sub: string;
@@ -339,7 +342,7 @@ export function renderEventsPortalBody(input: {
     }
   } else if (view === "search") {
     list = `<p class="ep-empty" data-ep-empty>${esc(tr(lang, `「${q}」に合う行事は見つかりませんでした。ことばを変えて探してみてください。`, `No events match "${q}". Try different words.`))}</p>`;
-  } else if (f) {
+  } else if (f.length) {
     list = `<p class="ep-empty" data-ep-empty>${tr(lang, "この条件の行事はありません。", "No events match this filter.")}</p>`;
   } else {
     list = `<p class="ep-empty" data-ep-empty>${tr(lang, "いまのところ、近くに予定されている行事はありません。", "No upcoming events are listed nearby right now.")}</p>`;
@@ -470,7 +473,7 @@ export async function handleEventsPortalV2(input: {
   saved?: { db: SavedDatabase };
 }): Promise<Response> {
   const now = input.now ?? new Date();
-  const f = (() => { const v = parseEventPurposeFilter(input.url.searchParams.get("f")); return v && PORTAL_CHIPS.includes(v) ? v : null; })();
+  const f = parseEventPurposeFilters(input.url.searchParams.get("f")).filter((x) => PORTAL_CHIPS.includes(x));
   const q = cleanQuery(input.url.searchParams.get("q"));
   const view: View = q ? "search" : input.url.searchParams.get("view") === "all" ? "all" : "top";
   const data = await loadEventsPortalV2(input.db, now);
@@ -478,12 +481,12 @@ export async function handleEventsPortalV2(input: {
   await attachPortalPhotos(input.db, matched.slice(0, view === "top" ? PORTAL_TOP_COUNT : PORTAL_ALL_COUNT), input.deps);
   const nonce = createHtmlCspNonce();
   const prefix = input.lang === "ja" ? "/ja" : `/${input.lang}`;
-  const savedParams = normalizeFilterParams((k) => (k === "f" ? f : k === "q" ? q : null));
+  const savedParams = normalizeFilterParams((k) => (k === "f" ? (f.length ? joinEventPurposeFilters(f) : null) : k === "q" ? q : null));
   const savedView = input.saved && input.session && !input.session.banned
     ? await buildSavedFilterView(input.saved.db, input.session, {
       lang: input.lang, area: PORTAL_HOME_AREA, nonce, params: savedParams, portal: true, now, externalScript: true,
       count: async (_ref, params, since) => {
-        const hits = filterPortalItems(data.items, params.f ? parseEventPurposeFilter(params.f) : null, params.q ?? "");
+        const hits = filterPortalItems(data.items, params.f ? parseEventPurposeFilters(params.f) : [], params.q ?? "");
         return { total: hits.length, newCount: since ? hits.filter((i) => (i.firstSeenAt ?? "") > since).length : 0 };
       },
     })

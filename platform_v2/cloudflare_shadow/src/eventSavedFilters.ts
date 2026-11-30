@@ -1,6 +1,6 @@
 import { EVENT_CATEGORY_CHIPS } from "./externalAggregation/regionEventsPage";
 import { parseEventTopic, topicLabel } from "./externalAggregation/eventTopics";
-import { EVENT_PURPOSE_FILTERS, parseEventPurposeFilter } from "./externalAggregation/eventFacts";
+import { EVENT_PURPOSE_FILTERS, parseEventPurposeFilters } from "./externalAggregation/eventFacts";
 import { purposeChipLabel } from "./externalAggregation/eventCardV2";
 import { tr } from "./invasiveMapV1";
 import { regionPath, resolveRegionSlugPath } from "./regionSlugs";
@@ -37,7 +37,7 @@ export function normalizeFilterParams(get: (key: string) => string | null | unde
     const raw = (get(key) ?? "").trim();
     if (!raw) continue;
     if (key === "cat") { if (EVENT_CATEGORY_CHIPS.some((c) => c.key === raw)) out.cat = raw; }
-    else if (key === "f") { const f = parseEventPurposeFilter(raw); if (f && EVENT_PURPOSE_FILTERS.includes(f)) out.f = f; }
+    else if (key === "f") { const fs = parseEventPurposeFilters(raw).filter((f) => EVENT_PURPOSE_FILTERS.includes(f)); if (fs.length) out.f = fs.join(","); }
     else if (key === "q") { const q = cleanText(raw); if (q && Array.from(q).length <= SAVED_FILTER_TITLE_MAX) out.q = q; }
     else if (key === "ward") { if (/^[0-9A-Za-z_-]{1,20}$/u.test(raw)) out.ward = raw; }
     else if (raw.length <= 40 && !/[\u0000-\u001f\u007f&=#?%+]/u.test(raw)) out.topic = raw;
@@ -55,7 +55,7 @@ export async function filterObjectId(areaPath: string, params: FilterParams): Pr
 
 export function filterTitle(lang: Lang, area: string, params: FilterParams, wardName: string | null): string {
   const cat = EVENT_CATEGORY_CHIPS.find((c) => c.key === params.cat);
-  const parts = [area, wardName, cat ? (lang === "ja" ? cat.ja : cat.en) : null, params.f ? purposeChipLabel(lang, params.f as never) : null, (() => { const t = parseEventTopic(params.topic); return t ? topicLabel(lang, t) : null; })(), params.q ? `「${params.q}」` : null]
+  const parts = [area, wardName, cat ? (lang === "ja" ? cat.ja : cat.en) : null, params.f ? parseEventPurposeFilters(params.f).map((f) => purposeChipLabel(lang, f)).join("・") : null, (() => { const t = parseEventTopic(params.topic); return t ? topicLabel(lang, t) : null; })(), params.q ? `「${params.q}」` : null]
     .filter((p): p is string => Boolean(p));
   const joined = parts.join(lang === "ja" ? "・" : " · ");
   return joined.length > SAVED_FILTER_TITLE_MAX ? `${joined.slice(0, SAVED_FILTER_TITLE_MAX - 1)}…` : joined;

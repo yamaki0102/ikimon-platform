@@ -113,12 +113,12 @@ const CHIP_LABELS: Record<EventPurposeFilter, [string, string]> = {
 
 export const purposeChipLabel = (lang: Lang, f: EventPurposeFilter): string => tr(lang, CHIP_LABELS[f][0], CHIP_LABELS[f][1]);
 
-export function renderPurposeChips(lang: Lang, hrefFor: (f: EventPurposeFilter, selected: boolean) => string, selected: EventPurposeFilter | null): string {
+export function renderPurposeChips(lang: Lang, hrefFor: (f: EventPurposeFilter, selected: boolean) => string, selected: readonly EventPurposeFilter[]): string {
   const chips = EVENT_PURPOSE_FILTERS.map((f) => {
-    const on = selected === f;
+    const on = selected.includes(f);
     return `<a class="ev2-chip${on ? " selected" : ""}" data-f="${f}" href="${esc(hrefFor(f, on))}"${on ? ' aria-current="true"' : ""}>${esc(purposeChipLabel(lang, f))}</a>`;
   }).join("");
-  return `<div class="ev2-chips${selected ? " has-selection" : ""}" data-ev2-chips role="group" aria-label="${tr(lang, "目的で絞る", "Filter by purpose")}">${chips}</div>`;
+  return `<div class="ev2-chips${selected.length ? " has-selection" : ""}" data-ev2-chips role="group" aria-label="${tr(lang, "目的で絞る", "Filter by purpose")}">${chips}</div>`;
 }
 
 const MONTHS_EN_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -228,7 +228,7 @@ export function renderEventShelfV2(options: {
   total: number;
 }): string {
   const { lang, base } = options;
-  const chips = renderPurposeChips(lang, (f, on) => (on ? `${base}/events` : `${base}/events?f=${f}`), null);
+  const chips = renderPurposeChips(lang, (f, on) => (on ? `${base}/events` : `${base}/events?f=${f}`), []);
   const cards = options.items.map((c, i) => renderEventCardV2(lang, c, { hidden: i >= EVENT_SHELF_V2_VISIBLE })).join("");
   const total = Math.max(options.total, options.items.length);
   return `<section data-region-shelf="events-v2" data-ev2-shelf data-ev2-limit="${EVENT_SHELF_V2_VISIBLE}"><div class="rs-shelf-h"><h2>${tr(lang, "行事の棚", "Events")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="ev2-note">${tr(lang, "ZUKANの観察会と、市や施設のページから集めた行事を、日時順に一緒に並べています", "ZUKAN field events and events collected from city and venue pages, in date order")}</p>${chips}<div class="ev2-list" data-ev2-list>${cards}</div><p class="ev2-empty" data-ev2-empty hidden>${tr(lang, "この条件の行事はありません", "No events match this filter.")}</p><a class="ev2-more" data-ev2-more data-base="${esc(`${base}/events`)}" href="${esc(`${base}/events`)}">${tr(lang, "行事をすべて見る", "See all events")}</a></section>`;

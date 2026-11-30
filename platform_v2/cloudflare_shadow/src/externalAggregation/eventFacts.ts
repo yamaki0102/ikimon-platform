@@ -20,6 +20,34 @@ export function parseEventPurposeFilter(raw: string | null | undefined): EventPu
   return PURPOSE_SET.has(key) ? (key as EventPurposeFilter) : null;
 }
 
+export function parseEventPurposeFilters(raw: string | null | undefined): EventPurposeFilter[] {
+  const found = new Set<EventPurposeFilter>();
+  for (const part of (raw ?? "").split(",")) {
+    const f = parseEventPurposeFilter(part);
+    if (f) found.add(f);
+  }
+  return EVENT_PURPOSE_FILTERS.filter((f) => found.has(f));
+}
+
+export const joinEventPurposeFilters = (fs: readonly EventPurposeFilter[]): string =>
+  EVENT_PURPOSE_FILTERS.filter((f) => fs.includes(f)).join(",");
+
+const PURPOSE_DATE_FILTERS: readonly EventPurposeFilter[] = ["today", "weekend"];
+
+export function matchesEventPurposeFilters(tags: readonly EventPurposeFilter[], fs: readonly EventPurposeFilter[]): boolean {
+  const dates = fs.filter((f) => PURPOSE_DATE_FILTERS.includes(f));
+  if (dates.length > 0 && !dates.some((f) => tags.includes(f))) return false;
+  return fs.filter((f) => !PURPOSE_DATE_FILTERS.includes(f)).every((f) => tags.includes(f));
+}
+
+export function toggleEventPurposeFilter(fs: readonly EventPurposeFilter[], f: EventPurposeFilter): EventPurposeFilter[] {
+  if (PURPOSE_DATE_FILTERS.includes(f)) {
+    if (fs.includes(f)) return fs.filter((x) => x !== f);
+    return [...fs.filter((x) => !PURPOSE_DATE_FILTERS.includes(x)), f];
+  }
+  return fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f];
+}
+
 export const JST_MS = 9 * 3600 * 1000;
 
 export const jstDay = (now: Date): string => new Date(now.getTime() + JST_MS).toISOString().slice(0, 10);
