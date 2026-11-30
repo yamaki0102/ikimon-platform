@@ -42,13 +42,23 @@ export function savedReference(value: unknown): Pick<SavedItem, "kind" | "object
   // Only existing product locators. No redirects, credentials, arbitrary hosts, queries or fragments.
   if (!inputPath.startsWith("/") || inputPath.startsWith("//") || /[\\?#%]/u.test(inputPath) || inputPath.includes("..")) return fail("saved_path_invalid");
   const path = inputPath.replace(/^\/(?:ja|en|es|pt-br)(?=\/)/u, "");
-  const valid = segments[kind].some(prefix => {
+  const segmentValid = segments[kind].some(prefix => {
     const start = `/${prefix}/`;
     if (!path.startsWith(start)) return false;
     const tail = path.slice(start.length);
     return /^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(tail) && (tail === objectId || tail.endsWith(`-${objectId}`));
   });
-  if (!valid) return fail("saved_path_invalid");
+  // Region-scoped canonical paths (e.g. /regions/jp/shizuoka/hamamatsu/events/xe_...) are
+  // the real locators for external events and jobs, so accept the same tail rule there.
+  const regionValid = ((): boolean => {
+    if (kind !== "event" && kind !== "job") return false;
+    const segment = kind === "event" ? "events" : "jobs";
+    const m = new RegExp(`^/regions/[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*/${segment}/([A-Za-z0-9][A-Za-z0-9_-]*)$`, "u").exec(path);
+    if (!m) return false;
+    const tail = m[1]!;
+    return tail === objectId || tail.endsWith(`-${objectId}`);
+  })();
+  if (!segmentValid && !regionValid) return fail("saved_path_invalid");
   return {kind, objectId, path, title};
 }
 function publicItem(row: Row): SavedItem {

@@ -233,5 +233,23 @@ test("job CSS never breaks mid-word and uses only the four brand colors", () => 
   }
   assert.match(JOB_CSS, /\.jb-more\{[^}]*min-height:48px/);
   assert.match(JOB_DETAIL_CSS, /\.jbd-slink\{[^}]*min-height:44px/);
-  assert.match(JOB_DETAIL_CSS, /\.jbd-btn-main\{[^}]*min-height:52px/);
+  assert.match(JOB_DETAIL_CSS, /\.jbd-btn-main[^{]*\{[^}]*min-height:52px/);
+});
+
+test("job detail renders the save control and script when provided", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const { renderExtJobDetailPage } = await import("./jobDetailPage");
+  const { renderSavedControl, savedItemsScriptBody } = await import("../quietHome");
+  const detail = await loadExtJobDetail(db, "xj_a", new Date());
+  assert.ok(detail);
+  const control = renderSavedControl({ kind: "job", objectId: "xj_a", path: "/regions/jp/shizuoka/hamamatsu/jobs/xj_a", title: detail.title }, "ja", null);
+  const html = renderExtJobDetailPage({ detail, area: "浜松市", lang: "ja", authenticated: true, saveHtml: control, saveScript: savedItemsScriptBody("ja") });
+  assert.match(html, /class="jbd-save"><button type="button" class="zs-control" data-zukan-save/);
+  assert.match(html, /&quot;kind&quot;:&quot;job&quot;,&quot;objectId&quot;:&quot;xj_a&quot;/);
+  assert.match(html, /\/api\/v1\/me\/saved/);
+  const bare = renderExtJobDetailPage({ detail, area: "浜松市", lang: "ja", authenticated: false });
+  assert.doesNotMatch(bare, /data-zukan-save/);
 });

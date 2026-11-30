@@ -175,3 +175,21 @@ test("primary source buttons keep white text after visit (a:visited override)", 
   assert.match(ev, /\.evd-btn-main,\.evd-btn-main:visited\{/);
   assert.match(jb, /\.jbd-btn-main,\.jbd-btn-main:visited\{/);
 });
+
+test("detail page renders the save control and script when provided", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedV2(sqlite);
+  const { loadExtEventDetail } = await import("./eventDetail");
+  const { renderExtEventDetailPage } = await import("./eventDetailPage");
+  const { renderSavedControl, savedItemsScriptBody } = await import("../quietHome");
+  const detail = await loadExtEventDetail(db, "xe_free", NOW, {});
+  assert.ok(detail);
+  const control = renderSavedControl({ kind: "event", objectId: "xe_free", path: "/regions/jp/shizuoka/hamamatsu/events/xe_free", title: detail.title }, "ja", null);
+  const html = renderExtEventDetailPage({ detail, area: "浜松市", lang: "ja", authenticated: true, saveHtml: control, saveScript: savedItemsScriptBody("ja") });
+  assert.match(html, /class="evd-save"><button type="button" class="zs-control" data-zukan-save/);
+  assert.match(html, /&quot;kind&quot;:&quot;event&quot;,&quot;objectId&quot;:&quot;xe_free&quot;,&quot;path&quot;:&quot;\/regions\/jp\/shizuoka\/hamamatsu\/events\/xe_free&quot;/);
+  assert.match(html, /\/api\/v1\/me\/saved/);
+  const bare = renderExtEventDetailPage({ detail, area: "浜松市", lang: "ja", authenticated: false });
+  assert.doesNotMatch(bare, /data-zukan-save/);
+});
