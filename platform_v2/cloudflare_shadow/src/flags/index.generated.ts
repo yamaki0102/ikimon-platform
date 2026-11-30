@@ -20,16 +20,17 @@ import * as flag18 from "./PLACE_CATEGORIES_ENABLED";
 import * as flag19 from "./PLACE_E_V2_ENABLED";
 import * as flag20 from "./PLACE_FACTS_ENABLED";
 import * as flag21 from "./PLACE_PAGE_V3_PROTOTYPE_ENABLED";
-import * as flag22 from "./PLACE_REGISTER_ENABLED";
-import * as flag23 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
-import * as flag24 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
-import * as flag25 from "./RECORD_READER_MODES_ENABLED";
-import * as flag26 from "./REGION_SEASON_ENABLED";
-import * as flag27 from "./REGION_SURFACE_V1_ENABLED";
-import * as flag28 from "./SEARCH_V2_ENABLED";
-import * as flag29 from "./SHOP_PHOTO_PERK_ENABLED";
-import * as flag30 from "./SPECIES_READER_LAYER_ENABLED";
-import * as flag31 from "./SPECIES_SURFACE_V1_ENABLED";
+import * as flag22 from "./PLACE_PAGE_V4_ENABLED";
+import * as flag23 from "./PLACE_REGISTER_ENABLED";
+import * as flag24 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
+import * as flag25 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
+import * as flag26 from "./RECORD_READER_MODES_ENABLED";
+import * as flag27 from "./REGION_SEASON_ENABLED";
+import * as flag28 from "./REGION_SURFACE_V1_ENABLED";
+import * as flag29 from "./SEARCH_V2_ENABLED";
+import * as flag30 from "./SHOP_PHOTO_PERK_ENABLED";
+import * as flag31 from "./SPECIES_READER_LAYER_ENABLED";
+import * as flag32 from "./SPECIES_SURFACE_V1_ENABLED";
 
 export const FLAG_DEFINITIONS = [
   { ...flag0, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
@@ -64,6 +65,7 @@ export const FLAG_DEFINITIONS = [
   { ...flag29, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag30, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag31, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
+  { ...flag32, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
 ] as const;
 
 export const PROTOTYPE_FLAGS = [
@@ -99,4 +101,5 @@ export const PROTOTYPE_FLAGS = [
   { flag: flag29.flag, feature: flag29.feature, lane: flag29.lane, path: flag29.path, stagingEnabled: flag29.staging },
   { flag: flag30.flag, feature: flag30.feature, lane: flag30.lane, path: flag30.path, stagingEnabled: flag30.staging },
   { flag: flag31.flag, feature: flag31.feature, lane: flag31.lane, path: flag31.path, stagingEnabled: flag31.staging },
+  { flag: flag32.flag, feature: flag32.feature, lane: flag32.lane, path: flag32.path, stagingEnabled: flag32.staging },
 ] as const;

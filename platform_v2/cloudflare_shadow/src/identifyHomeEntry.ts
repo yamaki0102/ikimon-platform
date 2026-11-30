@@ -1,4 +1,27 @@
+import { isReadOnlyPrincipal } from "./journeyAuth";
+
 export type IdentifyHomeLang = "ja" | "en" | "es" | "pt-br";
+export type IdentifyHomePreviewSession = {
+  readonly userId?: string | null;
+  readonly roleName?: string | null;
+  readonly banned?: boolean | null;
+} | null | undefined;
+
+export function isIdentifyHomePreviewViewer(session: IdentifyHomePreviewSession): boolean {
+  if (!session || session.banned === true || !session.userId) return false;
+  return (session.roleName ?? "").trim().toLowerCase() === "admin" || isReadOnlyPrincipal(session.userId);
+}
+
+export function parsePreviewIdentCount(url: URL): number | null {
+  const raw = url.searchParams.get("preview_ident_count");
+  if (raw === null || !/^\d{1,6}$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+export function resolvePreviewIdentCount(url: URL, session: IdentifyHomePreviewSession): number | null {
+  return isIdentifyHomePreviewViewer(session) ? parsePreviewIdentCount(url) : null;
+}
 
 const escapeAttr = (v: string): string =>
   v.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
