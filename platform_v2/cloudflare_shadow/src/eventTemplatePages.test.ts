@@ -483,3 +483,11 @@ test("copy without clipboard permission selects the exact share URL and has no s
   assert.equal(fixture.element("demo-link").value, "https://zukan.test" + EVENT_TEMPLATE_PREVIEW_ROUTES.stampRally + "?demo=" + TOKEN);
   assert.equal(fixture.storage.size, 0);
 });
+
+test("template action buttons keep white text after visit (a:visited override)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./eventTemplatePages.ts", import.meta.url), "utf8");
+  assert.match(src, /\.action,\.action:visited\{background:var\(--action\);color:#fff\}/);
+  const region = readFileSync(new URL("./placeCategoryRegion.ts", import.meta.url), "utf8");
+  assert.match(region, /\.pc-feat,\.pc-feat:visited\{display:block;/);
+});
