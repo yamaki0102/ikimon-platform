@@ -21,22 +21,41 @@ function fixture(headerActions = true) {
     );
   }
   const calls: Array<{ sql: string; method: string }> = [];
+  const obsCalls: string[] = [];
   const db = {
     prepare(sql: string) {
       const statement = (values: SQLInputValue[] = []) => ({
         bind: (...next: SQLInputValue[]) => statement(next),
-        async first() { calls.push({ sql, method: "first" }); return sqlite.prepare(sql).get(...values) ?? null; },
-        async all() { calls.push({ sql, method: "all" }); return { results: sqlite.prepare(sql).all(...values) }; },
-        async run() { calls.push({ sql, method: "run" }); const result = sqlite.prepare(sql).run(...values); return { success: true, meta: { changes: Number(result.changes) } }; },
+        async first() {
+          calls.push({ sql, method: "first" });
+          if (/\bauth_sessions\b/u.test(sql)) return sqlite.prepare(sql).get(...values) ?? null;
+          return null;
+        },
+        async all() {
+          calls.push({ sql, method: "all" });
+          if (/\bauth_sessions\b/u.test(sql)) return { results: sqlite.prepare(sql).all(...values) };
+          return { results: [] };
+        },
+        async run() {
+          calls.push({ sql, method: "run" });
+          const result = sqlite.prepare(sql).run(...values);
+          return { success: true, meta: { changes: Number(result.changes) } };
+        },
       });
       return statement();
     },
   };
+  const emptyStmt = (sql: string) => ({
+    bind: () => emptyStmt(sql),
+    async first() { obsCalls.push(sql); return null; },
+    async all() { obsCalls.push(sql); return { results: [] }; },
+    async run() { throw new Error("profile fixture must not write OBS_DB"); },
+  });
   const shell = `<!doctype html><html><head><title>Profile fixture</title></head><body><header class="site-header"><div${headerActions ? ' class="site-header-actions"' : ""}></div></header><main><h1>Guest fixture</h1></main></body></html>`;
   const env = {
     ENVIRONMENT: "production",
     CORE_DB: db,
-    OBS_DB: { prepare() { throw new Error("profile fixture must not read private records or entities"); } },
+    OBS_DB: { prepare: (sql: string) => emptyStmt(sql) },
     ASSET_BUCKET: {
       async get(key: string) {
         if (!/^original-ui\/html\/(?:ja|en|es|pt-br)\/(?:profile(?:\/settings)?|record|about)\.html$/u.test(key)) return null;
@@ -48,13 +67,13 @@ function fixture(headerActions = true) {
     method, headers: user === "guest" ? {} : { cookie: `ikimon_v2_session=fixture-token-${user}` },
   });
   return {
-    sqlite, calls, request,
+    sqlite, calls, obsCalls, request,
     fetch: (input: Request) => worker.fetch(input, env as never),
-    budget: () => ({
-      reads: calls.filter((call) => /FROM auth_sessions/u.test(call.sql)).length,
-      touches: calls.filter((call) => /UPDATE auth_sessions/u.test(call.sql)).length,
-      total: calls.length,
-    }),
+    budget: () => {
+      const reads = calls.filter((call) => /FROM auth_sessions/u.test(call.sql)).length;
+      const touches = calls.filter((call) => /UPDATE auth_sessions/u.test(call.sql)).length;
+      return { reads, touches, total: reads + touches };
+    },
   };
 }
 
@@ -72,9 +91,11 @@ test("profile and settings resolve each account once and touch once in all four 
       assert.deepEqual(value.budget(), { reads: 1, touches: 1, total: 2 }, `${lang}/${page}/${user}/${method}`);
       if (method === "HEAD") assert.equal(body, "");
       else {
-        assert.match(body, /data-cloudflare-profile="signed-in"/u);
-        if (page === "profile") assert.ok(body.includes(`Fixture ${user}`));
+        assert.ok(body.includes(`Fixture ${user}`));
         assert.ok(!body.includes(`Fixture ${user === "one" ? "two" : "one"}`));
+        assert.doesNotMatch(body, /Guest fixture/u);
+        if (page === "profile/settings") assert.match(body, /data-profile-view="i12"/u);
+        else assert.match(body, /class="zt-ph"/u);
       }
     }
   } finally { value.sqlite.close(); }

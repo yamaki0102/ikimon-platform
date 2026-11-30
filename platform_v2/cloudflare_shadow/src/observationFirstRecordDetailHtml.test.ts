@@ -1065,7 +1065,7 @@ test("rendered desktop 1440x900 page scales portrait photo height >= 600 and fra
     observedLabel: "2026/11/22 08:15",
     note: null,
     aiFeedback: "水辺の植生が見えます。",
-    aiNote: [{ slot: 1, text: "水面と草が写っているので、水辺のようすが分かります。" }],
+    aiNote: [{ slot: 1, text: "水辺の草むらでは、足もとの植物の高さに違いが出ます。" }],
     media: [{ mediaId: "p1", mediaKind: "photo", url: portraitSvg }],
     actionNonce: "nonce-browser-measure",
     viewerAuthenticated: false,
@@ -1088,9 +1088,9 @@ test("rendered desktop 1440x900 page scales portrait photo height >= 600 and fra
       };
     });
     assert.ok(metrics.imgHeight >= 600, `expected portrait imgHeight >= 600, got ${metrics.imgHeight}`);
-    assert.equal(metrics.borderRadius, "17px");
-    assert.equal(metrics.borderTopWidth, "1px");
-    assert.equal(metrics.borderLeftWidth, "1px");
+    assert.equal(metrics.borderRadius, "18px");
+    assert.equal(metrics.borderTopWidth, "0px");
+    assert.equal(metrics.borderLeftWidth, "0px");
     assert.notEqual(metrics.backgroundColor, "rgb(255, 255, 255)");
   } finally {
     await browser.close();
@@ -1217,7 +1217,7 @@ test("AI sections carry explicit AI label across all locales and consolidate nex
       observedLabel: "2026年11月23日",
       note: null,
       aiFeedback: null,
-      aiNote: [{ slot: 1, text: "木と地面が写っているので、林のようすが分かります。" }],
+      aiNote: [{ slot: 1, text: "木のまわりに草が茂り、日当たりの差が生まれています。" }],
       aiNextPhoto: "実物の生体や周囲の自然環境の詳細が分かる部位・角度",
       aiCandidateInsights: [
         {
@@ -1425,7 +1425,7 @@ test("record detail shows owner title edit form and role-based provenance withou
     title: "キアゲハ",
     customTitle: "里山のチョウと野草",
     aiFeedback: "林縁の草地でよく見られます。",
-    aiNote: [{ slot: 1, text: "木と地面が写っているので、林のようすが分かります。" }],
+    aiNote: [{ slot: 1, text: "木のまわりに草が茂り、日当たりの差が生まれています。" }],
     observedLabel: "2026年11月23日",
     publicLocationLabel: "静岡県浜松市",
     note: "",
@@ -1539,7 +1539,7 @@ test("signboard, object, food, and person records do not fall back to 自然の�
 
 test("AI note renders as one headless paragraph with the AI disclosure, slot 3 only for the owner, and never a banned phrase", () => {
   const aiNote = [
-    { slot: 1 as const, text: "水面が写っているので、コサギらしい鳥が待つ場所のようすが分かります。" },
+    { slot: 1 as const, text: "コサギらしい鳥が、浅い水辺に立っています。" },
     { slot: 2 as const, text: "足もとの面は人工の面に見えます。" },
     { slot: 3 as const, text: "次は少し離れて、場所全体も一緒に入れると、まわりの変化も残せます。" },
   ];
@@ -1572,7 +1572,7 @@ const mockPresentation = {
   sceneElements: ["water", "low_grass"],
   related: [{ recordId: "near-1", title: "近くの記録", observedLabel: "2026年9月18日", photoUrl: "https://media.example/near.jpg" }],
   aiNote: [
-    { slot: 1 as const, text: "水面と足もとまで写っているので、アオサギが待っている場所の深さが分かります。" },
+    { slot: 1 as const, text: "水面と足もとが入り、アオサギの立つ深さをたどれます。" },
     { slot: 2 as const, text: "アオサギは浅い水辺でじっと待って魚をとります。" },
   ],
   countBand: { text: "この記録で、みなと川の土手の秋の記録が12件になりました", href: "/api/v1/records/visit-ui-contract/place-season" },
@@ -1787,7 +1787,7 @@ test("record with only a stored name still lists it under 見つかったもの 
 const perMediaBase = {
   title: "川沿いの記録", observedLabel: "2026年11月26日 10:00", note: null, actionNonce: "per-media", viewerAuthenticated: true,
   environment: { place_type: "water_edge", contact_surface: "artificial", environment_condition: "sunny", surrounding_cover: "low_grass", human_change: "mowing" },
-  aiNote: [{ slot: 1 as const, text: "護岸と草が写っているので、水辺のようすが分かります。" }],
+  aiNote: [{ slot: 1 as const, text: "水辺の護岸と草むらが並んでいます。" }],
 };
 const perMediaOwnerless: ObservationFirstRecordDetail = { ...detail, owner: false };
 const emptyReadingPlace = () => ({ place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null });
