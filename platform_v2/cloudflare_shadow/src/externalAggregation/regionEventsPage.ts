@@ -18,6 +18,7 @@ import {
   type PhotoUrlLoader,
   type ProtectedCheck,
 } from "./eventFacts";
+import { EVENT_V2_CSS, renderEventCardV2, renderPurposeChips, type EventCardV2 } from "./eventCardV2";
 import { EXT_SHELF_CSS, type ExtEventCard } from "./regionShelf";
 
 export { EVENT_PURPOSE_FILTERS, parseEventPurposeFilter };
@@ -232,26 +233,48 @@ export function renderRegionEventsPage(options: {
   displayName?: string | null;
   cspNonce?: string | null;
   origin?: string;
+  extEventsV2?: boolean;
 }): string {
   const { list, area } = options;
+  const v2 = options.extEventsV2 === true;
   const L = options.lang;
   const base = regionPath(L, area);
   const self = `${base}/events`;
-  const q = (o: { cat?: string | null; ward?: string | null; page?: number }): string => {
+  const q = (o: { cat?: string | null; ward?: string | null; page?: number; f?: string | null }): string => {
     const p: string[] = [];
     if (o.cat) p.push(`cat=${encodeURIComponent(o.cat)}`);
     if (o.ward) p.push(`ward=${encodeURIComponent(o.ward)}`);
+    if (v2 && o.f) p.push(`f=${encodeURIComponent(o.f)}`);
     if (o.page && o.page > 1) p.push(`page=${o.page}`);
     return p.length ? `${self}?${p.join("&")}` : self;
   };
   const sep = L === "ja" ? " ・ " : " · ";
   const chip = (href: string, label: string, on: boolean): string => `<a class="rs-chip" href="${esc(href)}"${on ? ' aria-current="true"' : ""}>${esc(label)}</a>`;
-  const catChips = `<nav class="rs-chips re-chips" aria-label="${tr(L, "種類", "Type")}" data-region-events-cats="1">${chip(q({ ward: list.ward }), tr(L, "すべて", "All"), list.cat === null)}${EVENT_CATEGORY_CHIPS.map((c) => chip(q({ cat: c.key, ward: list.ward }), L === "ja" ? c.ja : c.en, list.cat === c.key)).join("")}</nav>`;
+  const catChips = `<nav class="rs-chips re-chips" aria-label="${tr(L, "種類", "Type")}" data-region-events-cats="1">${chip(q({ ward: list.ward, f: list.f }), tr(L, "すべて", "All"), list.cat === null)}${EVENT_CATEGORY_CHIPS.map((c) => chip(q({ cat: c.key, ward: list.ward, f: list.f }), L === "ja" ? c.ja : c.en, list.cat === c.key)).join("")}</nav>`;
   const wardChips = list.wards.length > 0
-    ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "区", "Ward")}" data-region-events-wards="1">${chip(q({ cat: list.cat }), tr(L, "全域", "All wards"), list.ward === null)}${list.wards.map((w) => chip(q({ cat: list.cat, ward: w.code }), w.name, list.ward === w.code)).join("")}</nav>`
+    ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "区", "Ward")}" data-region-events-wards="1">${chip(q({ cat: list.cat, f: list.f }), tr(L, "全域", "All wards"), list.ward === null)}${list.wards.map((w) => chip(q({ cat: list.cat, ward: w.code, f: list.f }), w.name, list.ward === w.code)).join("")}</nav>`
     : "";
+  const purposeChips = v2 ? renderPurposeChips(L, (f, on) => q({ cat: list.cat, ward: list.ward, f: on ? null : f }), list.f ?? null) : "";
   let heading = "";
-  const rows = list.items.filter((c) => /^https?:\/\//i.test(c.url) && c.source_name.trim() !== "").map((c) => {
+  const v2Rows = v2
+    ? list.items.filter((c) => /^https?:\/\//i.test(c.url) && c.source_name.trim() !== "").map((c) => renderEventCardV2(L, {
+        id: c.event_id,
+        kind: "ext_event",
+        title: c.title,
+        starts_at: c.starts_at,
+        ends_at: c.ends_at,
+        all_day: c.all_day,
+        venue_name: c.venue_name,
+        source_name: c.source_name,
+        fee_text: c.fee_text ?? null,
+        apply_required: c.apply_required ?? null,
+        capacity_text: c.capacity_text ?? null,
+        tags: c.tags ?? [],
+        photo_url: c.photo_url ?? null,
+        href: `${base}/events/${encodeURIComponent(c.event_id)}`,
+      } satisfies EventCardV2)).join("")
+    : "";
+  const rows = v2 ? v2Rows : list.items.filter((c) => /^https?:\/\//i.test(c.url) && c.source_name.trim() !== "").map((c) => {
     const timing = eventTiming({ startedAt: c.starts_at, endedAt: c.ends_at && dayOf(c.ends_at) === dayOf(c.starts_at) ? c.ends_at : null }, L);
     let head = "";
     if (timing.dateLabel !== heading) { heading = timing.dateLabel; head = `<h2 class="re-day">${esc(heading)}</h2>`; }
@@ -260,19 +283,22 @@ export function renderRegionEventsPage(options: {
     return `${head}<div class="rs-row" data-region-ext-event="${esc(c.event_id)}"><span class="rs-b">${time ? `<span class="rs-m">${esc(time)}</span>` : ""}<a class="rs-ext-t" href="${esc(c.url)}" target="_blank" rel="noopener nofollow">${esc(c.title)}</a>${meta ? `<span class="rs-m">${esc(meta)}</span>` : ""}</span></div>`;
   }).join("");
   const pager = list.pages > 1
-    ? `<nav class="re-pager" data-region-events-pager="1" aria-label="${tr(L, "ページ", "Pages")}">${list.page > 1 ? `<a rel="prev" href="${esc(q({ cat: list.cat, ward: list.ward, page: list.page - 1 }))}">${tr(L, "前へ", "Previous")}</a>` : "<span aria-hidden=\"true\">.</span>"}${list.page < list.pages ? `<a rel="next" href="${esc(q({ cat: list.cat, ward: list.ward, page: list.page + 1 }))}">${tr(L, "次へ", "Next")}</a>` : ""}</nav>`
+    ? `<nav class="re-pager" data-region-events-pager="1" aria-label="${tr(L, "ページ", "Pages")}">${list.page > 1 ? `<a rel="prev" href="${esc(q({ cat: list.cat, ward: list.ward, f: list.f, page: list.page - 1 }))}">${tr(L, "前へ", "Previous")}</a>` : "<span aria-hidden=\"true\">.</span>"}${list.page < list.pages ? `<a rel="next" href="${esc(q({ cat: list.cat, ward: list.ward, f: list.f, page: list.page + 1 }))}">${tr(L, "次へ", "Next")}</a>` : ""}</nav>`
     : "";
   const src = list.sources.length
     ? `<p class="rs-ext-src" data-region-ext-source="1">${tr(L, `出典：${list.sources.map(esc).join("、")}${list.fetched ? `／取得日 ${esc(list.fetched)}` : ""}`, `Source: ${list.sources.map(esc).join(", ")}${list.fetched ? ` / Retrieved ${esc(list.fetched)}` : ""}`)}</p>`
     : "";
   const content = rows
-    ? `<div data-region-events-list="1">${rows}</div>${pager}${src}`
+    ? v2
+      ? `<div class="ev2-list" data-region-events-list="1">${rows}</div>${pager}`
+      : `<div data-region-events-list="1">${rows}</div>${pager}${src}`
     : `<p class="rs-foot" data-region-empty="1">${tr(L, "この条件の行事はありません", "No events match this filter.")}</p>`;
   const body = `<div class="iv-col rs-col" data-region-events-page="${esc(area)}">
     ${headBar(base, L)}
     <h1 class="iv-title">${tr(L, `${area}のまちの行事`, `Events in ${area}`)}</h1>
     <p class="iv-desc">${tr(L, `市や施設が公開している行事 ${list.total}件。申込みは元のページへ。`, `${list.total} events published by the city and venues. Apply on the original page.`)}</p>
     <a class="rs-all" data-region-events-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>
+    ${purposeChips}
     ${catChips}
     ${wardChips}
     ${content}
@@ -286,7 +312,7 @@ export function renderRegionEventsPage(options: {
       image: null,
     },
     title: tr(L, `${area}のまちの行事`, `Events in ${area}`),
-    extraCss: EXTRA_CSS + EXT_SHELF_CSS + EVENTS_CSS,
+    extraCss: v2 ? EXTRA_CSS + EVENT_V2_CSS + EVENTS_CSS : EXTRA_CSS + EXT_SHELF_CSS + EVENTS_CSS,
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
