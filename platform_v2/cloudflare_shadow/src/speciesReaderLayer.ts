@@ -94,7 +94,7 @@ function regionLabelFromCell(cell: string | null | undefined): string | null {
   if (/kakegawa|掛川/i.test(clean)) return "掛川地域";
   if (/iwata|磐田/i.test(clean)) return "磐田地域";
   if (/shizuoka|静岡/i.test(clean)) return "静岡地域";
-  return clean.length <= 24 ? clean : null;
+  return clean.length <= 24 && !/^[-\d.,\s]+$/.test(clean) ? clean : null;
 }
 
 export function buildSpeciesReaderGenerationPrompt(input: SpeciesReaderAggregateInput): string {
