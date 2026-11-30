@@ -4,6 +4,7 @@ import { HAMAMATSU_ODPF_URL } from "./extractHamamatsuOdpf";
 import { SAMPLE } from "./extractHamamatsuOdpf.test";
 import { migratedDb } from "./sqliteDb.testkit";
 import { runExternalAggregationTick } from "./tick";
+import { loadRegionEventList } from "./regionEventsPage";
 
 test("tick does nothing while the flag is off and never throws", async () => {
   const { db, sqlite } = migratedDb();
@@ -41,4 +42,55 @@ test("E1 uses the hamamatsu adapter and reaches ext_events", async () => {
   assert.ok(urls.includes(HAMAMATSU_ODPF_URL));
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_source_records WHERE source_id='E1'").get() as any).n, 4);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_events WHERE status='active'").get() as any).n, 4);
+});
+
+test("adapter source with legacy raw_json bypasses 6h cooldown and 304 cache once to refresh fee_free/apply_required/kids for chips", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')");
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E1'");
+  const t0 = Date.parse("2026-12-01T00:00:00Z");
+  const legacyFeed = [
+    ["NO", "イベント名", "開始日", "終了日", "開始時間", "終了時間", "場所名称", "住所", "緯度", "経度", "URL", "カテゴリー", "参加申込方法", "料金(基本)", "料金(詳細)"],
+    ["1", "無料かつ予約なし観察会", "2026/12/05(土)", "", "09:30", "11:30", "佐鳴湖公園", "浜松市中央区", "34.70", "137.70", "https://ex.jp/1", "かんきょう", "申込不要", "0円", ""],
+    ["2", "子ども工作教室", "2026/12/06(日)", "", "10:00", "12:00", "浜松科学館", "浜松市中央区", "34.70", "137.73", "https://ex.jp/2", "こそだて", "申込必要", "500円", ""],
+  ];
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id, last_fetched_at, etag, last_modified, last_status) VALUES ('E1', ?, '\"v1\"', 'Mon, 30 Nov 2026 05:47:06 GMT', 'ok')")
+    .run(new Date(t0 - 10 * 60_000).toISOString());
+  const legacyRaw = JSON.stringify({
+    kind: "event", source_id: "E1", external_ref: "1", url: "https://ex.jp/1", title: "無料かつ予約なし観察会",
+    starts_at: "2026-12-05T09:30:00+09:00", ends_at: "2026-12-05T11:30:00+09:00", all_day: false,
+    venue_name: "佐鳴湖公園", venue_address: "浜松市中央区", lat: 34.7, lng: 137.7, organizer_name: null, category: "かんきょう",
+  });
+  sqlite.prepare("INSERT INTO ext_source_records (record_id, source_id, external_ref, url, kind, raw_json, content_hash, first_seen_at, last_seen_at, gone_at) VALUES ('xr_old1','E1','1','https://ex.jp/1','event',?,'h1','2026-11-28T00:00:00Z','2026-11-30T00:00:00Z',NULL)")
+    .run(legacyRaw);
+  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,updated_at) VALUES ('xe_old1',NULL,NULL,'無料かつ予約なし観察会','かんきょう','2026-12-05T09:30:00+09:00','2026-12-05T11:30:00+09:00',0,NULL,NULL,'active','22130','2026-11-28T00:00:00Z')")
+    .run();
+  sqlite.prepare("INSERT INTO ext_item_sources (item_kind, item_id, record_id, role) VALUES ('event','xe_old1','xr_old1','official')").run();
+
+  const seenIfNoneMatch: Array<string | undefined> = [];
+  let dataFetches = 0;
+  const fetchImpl = async (u: string, init?: RequestInit) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    dataFetches++;
+    const h = (init?.headers ?? {}) as Record<string, string>;
+    seenIfNoneMatch.push(h["if-none-match"]);
+    return new Response(JSON.stringify(legacyFeed), { status: 200, headers: { etag: '"v1"', "last-modified": "Mon, 30 Nov 2026 05:47:06 GMT" } });
+  };
+
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(dataFetches, 1);
+  assert.equal(seenIfNoneMatch[0], undefined);
+
+  const nowDate = new Date(t0);
+  const all = await loadRegionEventList(db as never, "浜松市", nowDate, { extEventsV2: true });
+  const free = await loadRegionEventList(db as never, "浜松市", nowDate, { extEventsV2: true, f: "free" });
+  const nores = await loadRegionEventList(db as never, "浜松市", nowDate, { extEventsV2: true, f: "noreserve" });
+  const kids = await loadRegionEventList(db as never, "浜松市", nowDate, { extEventsV2: true, f: "kids" });
+  assert.equal(all.total, 2);
+  assert.equal(free.total, 1);
+  assert.equal(nores.total, 1);
+  assert.equal(kids.total, 1);
+
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 + 10 * 60_000 });
+  assert.equal(dataFetches, 1);
 });

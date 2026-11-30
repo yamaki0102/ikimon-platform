@@ -3,6 +3,7 @@ import type { ExtractedFact } from "./types";
 import { clean, normalizeDateValue, resolveUrl } from "./util";
 
 export const HAMAMATSU_ODPF_URL = "https://prd-hmpf-s3-odpf-01.s3.ap-northeast-1.amazonaws.com/opendata/v01/221309_hamamatsu_event/221309_hamamatsu_event.json";
+export const HAMAMATSU_ODPF_EXTRACT_V = 2;
 const EXCLUDED_CATEGORIES = new Set(["そうだん", "おしらせ", "職員募集"]);
 
 const cell = (r: unknown[], i: number): string => (i >= 0 && r[i] !== null && r[i] !== undefined ? String(r[i]).trim() : "");
@@ -17,7 +18,7 @@ function parseFeeFree(feeBasic: string | null, feeDetail: string | null): boolea
     if (/^(?:0円?|無料)$/u.test(b) || (/無料/u.test(b) && !/[1-9]\d*円/u.test(b))) return true;
     return false;
   }
-  if (/無料/u.test(d) && !/[1-9]\d*円/u.test(d)) return true;
+  if (/^0円?$/u.test(d) || (/無料/u.test(d) && !/[1-9]\d*円/u.test(d))) return true;
   if (/[1-9]\d*円|有料/u.test(d)) return false;
   return null;
 }
@@ -93,6 +94,7 @@ export async function extractHamamatsuOdpf(body: string, sourceId: string, fetch
       kids: category === "こそだて",
       access_text: clean(cell(r, c.access), 120),
       indoor: isIndoorVenueName(venueName),
+      extract_v: HAMAMATSU_ODPF_EXTRACT_V,
       fetched_at: fetchedAt,
     });
   }

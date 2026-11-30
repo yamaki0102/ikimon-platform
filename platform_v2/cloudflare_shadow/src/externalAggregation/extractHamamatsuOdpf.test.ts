@@ -119,3 +119,18 @@ test("hamamatsu odpf B1 extracts extended structured facts without copying descr
     assert.ok(!dump.includes(s), `must not retain raw text: ${s}`);
   }
 });
+
+test("extractHamamatsuOdpf treats 料金(詳細)='0' or '0円' as fee_free=true when 料金(基本) is blank and stamps extract_v", async () => {
+  const data = [
+    ["NO", "イベント名", "開始日", "終了日", "開始時間", "終了時間", "場所名称", "住所", "緯度", "経度", "URL", "カテゴリー", "参加申込方法", "料金(基本)", "料金(詳細)"],
+    ["50", "自然観察会", "2026/12/20(日)", "", "", "", "佐鳴湖公園", "浜松市", "34.7", "137.7", "https://ex.jp/50", "かんきょう", "申込不要", "", "0"],
+    ["51", "星空案内", "2026/12/21(月)", "", "", "", "浜松科学館", "浜松市", "34.7", "137.7", "https://ex.jp/51", "こそだて", "申込必要", "", "0円"],
+  ];
+  const facts = await extractHamamatsuOdpf(JSON.stringify(data), "E1", "2026-11-28T00:00:00.000Z");
+  assert.equal(facts.length, 2);
+  assert.equal(facts[0]!.fee_free, true);
+  assert.equal(facts[0]!.apply_required, false);
+  assert.equal(facts[0]!.extract_v, 2);
+  assert.equal(facts[1]!.fee_free, true);
+  assert.equal(facts[1]!.kids, true);
+});

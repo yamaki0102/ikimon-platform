@@ -21,6 +21,7 @@ export interface ExtractedFact {
   kids?: boolean;
   access_text?: string | null;
   indoor?: boolean | null;
+  extract_v?: number;
   quote?: string | null;
   employment_type?: string | null;
   pay_text?: string | null;
