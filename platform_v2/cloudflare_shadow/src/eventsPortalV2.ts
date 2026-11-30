@@ -188,7 +188,7 @@ function hrefOf(ctx: Ctx, i: PortalItem): string {
 function placeLines(ctx: Ctx, i: PortalItem): string {
   const parts = [i.venue ? nb(i.venue) : "", i.organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${i.organizer}`, `Hosted by ${i.organizer}`) : i.organizer) : ""].filter(Boolean);
   const line = parts.length ? `<p class="ep-pl">${parts.join(ctx.lang === "ja" ? "・" : " · ")}</p>` : "";
-  const drive = i.minutes !== null ? `<p class="ep-dr">${esc(tr(ctx.lang, `${ctx.home}中心部から車で約${i.minutes}分`, `About ${i.minutes} min by car from central ${ctx.home}`))}</p>` : "";
+  const drive = "";
   return line + drive;
 }
 
@@ -313,7 +313,7 @@ export function renderEventsPortalBody(input: {
 
   let regionsHtml = "";
   if (view === "top") {
-    const rows = data.regions.filter((r) => r.total > 0).map((r) => `<a class="ep-region" data-ep-region="${esc(r.name)}" href="${esc(regionPath(lang, r.name))}"><span class="ep-rn">${esc(r.name)}</span><span class="ep-rm">${esc(tr(lang, `車で約${r.minutes}分`, `About ${r.minutes} min by car`))}<br>${esc(tr(lang, `行事 ${r.total}件`, `${r.total} events`))}</span>${CHEV}</a>`).join("");
+    const rows = data.regions.filter((r) => r.total > 0).map((r) => `<a class="ep-region" data-ep-region="${esc(r.name)}" href="${esc(regionPath(lang, r.name))}"><span class="ep-rn">${esc(r.name)}</span><span class="ep-rm">${esc(tr(lang, `行事 ${r.total}件`, `${r.total} events`))}</span>${CHEV}</a>`).join("");
     regionsHtml = `<section class="ep-sec" data-ep-regions><h2 class="ep-h2">${tr(lang, "近くの地域", "Nearby areas")}</h2>${rows}<a class="ep-region" data-ep-prefecture href="${esc(regionPath(lang, PORTAL_PREFECTURE))}"><span class="ep-rn">${tr(lang, `${PORTAL_PREFECTURE}の地域一覧`, `All areas in ${PORTAL_PREFECTURE}`)}</span>${CHEV}</a></section>`;
   }
   const noteHtml = view === "top" ? `<p class="ep-note ep-foot">${tr(lang, "外部の行事の申し込みは、それぞれの元のページからお願いします。", "Apply for external events on each original page.")}</p>` : "";
