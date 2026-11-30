@@ -27018,7 +27018,8 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         notice: url.searchParams.get("action") === "updated" ? copy.updatedNotice : null,
         viewerAuthenticated: Boolean(session && !session.banned),
         savedControlHtml: savedContinuity.controlHtml,
-        savedScriptHtml: `${savedContinuity.scriptHtml}${session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : ""}`,
+        savedScriptHtml: savedContinuity.scriptHtml,
+        navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : "",
         recordReaderModes: recordLang === "ja" && recordReaderModesOn(env, session),
         observationGuide: recordLang === "ja" && recordReaderModesOn(env, session) ? await loadObservationGuide(env.OBS_DB, detail.visitId).catch(() => null) : null,
         speciesReaderLayer: recordLang === "ja" && speciesReaderLayerOn(env, session)

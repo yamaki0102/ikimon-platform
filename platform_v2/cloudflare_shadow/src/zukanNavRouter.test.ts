@@ -42,5 +42,6 @@ test("timeout measured from click, 10s, fall carries reason", () => {
 test("observation detail page emits router with page nonce", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  assert.ok(src.includes("savedScriptHtml: `${savedContinuity.scriptHtml}${session && !session.banned ? zukanNavRouterScriptHtml(cspNonce)"));
+  assert.ok(src.includes('navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : ""'));
+  assert.ok(!src.includes("savedScriptHtml: `${savedContinuity.scriptHtml}${session"));
 });
