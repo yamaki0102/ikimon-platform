@@ -1,5 +1,6 @@
 import type { ScheduledController } from "../core/env";
 import { runCanonicalize } from "./canonicalize";
+import { runCanonicalizeJobs } from "./canonicalizeJobs";
 import { extractCsv } from "./extractCsv";
 import { extractJsonLd } from "./extractJsonLd";
 import { extractRss } from "./extractRss";
@@ -67,6 +68,7 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
       ).bind(source.source_id, nowIso, etag, lastModified, status).run();
     }
     await runCanonicalize(env.OBS_DB, nowMs, CANONICALIZE_LIMIT);
+    await runCanonicalizeJobs(env.OBS_DB, nowMs, CANONICALIZE_LIMIT).catch(() => undefined);
   } catch {
     console.warn("external_aggregation_tick_pending");
   }

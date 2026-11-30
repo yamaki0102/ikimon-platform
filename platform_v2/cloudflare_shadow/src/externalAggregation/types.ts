@@ -22,6 +22,9 @@ export interface ExtractedFact {
   access_text?: string | null;
   indoor?: boolean | null;
   quote?: string | null;
+  employment_type?: string | null;
+  pay_text?: string | null;
+  work_hours?: string | null;
   fetched_at: string;
 }
 

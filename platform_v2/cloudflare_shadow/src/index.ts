@@ -234,6 +234,8 @@ import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPl
 import { isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
+import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobShelf } from "./externalAggregation/jobs";
+import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
@@ -254,6 +256,7 @@ const placeFactsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibl
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_EVENTS_V2_FLAG, v.principalId, v.role); };
+const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
 const MAP_INVASIVE_FLAG = "MAP_INVASIVE_LAYER_ENABLED";
 const MAP_INVASIVE_TOP_CHIP_FLAG = "MAP_INVASIVE_TOP_CHIP_ENABLED";
@@ -3975,6 +3978,16 @@ export const worker = {
             }
           }
           return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
+        }
+        const jobDetailMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/jobs\/(xj_[A-Za-z0-9_-]{1,64})$/u);
+        if (jobDetailMatch?.[1] && jobDetailMatch[2]) {
+          const jobResolved = resolveRegionSlugPath(jobDetailMatch[1].split("/"));
+          if (jobResolved?.kind === "current" && jobResolved.level === "city") {
+            const jobSession = await readCompatibleSession(request, env).catch(() => null);
+            if (regionSurfaceV1On(env, jobSession) && extJobsOn(env, jobSession)) {
+              return handleRegionJobDetailRoute(request, url, env, jobSession, jobResolved.label, jobDetailMatch[2]);
+            }
+          }
         }
         const slugMatch = slugNative.match(/^\/regions\/([^/]+(?:\/[^/]+){0,4}?)(\/species|\/invasive|\/events|\/places|\/calendar\/(?:[1-9]|1[0-2]))?$/u);
         if (slugMatch?.[1]) {
@@ -25791,6 +25804,7 @@ async function handleRegionSurfaceRoute(
   if (!speciesList && regionSeasonOn(env, session)) data.season = await loadRegionSeason(env.OBS_DB, area, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
   if (!speciesList && extEventsV2On(env, session)) data.eventShelfV2 = await loadRegionEventShelfV2(env.OBS_DB, area, new Date(), { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   else if (!speciesList && externalShelvesOn(env, session)) { const ext = await loadRegionExternalEvents(env.OBS_DB, area); data.extEvents = ext.items; data.extEventTotal = ext.total; }
+  if (!speciesList && extJobsOn(env, session)) data.jobShelf = await loadRegionJobShelf(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });
   if (!regionSurfaceHasContent(data)) return notFound();
   const cspNonce = createHtmlCspNonce();
   const authenticated = Boolean(session && !session.banned);
@@ -25922,6 +25936,31 @@ async function handleRegionEventsRoute(
       "cache-control": "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-events-v1",
+    },
+  });
+}
+
+async function handleRegionJobDetailRoute(
+  request: Request,
+  url: URL,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  area: string,
+  jobId: string,
+): Promise<Response> {
+  const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+  const detail = await loadExtJobDetail(env.OBS_DB, jobId, new Date());
+  if (!detail || detail.city_name !== area) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
+  const cspNonce = createHtmlCspNonce();
+  const page = renderExtJobDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : page, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "region-job-detail-v1",
     },
   });
 }
