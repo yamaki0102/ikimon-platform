@@ -23,7 +23,7 @@ export const JOB_DETAIL_CSS = `
 .jbd-diff{margin:16px 0 0;padding:12px 14px;font-size:14.5px;font-weight:700;border:2px solid #143F2E;border-radius:14px}
 .jbd-diff p{margin:0}
 .jbd-diff p+p{margin-top:6px}
-.jbd-btn-main{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
+.jbd-btn-main,.jbd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
 .jbd-h2{margin:28px 0 4px;font-size:19px;font-weight:800}
 .jbd-src{margin:10px 0 0;padding:12px 14px;border:1.5px solid #55615A;border-radius:14px}
 .jbd-snm{margin:0;font-size:16px;font-weight:800}

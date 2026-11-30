@@ -401,7 +401,7 @@ test("nopaid chip, fee tags and the unstated-fee note", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedPortal(sqlite);
-  const run = (sql: string, ...v: unknown[]) => sqlite.prepare(sql).run(...v);
+  const run = (sql: string, ...v: unknown[]) => sqlite.prepare(sql).run(...(v as import("node:sqlite").SQLInputValue[]));
   run("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,ends_at,status,city_unit_id,updated_at) VALUES ('xe_kidsnofee','o1','p-zoo','こども工作の日',?,?,'active','22130','x')", at(4, "10:00"), at(4, "12:00"));
   run("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES ('r-xe_kidsnofee','S1','xe_kidsnofee','https://src.example/xe_kidsnofee','event',?,'h','2026-11-20','2026-11-28T01:00:00Z')", JSON.stringify({ kids: true }));
   run("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event','xe_kidsnofee','r-xe_kidsnofee','official')");
