@@ -26,6 +26,17 @@ test("seed is idempotent, private and unpublished", () => {
   assert.deepEqual(snap(), first);
   assert.equal(obs.prepare("SELECT count(*) AS n FROM observations WHERE visibility<>'private' OR emergency_hidden<>0").get().n, 0);
   assert.equal(obs.prepare("SELECT count(*) AS n FROM asset_ledger WHERE visibility<>'private'").get().n, 0);
+  const hashes = obs.prepare("SELECT observation_id, sha256, bytes, public_derivative_key FROM asset_ledger ORDER BY observation_id").all();
+  assert.equal(hashes.length, 8);
+  assert.equal(new Set(hashes.map(r => r.sha256)).size, 8);
+  assert.equal(new Set(hashes.map(r => r.public_derivative_key)).size, 8);
+  for (const r of hashes) {
+    assert.ok(r.bytes >= 1000);
+    assert.ok(String(r.public_derivative_key).startsWith("derived/"));
+  }
+  for (const id of ["acceptance-v1-obs-04", "acceptance-v1-obs-05"]) {
+    assert.ok(hashes.some(r => r.observation_id === id && r.bytes >= 1000));
+  }
   assert.equal(obs.prepare("SELECT count(*) AS n FROM observation_event_sessions WHERE event_code IS NOT NULL").get().n, 0);
   for (const t of ["zukan_observation_publications", "zukan_book_publications"]) assert.equal(count(core, t), 0);
   assert.equal(core.prepare("SELECT password_hash, banned FROM auth_users").get().banned, 0);
@@ -48,8 +59,9 @@ test("revoke expires issued sessions and bans; enable unbans", () => {
 test("reseed-media is scoped to acceptance rows and sources exist", async () => {
   const { buildReseedMediaSql } = await import("./acceptance-identity.mjs");
   const sql = buildReseedMediaSql().trim().split("\n");
-  assert.equal(sql.length, 4);
+  assert.equal(sql.length, 5);
   for (const l of sql) assert.match(l, /^UPDATE asset_ledger SET .* WHERE asset_id='acceptance-v1-asset-\d\d' AND asset_id LIKE 'acceptance-v1-asset-%';$/);
   assert.ok(!/DELETE|INSERT/.test(sql.join("")));
   assert.match(sql.join(""), /acceptance-v1b/);
+  assert.match(sql.join(""), /acceptance-v1-asset-09/);
 });
