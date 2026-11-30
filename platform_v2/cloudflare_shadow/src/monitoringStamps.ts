@@ -2,7 +2,16 @@ import type { MonitoringPoint, MonitoringShotType, MonitoringSite } from "./moni
 import type { MonitoringDb } from "./monitoringSiteData";
 
 export type { MonitoringDb };
-export type MonitoringShot = { observationId: string; pointId: string; shotType: MonitoringShotType | null; observedAt: string; overlap: string | null };
+export type MonitoringShot = {
+  observationId: string;
+  pointId: string;
+  shotType: MonitoringShotType | null;
+  observedAt: string;
+  overlap: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  headingDeg?: number | null;
+};
 
 export const esc = (v: unknown): string => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 export const SHOT_LABEL: Record<MonitoringShotType, string> = { overview: "全景", ground: "足元", canopy: "見上げ", detail: "近く" };
@@ -23,19 +32,23 @@ export const dateJaLong = (iso: string): string => { const p = parts(iso); retur
 
 const SHOT_TYPES: readonly string[] = ["overview", "ground", "canopy", "detail"];
 export async function loadMonitoringShots(db: MonitoringDb, siteId: string, userId: string, pointId?: string): Promise<MonitoringShot[]> {
-  const sql = `SELECT c.visit_id AS observation_id, c.plot_id AS point_id, o.observed_at AS observed_at, c.source_payload_json AS payload
+  const sql = `SELECT c.visit_id AS observation_id, c.plot_id AS point_id, o.observed_at AS observed_at, c.source_payload_json AS payload,
+      o.exact_lat AS lat, o.exact_lng AS lng
     FROM civic_observation_contexts c JOIN observations o ON o.observation_id = c.visit_id
     WHERE c.field_id = ? AND o.owner_user_id = ? AND o.emergency_hidden = 0 AND c.risk_lane = 'normal'
       AND json_extract(c.source_payload_json, '$.monitoring.v') = 1${pointId ? " AND c.plot_id = ?" : ""}
     ORDER BY o.observed_at DESC LIMIT 400`;
   const binds = pointId ? [siteId, userId, pointId] : [siteId, userId];
-  const rows = (await db.prepare(sql).bind(...binds).all<{ observation_id: string; point_id: string; observed_at: string; payload: string | null }>().catch(() => ({ results: [] }))).results ?? [];
+  const rows = (await db.prepare(sql).bind(...binds).all<{ observation_id: string; point_id: string; observed_at: string; payload: string | null; lat?: number | null; lng?: number | null }>().catch(() => ({ results: [] }))).results ?? [];
   const out: MonitoringShot[] = [];
   for (const r of rows) {
     let mon: Record<string, unknown> = {};
     try { mon = (JSON.parse(r.payload ?? "{}") as { monitoring?: Record<string, unknown> }).monitoring ?? {}; } catch { mon = {}; }
     const st = typeof mon.shotType === "string" && SHOT_TYPES.includes(mon.shotType) ? (mon.shotType as MonitoringShotType) : null;
-    out.push({ observationId: r.observation_id, pointId: r.point_id, shotType: st, observedAt: r.observed_at, overlap: typeof mon.overlap === "string" ? mon.overlap : null });
+    const lat = typeof r.lat === "number" && Number.isFinite(r.lat) ? r.lat : null;
+    const lng = typeof r.lng === "number" && Number.isFinite(r.lng) ? r.lng : null;
+    const headingDeg = typeof mon.headingDeg === "number" && Number.isFinite(mon.headingDeg) ? mon.headingDeg : null;
+    out.push({ observationId: r.observation_id, pointId: r.point_id, shotType: st, observedAt: r.observed_at, overlap: typeof mon.overlap === "string" ? mon.overlap : null, lat, lng, headingDeg });
   }
   return out;
 }

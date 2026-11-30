@@ -28,7 +28,7 @@ export type SiteData = {
 
 type RecordRow = { observation_id: string; observed_at: string; taxon_label: string | null; exact_lat: number | null; exact_lng: number | null; public_area_label?: string | null; derivative_key?: string | null };
 export type ConfirmedRecord = { name: string; observationId: string; observedAt: string; areaLabel: string | null; derivativeKey: string | null; voters: number; locationHidden: boolean };
-type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; derivative_key: string | null };
+type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; lat?: number | null; lng?: number | null; derivative_key: string | null };
 
 const CHUNK = 80;
 const DERIVATIVE = `(SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' ORDER BY a.uploaded_at DESC LIMIT 1)`;
@@ -127,7 +127,8 @@ async function loadShots(db: MonitoringDb, siteId: string): Promise<ShotRow[]> {
   return rows<ShotRow>(
     db,
     `SELECT c.plot_id, o.observation_id, o.observed_at,
-            json_extract(c.source_payload_json, '$.monitoring.overlap') AS overlap, ${DERIVATIVE} AS derivative_key
+            json_extract(c.source_payload_json, '$.monitoring.overlap') AS overlap,
+            o.exact_lat AS lat, o.exact_lng AS lng, ${DERIVATIVE} AS derivative_key
        FROM civic_observation_contexts c JOIN observations o ON o.observation_id = c.visit_id
       WHERE c.field_id = ?1 AND json_extract(c.source_payload_json, '$.monitoring.v') = 1
         AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
@@ -174,14 +175,32 @@ export async function loadSiteData(db: MonitoringDb | null | undefined, site: Mo
   try { boundary = (await loadPlaceBoundaries(db as never, [site.siteId])).get(site.siteId) ?? null; } catch { boundary = null; }
   const [species, shots] = await Promise.all([boundary ? loadConfirmedSpecies(db, boundary, now) : Promise.resolve([]), loadShots(db, site.siteId)]);
   const lastByPoint = new Map<string, string>();
-  for (const s of shots) if (s.plot_id && !lastByPoint.has(s.plot_id)) lastByPoint.set(s.plot_id, s.observed_at);
+  const baselineByPoint = new Map<string, { lat: number; lng: number }>();
+  for (const s of shots) {
+    if (s.plot_id && !lastByPoint.has(s.plot_id)) lastByPoint.set(s.plot_id, s.observed_at);
+  }
+  if (site.allowBaselineFromFirstShot) {
+    for (let i = shots.length - 1; i >= 0; i -= 1) {
+      const s = shots[i]!;
+      if (s.plot_id && !baselineByPoint.has(s.plot_id) && typeof s.lat === "number" && Number.isFinite(s.lat) && typeof s.lng === "number" && Number.isFinite(s.lng)) {
+        baselineByPoint.set(s.plot_id, { lat: s.lat, lng: s.lng });
+      }
+    }
+  }
   const timeline: SiteTimelineItem[] = [
     ...shots.map((s): SiteTimelineItem => ({ at: s.observed_at, kind: "shot", text: `${site.points.find((p) => p.id === s.plot_id)?.label ?? ""}` })),
     ...species.map((s): SiteTimelineItem => ({ at: s.firstConfirmedAt, kind: "confirmed", text: s.name })),
   ].filter((t) => t.text !== "").sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 20);
   return {
     boundary,
-    points: empty.points.map((p) => ({ ...p, lastShotAt: lastByPoint.get(p.id) ?? null })),
+    points: empty.points.map((p) => {
+      const base = !p.hasPosition ? baselineByPoint.get(p.id) : undefined;
+      return {
+        ...p,
+        ...(base ? { lat: base.lat, lng: base.lng, hasPosition: true } : {}),
+        lastShotAt: lastByPoint.get(p.id) ?? null,
+      };
+    }),
     species,
     changes: buildChanges(site, shots, new Set<string>()),
     timeline,

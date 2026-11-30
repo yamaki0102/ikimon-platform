@@ -57,12 +57,13 @@ video,#refimg,#refcanvas{position:absolute;inset:0;width:100%;height:100%;object
 export function renderShootPage(d: ShootPageData, prefix: string, nonce: string | null = null): string {
   const base = `${prefix}/sites/${encodeURIComponent(d.site.siteId)}`;
   const cfg = {
-    userId: d.userId, siteId: d.site.siteId, pointId: d.point.id, shotType: d.shotType, lat: d.point.lat, lng: d.point.lng,
+    userId: d.userId, siteId: d.site.siteId, pointId: d.point.id, shotType: d.shotType, lat: d.point.lat, lng: d.point.lng, headingDeg: d.point.headingDeg,
     referenceUrl: d.referenceUrl, revisitOfVisitId: d.revisitOfVisitId, back: `${base}/points/${d.point.id}`, ctx: "monitoring",
   };
   const cfgJson = JSON.stringify(cfg).replace(/</g, "\\u003c");
   const types = d.allTypes.map((t) => `<button type="button" data-type="${esc(t)}" class="${t === d.shotType ? "on" : ""}" disabled>${esc(SHOT_LABEL[t])}${d.remaining.includes(t) ? "" : " ✓"}</button>`).join("");
-  const refHint = d.referenceUrl ? "白っぽいのが見本の写真です。形が重なったら撮れます" : "最初の1枚が見本になります。この場所をそのまま撮ってください";
+  const dirHint = d.point.headingDeg !== null ? `（向き目安 ${Math.round(d.point.headingDeg)}°）` : "";
+  const refHint = d.referenceUrl ? `白っぽいのが見本の写真です${dirHint}。形が重なったら撮れます` : "最初の1枚が見本になります。この場所をそのまま撮ってください";
   const refEls = d.referenceUrl ? `<img id="refimg" alt="" crossorigin="anonymous" src="${esc(d.referenceUrl)}"><canvas id="refcanvas" hidden></canvas>` : "";
   const ctl = d.referenceUrl ? `<div class="ctl" role="group" aria-label="見本の見せ方"><button type="button" data-mode="photo" class="on">見本を重ねる</button><button type="button" data-mode="lines">線だけ</button><button type="button" data-mode="off">消す</button></div><div class="opa"><span>濃さ</span><input id="opa" type="range" min="10" max="90" value="48" aria-label="見本の濃さ"></div>` : "";
   const body = `<div class="app"><video id="cam" playsinline muted autoplay></video>${refEls}
