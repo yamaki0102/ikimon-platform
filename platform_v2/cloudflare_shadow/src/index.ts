@@ -24051,17 +24051,9 @@ async function getNativeRecordsProductHtml(request: Request, url: URL, env: Env)
   }
   const query = recordsProductText(recordsSearchQuery(url.searchParams.get("q")));
   const beforeParam = url.searchParams.get("before");
-  const mineBefore = decodePageCursor(beforeParam) ? beforeParam : null;
-  const minePage = requestedMode === "mine"
-    ? await ownerHomeRecordPage(session!.userId, env, RECORDS_PRODUCT_LIMIT, { query: recordsSearchQuery(url.searchParams.get("q")), before: mineBefore }).catch(() => null)
-    : null;
-  const sourceItems = requestedMode === "saved" ? [] : requestedMode === "mine"
-    ? (minePage?.items ?? null)
-    : await recentPublicRecordCards(env, RECORDS_PRODUCT_LIMIT).catch(() => null);
-  const items = requestedMode === "mine" ? (sourceItems ?? []) : (sourceItems ?? []).filter((item) => recordsProductItemMatches(item, query));
-  const moreHref = minePage?.nextCursor
-    ? recordsMoreHref(prefix, recordsSearchQuery(url.searchParams.get("q")), minePage.nextCursor)
-    : null;
+  const sourceItems = requestedMode === "saved" ? [] : await recentPublicRecordCards(env, RECORDS_PRODUCT_LIMIT).catch(() => null);
+  const items = (sourceItems ?? []).filter((item) => recordsProductItemMatches(item, query));
+  const moreHref: string | null = null;
   const cspNonce = createHtmlCspNonce();
   if (!object?.body) {
     const publicSection = renderRecordsProductSection(items, url, "public", session, sourceItems === null,
