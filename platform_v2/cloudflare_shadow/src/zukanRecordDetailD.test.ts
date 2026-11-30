@@ -54,3 +54,18 @@ test("D2 other's record header shows poster and place card only when provided", 
   assert.match(h, /class="of-place-card" href="\/ja\/places\/plc_x"/);
   assert.doesNotMatch(renderObservationFirstRecordDetailHtml(o, pres()), /of-other-head"/);
 });
+
+test("poster name resolver: others' public record only, never guest/private/own/empty", async () => {
+  const { resolveRecordPosterName } = await import("./recordPosterName");
+  const lookup = async () => "山田 <b>健</b>";
+  const ok = { owner: false, visibility: "public", ownerUserId: "user_1", lookup };
+  assert.equal(await resolveRecordPosterName(ok), "山田 <b>健</b>");
+  assert.equal(await resolveRecordPosterName({ ...ok, owner: true }), null);
+  assert.equal(await resolveRecordPosterName({ ...ok, visibility: "private" }), null);
+  assert.equal(await resolveRecordPosterName({ ...ok, ownerUserId: "guest_9" }), null);
+  assert.equal(await resolveRecordPosterName({ ...ok, lookup: async () => "  " }), null);
+  const h = renderObservationFirstRecordDetailHtml({ ...base, owner: false }, pres({ posterName: "山田 <b>健</b>" }));
+  assert.match(h, /記録した人：<\/span><strong>山田 &lt;b&gt;健&lt;\/b&gt;<\/strong>/);
+  assert.doesNotMatch(renderObservationFirstRecordDetailHtml({ ...base, owner: false }, pres({ posterName: null })), /記録した人/);
+  assert.doesNotMatch(renderObservationFirstRecordDetailHtml(base, pres({ posterName: "山田" })), /記録した人/);
+});

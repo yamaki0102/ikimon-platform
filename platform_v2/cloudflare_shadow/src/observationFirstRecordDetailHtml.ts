@@ -1539,7 +1539,7 @@ export function renderObservationFirstRecordDetailHtml(
   const posterName = presentation.posterName?.trim() ?? "";
   const placeCardInner = `<small>場所</small><strong>${escapeHtml(publicLocation)}</strong>`;
   const otherHeader = !detail.owner && lang === "ja" && (posterName || presentation.placeHref)
-    ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
+    ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
     : "";
   const readingInner = `${summary.reading}${comparison}${capture}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}`;
   const reading = readingInner
