@@ -38,10 +38,10 @@ test("K2: ページの読み込みで内部エラーになったら、見本の�
   assert.match(pageHtml, /href="\/ja\/observations\/xyz">もう一度</);
   assert.match(pageHtml, /保存済みの記録/);
 
-  await assert.rejects(
-    worker.fetch(new Request(`${base}/ja/observations/xyz`, { headers: { accept: "application/json" } }), broken),
-    TypeError
-  );
+  const api = await worker.fetch(new Request(`${base}/ja/observations/xyz`, { headers: { accept: "application/json" } }), broken);
+  assert.equal(api.status, 500);
+  assert.match(api.headers.get("content-type") ?? "", /application\/json/);
+  assert.deepEqual(await api.json(), { error: "internal_error" });
 });
 
 test("K4: 見られない共有リンクは、見本の画面で404を返す", async () => {

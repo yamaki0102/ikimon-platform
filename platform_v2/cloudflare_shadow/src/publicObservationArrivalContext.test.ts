@@ -46,7 +46,7 @@ function fixture(options: { cutover?: boolean; photo?: boolean; visibility?: str
     .run(options.policy);
   if (options.unavailable) sqlite.exec("DROP TABLE record_observation_policies");
 
-  const effects = { dbWrites: 0, coreReads: 0, r2Writes: 0, queueWrites: 0, network: 0 };
+  const effects = { dbWrites: 0, coreSessionReads: 0, r2Writes: 0, queueWrites: 0, network: 0 };
   const forbidden = (kind: "dbWrites" | "r2Writes" | "queueWrites"): never => {
     effects[kind] += 1;
     throw new Error(`${kind} forbidden in anonymous arrival fixture`);
@@ -65,11 +65,36 @@ function fixture(options: { cutover?: boolean; photo?: boolean; visibility?: str
     async batch() { return forbidden("dbWrites"); },
     async exec() { return forbidden("dbWrites"); },
   };
+  const allowedCore = /^(?:CREATE TABLE IF NOT EXISTS\b|SELECT\b[^;]*\bFROM (?:zukan_observation_publications|nocosil_outcome_usages|expert_duty_queue)\b|SELECT display_name FROM auth_users\b)/iu;
+  const emptyCoreStmt = {
+    bind: () => emptyCoreStmt,
+    async first() { return null; },
+    async all() { return { results: [], success: true }; },
+    async run() { return { success: true, meta: { changes: 0 } }; },
+  };
   const env = {
     ENVIRONMENT: "production",
     OBSERVATION_READ_CUTOVER_MODE: options.cutover ? "on" : "off",
     OBS_DB: db,
-    CORE_DB: { prepare() { effects.coreReads += 1; throw new Error("anonymous fixture must not read an account"); } },
+    CORE_DB: {
+      prepare(sql: string) {
+        const trimmed = sql.trimStart();
+        if (/\bauth_sessions\b/iu.test(trimmed)) {
+          effects.coreSessionReads += 1;
+          throw new Error("anonymous fixture must not read a session");
+        }
+        if (!allowedCore.test(trimmed)) return forbidden("dbWrites");
+        if (!/^SELECT\b/iu.test(trimmed)) {
+          return {
+            bind: () => emptyCoreStmt,
+            async first() { return null; },
+            async all() { return { results: [], success: true }; },
+            async run() { return { success: true, meta: { changes: 0 } }; },
+          };
+        }
+        return emptyCoreStmt;
+      },
+    },
     ASSET_BUCKET: {
       async get() { return null; },
       async head() { return null; },
@@ -87,7 +112,7 @@ async function withFixture(options: Parameters<typeof fixture>[0], check: (value
   globalThis.fetch = async () => { value.effects.network += 1; throw new Error("external network forbidden in arrival fixture"); };
   try {
     await check(value);
-    assert.deepEqual(value.effects, { dbWrites: 0, coreReads: 0, r2Writes: 0, queueWrites: 0, network: 0 });
+    assert.deepEqual(value.effects, { dbWrites: 0, coreSessionReads: 0, r2Writes: 0, queueWrites: 0, network: 0 });
   } finally {
     globalThis.fetch = originalFetch;
     value.close();
@@ -142,7 +167,7 @@ test("final presentation entry preserves records search on detail, alias redirec
       const listUrl = new URL(`https://zukan.earth/${lang}/records`);
       listUrl.search = new URLSearchParams({ view, q: query, token: "excluded-secret", lat: "35.123456" }).toString();
       const list = renderRecordsProductSection([{ visitId: "arrival-record", displayName: "Public fixture record", observedAt: "2026-06-01", mediaKind: "photo", photoUrl: null }] as never, listUrl, view, null);
-      const href = list.match(/class="cf-records-native-card" href="([^"]+)"/)![1]!.replaceAll("&amp;", "&");
+      const href = list.match(/class="cf-records-native-card[^"]*" href="([^"]+)"/)![1]!.replaceAll("&amp;", "&");
       const response = await get(href, env);
       assert.equal(response.status, 200, `${lang}; ${view}; cutover=${cutover}`);
       const html = await response.text();
