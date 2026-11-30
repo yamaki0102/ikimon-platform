@@ -76,9 +76,11 @@ export async function loadTownRef(db: Db, code: string): Promise<TownRef | null>
 }
 
 const TOWN_RECORD = `AND EXISTS (SELECT 1 FROM observation_admin_assignment a WHERE a.observation_id = r.observation_id AND a.town_code = ?1 AND a.published_level = 'town')`;
+export const PUBLIC_PLACE_PREDICATE = `p.public_profile_status = 'published' AND p.valid_to IS NULL AND p.superseded_by_place_id IS NULL AND COALESCE(c.primary_category, '') <> '_hidden'
+  AND NOT EXISTS (SELECT 1 FROM place_policies pp WHERE pp.place_id = p.place_id AND pp.valid_to IS NULL AND pp.place_visibility <> 'public')`;
 const TOWN_PLACE_FROM = `FROM places p JOIN place_admin_assignment a ON a.place_id = p.place_id
   LEFT JOIN place_category_assignments c ON c.place_id = p.place_id AND c.status = 'confirmed'
- WHERE a.town_code = ?1 AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND COALESCE(c.primary_category, '') <> '_hidden'`;
+ WHERE a.town_code = ?1 AND ${PUBLIC_PLACE_PREDICATE}`;
 
 export const CITY_TOWN_SHELF_MAX = 12;
 export type CityTownItem = { code: string; name: string; records: number; places: number };
@@ -86,7 +88,7 @@ export type CityTownShelf = { items: CityTownItem[] };
 
 export async function loadCityTownShelf(db: Db, cityLabel: string): Promise<CityTownShelf | null> {
   const rec = `(SELECT COUNT(*) ${PUBLIC_RECORD_FROM_SQL} ${TOWN_RECORD.replaceAll("?1", "t.code")})`;
-  const plc = `(SELECT COUNT(*) ${TOWN_PLACE_FROM.replaceAll("?1", "t.code")})`;
+  const plc = `(SELECT COUNT(DISTINCT p.place_id) ${TOWN_PLACE_FROM.replaceAll("?1", "t.code")})`;
   const rows = await safeAll(() => db.prepare(
     `SELECT code, name, records, places FROM (
        SELECT t.code AS code, t.name_ja AS name, ${rec} AS records, ${plc} AS places FROM admin_units t
@@ -140,9 +142,9 @@ export async function loadTownPageData(
     }
   }
 
-  const placeTotal = Number((await db.prepare(`SELECT COUNT(*) AS n ${TOWN_PLACE_FROM}`).bind(code).first<{ n: number }>().catch(() => null))?.n ?? 0);
+  const placeTotal = Number((await db.prepare(`SELECT COUNT(DISTINCT p.place_id) AS n ${TOWN_PLACE_FROM}`).bind(code).first<{ n: number }>().catch(() => null))?.n ?? 0);
   const placeRows = await safeAll(() => db.prepare(
-    `SELECT p.place_id, p.canonical_name, p.place_kind, p.locality_label, c.primary_category AS category ${TOWN_PLACE_FROM} ORDER BY p.canonical_name, p.place_id LIMIT ?2`,
+    `SELECT p.place_id, p.canonical_name, p.place_kind, p.locality_label, MIN(c.primary_category) AS category ${TOWN_PLACE_FROM} GROUP BY p.place_id ORDER BY p.canonical_name, p.place_id LIMIT ?2`,
   ).bind(code, TOWN_PLACE_MAX).all<{ place_id: string; canonical_name: string; place_kind: string; locality_label: string | null; category: string | null }>());
 
   const eventScope = `FROM observation_event_sessions s JOIN places p ON p.place_id = s.field_id
