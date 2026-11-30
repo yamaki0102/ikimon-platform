@@ -32,6 +32,7 @@ export type RegionSurfaceData = {
   jobShelf?: RegionJobShelf | null;
   categories?: RegionCategories | null;
   season?: RegionSeasonData | null;
+  townShelf?: import("./regionTownPage").CityTownShelf | null;
 };
 export type RegionCell = { cell: string; count: number };
 
@@ -305,6 +306,17 @@ export function renderRegionSurfacePage(options: {
       return `<a class="rs-row" data-region-place="${esc(p.id)}" href="${esc(`${prefix}/places/${encodeURIComponent(p.id)}`)}"><span class="rs-b"><span class="rs-n">${esc(p.name)}</span>${meta ? `<span class="rs-m">${esc(meta)}</span>` : ""}</span>${CHEV_ICON}</a>`;
     }).join("");
     shelves.push(`<section data-region-shelf="places"><div class="rs-shelf-h"><h2>${tr(L, "場所", "Places")}<small>${tr(L, `${data.placeTotal}か所`, plural(data.placeTotal, "place", "places"))}</small></h2></div>${rows}</section>`);
+  }
+  if (data.townShelf && data.townShelf.items.length > 0) {
+    const row = (t: { code: string; name: string; records: number; places: number }) => {
+      const meta = L === "ja"
+        ? [t.records > 0 ? `記録 ${t.records}件` : "", t.places > 0 ? `場所 ${t.places}か所` : ""].filter(Boolean).join(" ・ ")
+        : [t.records > 0 ? plural(t.records, "record", "records") : "", t.places > 0 ? plural(t.places, "place", "places") : ""].filter(Boolean).join(" · ");
+      return `<a class="rs-row" data-region-town-link="${esc(t.code)}" href="${esc(`${base}/town/${t.code}`)}"><span class="rs-b"><span class="rs-n">${esc(t.name)}</span><span class="rs-m">${esc(meta)}</span></span>${CHEV_ICON}</a>`;
+    };
+    const all = data.townShelf.items;
+    const rest = all.slice(12);
+    shelves.push(`<section data-region-shelf="towns"><div class="rs-shelf-h"><h2>${tr(L, "町から探す", "Explore by town")}<small>${tr(L, `${all.length}町`, plural(all.length, "town", "towns"))}</small></h2></div>${all.slice(0, 12).map(row).join("")}${rest.length > 0 ? `<details data-region-towns-all="1"><summary class="rs-all">${tr(L, "すべての町", "All towns")}</summary>${rest.map(row).join("")}</details>` : ""}</section>`);
   }
   const shelfV2 = data.eventShelfV2 && data.eventShelfV2.items.length > 0 ? data.eventShelfV2 : null;
   if (shelfV2) {

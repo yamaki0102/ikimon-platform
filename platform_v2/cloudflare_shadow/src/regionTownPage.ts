@@ -80,6 +80,24 @@ const TOWN_PLACE_FROM = `FROM places p JOIN place_admin_assignment a ON a.place_
   LEFT JOIN place_category_assignments c ON c.place_id = p.place_id AND c.status = 'confirmed'
  WHERE a.town_code = ?1 AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND COALESCE(c.primary_category, '') <> '_hidden'`;
 
+export const CITY_TOWN_SHELF_MAX = 12;
+export type CityTownItem = { code: string; name: string; records: number; places: number };
+export type CityTownShelf = { items: CityTownItem[] };
+
+export async function loadCityTownShelf(db: Db, cityLabel: string): Promise<CityTownShelf | null> {
+  const rec = `(SELECT COUNT(*) ${PUBLIC_RECORD_FROM_SQL} ${TOWN_RECORD.replaceAll("?1", "t.code")})`;
+  const plc = `(SELECT COUNT(*) ${TOWN_PLACE_FROM.replaceAll("?1", "t.code")})`;
+  const rows = await safeAll(() => db.prepare(
+    `SELECT code, name, records, places FROM (
+       SELECT t.code AS code, t.name_ja AS name, ${rec} AS records, ${plc} AS places FROM admin_units t
+        WHERE t.level = 'town' AND (t.parent_code IN (SELECT code FROM admin_units WHERE level = 'city' AND name_ja = ?1)
+          OR t.parent_code IN (SELECT w.code FROM admin_units w JOIN admin_units c ON c.code = w.parent_code WHERE w.level = 'ward' AND c.level = 'city' AND c.name_ja = ?1))
+     ) WHERE records > 0 OR places > 0 ORDER BY records DESC, places DESC, code LIMIT 300`,
+  ).bind(cityLabel).all<{ code: string; name: string; records: number; places: number }>());
+  const items = rows.map((r) => ({ code: r.code, name: r.name, records: Number(r.records) || 0, places: Number(r.places) || 0 })).filter((r) => TOWN_CODE_RE.test(r.code));
+  return items.length > 0 ? { items } : null;
+}
+
 export async function loadTownPageData(
   db: Db,
   ref: TownRef,
