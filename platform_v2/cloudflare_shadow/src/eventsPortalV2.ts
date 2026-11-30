@@ -36,7 +36,7 @@ export const PORTAL_NEIGHBORS: Record<string, readonly { name: string; minutes: 
   ],
 };
 export const PORTAL_PREFECTURE = "静岡県";
-export const PORTAL_CHIPS: readonly EventPurposeFilter[] = ["weekend", "free", "kids", "rain", "noreserve"];
+export const PORTAL_CHIPS: readonly EventPurposeFilter[] = ["weekend", "free", "nopaid", "kids", "rain", "noreserve"];
 export const PORTAL_TOP_COUNT = 6;
 export const PORTAL_ALL_COUNT = 60;
 const CANDIDATE_LIMIT = 120;
@@ -361,10 +361,20 @@ export function renderEventsPortalBody(input: {
   }
   const footHtml = foot ? `<p class="ep-note" data-ep-count>${esc(foot)}</p>` : "";
 
+  let feeNote = "";
+  if (view !== "search" && f.includes("free")) {
+    const withoutFree = f.filter((x) => x !== "free");
+    const unknown = filterPortalItems(data.items, withoutFree, "").filter((i) => i.tags.includes("nopaid") && !i.tags.includes("free")).length;
+    if (unknown > 0) {
+      const swapped = parseEventPurposeFilters([...withoutFree, "nopaid"].join(","));
+      feeNote = `<p class="ep-feenote" data-ep-fee-note>${tr(lang, `料金の記載がない行事 ${unknown}件は含めていません。`, `${unknown} events without fee information are not included.`)} <a href="${esc(chipHref(base, view, swapped))}">${tr(lang, "含めて見る", "Include them")}</a></p>`;
+    }
+  }
+
   const savedTop = input.saved?.top ?? "";
   const savedAction = input.saved?.action ?? "";
   const savedScript = input.saved?.script ?? "";
-  const swap = savedScript + (view === "search" ? `<div data-ep-swap>${savedTop}${savedAction}${list}${footHtml}</div>` : `<div data-ep-swap>${savedTop}${renderChips(lang, base, view, f)}${savedAction}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`);
+  const swap = savedScript + (view === "search" ? `<div data-ep-swap>${savedTop}${savedAction}${list}${footHtml}</div>` : `<div data-ep-swap>${savedTop}${renderChips(lang, base, view, f)}${feeNote}${savedAction}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`);
 
   let regionsHtml = "";
   if (view === "top") {
@@ -449,6 +459,7 @@ export const EVENTS_PORTAL_V2_CSS = `
 .ep-region .ep-rm+.ep-chev{color:#55615A}
 .ep-empty{margin:14px 0 0;font-size:15px;color:#55615A}
 .ep-note{margin:16px 0 0;font-size:13px;color:#55615A}
+.ep-feenote{margin:10px 0 0;font-size:13.5px;color:#55615A}.ep-feenote a{color:#143F2E;font-weight:700}
 @media (min-width:900px){
 .ep-list{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
 .ep-list>*{margin-top:0}

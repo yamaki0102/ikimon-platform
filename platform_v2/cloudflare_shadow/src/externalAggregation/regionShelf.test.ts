@@ -52,7 +52,7 @@ test("missing tables or empty data give empty output", async () => {
   assert.equal((await loadRegionExternalEvents(db, "浜松市", NOW)).total, 0);
 });
 
-test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 6 purpose chips, and attaches non-protected place photos", async () => {
+test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7 purpose chips, and attaches non-protected place photos", async () => {
   const { db, sqlite } = migratedDb();
   seedExt(sqlite);
   // 2026-11-28 (Sat) 12:00 JST
@@ -120,7 +120,7 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 6
 
   const span = all.items[0]!;
   assert.equal(span.kind, "ext_event");
-  assert.deepEqual(span.tags, ["today", "weekend", "free", "kids", "rain", "noreserve"]);
+  assert.deepEqual(span.tags, ["today", "weekend", "free", "nopaid", "kids", "rain", "noreserve"]);
   assert.equal(span.zukan_place_id, "zp-public");
   assert.equal(span.photo_url, "/thumb/400/a-safe");
 
@@ -128,7 +128,7 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 6
   assert.equal(zukan.kind, "zukan_event");
   assert.equal(zukan.zukan_place_id, "zp-public");
   assert.equal(zukan.photo_url, "/thumb/400/a-safe");
-  assert.deepEqual(zukan.tags, ["weekend"]);
+  assert.deepEqual(zukan.tags, ["weekend", "nopaid"]);
 
   const prot = all.items[2]!;
   assert.equal(prot.photo_url, null); // protected species excluded!

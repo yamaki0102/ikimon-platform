@@ -169,3 +169,17 @@ test("topics v1: chips use topic param with counts, nature first, filter narrows
   assert.equal(bad.total, 7);
   assert.equal(bad.topic, null);
 });
+
+test("free filter reports events excluded only because the fee is unstated", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  const list = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, f: "free" });
+  assert.equal(list.total, 0);
+  assert.equal(list.feeUnknown, 1);
+  const html = renderRegionEventsPage({ list, area: "浜松市", lang: "ja", authenticated: false, extEventsV2: true });
+  assert.match(html, /data-region-events-fee-note="1"/);
+  assert.match(html, /料金の記載がない行事 1件は含めていません/);
+  assert.match(html, /f=nopaid/);
+  const included = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, f: "nopaid" });
+  assert.deepEqual(included.items.map((i) => i.event_id), ["e-ok"]);
+});

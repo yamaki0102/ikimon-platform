@@ -2,12 +2,13 @@ import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
 
 export const EXT_EVENTS_V2_FLAG = "EXT_EVENTS_V2_ENABLED";
 
-export type EventPurposeFilter = "today" | "weekend" | "free" | "kids" | "rain" | "noreserve";
+export type EventPurposeFilter = "today" | "weekend" | "free" | "nopaid" | "kids" | "rain" | "noreserve";
 
 export const EVENT_PURPOSE_FILTERS: readonly EventPurposeFilter[] = [
   "today",
   "weekend",
   "free",
+  "nopaid",
   "kids",
   "rain",
   "noreserve",
@@ -167,6 +168,8 @@ export function computeEventTags(
   const feeNorm = (input.fee_text ?? "").normalize("NFKC").trim();
   const isFree = input.fee_free === true || /^(?:0\s*円?|無料)$/u.test(feeNorm);
   if (isFree) tags.push("free");
+  const isPaid = !isFree && (/[1-9][0-9,]*\s*円/u.test(feeNorm) || feeNorm.includes("有料"));
+  if (!isPaid) tags.push("nopaid");
 
   const isKids =
     input.kids === true ||

@@ -64,6 +64,7 @@ export type RegionEventList = {
   topics?: { key: EventTopicKey; count: number }[];
   ward: string | null;
   f?: string | null;
+  feeUnknown?: number;
   wards: { code: string; name: string }[];
   sources: string[];
   fetched: string;
@@ -191,6 +192,14 @@ export async function loadRegionEventList(
       if (topicsOn) for (const item of byPurpose) { const t = topicById.get(item.event_id)!; topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1); }
       const topicExtra = topicsOn ? { topic, topics: rankEventTopics(topicCounts) } : {};
       const filtered = topic ? byPurpose.filter((item) => topicById.get(item.event_id) === topic) : byPurpose;
+      const feeUnknown = purposeSet.includes("free")
+        ? mapped.filter((item) => {
+          const tags = item.tags ?? [];
+          return tags.includes("nopaid") && !tags.includes("free")
+            && matchesEventPurposeFilters(tags, purposeSet.filter((x) => x !== "free"))
+            && (!topic || topicById.get(item.event_id) === topic);
+        }).length
+        : 0;
       const total = filtered.length;
       const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
       const page = Math.min(page0, pages);
@@ -200,7 +209,7 @@ export async function loadRegionEventList(
         const newCount = since ? filtered.filter((item) => (firstSeenById.get(item.event_id) ?? "") > since).length : 0;
         return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount };
       }
-      if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, wards: wardRows };
+      if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, wards: wardRows, feeUnknown };
       const items = filtered.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
       const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
       const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
@@ -212,7 +221,7 @@ export async function loadRegionEventList(
       }
       const sources = [...new Set(items.map((c) => c.source_name.trim()))];
       const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
-      return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ...qExtra, ward, f, wards: wardRows, sources, fetched };
+      return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ...qExtra, ward, f, wards: wardRows, sources, fetched, feeUnknown };
     }
 
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n ${from}`).bind(...binds).first<{ n: number }>();
@@ -255,6 +264,7 @@ const EVENTS_CSS = `
 .re-pager a,.re-pager span{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);font-size:15px;font-weight:700;white-space:nowrap;text-decoration:none;color:var(--ink);background:#fff}
 .re-pager span{visibility:hidden}
 .re-chips{margin-top:12px}
+.re-feenote{margin:10px 0 0;font-size:13.5px;color:#55615A}.re-feenote a{color:#143F2E;font-weight:700}
 `;
 
 export function renderRegionEventsPage(options: {
@@ -296,6 +306,9 @@ export function renderRegionEventsPage(options: {
     ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "区", "Ward")}" data-region-events-wards="1">${chip(q({ cat: list.cat, f: list.f }), tr(L, "全域", "All wards"), list.ward === null)}${list.wards.map((w) => chip(q({ cat: list.cat, ward: w.code, f: list.f }), w.name, list.ward === w.code)).join("")}</nav>`
     : "";
   const purposeChips = v2 ? renderPurposeChips(L, (f) => { const next = toggleEventPurposeFilter(parseEventPurposeFilters(list.f), f); return q({ cat: list.cat, ward: list.ward, f: next.length ? next.join(",") : null }); }, parseEventPurposeFilters(list.f)) : "";
+  const feeNote = v2 && (list.feeUnknown ?? 0) > 0 && parseEventPurposeFilters(list.f).includes("free")
+    ? `<p class="re-feenote" data-region-events-fee-note="1">${tr(L, `料金の記載がない行事 ${list.feeUnknown}件は含めていません。`, `${list.feeUnknown} events without fee information are not included.`)} <a href="${esc(q({ cat: list.cat, ward: list.ward, topic: list.topic ?? null, f: (() => { const swapped = toggleEventPurposeFilter(toggleEventPurposeFilter(parseEventPurposeFilters(list.f), "free"), "nopaid"); return swapped.length ? swapped.join(",") : null; })() }))}">${tr(L, "含めて見る", "Include them")}</a></p>`
+    : "";
   let heading = "";
   const v2Rows = v2
     ? list.items.filter((c) => /^https?:\/\//i.test(c.url) && c.source_name.trim() !== "").map((c) => renderEventCardV2(L, {
@@ -340,6 +353,7 @@ export function renderRegionEventsPage(options: {
     <p class="iv-desc">${tr(L, `市や施設が公開している行事 ${list.total}件。申込みは元のページへ。`, `${list.total} events published by the city and venues. Apply on the original page.`)}</p>
     <a class="rs-all" data-region-events-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>
     ${purposeChips}
+    ${feeNote}
     ${topicsUi ? topicChips : catChips}
     ${wardChips}${options.savedFilters?.action ?? ""}
     ${content}

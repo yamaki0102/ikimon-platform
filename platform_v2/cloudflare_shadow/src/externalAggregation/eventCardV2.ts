@@ -106,6 +106,7 @@ const CHIP_LABELS: Record<EventPurposeFilter, [string, string]> = {
   today: ["今日", "Today"],
   weekend: ["今週末", "This weekend"],
   free: ["無料", "Free"],
+  nopaid: ["有料を除く", "Excluding paid"],
   kids: ["子どもと", "With kids"],
   rain: ["雨でも", "Rain or shine"],
   noreserve: ["予約なし", "No booking"],

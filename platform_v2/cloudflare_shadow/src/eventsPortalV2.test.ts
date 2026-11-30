@@ -92,8 +92,8 @@ test("portal renders every section from real data shapes", async (t) => {
   assert.match(html, /data-ep-search/);
   assert.match(html, /placeholder="行事の名前・場所・主催者で探す"/);
   assert.match(html, /data-ep-mic hidden/);
-  assert.equal((html.match(/class="ep-chip[ "]/g) ?? []).length, 5);
-  for (const label of ["今週末", "無料", "子どもと", "雨でも", "予約なし"]) assert.ok(html.includes(`>${label}</a>`), label);
+  assert.equal((html.match(/class="ep-chip[ "]/g) ?? []).length, 6);
+  for (const label of ["今週末", "無料", "有料を除く", "子どもと", "雨でも", "予約なし"]) assert.ok(html.includes(`>${label}</a>`), label);
   assert.doesNotMatch(html, />今日<\/a>/);
   assert.match(html, /<h2 class="ep-h2">近くの行事<\/h2>/);
   const feature = html.match(/<article class="ep-feat"[\s\S]*?<\/article>/)![0];
@@ -272,7 +272,7 @@ test("portal CSS uses only the four brand colors, 44px targets and never breaks 
   assert.match(EVENTS_PORTAL_V2_CSS, /transition:opacity \.25s/);
   assert.match(EVENTS_PORTAL_V2_CSS, /\.ep-mic\{[^}]*width:44px;height:44px/);
   assert.match(EVENTS_PORTAL_V2_CSS, /\.ep-go\{[^}]*min-height:44px/);
-  assert.deepEqual([...PORTAL_CHIPS], ["weekend", "free", "kids", "rain", "noreserve"]);
+  assert.deepEqual([...PORTAL_CHIPS], ["weekend", "free", "nopaid", "kids", "rain", "noreserve"]);
 });
 
 function coreDb() {
@@ -386,4 +386,33 @@ test("portal place line: venue with appended ward and a variant-kanji organizer 
   assert.deepEqual(dedupePlace(venue, organizer), { venue, organizer: "" });
   assert.equal(dedupePlace(venue, "浜松市みどり課").organizer, "浜松市みどり課");
   assert.equal(dedupePlace("佐鳴湖公園", "佐鳴湖の自然を守る会").organizer, "佐鳴湖の自然を守る会");
+});
+
+test("nopaid chip, fee tags and the unstated-fee note", async (t) => {
+  const { computeEventTags } = await import("./externalAggregation/eventFacts");
+  const now = new Date();
+  const tagsOf = (fee_text: string | null, fee_free?: boolean) => computeEventTags({ starts_at: at(1, "10:00"), ends_at: null, fee_text, fee_free }, now);
+  assert.deepEqual(tagsOf("無料").filter((x) => x === "free" || x === "nopaid"), ["free", "nopaid"]);
+  assert.deepEqual(tagsOf("500円").filter((x) => x === "free" || x === "nopaid"), []);
+  assert.deepEqual(tagsOf(null).filter((x) => x === "free" || x === "nopaid"), ["nopaid"]);
+  assert.deepEqual(tagsOf("大人1,000円 子ども無料").filter((x) => x === "free" || x === "nopaid"), []);
+  assert.deepEqual(tagsOf(null, true).filter((x) => x === "free" || x === "nopaid"), ["free", "nopaid"]);
+
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedPortal(sqlite);
+  const run = (sql: string, ...v: unknown[]) => sqlite.prepare(sql).run(...v);
+  run("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,ends_at,status,city_unit_id,updated_at) VALUES ('xe_kidsnofee','o1','p-zoo','こども工作の日',?,?,'active','22130','x')", at(4, "10:00"), at(4, "12:00"));
+  run("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES ('r-xe_kidsnofee','S1','xe_kidsnofee','https://src.example/xe_kidsnofee','event',?,'h','2026-11-20','2026-11-28T01:00:00Z')", JSON.stringify({ kids: true }));
+  run("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event','xe_kidsnofee','r-xe_kidsnofee','official')");
+  const env = envFor(db, "all");
+  const both = (await get(env, `${PAGE}?f=free,kids`)).html;
+  assert.deepEqual(ids(both), ["xe_free"]);
+  assert.match(both, /data-ep-fee-note/);
+  assert.match(both, /料金の記載がない行事 1件は含めていません/);
+  assert.match(both, /href="\/ja\/community\/events\?f=nopaid,kids"/);
+  const nopaid = (await get(env, `${PAGE}?f=nopaid,kids`)).html;
+  assert.deepEqual(ids(nopaid).sort(), ["xe_free", "xe_kidsnofee"]);
+  assert.match(nopaid, /class="ep-chip selected" data-f="nopaid"/);
+  assert.match(nopaid, /有料を除く/);
 });
