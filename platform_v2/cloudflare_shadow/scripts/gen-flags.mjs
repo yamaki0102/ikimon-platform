@@ -73,7 +73,7 @@ export async function generateFlags({ root = process.cwd(), check = false } = {}
   const stale = [];
   for (const [path, content] of generated) {
     const existing = await readFile(join(root, path), 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
-    if (content !== existing) stale.push(path);
+    if (existing === null || content.replaceAll('\r\n', '\n') !== existing.replaceAll('\r\n', '\n')) stale.push(path);
   }
   if (check && stale.length) throw new Error(`Stale generated flags:\n${stale.join('\n')}`);
   if (!check) for (const path of stale) await writeFile(join(root, path), generated.get(path));
