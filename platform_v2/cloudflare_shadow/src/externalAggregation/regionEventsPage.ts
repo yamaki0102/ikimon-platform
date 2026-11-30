@@ -11,8 +11,11 @@ import {
   eventJstDay,
   jstDay,
   loadFirstPhotoByPlaceId,
+  matchesEventPurposeFilters,
   matchesEventQuery,
   parseEventPurposeFilter,
+  parseEventPurposeFilters,
+  toggleEventPurposeFilter,
   parseRawFactMeta,
   resolveEventFeeText,
   type EventPurposeFilter,
@@ -60,7 +63,7 @@ export type RegionEventList = {
   newCount?: number;
   topics?: { key: EventTopicKey; count: number }[];
   ward: string | null;
-  f?: EventPurposeFilter | null;
+  f?: string | null;
   wards: { code: string; name: string }[];
   sources: string[];
   fetched: string;
@@ -77,7 +80,7 @@ type Row = {
   zukan_place_id?: string | null; raw_json?: string | null;
 };
 
-const emptyList = (page = 1, cat: string | null = null, ward: string | null = null, f: EventPurposeFilter | null = null): RegionEventList =>
+const emptyList = (page = 1, cat: string | null = null, ward: string | null = null, f: string | null = null): RegionEventList =>
   ({ items: [], total: 0, page, pages: 1, cat, ward, f, wards: [], sources: [], fetched: "" });
 
 export async function loadRegionEventList(
@@ -102,7 +105,8 @@ export async function loadRegionEventList(
   const topic = topicsOn ? parseEventTopic(opts.topic) : null;
   const catChip = topicsOn ? null : EVENT_CATEGORY_CHIPS.find((c) => c.key === opts.cat) ?? null;
   const wardIn = (opts.ward ?? "").trim();
-  const f = opts.extEventsV2 ? parseEventPurposeFilter(opts.f) : null;
+  const purposeSet = opts.extEventsV2 ? parseEventPurposeFilters(opts.f) : [];
+  const f = purposeSet.length ? purposeSet.join(",") : null;
   const page0 = Math.max(1, Math.floor(Number(opts.page)) || 1);
   try {
     const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
@@ -182,7 +186,7 @@ export async function loadRegionEventList(
             capacity_text: meta.capacity_text ?? null,
           };
         });
-      const byPurpose = f ? mapped.filter((item) => item.tags?.includes(f)) : mapped;
+      const byPurpose = purposeSet.length ? mapped.filter((item) => matchesEventPurposeFilters(item.tags ?? [], purposeSet)) : mapped;
       const topicCounts = new Map<EventTopicKey, number>();
       if (topicsOn) for (const item of byPurpose) { const t = topicById.get(item.event_id)!; topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1); }
       const topicExtra = topicsOn ? { topic, topics: rankEventTopics(topicCounts) } : {};
@@ -291,7 +295,7 @@ export function renderRegionEventsPage(options: {
   const wardChips = list.wards.length > 0
     ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "区", "Ward")}" data-region-events-wards="1">${chip(q({ cat: list.cat, f: list.f }), tr(L, "全域", "All wards"), list.ward === null)}${list.wards.map((w) => chip(q({ cat: list.cat, ward: w.code, f: list.f }), w.name, list.ward === w.code)).join("")}</nav>`
     : "";
-  const purposeChips = v2 ? renderPurposeChips(L, (f, on) => q({ cat: list.cat, ward: list.ward, f: on ? null : f }), list.f ?? null) : "";
+  const purposeChips = v2 ? renderPurposeChips(L, (f) => { const next = toggleEventPurposeFilter(parseEventPurposeFilters(list.f), f); return q({ cat: list.cat, ward: list.ward, f: next.length ? next.join(",") : null }); }, parseEventPurposeFilters(list.f)) : "";
   let heading = "";
   const v2Rows = v2
     ? list.items.filter((c) => /^https?:\/\//i.test(c.url) && c.source_name.trim() !== "").map((c) => renderEventCardV2(L, {
