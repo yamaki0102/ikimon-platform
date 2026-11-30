@@ -1,8 +1,8 @@
 {
  "GET /": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "f44935b98781d4bcb75113e05a854c4875cb2d8864595fc9ff6f657c3ccd8143"
  },
  "GET /healthz": {
   "status": 200,
@@ -75,9 +75,9 @@
   "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
  },
  "POST /api/v1/auth/register": {
-  "status": 400,
+  "status": 403,
   "contentType": "application/json; charset=utf-8",
-  "sha256": "784b4d94a5406d047520756ea63e1a1ad4a7a50dcc156bee534d74e0ae48b45f"
+  "sha256": "7410565be3e74969c1adebcfc7d2b5a3e6527886dde88abd6b2ffa9ff2ffcd62"
  },
  "POST /api/v1/saved-items": {
   "status": 404,
@@ -145,9 +145,9 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /records": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "13e540ebfa4088ab31301ac2444278b4c43529424a7d64b0ecafbc835b346033"
  },
  "GET /record": {
   "status": 404,
@@ -162,7 +162,7 @@
  "GET /observations/obs_missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "17a0f7b128e5234794fef1c6f70d2442375bdca727c24771c04aa77936207337"
+  "sha256": "e22f8fec515e9b51aa24f0600d733b63e78ca6910c1f642fec00915ea0c33d62"
  },
  "GET /map": {
   "status": 404,
@@ -180,9 +180,9 @@
   "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
  },
  "GET /events": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
+  "status": 302,
+  "contentType": null,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
  "GET /events/new": {
   "status": 404,
@@ -195,9 +195,9 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /register": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "ebe1a58fa291ca35a0a205a82be0e13eadca63e1fe07a007136999a4c10b1760"
  },
  "GET /about": {
   "status": 404,
@@ -205,19 +205,19 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /privacy": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
+  "status": 301,
+  "contentType": null,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
  "GET /terms": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
+  "status": 301,
+  "contentType": null,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
  "GET /contact": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
+  "status": 301,
+  "contentType": null,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
  "GET /learn": {
   "status": 404,
@@ -225,19 +225,19 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /en/": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "4075a853c7b04949644fe1da0a951971a098b181d8138308b1e27d8732f39f89"
  },
  "GET /en/records": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "a3e984adef5bc93574be85bf11a88fd7818fca67017db59a96fc7796ec07dc1b"
  },
  "GET /es/": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "19245a8240f5dbebb6afbe1d7714d3aedd791e9230c95a01064bb4134cb04d53"
  },
  "GET /zh-hans/": {
   "status": 404,
@@ -262,7 +262,7 @@
  "GET /places/missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "b498f930d10d70cdab5e07cc180072d051925dc2afa365cfdac7ed7a614a80e9"
+  "sha256": "3e228e70719f8acc300332ddac152366e444454ad6e35d60b442bcfc68d189f5"
  },
  "GET /favicon.ico": {
   "status": 404,
