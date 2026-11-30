@@ -243,7 +243,7 @@ import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
-import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
+import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
@@ -25851,6 +25851,7 @@ async function handleRegionSurfaceRoute(
   if (!speciesList && extEventsV2On(env, session)) data.eventShelfV2 = await loadRegionEventShelfV2(env.OBS_DB, area, new Date(), { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   else if (!speciesList && externalShelvesOn(env, session)) { const ext = await loadRegionExternalEvents(env.OBS_DB, area); data.extEvents = ext.items; data.extEventTotal = ext.total; }
   if (!speciesList && extJobsOn(env, session)) data.jobShelf = await loadRegionJobShelf(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });
+  if (!speciesList && regionPageV1On(env, session)) data.townShelf = await loadCityTownShelf(env.OBS_DB, area);
   if (!regionSurfaceHasContent(data)) return notFound();
   const cspNonce = createHtmlCspNonce();
   const authenticated = Boolean(session && !session.banned);

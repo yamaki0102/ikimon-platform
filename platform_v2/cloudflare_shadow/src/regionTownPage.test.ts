@@ -203,3 +203,44 @@ test("flag off: city page byte-identical and the town path is unrouted; flag on 
   const missing = await worker.fetch(new Request(`${CITY_URL}/town/999999999`), envFor(withTown.db, "all"));
   assert.equal(missing.status, 404);
 });
+
+test("city town shelf: zero-count towns hidden, ordered by records, 12 shown, rest folded, flag off identical", async (t) => {
+  const on = migratedDb();
+  const off = migratedDb();
+  t.after(() => { on.sqlite.close(); off.sqlite.close(); });
+  for (const x of [on, off]) {
+    seedExt(x.sqlite);
+    seedAdmin(x.sqlite);
+    seedRecord(x.sqlite, "c1", "カワセミ", { town: "221350020" });
+    seedRecord(x.sqlite, "c2", "ツバメ", { town: "221350020" });
+    seedRecord(x.sqlite, "c3", "ハチ", { town: TOWN });
+    seedRecord(x.sqlite, "c4", "メジロ", { town: "221350020", level: "hidden" });
+    x.sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('221350030','town','22139','空町','t')").run();
+    for (let i = 0; i < 13; i++) {
+      const code = `2213510${String(i).padStart(2, "0")}`;
+      x.sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES (?,'town','22130',?,'t')").run(code, `町${i}`);
+      seedPlace(x.sqlite, `pp${i}`, `場所${i}`, { town: code });
+    }
+  }
+  const html = await (await worker.fetch(new Request(CITY_URL), envFor(on.db, "all"))).text();
+  assert.match(html, /町から探す/);
+  const codes = [...html.matchAll(/data-region-town-link="(\d{9})"/g)].map((m) => m[1]!);
+  assert.equal(codes.length, 15);
+  assert.deepEqual(codes.slice(0, 2), ["221350020", TOWN]);
+  assert.ok(!codes.includes("221350030"));
+  const [shown, folded] = html.split('data-region-towns-all="1"');
+  assert.equal((shown!.match(/data-region-town-link=/g) ?? []).length, 12);
+  assert.equal((folded!.match(/data-region-town-link=/g) ?? []).length, 3);
+  assert.match(html, /すべての町/);
+  assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/town\/221350020"/);
+  assert.match(html, /記録 2件/);
+  const offHtml = await (await worker.fetch(new Request(CITY_URL), envFor(off.db, "off"))).text();
+  assert.doesNotMatch(offHtml, /町から探す|data-region-town-link/);
+  const base = migratedDb();
+  t.after(() => base.sqlite.close());
+  seedExt(base.sqlite);
+  seedAdmin(base.sqlite);
+  const baseOff = stripNonce(await (await worker.fetch(new Request(CITY_URL), envFor(base.db, "off"))).text());
+  const baseOn = stripNonce(await (await worker.fetch(new Request(CITY_URL), envFor(base.db, "all"))).text());
+  assert.equal(baseOff, baseOn);
+});
