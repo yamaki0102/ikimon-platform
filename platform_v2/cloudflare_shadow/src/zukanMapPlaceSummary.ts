@@ -118,7 +118,7 @@ async function loadImportCandidates(db: Env["OBS_DB"], placeId: string): Promise
   }
 }
 
-async function loadNewCandidates(db: Env["OBS_DB"], placeId: string): Promise<Cand[]> {
+export async function loadNewCandidates(db: Env["OBS_DB"], placeId: string): Promise<Cand[]> {
   try {
     const pairs =
       (

@@ -7,6 +7,7 @@ import { isObservationDetectionEvidence, renderObservationFirstRecordDetailHtml,
 import { resolveLiveSignboardTitle } from "./index";
 import { publicObservationAiFeedback } from "./publicObservationAiPresentation";
 import { recordsDiscoveryDetailHref } from "./recordsDiscoveryContext";
+import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 
 const detail: ObservationFirstRecordDetail = {
   schema: "ikimon.observation-first-record-detail/v1",
@@ -71,6 +72,25 @@ test("authenticated detail can carry the private Saved control without changing 
   assert.match(rendered, /data-zukan-save/);
   assert.match(rendered, /savedContinuityFixture/);
   assert.doesNotMatch(rendered, /予約|応募|参加の申込み/);
+});
+
+test("navRouterHtml emits data-zk-nav-router exactly once for both owner and non-owner while keeping savedScriptHtml non-owner only", () => {
+  const navRouterHtml = zukanNavRouterScriptHtml("nonce-nav");
+  for (const owner of [true, false]) {
+    const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner }, {
+      title: "庭の観察",
+      observedLabel: "2026年7月22日 18:00",
+      note: null,
+      media: [],
+      actionNonce: "nonce-nav",
+      viewerAuthenticated: true,
+      savedControlHtml: '<button data-zukan-save aria-pressed="false"><span>保存</span></button>',
+      savedScriptHtml: '<script>window.savedContinuityFixture = true;</script>',
+      navRouterHtml,
+    });
+    assert.equal((rendered.match(/<script data-zk-nav-router/g) ?? []).length, 1, `owner=${owner}`);
+    assert.equal(rendered.includes("savedContinuityFixture"), !owner, `savedScriptHtml owner=${owner}`);
+  }
 });
 
 test("anonymous proposal sign-in returns to the same language, record and bounded discovery context", () => {
