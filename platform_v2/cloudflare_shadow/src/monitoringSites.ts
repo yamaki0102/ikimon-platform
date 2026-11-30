@@ -45,6 +45,8 @@ export const MONITORING_SITES: readonly MonitoringSite[] = [
   },
 ];
 
+export const MONITORING_PLACE_SITE_IDS: Readonly<Record<string, string>> = { plc_98aaae2aa4bd02fa: "7cb246a5-388b-4acb-b701-2bfd698fac13" };
+export const monitoringSiteIdForPlace = (placeId: string): string | null => MONITORING_PLACE_SITE_IDS[placeId] ?? null;
 export const monitoringSite = (siteId: string): MonitoringSite | null => MONITORING_SITES.find((s) => s.siteId === siteId) ?? null;
 export const pointHasPosition = (p: MonitoringPoint): boolean => p.lat !== null && p.lng !== null && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 export const siteCanShootPoint = (site: MonitoringSite, p: MonitoringPoint): boolean => pointHasPosition(p) || Boolean(site.allowBaselineFromFirstShot);

@@ -111,3 +111,66 @@ export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | nul
   const label = `${title}: ${name}`;
   return `<section class="pbd" data-place-boundary aria-label="${escapeHtml(title)}"><style>.pbd{margin:24px 20px 0;padding:16px;border:1px solid #dde2dc;border-radius:16px;background:#fff;max-width:1080px;box-sizing:border-box}@media(min-width:1160px){.pbd{margin-left:auto;margin-right:auto}}.pbd h2{margin:0 0 10px;font-size:1.125rem;line-height:1.5}.pbd svg{display:block;width:100%;max-width:420px;max-height:320px;height:auto;margin:0 auto;background:#f3f6f2;border-radius:12px}</style><h2>${escapeHtml(title)}</h2><svg viewBox="0 0 ${vw} ${vh}" role="img" aria-label="${escapeHtml(label)}"><path d="${d}" fill="#143f2e" fill-opacity="0.08" stroke="#143f2e" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/></svg></section>`;
 }
+
+export type PlaceMapV4Input = {
+  geometry: PlaceBoundaryGeometry | null | undefined;
+  points: ReadonlyArray<{ lat: number; lng: number; label: string }>;
+  parking: ReadonlyArray<{ lat: number; lng: number; label: string; area?: PlaceBoundaryGeometry | null }>;
+  ariaLabel: string;
+};
+
+export function renderPlaceMapV4Svg(input: PlaceMapV4Input): string {
+  const polys = input.geometry ? placeBoundaryPolygons(input.geometry) : [];
+  const areas = input.parking.map((p) => (p.area ? placeBoundaryPolygons(p.area) : []));
+  const coords: Array<[number, number]> = [];
+  for (const poly of [...polys, ...areas.flat()]) for (const ring of poly) for (const pt of ring) if (pt[0] !== undefined && pt[1] !== undefined) coords.push([pt[0], pt[1]]);
+  for (const p of input.points) coords.push([p.lng, p.lat]);
+  for (const p of input.parking) coords.push([p.lng, p.lat]);
+  if (coords.length === 0) return "";
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const [lng, lat] of coords) {
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  const kx = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
+  const w = Math.max((maxLng - minLng) * kx, 1e-9);
+  const h = Math.max(maxLat - minLat, 1e-9);
+  const vw = 335;
+  const padX = 40;
+  const padY = 34;
+  const maxH = 260;
+  const scale = Math.min((vw - padX * 2) / w, (maxH - padY * 2) / h);
+  const vh = Math.round(Math.max(h * scale + padY * 2, 150));
+  const offX = (vw - w * scale) / 2;
+  const offY = (vh - h * scale) / 2;
+  const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
+  const px = (lng: number) => offX + (lng - minLng) * kx * scale;
+  const py = (lat: number) => offY + (maxLat - lat) * scale;
+  const pathOf = (list: number[][][][]) => list.map((poly) => poly.map((ring) =>
+    "M" + ring
+      .filter((pt): pt is [number, number] => pt[0] !== undefined && pt[1] !== undefined)
+      .map(([lng, lat]) => `${fmt(px(lng))} ${fmt(py(lat))}`)
+      .join("L") + "Z",
+  ).join("")).join("");
+  const chip = (cx: number, cy: number, text: string, fontSize: number) => {
+    const width = Math.ceil(text.length * fontSize * 0.95 + 18);
+    return `<rect x="${fmt(cx - width / 2)}" y="${fmt(cy)}" width="${width}" height="${fontSize + 9}" rx="${fmt((fontSize + 9) / 2)}" fill="#FFFFFF" stroke="#DDE2DC"/><text x="${fmt(cx)}" y="${fmt(cy + fontSize + 1)}" text-anchor="middle" font-size="${fontSize}" font-weight="700" fill="#17211B">${escapeHtml(text)}</text>`;
+  };
+  const parts: string[] = [`<rect x="0" y="0" width="${vw}" height="${vh}" fill="#F7F7F3"/>`];
+  if (polys.length > 0) parts.push(`<path d="${pathOf(polys)}" fill="#FFFFFF" stroke="#143F2E" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/>`);
+  input.parking.forEach((p, i) => {
+    const area = areas[i];
+    if (area && area.length > 0) parts.push(`<path d="${pathOf(area)}" fill="#143F2E" fill-opacity="0.12" stroke="#143F2E" stroke-width="1.5" stroke-dasharray="4 3" fill-rule="evenodd"/>`);
+  });
+  for (const p of input.points) {
+    const cx = px(p.lng), cy = py(p.lat);
+    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="14" fill="#143F2E"/><circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="5" fill="#FFFFFF"/>${chip(cx, cy + 18, p.label, 12)}`);
+  }
+  for (const p of input.parking) {
+    const cx = px(p.lng), cy = py(p.lat);
+    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="13" fill="#143F2E"/><text x="${fmt(cx)}" y="${fmt(cy + 5.5)}" text-anchor="middle" font-size="15" font-weight="800" fill="#FFFFFF">P</text>${chip(cx, cy + 17, p.label, 11.5)}`);
+  }
+  return `<svg viewBox="0 0 ${vw} ${vh}" width="100%" role="img" aria-label="${escapeHtml(input.ariaLabel)}">${parts.join("")}</svg>`;
+}

@@ -35039,3 +35039,95 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
   assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/invasive<\/loc>/);
   assert.match(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
 });
+
+test("place page v4 switch: only rolled-in viewers get v4, v4 is never publicly cached, switch off leaves the page untouched", async () => {
+  const { env, core, obs } = createEnv();
+  const session = (token: string, userId: string) => {
+    const hash = createHash("sha256").update(token).digest("hex");
+    core.authSessions.set(hash, { token_hash: hash, user_id: userId, display_name: userId, role_name: "Observer", rank_label: null, banned: 0, expires_at: "2099-01-01T00:00:00.000Z", last_used_at: null });
+    return { cookie: `ikimon_v2_session=${token}` };
+  };
+  const journey = session("pv4-journey", "user_journey_synthetic");
+  const other = session("pv4-other", "user_other_1");
+  const placeId = "plc_98aaae2aa4bd02fa";
+  const geometry = JSON.stringify({ type: "Polygon", coordinates: [[[137.73, 34.81], [137.74, 34.81], [137.74, 34.82], [137.73, 34.82], [137.73, 34.81]]] });
+  const searchRow = {
+    place_id: placeId, canonical_name: "連理の木の下で", canonical_name_normalized: "連理の木の下で", place_kind: "other_named_area", locality_label: "静岡県浜松市",
+    verification_status: "verified", official_status: "official", aliases_json: "", matched_alias_normalized: null, boundary_geojson: geometry, boundary_precision: "exact", boundary_confidence: 0.9,
+    bbox_west: 137.73, bbox_south: 34.81, bbox_east: 137.74, bbox_north: 34.82, source_type: "moe_30by30", source_id: "moe:1", source_url: null, source_confidence: 0.9,
+    source_verification_status: "source_verified", source_last_checked_at: "2026-11-20T00:00:00Z", osm_source_id: null,
+  };
+  const registeredPlace = {
+    place_id: placeId, canonical_name: "連理の木の下で", locality_label: "静岡県浜松市", place_kind: "other_named_area", verification_status: "verified", official_status: "official",
+    public_summary: null, recording_policy: "check_rules", public_location_mode: "place", contribution_cta_mode: "check_rules", official_rule_url: null, policy_verification_status: "verified",
+  };
+  const originalPrepare = obs.prepare.bind(obs);
+  obs.prepare = ((query: string) => {
+    const normalized = normalize(query);
+    let values: D1Value[] = [];
+    const statement = {
+      bind(...next: D1Value[]) { values = next; return statement; },
+      async all<T>() {
+        if (normalized.includes("FROM places p") && normalized.includes("p.canonical_name_normalized")) return { results: [searchRow as unknown as T] };
+        if (normalized.startsWith("SELECT alias, language_code FROM place_aliases")) return { results: [] as T[] };
+        if (normalized.startsWith("SELECT source_type, source_id, source_url, source_confidence")) return { results: [{ source_type: "moe_30by30", source_id: "moe:1", source_url: null, source_confidence: 0.9, verification_status: "source_verified", last_checked_at: "2026-11-20T00:00:00Z" } as unknown as T] };
+        if (normalized.includes("FROM place_facilities") || normalized.includes("FROM place_content_items") || normalized.includes("FROM public_map_snapshot_records_v1") || normalized.includes("FROM record_place_memberships m") || normalized.includes("FROM place_memory_entries") || normalized.includes("FROM place_category_assignments")) return { results: [] as T[] };
+        return originalPrepare(query).bind(...values).all<T>();
+      },
+      async first<T>() {
+        if (normalized.includes("FROM place_source_references ps JOIN places p") || normalized.startsWith("SELECT p.place_id, p.canonical_name, p.locality_label")) return registeredPlace as unknown as T;
+        if (normalized.startsWith("SELECT boundary_geojson, confidence, precision_kind")) return { boundary_geojson: geometry, confidence: 0.9, precision_kind: "exact", bbox_west: 137.73, bbox_south: 34.81, bbox_east: 137.74, bbox_north: 34.82 } as unknown as T;
+        return originalPrepare(query).bind(...values).first<T>();
+      },
+    };
+    return statement as unknown as FakeStatement;
+  }) as typeof obs.prepare;
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const allow = JSON.stringify({ PLACE_PAGE_V4_ENABLED: { state: "allowlist", allowlist: ["user_journey_synthetic"], expiresOn: day(7), removeBy: day(14) } });
+  const forOthers = JSON.stringify({ PLACE_PAGE_V4_ENABLED: { state: "allowlist", allowlist: ["someone-else"], expiresOn: day(7), removeBy: day(14) } });
+  const get = async (rollouts: string | undefined, path: string, headers: Record<string, string> = {}) => {
+    const response = await worker.fetch(new Request(`https://zukan.earth${path}`, { headers }), { ...env, ENVIRONMENT: "production", ZUKAN_FEATURE_ROLLOUTS: rollouts });
+    return { response, html: await response.text() };
+  };
+  const markup = (html: string) => html.replace(/<script\b[\s\S]*?<\/script>/g, "").replace(/<style\b[\s\S]*?<\/style>/g, "");
+  try {
+    const path = `/ja/places/${placeId}`;
+    const off = await get(undefined, path);
+    assert.equal(off.response.status, 200);
+    assert.equal(off.html.includes("data-place-v4"), false);
+    assert.match(off.response.headers.get("cache-control") ?? "", /^public/);
+    assert.equal(off.response.headers.get("content-security-policy"), null);
+
+    const notRolledIn = await get(allow, path);
+    assert.equal(notRolledIn.html, off.html, "logged-out under an allowlist is byte-identical to the switch being off");
+    const otherUser = await get(allow, path, other);
+    assert.equal(otherUser.html.includes("data-place-v4"), false);
+    const forOthersOnly = await get(forOthers, path, journey);
+    assert.equal(forOthersOnly.html.includes("data-place-v4"), false);
+
+    const on = await get(allow, path, journey);
+    assert.equal(on.response.status, 200);
+    assert.match(on.html, /data-place-v4/);
+    assert.equal(on.response.headers.get("cache-control"), "private, no-store");
+    const csp = on.response.headers.get("content-security-policy") ?? "";
+    const nonce = /'nonce-([^']+)'/.exec(csp)?.[1];
+    assert.ok(nonce, "CSP nonce present");
+    const scripts = [...on.html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
+    assert.ok(scripts.length > 0);
+    assert.ok(scripts.every((tag) => tag.includes(`nonce="${nonce}"`)), "every script carries the nonce");
+    assert.doesNotMatch(markup(on.html), /<[^>]*\son[a-z]+\s*=/i);
+    assert.match(on.html, /自然共生サイト/);
+    assert.match(on.html, /Googleマップで開く/);
+
+    const guestView = await get(allow, `${path}?as=guest`, journey);
+    assert.match(guestView.html, /data-place-v4/);
+    assert.equal(guestView.response.headers.get("cache-control"), "private, no-store");
+    assert.match(guestView.html, /\/ja\/login\?redirect=/);
+
+    const english = await get(allow, `/en/places/${placeId}`, journey);
+    assert.equal(english.html.includes("data-place-v4"), false);
+    assert.equal(english.response.headers.get("content-security-policy"), null);
+  } finally {
+    obs.prepare = originalPrepare;
+  }
+});
