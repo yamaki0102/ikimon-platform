@@ -40,7 +40,7 @@ export type RegionJobShelf = { items: JobCard[]; total: number };
 
 export const JOB_SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
   WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND})`;
-const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
+export const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
 
 type RecordRow = {
   item_id: string;
@@ -85,7 +85,7 @@ export function dayLabel(lang: Lang, iso: string): string {
   return lang === "ja" ? `${p.month}月${p.day}日` : `${p.month}/${p.day}`;
 }
 
-async function loadRefs(db: Db, ids: readonly string[]): Promise<Map<string, JobSourceRef[]>> {
+export async function loadRefs(db: Db, ids: readonly string[]): Promise<Map<string, JobSourceRef[]>> {
   const map = new Map<string, JobSourceRef[]>();
   if (ids.length === 0) return map;
   const rows = (await db.prepare(

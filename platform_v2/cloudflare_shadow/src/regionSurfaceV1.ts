@@ -58,7 +58,7 @@ const GROUP_LABELS_EN: Readonly<Record<string, string>> = {
 const groupLabel = (g: string, lang: Lang): string => (lang === "ja" ? GROUP_LABELS[g] ?? "その他" : GROUP_LABELS_EN[g] ?? "Other");
 const GROUP_ORDER = ["plant", "bird", "insect", "amphibian_reptile", "mammal", "fungi", "other"];
 
-const PLACE_KIND_LABELS: Readonly<Record<string, string>> = {
+export const PLACE_KIND_LABELS: Readonly<Record<string, string>> = {
   park: "公園",
   shrine: "神社",
   temple: "寺",
@@ -69,7 +69,7 @@ const PLACE_KIND_LABELS: Readonly<Record<string, string>> = {
   facility: "施設",
 };
 
-const PLACE_KIND_LABELS_EN: Readonly<Record<string, string>> = {
+export const PLACE_KIND_LABELS_EN: Readonly<Record<string, string>> = {
   park: "Park",
   shrine: "Shrine",
   temple: "Temple",

@@ -27,12 +27,13 @@ import * as flag25 from "./PLACE_REGISTER_ENABLED";
 import * as flag26 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
 import * as flag27 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
 import * as flag28 from "./RECORD_READER_MODES_ENABLED";
-import * as flag29 from "./REGION_SEASON_ENABLED";
-import * as flag30 from "./REGION_SURFACE_V1_ENABLED";
-import * as flag31 from "./SEARCH_V2_ENABLED";
-import * as flag32 from "./SHOP_PHOTO_PERK_ENABLED";
-import * as flag33 from "./SPECIES_READER_LAYER_ENABLED";
-import * as flag34 from "./SPECIES_SURFACE_V1_ENABLED";
+import * as flag29 from "./REGION_PAGE_V1_ENABLED";
+import * as flag30 from "./REGION_SEASON_ENABLED";
+import * as flag31 from "./REGION_SURFACE_V1_ENABLED";
+import * as flag32 from "./SEARCH_V2_ENABLED";
+import * as flag33 from "./SHOP_PHOTO_PERK_ENABLED";
+import * as flag34 from "./SPECIES_READER_LAYER_ENABLED";
+import * as flag35 from "./SPECIES_SURFACE_V1_ENABLED";
 
 export const FLAG_DEFINITIONS = [
   { ...flag0, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
@@ -70,6 +71,7 @@ export const FLAG_DEFINITIONS = [
   { ...flag32, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag33, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag34, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
+  { ...flag35, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
 ] as const;
 
 export const PROTOTYPE_FLAGS = [
@@ -108,4 +110,5 @@ export const PROTOTYPE_FLAGS = [
   { flag: flag32.flag, feature: flag32.feature, lane: flag32.lane, path: flag32.path, stagingEnabled: flag32.staging },
   { flag: flag33.flag, feature: flag33.feature, lane: flag33.lane, path: flag33.path, stagingEnabled: flag33.staging },
   { flag: flag34.flag, feature: flag34.feature, lane: flag34.lane, path: flag34.path, stagingEnabled: flag34.staging },
+  { flag: flag35.flag, feature: flag35.feature, lane: flag35.lane, path: flag35.path, stagingEnabled: flag35.staging },
 ] as const;
