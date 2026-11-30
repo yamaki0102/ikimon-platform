@@ -232,6 +232,7 @@ import { handleMonitoringRoute } from "./monitoringRoutes";
 import { handleWalkRoute } from "./monitoringCandidatesPage";
 import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
 import { loadPlaceNatureChangeMetrics } from "./placeNatureChangeMetrics";
+import { writeSurveyEventIfCompleteChecklist } from "./zukanSurveyEventWrite";
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
@@ -30673,6 +30674,31 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     effortMinutes: effortMinutesOrNull(input.sourcePayload?.effort_minutes),
     targetTaxaScope: normalizeOptionalText(input.targetTaxaScope)
   });
+
+  const completeChecklistFlag = (input as { completeChecklistFlag?: unknown }).completeChecklistFlag === true
+    || input.sourcePayload?.complete_checklist_flag === true;
+  if (completeChecklistFlag) {
+    await writeSurveyEventIfCompleteChecklist(env.CORE_DB as never, {
+      visitId,
+      placeId,
+      fieldId: civicContext?.fieldId ?? null,
+      siteName: normalizeOptionalText(input.siteName),
+      observedAt: input.observedAt,
+      completeChecklistFlag,
+      effortMinutes: effortMinutesOrNull(
+        input.sourcePayload?.effort_minutes ?? (input as { effortMinutes?: unknown }).effortMinutes,
+      ),
+      taxonLabel,
+      taxon: input.taxon ?? null,
+      subjects: input.subjects ?? [],
+    }).catch((error) => {
+      console.warn(JSON.stringify({
+        message: "zukan_survey_event_write_skipped",
+        visitId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    });
+  }
 
   if (!locationUnset) await autoMatchObservationToActiveRalliesNative(env, {
     userId: input.userId,
