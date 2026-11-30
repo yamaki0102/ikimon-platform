@@ -189,8 +189,19 @@ function coreName(s: string): string {
   return s.split("（")[0]!.split("(")[0]!.trim();
 }
 
+function cleanVenueName(venue: string): string {
+  const m = venue.match(/^(.+?[（(].+?[）)])(.+)$/);
+  if (!m) return venue;
+  const head = m[1]!;
+  const tail = m[2]!.trim();
+  if (!tail) return venue;
+  const tailCore = coreName(tail);
+  if (tailCore && head.includes(tailCore)) return head;
+  return venue;
+}
+
 function placeLines(ctx: Ctx, i: PortalItem): string {
-  const venue = i.venue?.trim() ?? "";
+  const venue = i.venue ? cleanVenueName(i.venue.trim()) : "";
   let organizer = i.organizer?.trim() ?? "";
   if (venue && organizer) {
     const orgCore = coreName(organizer);
@@ -386,8 +397,8 @@ export const EVENTS_PORTAL_V2_CSS = `
 .ep-pl{margin:2px 0 0;font-size:14px;font-weight:700;color:#55615A}
 .ep-dr{margin:2px 0 0;font-size:13px;font-weight:700;color:#55615A}
 .ep-own{display:inline-block;margin-top:6px;padding:1px 8px;font-size:12.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:6px}
-.ep-src{display:flex;align-items:flex-start;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid #55615A}
-.ep-from{font-size:12.5px;font-weight:600;color:#55615A}
+.ep-src{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid #55615A}
+.ep-from{flex:1 1 180px;min-width:0;font-size:12.5px;font-weight:600;color:#55615A}
 .ep-go{position:relative;z-index:1;display:inline-flex;align-items:center;margin-left:auto;min-height:44px;margin-top:-8px;margin-bottom:-8px;padding:0 2px;font-size:13.5px;font-weight:800;color:#143F2E;text-decoration:underline;white-space:nowrap}
 .ep-tile{flex:0 0 54px;height:fit-content;padding:7px 0 6px;text-align:center;color:#143F2E;border:1.5px solid #143F2E;border-radius:11px}
 .ep-tile span{display:block}
