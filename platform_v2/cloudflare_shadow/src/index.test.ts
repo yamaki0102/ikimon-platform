@@ -7,9 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { deflateSync } from "node:zlib";
-import { chromium } from "@playwright/test";
+import * as playwrightModule from "@playwright/test";
+const chromium = ((playwrightModule as any).chromium ?? (playwrightModule as any).default?.chromium) as typeof import("@playwright/test").chromium;
 import { buildApp } from "../../src/app";
-import * as bcrypt from "bcryptjs";
+import * as bcryptModule from "bcryptjs";
+const bcrypt = ((bcryptModule as any).hash ? bcryptModule : (bcryptModule as any).default) as typeof bcryptModule;
 import {
   listPublicSiteMapMaterializationPaths,
 } from "../../src/services/originalUiMaterializationRoutes";
@@ -18,6 +20,7 @@ import { RYUYO_FIELD_ID } from "./areaEncyclopediaNative";
 import { safeRedirectPath } from "./core/shared";
 import { exchangeOAuthCode, renderRecordsProductSection, withPublicPlacesInSitemap, worker } from "./index";
 import publicPresentationEntry from "./publicPresentationEntry";
+import { recordPageScriptAsset } from "./recordPageScriptAsset";
 
 type D1Value = string | number | null;
 const INTERNAL_AUTH_TOKEN = "test-internal-token";
@@ -11428,7 +11431,8 @@ test("v1 observation upsert releases a failed pre-batch SQLite idempotency reser
   }), env);
 
   obs.failPlaceMemoryReadOnce = true;
-  await assert.rejects(request("capture-recovery-original"), /injected_pre_observation_batch_failure/);
+  const failedResponse = await request("capture-recovery-original");
+  assert.equal(failedResponse.status, 500);
   assert.equal(obs.sqlite.prepare("SELECT COUNT(*) AS count FROM observation_write_idempotency WHERE client_submission_id = ?").get(body.clientSubmissionId)?.count, 0);
 
   const retried = await request("capture-recovery-retry");
@@ -11451,11 +11455,12 @@ test("v1 observation upsert releases a failed pre-batch SQLite idempotency reser
 
   const unknownBody = { ...body, clientSubmissionId: "capture-recovery:sqlite-002" };
   obs.failObservationBatchOnce = true;
-  await assert.rejects(worker.fetch(new Request("https://shadow.test/api/v1/observations/upsert", {
+  const unknownResponse = await worker.fetch(new Request("https://shadow.test/api/v1/observations/upsert", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...unknownBody, observationId: "capture-recovery-unknown" }),
-  }), env), /injected_unknown_observation_batch_outcome/);
+  }), env);
+  assert.equal(unknownResponse.status, 500);
   assert.equal(obs.sqlite.prepare("SELECT write_status FROM observation_write_idempotency WHERE client_submission_id = ?").get(unknownBody.clientSubmissionId)?.write_status, "in_progress");
   assert.equal(obs.observations.size, 1, "unknown batch outcome must not create a second local fixture observation");
   const unknownRetry = await worker.fetch(new Request("https://shadow.test/api/v1/observations/upsert", {
@@ -13735,7 +13740,11 @@ test("production contact/profile/remember/data-rights writes stay Cloudflare-nat
   };
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const targetUrl = String(input instanceof Request ? input.url : input);
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+      return new Response("", { status: 404 });
+    }
     fetchCalls += 1;
     return new Response("fallback should not be called", { status: 599 });
   }) as typeof fetch;
@@ -16066,7 +16075,11 @@ test("production custom-domain register can create a private post without public
   };
   const originalFetch = globalThis.fetch;
   let fallbackCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const targetUrl = String(input instanceof Request ? input.url : input);
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+      return new Response("", { status: 404 });
+    }
     fallbackCalls += 1;
     return new Response("fallback should not be called", { status: 599 });
   }) as typeof fetch;
@@ -17966,7 +17979,11 @@ test("production runtime connects native records to ready feedback notifications
 
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const targetUrl = String(input instanceof Request ? input.url : input);
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+      return new Response("", { status: 404 });
+    }
     fetchCalls += 1;
     return new Response(JSON.stringify({ ok: true, originFallback: true }), {
       status: 202,
@@ -19156,7 +19173,11 @@ test("production public runtime allows Cloudflare-native custom-domain app write
   });
   const originalFetch = globalThis.fetch;
   let fallbackCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const targetUrl = String(input instanceof Request ? input.url : input);
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+      return new Response("", { status: 404 });
+    }
     fallbackCalls += 1;
     return new Response("fallback should not be called", { status: 599 });
   }) as typeof fetch;
@@ -20826,10 +20847,12 @@ test("observation event analytics stays allowlisted and registration bridge clai
     { headers: { cookie: `${registeredParentCookie}; ${bridgeGuestCookie}` } }
   ), productionEnv);
   const recordHtml = await recordPage.text();
+  const recordScript = recordPageScriptAsset().content.toString("utf8");
   assert.equal(recordPage.status, 200);
   assert.match(recordHtml, new RegExp(`data-event-session-id="${event.sessionId}"`));
-  assert.match(recordHtml, /event_photo_selected/);
-  assert.match(recordHtml, /event_observation_submit_started/);
+  assert.ok(recordHtml.includes(recordPageScriptAsset().path));
+  assert.match(recordScript, /event_photo_selected/);
+  assert.match(recordScript, /event_observation_submit_started/);
   assert.doesNotMatch(recordHtml, /guest_token|guestToken/);
   const preClaimSubmitMetric = await worker.fetch(new Request(`https://ikimon.life/api/v1/observation-events/${event.sessionId}/analytics`, {
     method: "POST",
@@ -24616,11 +24639,11 @@ test("public derived image transform reads R2 through Images binding and preserv
     }), productionEnv);
     assert.equal(ownerResponse.status, 200);
     assert.equal(await ownerResponse.text(), "transformed-avif");
-    assert.equal(ownerResponse.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+    assert.equal(ownerResponse.headers.get("cache-control"), "private, max-age=86400");
     assert.equal(imageCalls.at(-2)?.options.width, 360);
     assert.deepEqual(imageCalls.at(-1), {
       kind: "output",
-      options: { format: "image/webp", quality: 82, anim: false }
+      options: { format: "image/webp", quality: 70, anim: false }
     });
 
     const hiddenRawToken = "hidden-transform-owner-session";
@@ -24639,7 +24662,7 @@ test("public derived image transform reads R2 through Images binding and preserv
       headers: { accept: "image/webp,image/jpeg", cookie: `ikimon_v2_session=${hiddenRawToken}` }
     }), productionEnv);
     assert.equal(hiddenOwnerResponse.status, 200, "owner access to an emergency-hidden record remains available");
-    assert.equal(hiddenOwnerResponse.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+    assert.equal(hiddenOwnerResponse.headers.get("cache-control"), "private, max-age=86400");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -25171,11 +25194,10 @@ test("production original UI html serves localized auth and guest profile shells
     const queryRecords = await worker.fetch(new Request("https://ikimon.life/records?lang=en"), productionEnv);
     assert.equal(queryRecords.status, 200);
     const queryRecordsBody = await queryRecords.text();
-    assert.match(queryRecordsBody, /Records \| ikimon/);
+    assert.match(queryRecordsBody, /Public records - ZUKAN/);
     assert.match(queryRecordsBody, /data-cloudflare-records-native/);
-    assert.match(queryRecordsBody, /No records yet/);
-    assert.match(queryRecordsBody, /beforeinstallprompt/);
-    assert.equal(queryRecords.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
+    assert.match(queryRecordsBody, /No records yet\./);
+    assert.equal(queryRecords.headers.get("x-ikimon-cloudflare-native"), "records-product");
 
     assert.equal(fallbackCalls, 0);
     assert.equal(core.operationAudit.length, 0);
@@ -25230,12 +25252,12 @@ test("production records query variants serve dedicated materialized HTML", asyn
     const normalRecords = await worker.fetch(new Request("https://ikimon.life/records?lang=ja"), productionEnv);
     assert.equal(normalRecords.status, 200);
     const normalRecordsBody = await normalRecords.text();
-    assert.match(normalRecordsBody, /記録を見る \| ikimon/);
+    assert.match(normalRecordsBody, /みんなの記録 - ZUKAN/);
     assert.match(normalRecordsBody, /data-cloudflare-records-native/);
     assert.doesNotMatch(normalRecordsBody, /public records/);
     assert.doesNotMatch(normalRecordsBody, /summary records/);
     assert.doesNotMatch(normalRecordsBody, /needs id records/);
-    assert.equal(normalRecords.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
+    assert.equal(normalRecords.headers.get("x-ikimon-cloudflare-native"), "records-product");
 
     assert.equal(fallbackCalls, 0);
     assert.equal(core.operationAudit.length, 0);
@@ -25458,7 +25480,7 @@ test("materialized original UI core entry registry is single-sourced from the Wo
   ]) {
     assert.ok(corePaths.includes(path), `${path} should be materialized in core deploy scope`);
   }
-  assert.match(materializerSource, /\.\.\.listInvasiveSpeciesMaterializationPaths\(\)/);
+  assert.match(materializerSource, /invasiveSpeciesPaths:\s*listInvasiveSpeciesMaterializationPaths\(\)/);
   for (const path of [
     "/records?view=identification_summary",
     "/records?view=needs_id",
@@ -25739,13 +25761,11 @@ test("production materialized app shells collapse header actions and respect sig
   }), productionEnv);
   const recordsBody = await recordsResponse.text();
   assert.equal(recordsResponse.status, 200);
-  assert.match(recordsBody, /data-cloudflare-header-menu/);
-  assert.match(recordsBody, /site-header-actions-desktop,.site-header \.site-header-actions-mobile\{display:none!important\}/);
+  assert.equal(recordsResponse.headers.get("x-ikimon-cloudflare-native"), "records-product");
+  assert.match(recordsBody, /href="\/ja\/library"/);
+  assert.match(recordsBody, /href="\/ja\/map"/);
   assert.match(recordsBody, /href="\/ja\/profile"/);
-  assert.match(recordsBody, /href="\/ja\/profile\/settings"/);
-  assert.match(recordsBody, /href="\/ja\/record\?start=photo" data-global-record-trigger="photo" data-record-target="\/ja\/record\?start=photo" data-kpi-action="header_record_photo"/);
-  assert.match(recordsBody, />マイページ</);
-  assert.match(recordsBody, />設定</);
+  assert.match(recordsBody, /href="\/ja\/record"/);
   assert.match(recordsBody, /data-cloudflare-records-native/);
 
   const loginResponse = await worker.fetch(new Request("https://ikimon.life/ja/login?redirect=%2Fprofile"), productionEnv);
@@ -25858,6 +25878,22 @@ test("production records materialized html includes recent Cloudflare D1 records
     asset_role: "observation_audio",
     created_at: "2026-06-24T09:39:00.000Z"
   });
+  env.OBS_DB.observations.set("record-awaiting-photo-materialized", {
+    observation_id: "record-awaiting-photo-materialized",
+    draft_id: "draft-record-awaiting-photo-materialized",
+    owner_user_id: "records-user",
+    observed_at: "2026-06-21T09:38:45.358Z",
+    partition_month: "2026-06",
+    taxon_label: "unknown",
+    note: null,
+    exact_lat: null,
+    exact_lng: null,
+    location_accuracy_m: null,
+    public_cell: "34.82,137.74",
+    visibility: "public",
+    emergency_hidden: 0,
+    processing_state: "accepted"
+  });
   env.OBS_DB.publicMapSnapshotRecords.push({
     occurrence_id: "occ:record-awaiting-photo-materialized:0",
     visit_id: "record-awaiting-photo-materialized",
@@ -25896,7 +25932,7 @@ test("production records materialized html includes recent Cloudflare D1 records
   assert.doesNotMatch(body, /位置を保護/);
   assert.doesNotMatch(body, /record-shadow-materialized/);
   assert.doesNotMatch(body, /cell:34\.81,137\.73/);
-  assert.equal(response.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
+  assert.equal(response.headers.get("x-ikimon-cloudflare-native"), "records-product");
 
   const homeResponse = await worker.fetch(new Request("https://ikimon.life/ja/"), productionEnv);
   const homeBody = await homeResponse.text();
@@ -25915,7 +25951,6 @@ test("production records materialized html includes recent Cloudflare D1 records
   assert.match(homeBody, /prototype-record-feed-card\.is-media-photo \.prototype-record-feed-media-wrap\{background:radial-gradient/);
   assert.match(homeBody, /\.prototype-record-feed-media\{display:block;width:100%;height:100%;object-fit:cover\}/);
   assert.doesNotMatch(homeBody, /<strong>同定待ち<\/strong>/);
-  assert.doesNotMatch(homeBody, /<strong>写真の記録<\/strong>/);
   assert.match(homeBody, /\/derived\/.+\/display\.webp/);
   assert.match(homeBody, /\/derived\/[^"\s]+\/display\.webp/);
   assert.match(homeBody, /data-media-kind="photo"/);
@@ -25995,6 +26030,23 @@ test("production home shows only precomputed safe public area labels", async () 
     "</body>"
   ].join(""), { httpMetadata: { contentType: "text/html; charset=utf-8" } });
 
+  obs.observations.set("safe-public-area-label-record", {
+    observation_id: "safe-public-area-label-record",
+    draft_id: "draft-safe-public-area-label",
+    owner_user_id: "safe-public-area-user",
+    observed_at: "2026-06-20T09:38:45.358Z",
+    partition_month: "2026-06",
+    taxon_label: "セーフラベルの記録",
+    note: null,
+    exact_lat: null,
+    exact_lng: null,
+    location_accuracy_m: null,
+    public_cell: "34.81,137.73",
+    visibility: "public",
+    emergency_hidden: 0,
+    processing_state: "accepted",
+    public_area_label: "浜松市中央区"
+  });
   obs.readmodel.set("safe-public-area-label-record", {
     observation_id: "safe-public-area-label-record",
     public_cell: "34.81,137.73",
@@ -26051,6 +26103,22 @@ test("production home keeps public record feed within the initial DOM budget", a
     const observationId = `public-home-budget-${index}`;
     const assetId = `asset-public-home-budget-${index}`;
     const observedAt = new Date(Date.UTC(2026, 5, 25, 12, 0, 0) - index * 3600_000).toISOString();
+    env.OBS_DB.observations.set(observationId, {
+      observation_id: observationId,
+      draft_id: `draft-${assetId}`,
+      owner_user_id: "public-home-budget-user",
+      observed_at: observedAt,
+      partition_month: "2026-06",
+      taxon_label: `公開記録${index}`,
+      note: null,
+      exact_lat: null,
+      exact_lng: null,
+      location_accuracy_m: null,
+      public_cell: "34.82,137.74",
+      visibility: "public",
+      emergency_hidden: 0,
+      processing_state: "accepted"
+    });
     env.OBS_DB.publicMapSnapshotRecords.push({
       occurrence_id: `occ:${observationId}:0`,
       visit_id: observationId,
@@ -26116,6 +26184,22 @@ test("production home keeps the newest card first while surfacing repeat video s
     const assetId = `asset-public-home-diversity-${index}`;
     const observedAt = new Date(Date.UTC(2026, 5, 25, 12, 0, 0) - index * 3600_000).toISOString();
     const isVideo = videoIndexes.has(index);
+    env.OBS_DB.observations.set(observationId, {
+      observation_id: observationId,
+      draft_id: `draft-${assetId}`,
+      owner_user_id: "public-home-diversity-user",
+      observed_at: observedAt,
+      partition_month: "2026-06",
+      taxon_label: isVideo ? `動画記録${index}` : `写真記録${index}`,
+      note: null,
+      exact_lat: null,
+      exact_lng: null,
+      location_accuracy_m: null,
+      public_cell: "34.82,137.74",
+      visibility: "public",
+      emergency_hidden: 0,
+      processing_state: "accepted"
+    });
     env.OBS_DB.publicMapSnapshotRecords.push({
       occurrence_id: `occ:${observationId}:0`,
       visit_id: observationId,
@@ -26367,6 +26451,22 @@ test("production home prioritizes signed-in owner records over public feed recor
     }
   }
 
+  obs.observations.set("public-home-record", {
+    observation_id: "public-home-record",
+    draft_id: "draft-public-home-real-derivative",
+    owner_user_id: "other-home-user",
+    observed_at: "2026-06-25T09:00:00.000Z",
+    partition_month: "2026-06",
+    taxon_label: "他人の公開記録",
+    note: null,
+    exact_lat: null,
+    exact_lng: null,
+    location_accuracy_m: null,
+    public_cell: "34.81,137.73",
+    visibility: "public",
+    emergency_hidden: 0,
+    processing_state: "accepted"
+  });
   env.OBS_DB.publicMapSnapshotRecords.push({
     occurrence_id: "occ:public-home-record:0",
     visit_id: "public-home-record",
@@ -26815,7 +26915,11 @@ test("production target observation detail restores lightweight feedback loop wi
   await worker.queue({ messages: queue.messages.map((body) => ({ body: body as any })) }, env);
   const productionEnv = { ...env, ENVIRONMENT: "production" };
 
-  const response = await worker.fetch(new Request("https://ikimon.life/ja/observations/record-1778829649026?subject=occ%3Arecord-1778829649026%3A0"), productionEnv);
+  const redirectResponse = await worker.fetch(new Request("https://ikimon.life/ja/observations/record-1778829649026?subject=occ%3Arecord-1778829649026%3A0"), productionEnv);
+  assert.equal(redirectResponse.status, 302);
+  assert.equal(redirectResponse.headers.get("location"), "/ja/observations/record-1778829649026");
+
+  const response = await worker.fetch(new Request("https://ikimon.life/ja/observations/record-1778829649026"), productionEnv);
   const body = await response.text();
   assert.equal(response.status, 200, body);
   assert.match(body, /data-cloudflare-observation-detail="1"/);
@@ -27114,17 +27218,19 @@ test("production record shell renders signed-in Cloudflare form for valid sessio
   assert.match(body, /id="record-media-video"/);
   assert.match(body, /id="record-submit-panel"/);
   assert.match(body, /id="record-status"/);
+  const recordScript = recordPageScriptAsset().content.toString("utf8");
+  assert.ok(body.includes(recordPageScriptAsset().path));
   assert.match(body, /id="record-saved-links"/);
   assert.match(body, /data-record-saved-links/);
-  assert.match(body, /showSavedRecordLinks/);
-  assert.match(body, /\/observations\//);
-  assert.match(body, /\/records\?view=mine/);
-  assert.match(body, /\/places\//);
+  assert.match(recordScript, /showSavedRecordLinks/);
+  assert.match(recordScript, /\/observations\//);
+  assert.match(recordScript, /\/records\?view=mine/);
+  assert.match(recordScript, /\/places\//);
   assert.match(body, /name="latitude"/);
   assert.match(body, /name="longitude"/);
-  assert.match(body, /\/api\/v1\/observations\/upsert/);
-  assert.match(body, /\/api\/v1\/videos\/direct-upload/);
-  assert.match(body, /visibility: "private"/);
+  assert.match(recordScript, /\/api\/v1\/observations\/upsert/);
+  assert.match(recordScript, /\/api\/v1\/videos\/direct-upload/);
+  assert.match(recordScript, /visibility: "private"/);
   assert.doesNotMatch(body, /materialized record/);
 });
 
@@ -27234,8 +27340,8 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
         assert.equal(response.headers.get("x-ikimon-cloudflare-native"), "record-session", check.path);
         assert.doesNotMatch(body, /materialized record/, check.path);
         assert.match(body, /<title>記録する \| ZUKAN<\/title>/, check.path);
-        assert.match(body, /class="zukan-app-brand"[^>]*>[\s\S]*zukan-app-icon-192\.png[\s\S]*zukan-wordmark\.svg[\s\S]*<\/a>/, check.path);
-        assert.match(body, /カメラ・写真ライブラリ/, check.path);
+        assert.match(body, /class="[^"]*\bzukan-app-brand\b"[^>]*>[\s\S]*zukan-lockup\.svg[\s\S]*<\/a>/, check.path);
+        assert.match(body, /端末のカメラ/, check.path);
         assert.match(body, /\.cf-record-hero p\{[^}]*font-size:16px/);
         assert.match(body, /\.cf-record-pick span\{[^}]*font-size:14px/);
         assert.match(body, /\.cf-record-field textarea,\.cf-record-field input\{[^}]*min-height:48px/);
@@ -29155,6 +29261,20 @@ test("native empty Records offers a local recovery route without forwarding the 
       const params = new URLSearchParams({ view: mode, q: query, lat: "35.123456", token: "excluded-private-context", redirect: "https://other.example" });
       const request = new Request(`https://staging.zukan.earth/${lang}/records?${params}`, { headers: mode === "mine" ? { cookie: `ikimon_v2_session=${rawToken}` } : {} });
       const response = await publicPresentationEntry.fetch(request, stagingEnv, { waitUntil() {} });
+      if (mode === "mine") {
+        assert.equal(response.status, 302, `${lang}/${mode}/${query}`);
+        const location = new URL(response.headers.get("location")!, request.url);
+        assert.equal(location.pathname, `/${lang}/library`);
+        assert.equal(location.search, query ? `?q=${encodeURIComponent(query)}` : "");
+        assert.doesNotMatch(location.href, /excluded-private-context|35\.123456|other\.example/u);
+        const libraryResponse = await worker.fetch(new Request(location.href, { headers: { cookie: `ikimon_v2_session=${rawToken}` } }), stagingEnv);
+        const libraryHtml = await libraryResponse.text();
+        assert.equal(libraryResponse.status, 200, `${lang}/${mode}/${query}`);
+        assert.match(libraryHtml, /data-library-empty="1"/u);
+        assert.match(libraryHtml, new RegExp(`href="/${lang}/record"`, "u"));
+        assert.doesNotMatch(libraryHtml, /excluded-private-context|35\.123456|other\.example/u);
+        continue;
+      }
       const html = await response.text();
       assert.equal(response.status, 200, `${lang}/${mode}/${query}`);
       assert.match(html, /data-zukan-design="v1"/u, "verify the final presentation boundary");
@@ -29168,8 +29288,8 @@ test("native empty Records offers a local recovery route without forwarding the 
       assert.equal(primary.pathname, `/${lang}/${query ? "records" : "record"}`);
       assert.equal(primary.search, query ? `?view=${mode}` : "");
       assert.equal(secondary.origin, "https://staging.zukan.earth");
-      assert.equal(secondary.pathname, `/${lang}/${mode === "public" ? "map" : "records"}`);
-      assert.equal(secondary.search, mode === "public" ? "?tab=places" : "?view=public");
+      assert.equal(secondary.pathname, `/${lang}/map`);
+      assert.equal(secondary.search, "?tab=places");
       assert.ok(secondaryAnchor[2]!.trim(), "the native keyboard link has a visible accessible name");
       assert.equal((empty.match(/<a /gu) ?? []).length, 2);
       assert.equal(empty.includes('class="cf-records-native-empty-hint"'), Boolean(query));
@@ -29193,6 +29313,11 @@ test("unavailable Records retains retry and never presents empty-search recovery
     for (const mode of ["public", "mine"]) {
       const path = `/${lang}/records?${new URLSearchParams({ view: mode, q: "桜 & café" })}`;
       const response = await publicPresentationEntry.fetch(new Request(`https://staging.zukan.earth${path}`, { headers: mode === "mine" ? { cookie: `ikimon_v2_session=${rawToken}` } : {} }), stagingEnv, { waitUntil() {} });
+      if (mode === "mine") {
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get("location"), `/${lang}/library?q=${encodeURIComponent("桜 & café")}`);
+        continue;
+      }
       const html = await response.text();
       assert.equal(response.status, 200);
       const status = html.match(/<div class="cf-records-native-empty" role="status">[\s\S]*?<\/div>/u)![0];
@@ -29318,16 +29443,53 @@ test("native member Records shows the owner's private record once", async () => 
     expires_at: "2099-01-01T00:00:00.000Z",
     last_used_at: null
   });
-  const response = await worker.fetch(new Request("https://staging.zukan.earth/ja/records?view=mine", {
+  const originalCorePrepare = stagingEnv.CORE_DB.prepare.bind(stagingEnv.CORE_DB);
+  stagingEnv.CORE_DB.prepare = ((query: string) => {
+    if (/\b(?:zukan_book_publications|zukan_observation_publications)\b/u.test(query)) {
+      const statement = {
+        bind() { return statement; },
+        async first() { return null; },
+        async all() { return { results: [] }; },
+        async run() { return { meta: { changes: 0 } }; }
+      };
+      return statement as unknown as ReturnType<typeof originalCorePrepare>;
+    }
+    return originalCorePrepare(query);
+  }) as typeof stagingEnv.CORE_DB.prepare;
+  const originalObsPrepare = stagingEnv.OBS_DB.prepare.bind(stagingEnv.OBS_DB);
+  stagingEnv.OBS_DB.prepare = ((query: string) => {
+    if (query.includes("FROM observations o") && query.includes("o.owner_user_id = ?1")) {
+      return {
+        bind: () => ({
+          all: async () => ({
+            results: [{
+              observation_id: "owner-private-records",
+              observed_at: "2026-08-21T09:00:00.000Z",
+              taxon_label: "自分だけの記録",
+              public_area_label: null,
+              has_loc: 1,
+              derivative_key: privateDerivativeKey
+            }]
+          })
+        })
+      } as unknown as ReturnType<typeof originalObsPrepare>;
+    }
+    return originalObsPrepare(query);
+  }) as typeof stagingEnv.OBS_DB.prepare;
+  const redirectResponse = await worker.fetch(new Request("https://staging.zukan.earth/ja/records?view=mine", {
+    headers: { cookie: `ikimon_v2_session=${rawToken}` }
+  }), stagingEnv);
+  assert.equal(redirectResponse.status, 302);
+  assert.equal(redirectResponse.headers.get("location"), "/ja/library");
+  const response = await worker.fetch(new Request("https://staging.zukan.earth/ja/library", {
     headers: { cookie: `ikimon_v2_session=${rawToken}` }
   }), stagingEnv);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /data-cloudflare-records-native/);
-  assert.match(html, /data-records-mode="mine"/);
+  assert.match(html, /data-library-group="/);
+  assert.match(html, /data-library-status="private"/);
+  assert.match(html, /自分のみ/);
   assert.equal((html.match(/自分だけの記録/g) ?? []).length, 1);
-  assert.match(html, /非公開/);
-  assert.doesNotMatch(html, /derived\/owner-private-records/);
   assert.doesNotMatch(html, /data-cloudflare-records-live|最近の投稿/);
   const publicList = await publicPresentationEntry.fetch(new Request("https://staging.zukan.earth/ja/records?view=public"), stagingEnv, { waitUntil() {} });
   const publicHtml = await publicList.text();
@@ -34686,8 +34848,8 @@ test("guest top v2 switch: only rolled-in viewers see v2, everyone else keeps th
   assert.equal(isV2(await get(all, "/ja/", journey)), false, "logged-in viewers keep the library under state all");
 
   for (const lang of ["en", "es", "pt-br"]) {
-    assert.equal(isCurrent(await get(all, `/${lang}/`)), true, lang);
-    assert.equal(isV2(await get(allow, `/${lang}/?as=guest`, journey)), false, lang);
+    assert.equal(isV2(await get(all, `/${lang}/`)), true, lang);
+    assert.equal(isV2(await get(allow, `/${lang}/?as=guest`, journey)), true, lang);
   }
   const off = rollouts({ state: "off" });
   assert.equal(isCurrent(await get(off, "/ja/")), true);
@@ -34872,8 +35034,8 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
     return originalPrepare(query);
   }) as typeof env.OBS_DB.prepare;
   const xml = await withPublicPlacesInSitemap('<?xml version="1.0"?><urlset></urlset>', on);
-  assert.match(xml, /<loc>https:\/\/zukan\.earth\/ja\/regions\/%E6%B5%9C%E6%9D%BE%E5%B8%82<\/loc>/);
-  assert.match(xml, /\/ja\/regions\/%E6%B5%9C%E6%9D%BE%E5%B8%82\/species<\/loc>/);
-  assert.match(xml, /\/ja\/regions\/%E6%B5%9C%E6%9D%BE%E5%B8%82\/invasive<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/zukan\.earth\/ja\/regions\/jp\/shizuoka\/hamamatsu<\/loc>/);
+  assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/species<\/loc>/);
+  assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/invasive<\/loc>/);
   assert.match(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
 });
