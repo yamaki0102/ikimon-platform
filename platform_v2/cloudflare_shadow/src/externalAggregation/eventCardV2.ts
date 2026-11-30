@@ -121,11 +121,21 @@ export function renderPurposeChips(lang: Lang, hrefFor: (f: EventPurposeFilter, 
   return `<div class="ev2-chips${selected ? " has-selection" : ""}" data-ev2-chips role="group" aria-label="${tr(lang, "目的で絞る", "Filter by purpose")}">${chips}</div>`;
 }
 
-function dateBlock(lang: Lang, c: EventCardV2): string {
+const MONTHS_EN_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function eventSpan(lang: Lang, c: EventCardV2): { multi: boolean; ongoing: boolean } {
   const s = jstParts(c.starts_at);
   const endDay = c.ends_at ? eventJstDay(c.ends_at) : s.ymd;
   const multi = endDay > s.ymd;
+  const today = jstParts(new Date().toISOString()).ymd;
+  return { multi, ongoing: multi && s.ymd < today && endDay >= today };
+}
+
+function dateBlock(lang: Lang, c: EventCardV2): string {
+  const s = jstParts(c.starts_at);
+  const { multi } = eventSpan(lang, c);
   const wd = lang === "ja" ? `${WEEKDAYS_JA[s.weekday]}曜` : WEEKDAYS_EN[s.weekday]!;
+  const m = lang === "ja" ? `${s.month}月` : MONTHS_EN_SHORT[s.month - 1]!;
   let t = "";
   if (multi) {
     const e = jstParts(c.ends_at!);
@@ -135,7 +145,7 @@ function dateBlock(lang: Lang, c: EventCardV2): string {
   } else {
     t = lang === "ja" ? `${s.time}から` : `from ${s.time}`;
   }
-  return `<div class="ev2-date"><div class="ev2-d">${s.day}</div><div class="ev2-w">${esc(wd)}</div><div class="ev2-t">${esc(t)}</div></div>`;
+  return `<div class="ev2-date"><div class="ev2-m">${esc(m)}</div><div class="ev2-d">${s.day}</div><div class="ev2-w">${esc(wd)}</div><div class="ev2-t">${esc(t)}</div></div>`;
 }
 
 function factsLine(lang: Lang, c: EventCardV2): string {
@@ -152,11 +162,12 @@ export function renderEventCardV2(lang: Lang, c: EventCardV2, opts: { hidden?: b
   const badge = c.kind === "zukan_event"
     ? `<span class="ev2-own">${tr(lang, "ZUKANの観察会", "ZUKAN field event")}</span>`
     : `<span class="ev2-ext">${tr(lang, "外部の行事", "External event")}</span>`;
+  const now = eventSpan(lang, c).ongoing ? `<span class="ev2-now">${tr(lang, "開催中", "Now on")}</span>` : "";
   const src = c.kind === "ext_event" && c.source_name?.trim() ? `<p class="ev2-src">${tr(lang, "出典：", "Source: ")}${esc(c.source_name.trim())}</p>` : "";
   const thumb = c.photo_url
     ? `<img class="ev2-thumb" src="${esc(c.photo_url)}" alt="${esc(tr(lang, `${c.venue_name ?? c.title}の記録写真`, `Record photo at ${c.venue_name ?? c.title}`))}" width="76" height="76" loading="lazy" decoding="async">`
     : "";
-  return `<article class="ev2-card" data-ev2-item data-event-id="${esc(c.id)}" data-event-kind="${c.kind}" data-tags="${esc(c.tags.join(" "))}"${opts.hidden ? " hidden" : ""}>${dateBlock(lang, c)}<div class="ev2-body">${badge}<h3 class="ev2-ti"><a class="ev2-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${c.venue_name ? `<p class="ev2-pl">${esc(c.venue_name)}</p>` : ""}${factsLine(lang, c)}${src}</div>${thumb}</article>`;
+  return `<article class="ev2-card" data-ev2-item data-event-id="${esc(c.id)}" data-event-kind="${c.kind}" data-tags="${esc(c.tags.join(" "))}"${opts.hidden ? " hidden" : ""}>${dateBlock(lang, c)}<div class="ev2-body">${badge}${now}<h3 class="ev2-ti"><a class="ev2-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${c.venue_name ? `<p class="ev2-pl">${esc(c.venue_name)}</p>` : ""}${factsLine(lang, c)}${src}</div>${thumb}</article>`;
 }
 
 export const EVENT_V2_CSS = `
@@ -169,7 +180,9 @@ export const EVENT_V2_CSS = `
 .ev2-card{position:relative;display:flex;gap:13px;margin-top:12px;padding:14px;color:#17211B;background:#F7F7F3;border:1.5px solid #55615A;border-radius:14px}
 .ev2-card[hidden]{display:none}
 .ev2-date{flex:none;width:64px;text-align:center}
+.ev2-m{font-size:12px;font-weight:800;line-height:1.2;color:#55615A}
 .ev2-d{font-size:27px;font-weight:800;line-height:1.15;color:#143F2E}
+.ev2-now{display:inline-block;margin:0 0 5px 6px;padding:1px 7px;font-size:12.5px;font-weight:800;border-radius:7px;white-space:nowrap;background:#143F2E;color:#F7F7F3;vertical-align:top}
 .ev2-w{font-size:14px;font-weight:800;color:#143F2E}
 .ev2-t{margin-top:3px;font-size:12.5px;font-weight:700;line-height:1.4;white-space:nowrap;color:#55615A}
 .ev2-body{flex:1;min-width:0}

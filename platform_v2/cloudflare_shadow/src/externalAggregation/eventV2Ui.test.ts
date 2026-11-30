@@ -133,8 +133,24 @@ test("title units never split inside a word and rebuild the title", () => {
   const card: EventCardV2 = { id: "x", kind: "ext_event", title: "蜆塚公園の落ち葉プール作り", starts_at: "2026-12-06T09:30:00+09:00", ends_at: null, all_day: false, venue_name: "蜆塚公園（中央区）", source_name: "市の行事案内", fee_text: "無料", apply_required: false, capacity_text: null, tags: ["free"], photo_url: null, href: "/e" };
   const html = renderEventShelfV2({ lang: "ja", base: "/ja/regions/jp/shizuoka/hamamatsu", items: [card], total: 1 });
   assert.ok((html.match(/class="ev2-nw"/g) ?? []).length >= 3);
-  assert.match(html, /<div class="ev2-d">6<\/div><div class="ev2-w">日曜<\/div><div class="ev2-t">9:30から<\/div>/);
+  assert.match(html, /<div class="ev2-m">12月<\/div><div class="ev2-d">6<\/div><div class="ev2-w">日曜<\/div><div class="ev2-t">9:30から<\/div>/);
   assert.doesNotMatch(html, /<img/);
+});
+
+test("period events show their start month and day, their end, and a now-on mark while running", () => {
+  const base: EventCardV2 = { id: "y", kind: "ext_event", title: "季節の企画展示", starts_at: "2026-11-15T09:00:00+09:00", ends_at: "2027-03-30T17:00:00+09:00", all_day: false, venue_name: "浜松市楽器博物館（中央区）", source_name: "市の行事案内", fee_text: "無料", apply_required: false, capacity_text: null, tags: [], photo_url: null, href: "/e" };
+  const html = renderEventShelfV2({ lang: "ja", base: "/ja/regions/jp/shizuoka/hamamatsu", items: [base], total: 1 });
+  assert.match(html, /<div class="ev2-m">11月<\/div><div class="ev2-d">15<\/div>/);
+  assert.match(html, /<div class="ev2-t">〜3月30日<\/div>/);
+  const future = renderEventShelfV2({ lang: "ja", base: "/ja/regions/jp/shizuoka/hamamatsu", items: [{ ...base, starts_at: "2027-01-10T09:00:00+09:00", ends_at: "2027-01-12T17:00:00+09:00" }], total: 1 });
+  assert.match(future, /<div class="ev2-m">1月<\/div><div class="ev2-d">10<\/div>/);
+  assert.match(future, /<div class="ev2-t">〜1月12日<\/div>/);
+  const jst = (d: Date): string => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(d);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const running = renderEventShelfV2({ lang: "ja", base: "/ja/regions/jp/shizuoka/hamamatsu", items: [{ ...base, starts_at: `${jst(new Date(Date.now() - dayMs))}T09:00:00+09:00`, ends_at: `${jst(new Date(Date.now() + 6 * dayMs))}T17:00:00+09:00` }], total: 1 });
+  assert.match(running, /<span class="ev2-now">開催中<\/span>/);
+  const upcoming = renderEventShelfV2({ lang: "ja", base: "/ja/regions/jp/shizuoka/hamamatsu", items: [{ ...base, starts_at: `${jst(new Date(Date.now() + dayMs))}T09:00:00+09:00`, ends_at: `${jst(new Date(Date.now() + 3 * dayMs))}T17:00:00+09:00` }], total: 1 });
+  assert.doesNotMatch(upcoming, /ev2-now/);
 });
 
 test("new CSS never breaks mid-word and uses only the four brand colors", () => {
