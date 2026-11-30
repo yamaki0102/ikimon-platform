@@ -155,6 +155,13 @@ export function computeEventTags(
   return tags;
 }
 
+export const matchesEventQuery = (q: string, parts: readonly (string | null | undefined)[]): boolean => {
+  const words = q.normalize("NFKC").toLowerCase().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return true;
+  const hay = parts.map((p) => p ?? "").join(" ").normalize("NFKC").toLowerCase();
+  return words.every((w) => hay.includes(w));
+};
+
 export const SRC_COND = `r.gone_at IS NULL AND s.terms_status<>'blocked' AND r.url LIKE 'http%' AND trim(s.name)<>''`;
 export const SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
   WHERE i.item_kind='event' AND i.item_id=e.event_id AND ${SRC_COND})`;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import worker from "./index";
 import type { Env } from "./core/env";
@@ -7,6 +9,8 @@ import { EVENTS_PORTAL_V2_CSS, PORTAL_CHIPS, filterPortalItems, handleEventsPort
 import { handleObservationEventPages } from "./programs/pages";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 import { loadRegionEventShelfV2 } from "./externalAggregation/regionShelf";
+import { handleEventFilterRequest } from "./eventSavedFilters";
+import type { SavedDatabase } from "./savedItems";
 
 const BRAND_COLORS = new Set(["#143f2e", "#17211b", "#55615a", "#f7f7f3"]);
 const jstYmd = (days: number): string => new Date(Date.now() + 9 * 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
@@ -264,4 +268,85 @@ test("portal CSS uses only the four brand colors, 44px targets and never breaks 
   assert.match(EVENTS_PORTAL_V2_CSS, /\.ep-mic\{[^}]*width:44px;height:44px/);
   assert.match(EVENTS_PORTAL_V2_CSS, /\.ep-go\{[^}]*min-height:44px/);
   assert.deepEqual([...PORTAL_CHIPS], ["weekend", "free", "kids", "rain", "noreserve"]);
+});
+
+function coreDb() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/core/0019_private_saved_items.sql", import.meta.url), "utf8"));
+  const db = { prepare(sql: string) { return { bind(...args: unknown[]) { return {
+    async first() { return sqlite.prepare(sql).get(...args as never[]) ?? null; },
+    async all() { return { results: sqlite.prepare(sql).all(...args as never[]) }; },
+    async run() { const r = sqlite.prepare(sql).run(...args as never[]); return { success: true, meta: { changes: Number(r.changes) } }; },
+  }; } }; } } as unknown as SavedDatabase;
+  return { db, sqlite };
+}
+const savedPost = (action: "save" | "remove", body: unknown) => new Request(`https://zukan.earth/api/v1/me/event-filters/${action}`, {
+  method: "POST", headers: { origin: "https://zukan.earth", "content-type": "application/json" }, body: JSON.stringify(body) });
+
+test("portal saved row: shown for a logged-in viewer with the flag, with count, new badge, rename/delete, and its own save button; guest and flag-off show nothing", async (t) => {
+  const { db, sqlite } = migratedDb();
+  const core = coreDb();
+  t.after(() => { sqlite.close(); core.sqlite.close(); });
+  seedPortal(sqlite);
+  const session = { userId: "user-a", banned: false };
+  const portal = (path: string, who: typeof session | null, withSaved = true) => handleEventsPortalV2({ method: "GET", url: new URL(path), lang: "ja", session: who, db: db as never, deps: {}, extDetail: true, isProduction: false, ...(withSaved ? { saved: { db: core.db } } : {}) }).then((r) => r.text());
+  const plain = await portal(PAGE, session, false);
+  assert.doesNotMatch(plain, /data-ef-|data-saved-filters|class="ef-row"/);
+  const nn = (h: string): string => h.replace(/nonce="[^"]*"/g, "");
+  assert.equal(nn(await portal(PAGE, session)), nn(plain));
+  assert.doesNotMatch(await portal(PAGE, null), /data-ef-|data-saved-filters|class="ef-row"/);
+  assert.doesNotMatch(await portal(PAGE, { userId: "user-a", banned: true } as never), /data-ef-|data-saved-filters|class="ef-row"/);
+  const none = await portal(PAGE, session);
+  assert.doesNotMatch(none, /data-saved-filters/);
+  assert.doesNotMatch(none, /data-ef-save/);
+  const withF = await portal(`${PAGE}?f=free`, session);
+  assert.match(withF, /data-ef-save="1" data-ef-saved="0"/);
+  assert.match(withF, /data-ef-path="\/ja\/community\/events" data-ef-query="f=free"/);
+  assert.match(withF, />この条件を保存</);
+  assert.ok(withF.indexOf("data-ep-chips") < withF.indexOf("data-ef-save"));
+  assert.ok(withF.indexOf("data-ep-swap") < withF.indexOf("data-ef-save"));
+  const searchView = await portal(`${PAGE}?q=${encodeURIComponent("冬鳥")}`, session);
+  assert.match(searchView, new RegExp(`data-ef-query="q=${encodeURIComponent("冬鳥")}"`));
+  assert.doesNotMatch(await portal(`${PAGE}?q=${encodeURIComponent("あ".repeat(41))}`, session), /data-ef-save/);
+
+  assert.equal((await handleEventFilterRequest(savedPost("save", { path: "/ja/community/events", query: "f=free" }), core.db, undefined, session, "save")).status, 200);
+  core.sqlite.prepare("UPDATE user_saved_items SET updated_at='2026-11-25T00:00:00.000Z'").run();
+  const data = await loadEventsPortalV2(db as never, new Date());
+  const expected = filterPortalItems(data.items, "free", "").length;
+  assert.ok(expected >= 2);
+  const row = await portal(PAGE, session);
+  assert.match(row, /data-saved-filters="1"/);
+  assert.match(row, new RegExp(`ef-n">${expected}件<`));
+  assert.doesNotMatch(row, /class="ef-new"/);
+  assert.match(row, /href="\/ja\/community\/events\?f=free"/);
+  assert.match(row, /data-ef-rename/);
+  assert.match(row, /data-ef-del/);
+  assert.ok(row.indexOf("data-saved-filters") < row.indexOf("data-ep-chips"));
+  assert.equal((row.match(/window.__efB=1/g) ?? []).length, 1);
+  assert.match(row, /<script nonce="[^"]+">\(function\(\)\{if\(window\.__efB\)/);
+  assert.equal((core.sqlite.prepare("SELECT updated_at AS u FROM user_saved_items").get() as { u: string }).u, "2026-11-25T00:00:00.000Z");
+
+  sqlite.prepare("UPDATE ext_source_records SET first_seen_at='2026-11-26T00:00:00.000Z' WHERE record_id='r-xe_free'").run();
+  const fresh = await portal(PAGE, session);
+  assert.match(fresh, /ef-new">新着 1</);
+  const open = await portal(`${PAGE}?f=free`, session);
+  assert.doesNotMatch(open, /class="ef-new"/);
+  assert.match(open, /data-ef-saved="1"/);
+  assert.match(open, /aria-current="true" href="\/ja\/community\/events\?f=free"|href="\/ja\/community\/events\?f=free" aria-current="true"/);
+  const bumped = (core.sqlite.prepare("SELECT updated_at AS u FROM user_saved_items").get() as { u: string }).u;
+  assert.ok(bumped > "2026-11-25T00:00:00.000Z");
+  const again = await portal(PAGE, session);
+  assert.doesNotMatch(again, /class="ef-new"/);
+  assert.match(again, new RegExp(`ef-n">${expected}件<`));
+  assert.match(open, /\.ep \.rs-chip\{[^}]*min-height:44px/);
+});
+
+test("portal route: a guest never gets saved-filter markup even with the saved-filter switch on", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedPortal(sqlite);
+  const env = { ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db, ZUKAN_FEATURE_ROLLOUTS: JSON.stringify({ EVENTS_PORTAL_V2_ENABLED: { state: "all" }, EVENTS_SAVED_FILTERS_V1_ENABLED: { state: "all" }, REGION_SURFACE_V1_ENABLED: { state: "all" }, EXT_EVENTS_V2_ENABLED: { state: "all" } }) } as unknown as Env;
+  const r = await get(env, `${PAGE}?f=free`);
+  assert.equal(r.status, 200);
+  assert.doesNotMatch(r.html, /data-ef-|data-saved-filters|class="ef-row"/);
 });

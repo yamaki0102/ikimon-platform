@@ -270,7 +270,7 @@ const orgPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatible
 const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
 const eventsTopicsV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_TOPICS_V1_FLAG, v.principalId, v.role); };
 const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_PORTAL_V2_FLAG, v.principalId, v.role); };
-const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production" });
+const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production", ...(session && !session.banned && eventsSavedFiltersOn(env, session) ? { saved: { db: env.CORE_DB } } : {}) });
 const eventsSavedFiltersOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_SAVED_FILTERS_FLAG, v.principalId, v.role); };
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
 const MAP_INVASIVE_FLAG = "MAP_INVASIVE_LAYER_ENABLED";
@@ -3419,11 +3419,11 @@ export const worker = {
         return handleSavedItemsRequest(request, env.CORE_DB, await readCompatibleSession(request, env));
       }
 
-      const eventFilterMatch = nativePathname.match(/^\/api\/v1\/me\/event-filters\/(save|remove)$/u);
+      const eventFilterMatch = nativePathname.match(/^\/api\/v1\/me\/event-filters\/(save|remove|rename)$/u);
       if (eventFilterMatch) {
         const filterSession = await readCompatibleSession(request, env).catch(() => null);
         if (!eventsSavedFiltersOn(env, filterSession)) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
-        return handleEventFilterRequest(request, env.CORE_DB, env.OBS_DB, filterSession, eventFilterMatch[1] as "save" | "remove");
+        return handleEventFilterRequest(request, env.CORE_DB, env.OBS_DB, filterSession, eventFilterMatch[1] as "save" | "remove" | "rename");
       }
 
       const placeMemoryResponse = await handlePlaceMemoryRuntime(request, url, env);
@@ -26073,10 +26073,11 @@ async function handleRegionEventsRoute(
 ): Promise<Response> {
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const v2 = extEventsV2On(env, session);
-  const list = await loadRegionEventList(env.OBS_DB, area, new Date(), { page: Number(url.searchParams.get("page")), cat: url.searchParams.get("cat"), ward: url.searchParams.get("ward"), ...(v2 ? { f: url.searchParams.get("f"), extEventsV2: true, ...(eventsTopicsV1On(env, session) ? { topicsV1: true, topic: url.searchParams.get("topic") } : {}), photoLoader: (ids: readonly string[]) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id: string) => (await publicSafetyGateForObservation(id, env)).blocked } : {}) });
+  const list = await loadRegionEventList(env.OBS_DB, area, new Date(), { page: Number(url.searchParams.get("page")), cat: url.searchParams.get("cat"), ward: url.searchParams.get("ward"), ...(v2 ? { f: url.searchParams.get("f"), q: normalizeFilterParams((k) => url.searchParams.get(k)).q ?? null, extEventsV2: true, ...(eventsTopicsV1On(env, session) ? { topicsV1: true, topic: url.searchParams.get("topic") } : {}), photoLoader: (ids: readonly string[]) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id: string) => (await publicSafetyGateForObservation(id, env)).blocked } : {}) });
   const cspNonce = createHtmlCspNonce();
   const savedFilters = session && !session.banned && eventsSavedFiltersOn(env, session)
-    ? await buildSavedFilterView(env.CORE_DB, session, { lang, area, nonce: cspNonce, params: { ...normalizeFilterParams((k) => url.searchParams.get(k)), ...(list.cat ? { cat: list.cat } : { cat: undefined }), ...(list.ward ? { ward: list.ward } : { ward: undefined }), ...(list.f ? { f: list.f } : { f: undefined }) } })
+    ? await buildSavedFilterView(env.CORE_DB, session, { lang, area, nonce: cspNonce, params: { ...normalizeFilterParams((k) => url.searchParams.get(k)), ...(list.cat ? { cat: list.cat } : { cat: undefined }), ...(list.ward ? { ward: list.ward } : { ward: undefined }), ...(list.f ? { f: list.f } : { f: undefined }) },
+      ...(v2 ? { count: async (ref: { area: string }, p: ReturnType<typeof normalizeFilterParams>, since: string | null) => { const l = await loadRegionEventList(env.OBS_DB, ref.area, new Date(), { cat: p.cat ?? null, ward: p.ward ?? null, f: p.f ?? null, q: p.q ?? null, extEventsV2: true, count: { since }, ...(eventsTopicsV1On(env, session) ? { topicsV1: true, topic: p.topic ?? null } : {}) }); return { total: l.total, newCount: l.newCount ?? 0 }; } } : {}) })
     : undefined;
   const page = renderRegionEventsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), extEventsV2: v2, ...(savedFilters ? { savedFilters } : {}) });
   return new Response(request.method === "HEAD" ? null : page, {

@@ -60,6 +60,7 @@ export type RegionEventShelfV2Item = {
   tags: EventPurposeFilter[];
   photo_url: string | null;
   fetched_at?: string | null;
+  first_seen_at?: string | null;
 };
 export type RegionEventShelfV2 = {
   items: RegionEventShelfV2Item[];
@@ -77,6 +78,7 @@ type ShelfV2ExtRow = Row & {
   audience: string | null;
   zukan_place_id: string | null;
   raw_json: string | null;
+  first_seen_at: string | null;
 };
 
 type ZukanSessionRow = {
@@ -118,7 +120,7 @@ export async function loadRegionEventShelfV2(
         `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.fee_text, e.audience,
                 p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
                 o.display_name AS organizer_name, rr.url AS url, rr.raw_json AS raw_json,
-                ss.name AS source_name, rr.last_seen_at AS fetched_at
+                ss.name AS source_name, rr.last_seen_at AS fetched_at, rr.first_seen_at AS first_seen_at
          FROM ext_events e
          LEFT JOIN ext_places p ON p.place_id=e.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -162,7 +164,7 @@ export async function loadRegionEventShelfV2(
           capacity_text: meta.capacity_text ?? null,
           tags,
           photo_url: null,
-          ...(options.portal ? { fetched_at: r.fetched_at ?? null } : {}),
+          ...(options.portal ? { fetched_at: r.fetched_at ?? null, first_seen_at: r.first_seen_at ?? null } : {}),
         });
       }
     }

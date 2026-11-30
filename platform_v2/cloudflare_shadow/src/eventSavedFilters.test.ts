@@ -3,8 +3,10 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import type { SavedDatabase } from "./savedItems";
-import { renderRegionEventsPage, type RegionEventList } from "./externalAggregation/regionEventsPage";
-import { buildSavedFilterView, filterObjectId, filterQuery, handleEventFilterRequest, listSavedFilters, normalizeFilterParams } from "./eventSavedFilters";
+import { loadRegionEventList, renderRegionEventsPage, type RegionEventList } from "./externalAggregation/regionEventsPage";
+import { seedExt } from "./externalAggregation/regionShelf.testkit";
+import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
+import { buildSavedFilterView, filterObjectId, filterQuery, filterTitle, handleEventFilterRequest, listSavedFilters, normalizeFilterParams, renameSavedFilter, type SavedFilterCounter } from "./eventSavedFilters";
 
 function database() {
   const sqlite = new DatabaseSync(":memory:");
@@ -134,4 +136,200 @@ test("saved filter title shows topic label, not key", async () => {
   const { filterTitle } = await import("./eventSavedFilters");
   const t = filterTitle("ja", "浜松市", { topic: "nature", f: "free" }, null);
   assert.ok(t.includes("自然・生きもの") && !t.includes("nature"), t);
+});
+
+const rowOf = (sqlite: DatabaseSync, id?: string) => sqlite.prepare(`SELECT * FROM user_saved_items${id ? " WHERE object_id=?" : ""} ORDER BY saved_at`).all(...(id ? [id] : [])) as Array<Record<string, any>>;
+const area = (lang: "ja" | "en" = "ja") => ({ lang, area: "浜松市", nonce: "n" });
+
+test("q: trimmed, whitespace collapsed, max 40, in id and title; v1 ids unchanged when q is absent", async () => {
+  assert.deepEqual(normalizeFilterParams((k) => (k === "q" ? "  冬鳥   観察 " : null)), { q: "冬鳥 観察" });
+  assert.deepEqual(normalizeFilterParams((k) => (k === "q" ? "あ".repeat(41) : null)), {});
+  assert.deepEqual(normalizeFilterParams((k) => (k === "q" ? "あ".repeat(40) : null)), { q: "あ".repeat(40) });
+  assert.deepEqual(normalizeFilterParams((k) => (k === "q" ? "   " : null)), {});
+  const area0 = "/regions/jp/shizuoka/hamamatsu";
+  const v1 = await filterObjectId(area0, { f: "free" });
+  assert.equal(v1, await filterObjectId(area0, { f: "free", q: undefined }));
+  assert.notEqual(v1, await filterObjectId(area0, { f: "free", q: "冬鳥" }));
+  assert.equal(filterQuery({ f: "free", q: "冬鳥" }), `f=free&q=${encodeURIComponent("冬鳥")}`);
+  assert.equal(filterTitle("ja", "浜松市", { f: "free", q: "冬鳥" }, null), "浜松市・無料・「冬鳥」");
+  assert.ok(filterTitle("ja", "浜松市", { f: "free", q: "あ".repeat(40) }, null).length <= 40);
+  const { db, sqlite } = database();
+  assert.equal((await call(db, "save", `q=${encodeURIComponent("冬鳥")}`)).status, 200);
+  const rows = await listSavedFilters(db, "user-a");
+  assert.equal(rows[0]!.title, "浜松市・「冬鳥」");
+  assert.equal(rows[0]!.path, `/ja/regions/jp/shizuoka/hamamatsu/events?q=${encodeURIComponent("冬鳥")}`);
+  sqlite.close();
+});
+
+test("list is ordered by saved_at newest first, not by last-viewed time", async () => {
+  const { db, sqlite } = database();
+  for (const [i, t] of ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z"].entries()) {
+    sqlite.prepare("INSERT INTO user_saved_items VALUES ('user-a','event_filter',?,?,?,'saved',1,'c','d',?,?)").run(`ef${i}`.padEnd(34, "0"), `/ja/regions/jp/shizuoka/hamamatsu/events?topic=t${i}`, `t${i}`, t, i === 0 ? "2026-12-01T00:00:00Z" : t);
+  }
+  assert.deepEqual((await listSavedFilters(db, "user-a")).map((r) => r.title), ["t2", "t1", "t0"]);
+  sqlite.close();
+});
+
+test("viewing a saved filter's own list bumps only that row's updated_at; other rows and revisions are untouched", async () => {
+  const { db, sqlite } = database();
+  await call(db, "save", "f=free");
+  await call(db, "save", "topic=a");
+  const idFree = await filterObjectId("/regions/jp/shizuoka/hamamatsu", { f: "free" });
+  const idA = await filterObjectId("/regions/jp/shizuoka/hamamatsu", { topic: "a" });
+  sqlite.prepare("UPDATE user_saved_items SET updated_at='2026-11-01T00:00:00.000Z'").run();
+  const before = rowOf(sqlite);
+  const seenBy: Record<string, string | null> = {};
+  const count: SavedFilterCounter = async (_ref, params, since) => { seenBy[params.f ?? params.topic ?? ""] = since; return { total: 3, newCount: 1 }; };
+  const now = new Date("2026-12-01T09:00:00.000Z");
+  const view = await buildSavedFilterView(db, user, { ...area(), params: { f: "free" }, now, count });
+  assert.ok(view);
+  assert.equal(seenBy.free, null);
+  assert.equal(seenBy.a, "2026-11-01T00:00:00.000Z");
+  assert.equal(rowOf(sqlite, idFree)[0]!.updated_at, now.toISOString());
+  assert.equal(rowOf(sqlite, idA)[0]!.updated_at, "2026-11-01T00:00:00.000Z");
+  for (const r of rowOf(sqlite)) {
+    const b = before.find((x) => x.object_id === r.object_id)!;
+    assert.equal(r.revision, b.revision);
+    assert.equal(r.last_command_id, b.last_command_id);
+    assert.equal(r.saved_at, b.saved_at);
+  }
+  await buildSavedFilterView(db, user, { ...area(), params: { f: "kids" }, now: new Date("2026-12-02T00:00:00.000Z"), count });
+  assert.equal(rowOf(sqlite, idFree)[0]!.updated_at, now.toISOString());
+  await buildSavedFilterView(db, user, { ...area(), params: { f: "free" }, now: new Date("2026-12-03T00:00:00.000Z") });
+  assert.equal(rowOf(sqlite, idFree)[0]!.updated_at, "2026-12-03T00:00:00.000Z");
+  sqlite.close();
+});
+
+test("row shows count and 新着 badge from the counter; the open row and zero or failed counts show no badge; a counter failure never breaks the view", async () => {
+  const { db, sqlite } = database();
+  await call(db, "save", "f=free");
+  await call(db, "save", "topic=a");
+  await call(db, "save", "topic=b");
+  const count: SavedFilterCounter = async (_ref, params) => {
+    if (params.topic === "b") throw new Error("boom");
+    return { total: params.f ? 12 : 5, newCount: params.f ? 4 : 0 };
+  };
+  const view = await buildSavedFilterView(db, user, { ...area(), params: { f: "free" }, count });
+  assert.ok(view);
+  assert.match(view.top, /ef-n">12件</);
+  assert.match(view.top, /ef-n">5件</);
+  assert.doesNotMatch(view.top, /新着/);
+  const other = await buildSavedFilterView(db, user, { ...area(), params: { topic: "a" }, count });
+  assert.match(other!.top, /ef-new">新着 4</);
+  assert.equal((other!.top.match(/ef-new/g) ?? []).length, 1);
+  assert.equal((other!.top.match(/class="ef-row"/g) ?? []).length, 3);
+  assert.match(other!.top, /data-ef-del/);
+  assert.match(other!.top, /data-ef-rename/);
+  assert.match(other!.top, />名前を変える</);
+  assert.match(other!.top, />削除</);
+  const en = await buildSavedFilterView(db, user, { ...area("en"), params: { topic: "a" }, count });
+  assert.match(en!.top, /ef-new">4 new</);
+  const none = await buildSavedFilterView(db, user, { ...area(), params: { topic: "a" } });
+  assert.doesNotMatch(none!.top, /ef-n"|ef-new/);
+  sqlite.close();
+});
+
+test("new-count math: only events whose first-seen is after the last view count; filters, q and topic apply the same way as the list", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite, { n: 3 });
+  sqlite.prepare("UPDATE ext_source_records SET first_seen_at='2026-11-29T00:00:00.000Z' WHERE record_id IN ('r-e-x1','r-e-x2')").run();
+  const NOW = new Date("2026-11-28T03:00:00Z");
+  const opts = { extEventsV2: true } as const;
+  const all = await loadRegionEventList(db, "浜松市", NOW, { ...opts, count: { since: "2026-11-25T00:00:00.000Z" } });
+  assert.equal(all.total, 4);
+  assert.equal(all.newCount, 2);
+  assert.equal(all.items.length, 0);
+  assert.equal((await loadRegionEventList(db, "浜松市", NOW, { ...opts, count: { since: null } })).newCount, 0);
+  assert.equal((await loadRegionEventList(db, "浜松市", NOW, { ...opts, count: { since: "2026-11-29T00:00:00.000Z" } })).newCount, 0);
+  assert.equal((await loadRegionEventList(db, "浜松市", NOW, { ...opts, count: { since: "2026-11-28T00:00:00.000Z" } })).newCount, 2);
+  const q = await loadRegionEventList(db, "浜松市", NOW, { ...opts, q: "追加1", count: { since: "2026-11-25T00:00:00.000Z" } });
+  assert.deepEqual([q.total, q.newCount], [1, 1]);
+  const q2 = await loadRegionEventList(db, "浜松市", NOW, { ...opts, q: "自然", count: { since: "2026-11-25T00:00:00.000Z" } });
+  assert.deepEqual([q2.total, q2.newCount], [1, 0]);
+  const page = await loadRegionEventList(db, "浜松市", NOW, { ...opts, q: "追加" });
+  assert.equal(page.total, 3);
+  assert.equal(page.q, "追加");
+  assert.equal(page.items.length, 3);
+  assert.equal((await loadRegionEventList(db, "浜松市", NOW, { ...opts })).q, undefined);
+  const wired = await loadRegionEventList(db, "浜松市", NOW, { ...opts, topicsV1: true, topic: "nature", count: { since: "2026-11-25T00:00:00.000Z" } });
+  assert.equal(typeof wired.newCount, "number");
+  sqlite.close();
+});
+
+test("rename: trims, enforces 1-40 chars, bumps revision, keeps last-viewed time, only the owner's saved row", async () => {
+  const { db, sqlite } = database();
+  await call(db, "save", "f=free");
+  const id = await filterObjectId("/regions/jp/shizuoka/hamamatsu", { f: "free" });
+  sqlite.prepare("UPDATE user_saved_items SET updated_at='2026-11-01T00:00:00.000Z'").run();
+  const rename = (title: unknown, who: { userId: string; banned: boolean } | null = user, extra: Record<string, unknown> = {}, rid: string = id) =>
+    handleEventFilterRequest(post("remove" as never, { id: rid, title, ...extra }), db, undefined, who, "rename");
+  const ok = await rename("  わが家の 無料　行事 ");
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { ok: true, title: "わが家の 無料 行事" });
+  const row = rowOf(sqlite, id)[0]!;
+  assert.equal(row.display_title, "わが家の 無料 行事");
+  assert.equal(row.revision, 2);
+  assert.equal(row.updated_at, "2026-11-01T00:00:00.000Z");
+  assert.equal((await listSavedFilters(db, "user-a"))[0]!.title, "わが家の 無料 行事");
+  assert.equal((await rename("あ".repeat(40))).status, 200);
+  assert.equal((await rename("あ".repeat(41))).status, 400);
+  assert.equal((await rename("   ")).status, 400);
+  assert.equal((await rename("")).status, 400);
+  assert.equal((await rename(5)).status, 400);
+  assert.equal((await rename("x", user, { path: "/x" })).status, 400);
+  assert.equal((await rename("x", user, {}, "nope")).status, 400);
+  assert.equal((await rename("x", user, {}, `ef${"0".repeat(32)}`)).status, 404);
+  assert.equal((await rename("x", { userId: "user-b", banned: false })).status, 404);
+  assert.equal((await rename("x", null)).status, 401);
+  assert.equal((await rename("x", { userId: "user-a", banned: true })).status, 401);
+  assert.equal(rowOf(sqlite, id)[0]!.display_title, "あ".repeat(40));
+  assert.equal((await handleEventFilterRequest(post("save", { id, title: "x" }, { origin: "https://evil.example" }), db, undefined, user, "rename")).status, 403);
+  assert.equal((await handleEventFilterRequest(post("save", { id, title: "x" }, { "content-type": "text/plain" }), db, undefined, user, "rename")).status, 415);
+  await call(db, "remove", "f=free");
+  assert.equal((await rename("x")).status, 404);
+  await assert.rejects(() => renameSavedFilter(db, "user-a", id, "x"), /event_filter_not_found/);
+  sqlite.close();
+});
+
+test("rename survives re-view: counts and badge keep working after a rename, and delete still removes by path+query from the row", async () => {
+  const { db, sqlite } = database();
+  await call(db, "save", "f=free");
+  const id = await filterObjectId("/regions/jp/shizuoka/hamamatsu", { f: "free" });
+  await handleEventFilterRequest(post("save", { id, title: "うちの条件" }), db, undefined, user, "rename");
+  const view = await buildSavedFilterView(db, user, { ...area(), params: { topic: "zz" }, count: async () => ({ total: 2, newCount: 2 }) });
+  assert.match(view!.top, /ef-t">うちの条件</);
+  assert.match(view!.top, new RegExp(`data-ef-row="${id}" data-ef-path="/ja/regions/jp/shizuoka/hamamatsu/events" data-ef-query="f=free"`));
+  const del = await call(db, "remove", "f=free");
+  assert.deepEqual(await del.json(), { ok: true, saved: false, count: 0 });
+  sqlite.close();
+});
+
+test("portal-kind and region-kind rows stay on their own surface; portal save accepts only f and q on the portal path", async () => {
+  const { db, sqlite } = database();
+  await call(db, "save", "f=free");
+  const p = await handleEventFilterRequest(post("save", { path: "/ja/community/events", query: `f=free&q=${encodeURIComponent("冬鳥")}&cat=${encodeURIComponent("こそだて")}&topic=a&ward=22131` }), db, undefined, user, "save");
+  assert.equal(p.status, 200);
+  const rows = await listSavedFilters(db, "user-a");
+  const portalRow = rows.find((r) => r.path.includes("/community/events"))!;
+  assert.equal(portalRow.path, `/ja/community/events?f=free&q=${encodeURIComponent("冬鳥")}`);
+  assert.equal(portalRow.title, "浜松市周辺・無料・「冬鳥」");
+  assert.equal(portalRow.id, await filterObjectId("/community/events", { f: "free", q: "冬鳥" }));
+  assert.equal((await handleEventFilterRequest(post("save", { path: "/ja/community/events", query: "cat=bogus" }), db, undefined, user, "save")).status, 400);
+  const region = await buildSavedFilterView(db, user, { ...area(), params: {} });
+  assert.equal((region!.top.match(/class="ef-row"/g) ?? []).length, 1);
+  assert.doesNotMatch(region!.top, /community\/events/);
+  const portal = await buildSavedFilterView(db, user, { ...area(), params: { f: "free" }, portal: true, count: async (ref) => ({ total: ref.portal ? 7 : 0, newCount: 0 }) });
+  assert.equal((portal!.top.match(/class="ef-row"/g) ?? []).length, 1);
+  assert.match(portal!.top, /community\/events\?f=free&amp;q=/);
+  assert.match(portal!.top, /ef-n">7件</);
+  assert.match(portal!.action, /data-ef-path="\/ja\/community\/events"/);
+  assert.match(portal!.action, /data-ef-saved="0"/);
+  sqlite.close();
+});
+
+test("region page keeps q in chip and pager links and the q filter reaches the list", async () => {
+  const html = renderRegionEventsPage({ list: { ...emptyList, q: "冬鳥", pages: 2, total: 60, items: [{ event_id: "e1", title: "t", starts_at: "2026-12-05T10:00:00+09:00", ends_at: null, all_day: false, venue_name: null, organizer_name: null, url: "https://x/1", source_name: "S", fetched_at: "2026-11-27" }] }, area: "浜松市", lang: "ja", authenticated: true, cspNonce: "n", extEventsV2: true });
+  assert.match(html, new RegExp(`rel="next" href="[^"]*q=${encodeURIComponent("冬鳥")}`));
+  assert.match(html, new RegExp(`href="[^"]*[?&]f=free[^"]*q=${encodeURIComponent("冬鳥")}`));
+  assert.doesNotMatch(render({ extEventsV2: true }), /[?&]q=/);
 });
