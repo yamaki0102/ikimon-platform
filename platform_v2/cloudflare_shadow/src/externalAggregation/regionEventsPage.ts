@@ -247,6 +247,7 @@ export function renderRegionEventsPage(options: {
   cspNonce?: string | null;
   origin?: string;
   extEventsV2?: boolean;
+  savedFilters?: { top: string; action: string; css: string };
 }): string {
   const { list, area } = options;
   const v2 = options.extEventsV2 === true;
@@ -314,13 +315,13 @@ export function renderRegionEventsPage(options: {
       : `<div data-region-events-list="1">${rows}</div>${pager}${src}`
     : `<p class="rs-foot" data-region-empty="1">${tr(L, "この条件の行事はありません", "No events match this filter.")}</p>`;
   const body = `<div class="iv-col rs-col" data-region-events-page="${esc(area)}">
-    ${headBar(base, L)}
+    ${headBar(base, L)}${options.savedFilters?.top ?? ""}
     <h1 class="iv-title">${tr(L, `${area}のまちの行事`, `Events in ${area}`)}</h1>
     <p class="iv-desc">${tr(L, `市や施設が公開している行事 ${list.total}件。申込みは元のページへ。`, `${list.total} events published by the city and venues. Apply on the original page.`)}</p>
     <a class="rs-all" data-region-events-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>
     ${purposeChips}
     ${topicsUi ? topicChips : catChips}
-    ${wardChips}
+    ${wardChips}${options.savedFilters?.action ?? ""}
     ${content}
   </div>`;
   return shell({
@@ -332,7 +333,7 @@ export function renderRegionEventsPage(options: {
       image: null,
     },
     title: tr(L, `${area}のまちの行事`, `Events in ${area}`),
-    extraCss: v2 ? EXTRA_CSS + EVENT_V2_CSS + EVENTS_CSS : EXTRA_CSS + EXT_SHELF_CSS + EVENTS_CSS,
+    extraCss: (v2 ? EXTRA_CSS + EVENT_V2_CSS + EVENTS_CSS : EXTRA_CSS + EXT_SHELF_CSS + EVENTS_CSS) + (options.savedFilters?.css ?? ""),
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
