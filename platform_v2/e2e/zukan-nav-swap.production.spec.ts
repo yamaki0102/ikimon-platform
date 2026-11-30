@@ -40,6 +40,11 @@ test.describe("zukan in-document tab swap", () => {
     const { errs, falls } = track(page);
     await page.goto("/ja/library", { waitUntil: "load" });
     await page.evaluate(() => { (window as any).__zkMarker = 42; });
+    expect(await page.locator("script[data-zk-nav-router]").count()).toBe(1);
+    const navHrefs = await page.locator(".zt-bottom-nav a[href]").evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+    for (const required of ["/ja/library", "/ja/community/events", "/ja/record", "/ja/map", "/ja/profile"]) {
+      expect(navHrefs).toContain(required);
+    }
     const to = await origin(page);
     let title = await page.title();
     await tap(page, "/ja/community/events");
@@ -73,6 +78,45 @@ test.describe("zukan in-document tab swap", () => {
     await page.locator("[data-zt-close]").tap();
     await page.waitForURL("**/ja/library**");
     await assertDocNotReloaded(page, to);
+    expect(falls).toEqual([]);
+    expect(errs).toEqual([]);
+  });
+
+  test("library and profile owner record links swap to detail with router and swap back to tabs without reload", async ({ page }) => {
+    const { errs, falls } = track(page);
+    const transitions: Array<{ from: string; toHref: string; returnTab: string }> = [
+      { from: "/ja/library", toHref: "", returnTab: "/ja/profile" },
+      { from: "/ja/profile", toHref: "", returnTab: "/ja/community/events" },
+    ];
+
+    await page.goto("/ja/library", { waitUntil: "load" });
+    await page.evaluate(() => { (window as any).__zkMarker = 42; });
+    const to = await origin(page);
+    expect(await page.locator("script[data-zk-nav-router]").count()).toBe(1);
+
+    for (const step of transitions) {
+      await expect(page.locator(`.zt-bottom-nav a[href="${step.from}"]`)).toHaveAttribute("aria-current", "page");
+      const recordLink = page.locator('main a[href*="/observations/"]:visible').first();
+      expect(await recordLink.count(), `visible owner record link on ${step.from}`).toBeGreaterThan(0);
+      const href = await recordLink.getAttribute("href");
+      expect(href).toBeTruthy();
+      step.toHref = href!;
+      const beforeTitle = await page.title();
+      await recordLink.tap();
+      await page.waitForURL("**/observations/**");
+      await expect.poll(() => page.evaluate(() => document.title)).not.toBe(beforeTitle);
+      await assertDocNotReloaded(page, to);
+
+      const detailTitle = await page.title();
+      await tap(page, step.returnTab);
+      await assertSwapped(page, step.returnTab, to, detailTitle);
+      if (step.returnTab === "/ja/community/events") {
+        const eventsTitle = await page.title();
+        await tap(page, "/ja/library");
+        await assertSwapped(page, "/ja/library", to, eventsTitle);
+      }
+    }
+
     expect(falls).toEqual([]);
     expect(errs).toEqual([]);
   });
