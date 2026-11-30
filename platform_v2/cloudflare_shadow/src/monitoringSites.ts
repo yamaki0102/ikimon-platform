@@ -17,6 +17,7 @@ export type MonitoringPoint = {
 export type MonitoringSite = {
   readonly siteId: string;
   readonly label: string;
+  readonly allowBaselineFromFirstShot?: boolean;
   readonly points: readonly MonitoringPoint[];
 };
 
@@ -31,10 +32,22 @@ export const MONITORING_SITES: readonly MonitoringSite[] = [
       { id: "p4", seq: 4, label: "森の入口", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
     ],
   },
+  {
+    siteId: "b8e4f912-6a3d-4c7e-9b1f-2a4d8e0c7f51",
+    label: "前原の雑木林",
+    allowBaselineFromFirstShot: true,
+    points: [
+      { id: "p1", seq: 1, label: "入口", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
+      { id: "p2", seq: 2, label: "林の中央", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
+      { id: "p3", seq: 3, label: "林縁", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
+      { id: "p4", seq: 4, label: "奥", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
+    ],
+  },
 ];
 
 export const monitoringSite = (siteId: string): MonitoringSite | null => MONITORING_SITES.find((s) => s.siteId === siteId) ?? null;
 export const pointHasPosition = (p: MonitoringPoint): boolean => p.lat !== null && p.lng !== null && Number.isFinite(p.lat) && Number.isFinite(p.lng);
+export const siteCanShootPoint = (site: MonitoringSite, p: MonitoringPoint): boolean => pointHasPosition(p) || Boolean(site.allowBaselineFromFirstShot);
 
 export function monitoringAccess(env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, siteId: string, now: Date = new Date()): MonitoringSite | null {
   const site = monitoringSite(siteId);

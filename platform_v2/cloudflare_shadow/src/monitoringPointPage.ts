@@ -1,5 +1,5 @@
 import { loadPlaceBoundaries, placeBoundaryPolygons } from "./placeBoundary";
-import { pointHasPosition, type MonitoringPoint, type MonitoringShotType, type MonitoringSite } from "./monitoringSites";
+import { pointHasPosition, siteCanShootPoint, type MonitoringPoint, type MonitoringShotType, type MonitoringSite } from "./monitoringSites";
 import { SHOT_LABEL, SEASON_LABEL, dateJa, dateJaLong, esc, loadMonitoringShots, pageShell, seasonCycle, seasonOfIso, type MonitoringDb, type MonitoringShot } from "./monitoringStamps";
 
 export type PhotoLoader = (ids: readonly string[]) => Promise<Map<string, string>>;
@@ -44,6 +44,30 @@ export type PointPageData = {
   compare: ComparePair | null; polygons: number[][][][]; photoUrls: Map<string, string>;
 };
 
+export function resolveBaselineFromShots(
+  site: MonitoringSite,
+  point: MonitoringPoint,
+  shots: readonly MonitoringShot[],
+  photos: ReadonlyMap<string, string>,
+): { point: MonitoringPoint; reference: { observationId: string; url: string; observedAt: string | null } | null } {
+  if (pointHasPosition(point) || !site.allowBaselineFromFirstShot) return { point, reference: null };
+  const sorted = [...shots]
+    .filter((s) => s.pointId === point.id)
+    .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt) || (a.observationId < b.observationId ? -1 : a.observationId > b.observationId ? 1 : 0));
+  const posShot = sorted.find((s) => s.lat != null && s.lng != null && Number.isFinite(s.lat) && Number.isFinite(s.lng)) ?? sorted[0];
+  const photoShot = sorted.find((s) => photos.has(s.observationId));
+  const effectivePoint: MonitoringPoint = posShot
+    ? {
+        ...point,
+        lat: typeof posShot.lat === "number" && Number.isFinite(posShot.lat) ? posShot.lat : null,
+        lng: typeof posShot.lng === "number" && Number.isFinite(posShot.lng) ? posShot.lng : null,
+        headingDeg: typeof posShot.headingDeg === "number" && Number.isFinite(posShot.headingDeg) ? posShot.headingDeg : null,
+      }
+    : point;
+  const reference = photoShot ? { observationId: photoShot.observationId, url: photos.get(photoShot.observationId)!, observedAt: photoShot.observedAt } : null;
+  return { point: effectivePoint, reference };
+}
+
 export async function loadPointPageData(db: MonitoringDb | null | undefined, photoLoader: PhotoLoader | undefined, site: MonitoringSite, point: MonitoringPoint, userId: string | null, now: Date): Promise<PointPageData> {
   const shots = db && userId ? await loadMonitoringShots(db, site.siteId, userId, point.id) : [];
   let candidates: { observationId: string; lat: number; lng: number; observedAt: string }[] = [];
@@ -59,14 +83,16 @@ export async function loadPointPageData(db: MonitoringDb | null | undefined, pho
   }
   const ids = [...new Set([...(configId ? [configId] : []), ...candidates.map((c) => c.observationId), ...shots.slice(0, 16).map((s) => s.observationId)])];
   const photos = ids.length && photoLoader ? await photoLoader(ids).catch(() => new Map<string, string>()) : new Map<string, string>();
-  const reference = chooseReference(configId, candidates, point, photos);
+  const baseline = resolveBaselineFromShots(site, point, shots, photos);
+  const effectivePoint = baseline.point;
+  const reference = baseline.reference ?? chooseReference(configId, candidates, effectivePoint, photos);
   let polygons: number[][][][] = [];
   if (db) {
     const b = await loadPlaceBoundaries(db as never, [site.siteId]).catch(() => new Map());
     const g = b.get(site.siteId);
     if (g) polygons = placeBoundaryPolygons(g);
   }
-  return { site, point, shots, remaining: remainingTypes(point, shots, now), reference, compare: pickCompare(shots, photos, { observationId: reference?.observationId ?? null, url: reference?.url ?? null }), polygons, photoUrls: photos };
+  return { site, point: effectivePoint, shots, remaining: remainingTypes(effectivePoint, shots, now), reference, compare: pickCompare(shots, photos, { observationId: reference?.observationId ?? null, url: reference?.url ?? null }), polygons, photoUrls: photos };
 }
 
 export function renderMiniMap(site: MonitoringSite, selected: MonitoringPoint, polygons: number[][][][]): string {
@@ -100,6 +126,7 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
   const { site, point } = d;
   const base = `${prefix}/sites/${encodeURIComponent(site.siteId)}`;
   const placed = pointHasPosition(point);
+  const canShoot = siteCanShootPoint(site, point);
   const seen = new Set<string>();
   const img = (url: string | null | undefined, cap: string): string => {
     if (!url || seen.has(url)) return `<div class="thumb"><span>${esc(cap)}</span></div>`;
@@ -115,7 +142,7 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
     const status = isRem
       ? `<p class="fact">${refUrl ? "見本に重ねて撮れます。" : i === 0 ? "最初の1枚が見本になります。" : "この季節はまだ撮っていません。"}</p>`
       : `<p class="done">今季 撮れました${lastDone ? `（${dateJa(lastDone.observedAt)}）` : ""}</p>`;
-    const btn = isRem && placed ? `<a class="btn" data-shoot="${esc(t)}" href="${base}/points/${esc(point.id)}/shoot?type=${esc(t)}">撮る</a>` : "";
+    const btn = isRem && canShoot ? `<a class="btn" data-shoot="${esc(t)}" href="${base}/points/${esc(point.id)}/shoot?type=${esc(t)}">撮る</a>` : "";
     return `<div class="row" data-type="${esc(t)}">${img(refUrl, refUrl ? refCap : "見本なし")}<div class="body"><p class="name">${esc(SHOT_LABEL[t])}</p>${status}</div>${btn}</div>`;
   }).join("");
   const cmp = d.compare
@@ -126,13 +153,13 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
     return `<div class="st${s ? " got" : ""}" data-season="${i}">${s ? `${l}<br>${esc(dateJa(s.observedAt))}` : l}</div>`;
   }).join("");
   const first = d.remaining[0];
-  const cta = !placed
+  const cta = !canShoot
     ? `<div class="cta"><p class="note">この定点は位置が決まっていないため、撮影はまだできません。</p></div>`
     : first
-      ? `<div class="cta"><a class="btn" data-cta href="${base}/points/${esc(point.id)}/shoot?type=${esc(first)}">この定点で撮る</a><p class="note">残っている型から順に案内します。</p></div>`
+      ? `<div class="cta"><a class="btn" data-cta href="${base}/points/${esc(point.id)}/shoot?type=${esc(first)}">この定点で撮る</a><p class="note">${!placed ? "最初の1枚の位置と向きを、この定点の基準にします。" : "残っている型から順に案内します。"}</p></div>`
       : `<div class="cta"><p class="note">この季節の型は全部撮れました。</p></div>`;
   const body = `<div class="app"><a class="backbar" href="${base}">‹ ${esc(site.label)}（サイト）</a><main>${placed ? renderMiniMap(site, point, d.polygons) : `<div class="card"><div class="row"><div class="body"><p class="fact">位置未設定</p></div></div></div>`}
-<h1>${esc(point.label)}（定点${point.seq}）</h1><p class="sub">${esc(site.label)}の定点</p>
+<h1>${esc(point.label)}（定点${point.seq}）</h1><p class="sub">${esc(site.label)}の定点${point.headingDeg !== null ? `・向き目安 ${Math.round(point.headingDeg)}°` : ""}</p>
 <section><h2>撮る型</h2><div class="card">${rows}</div></section>
 <section><h2>前回との比較</h2>${cmp}</section>
 <section><h2>スタンプ</h2><div class="card"><div class="seasons" data-stamps>${stampCells}</div></div><p class="note"><a href="${base}/stamps">スタンプ帳を見る</a>（自分の分だけ）</p></section>${cta}</main></div>`;

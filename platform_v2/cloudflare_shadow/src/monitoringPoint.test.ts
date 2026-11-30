@@ -140,3 +140,73 @@ test("ルート: 定点・撮影・スタンプ帳。許可外は404、座標な
   assert.match(await p2!.text(), /位置未設定/);
   assert.equal((await run(`${base}/points/zz`, OWNER))?.status, 404);
 });
+
+test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /points /shoot が200、初回撮影が基準になる", async () => {
+  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林");
+  assert.ok(maehara, "前原の雑木林が登録されていること");
+  assert.match(maehara.siteId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.deepEqual(maehara.points.map((p) => p.label), ["入口", "林の中央", "林縁", "奥"]);
+  assert.equal(maehara.points.every((p) => p.lat === null && p.lng === null), true);
+
+  const run = (path: string, userId: string | null, db: MonitoringDb = fakeDb([]), photos = new Map<string, string>()) =>
+    handleMonitoringRoute(new Request(`https://example.invalid/ja${path}`), path.split("?")[0]!, {
+      env,
+      readSession: async () => (userId ? { userId } : null),
+      headers: () => ({}),
+      now: NOW,
+      obsDb: db,
+      photoLoader: async () => photos,
+    });
+  const base = `/sites/${maehara.siteId}`;
+  assert.equal((await run(base, null))?.status, 404);
+  assert.equal((await run(base, "user_other"))?.status, 404);
+  const siteRes = await run(base, OWNER);
+  assert.equal(siteRes?.status, 200);
+  const siteHtml = await siteRes!.text();
+  for (const label of ["前原の雑木林", "入口", "林の中央", "林縁", "奥"]) assert.match(siteHtml, new RegExp(label));
+
+  for (const pt of maehara.points) {
+    const ptRes = await run(`${base}/points/${pt.id}`, OWNER);
+    assert.equal(ptRes?.status, 200);
+    const ptHtml = await ptRes!.text();
+    assert.match(ptHtml, /data-cta/);
+    const shRes = await run(`${base}/points/${pt.id}/shoot`, OWNER);
+    assert.equal(shRes?.status, 200);
+    assert.match(await shRes!.text(), /最初の1枚が見本になります/);
+  }
+
+  const firstPayload = JSON.stringify({ monitoring: { v: 1, pointId: "p1", shotType: "overview", headingDeg: 135 } });
+  const revisitPayload = JSON.stringify({ monitoring: { v: 1, pointId: "p1", shotType: "overview", headingDeg: 138 } });
+  const seededDb = fakeDb([
+    {
+      match: /FROM civic_observation_contexts c JOIN/,
+      rows: [
+        { observation_id: "obs-3", point_id: "p1", observed_at: "2026-11-30T01:00:00Z", payload: revisitPayload, lat: 34.8152, lng: 137.7342 },
+        { observation_id: "obs-2", point_id: "p1", observed_at: "2026-11-28T01:00:00Z", payload: revisitPayload, lat: 34.8151, lng: 137.7341 },
+        { observation_id: "obs-1", point_id: "p1", observed_at: "2026-11-25T01:00:00Z", payload: firstPayload, lat: 34.815, lng: 137.734 },
+      ],
+    },
+  ]);
+  const photos = new Map([["obs-1", "/u/obs1.jpg"], ["obs-2", "/u/obs2.jpg"], ["obs-3", "/u/obs3.jpg"]]);
+  const ptData = await loadPointPageData(seededDb, async () => photos, maehara, maehara.points[0]!, OWNER, NOW);
+  assert.equal(ptData.point.lat, 34.815);
+  assert.equal(ptData.point.lng, 137.734);
+  assert.equal(ptData.point.headingDeg, 135);
+  assert.equal(ptData.reference?.observationId, "obs-1");
+  assert.equal(ptData.reference?.url, "/u/obs1.jpg");
+  assert.equal(ptData.compare?.prev.observationId, "obs-2");
+  assert.equal(ptData.compare?.current.observationId, "obs-3");
+
+  const shootAfter = await run(`${base}/points/p1/shoot?type=overview`, OWNER, seededDb, photos);
+  assert.equal(shootAfter?.status, 200);
+  const shootHtml = await shootAfter!.text();
+  assert.match(shootHtml, /id="refimg"[^>]*src="\/u\/obs1\.jpg"/);
+  assert.match(shootHtml, /data-mode="photo"/);
+  const cfgMatch = shootHtml.match(/<script id="shoot-cfg" type="application\/json">([^<]+)<\/script>/);
+  assert.ok(cfgMatch);
+  const cfg = JSON.parse(cfgMatch[1]!);
+  assert.equal(cfg.lat, 34.815);
+  assert.equal(cfg.lng, 137.734);
+  assert.equal(cfg.headingDeg, 135);
+  assert.equal(cfg.referenceUrl, "/u/obs1.jpg");
+});

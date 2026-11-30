@@ -107,3 +107,19 @@ test("no records: empty sections, no invented numbers, points without position a
   assert.equal(none.boundary, null);
   assert.match(renderMonitoringSitePage({ site: SITE, data: none, lang: "en", authenticated: false }), /not been registered/);
 });
+
+test("前原の雑木林の初回公開撮影でサイト点の位置が有効になり、連理の木の未設定点は変わらない", async () => {
+  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林");
+  assert.ok(maehara);
+  const shots = [
+    { plot_id: "p1", observation_id: "m1", observed_at: "2026-11-25T00:00:00Z", overlap: null, lat: 34.815, lng: 137.734, derivative_key: "derived/m1.jpg" },
+  ];
+  const mData = await loadSiteData(fake({ records: [], shots }).db, maehara, NOW);
+  assert.equal(mData.points.find((p) => p.id === "p1")?.hasPosition, true);
+  assert.equal(mData.points.find((p) => p.id === "p1")?.lat, 34.815);
+  assert.equal(mData.points.find((p) => p.id === "p1")?.lng, 137.734);
+  assert.equal(mData.points.find((p) => p.id === "p2")?.hasPosition, false);
+
+  const renriData = await loadSiteData(fake({ records: [], shots: [{ plot_id: "p2", observation_id: "r2", observed_at: "2026-11-25T00:00:00Z", overlap: null, lat: 34.81, lng: 137.73, derivative_key: "derived/r2.jpg" }] }).db, SITE, NOW);
+  assert.equal(renriData.points.find((p) => p.id === "p2")?.hasPosition, false);
+});
