@@ -235,3 +235,88 @@ test("region page: no entrances with the flag off; with it on only entrances wit
   const bad = await get("/ja/regions/jp/shizuoka/hamamatsu/places?cat=zzz", "all");
   assert.equal(bad.status, 404);
 });
+
+test("extended rules classify heritage sites, natural trees/groves, compound parks, and grave/temple grounds", () => {
+  for (const n of [
+    "蜆塚遺跡", "浜松城", "二俣城跡", "犬居城址", "入野古墳", "白山1号墳", "山崎貝塚群跡",
+    "史跡 犀ヶ崖古戦場", "東大山一里塚", "佐久米経塚", "東海道舞坂宿 脇本陣", "重要文化財 中村家住宅",
+    "本田宗一郎生家跡", "凱旋紀念門", "引佐総合公園（すぽるてん）", "はままつフラワーパーク",
+    "はままつフルーツパーク時之栖", "冒険広場", "日本庭園", "ベイガーデン", "ばらの都苑", "浜松城公園日本庭園",
+  ]) assert.equal(c(n)?.primary, "play", n);
+  for (const n of [
+    "馬込川公園 南浅田地区", "連理の木の下で", "船明の二本杉", "北浜の大カヤノキ",
+    "雲立のクス", "将軍スギ", "テンダイウヤク群落地", "姫街道の松並木", "乎那の峯",
+  ]) assert.equal(c(n)?.primary, "nature", n);
+  assert.equal(c("名勝A", { metadata_json: JSON.stringify({ subType: "天然記念物" }) })?.primary, "nature");
+  assert.equal(c("史跡A", { metadata_json: JSON.stringify({ subType: "史跡" }) })?.primary, "play");
+  for (const n of [
+    "瑞雲院境内", "近藤季用の墓", "井平氏墓所", "三の鳥居跡", "秋葉山表参道", "神門", "地安坊（大権現）境内",
+  ]) assert.equal(c(n)?.primary, "pray", n);
+});
+
+test("backfill re-evaluates legacy rule _pending rows once when rules advance, preserves human, and never loops", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.exec(`INSERT INTO places (place_id,canonical_name,canonical_name_normalized,place_kind,public_profile_status,municipality) VALUES
+    ('r1','蜆塚遺跡','蜆塚遺跡','other_named_area','published','浜松市'),
+    ('r2','手つかず不明地','手つかず不明地','other_named_area','published','浜松市'),
+    ('h_pend','浜松城','浜松城','other_named_area','published','浜松市')`);
+  sqlite.exec(`INSERT INTO place_category_assignments (place_id,primary_category,status,source,rule_id,decided_at) VALUES
+    ('r1','_pending','candidate','rule','none','2026-11-28T00:00:00Z'),
+    ('r2','_pending','candidate','rule','none','2026-11-28T00:00:00Z'),
+    ('h_pend','_pending','candidate','human','manual','2026-11-28T00:00:00Z')`);
+  const first = await runPlaceCategoryBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
+  assert.equal(first.scanned, 2);
+  assert.equal(first.classified, 1);
+  assert.equal(first.pending, 1);
+  assert.equal((sqlite.prepare(`SELECT primary_category p FROM place_category_assignments WHERE place_id='r1'`).get() as { p: string }).p, "play");
+  assert.equal((sqlite.prepare(`SELECT primary_category p FROM place_category_assignments WHERE place_id='h_pend'`).get() as { p: string }).p, "_pending");
+  const second = await runPlaceCategoryBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
+  assert.equal(second.scanned, 0);
+});
+
+test("2nd-level subfilter (2階層目) renders behind allowlist flag, keeps OFF invariant, and filters by ?sub=", async (t) => {
+  const subFlag = await import("./flags/PLACE_CATEGORY_SUBFILTER_ENABLED");
+  assert.equal(subFlag.flag, "PLACE_CATEGORY_SUBFILTER_ENABLED");
+  assert.equal(subFlag.lane, "zukan_region");
+  assert.equal(subFlag.staging, false);
+  assert.equal(subFlag.production, false);
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedPlaces(sqlite);
+  sqlite.exec(`INSERT INTO places (place_id,canonical_name,canonical_name_normalized,place_kind,public_profile_status,municipality,prefecture) VALUES
+    ('h1','浜松城','浜松城','other_named_area','published','浜松市','静岡県'),
+    ('h2','蜆塚遺跡','蜆塚遺跡','other_named_area','published','浜松市','静岡県')`);
+  await runPlaceCategoryBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
+  const base = { ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db } as unknown as Env;
+  const rollouts = (subState: string) => JSON.stringify({
+    REGION_SURFACE_V1_ENABLED: { state: "all" },
+    PLACE_CATEGORIES_ENABLED: { state: "all" },
+    PLACE_CATEGORY_SUBFILTER_ENABLED: { state: subState },
+  });
+  const get = (path: string, subState: string) =>
+    worker.fetch(new Request(`https://zukan.earth${path}`), { ...base, ZUKAN_FEATURE_ROLLOUTS: rollouts(subState) } as unknown as Env, undefined as never);
+  const offRes = await get("/ja/regions/jp/shizuoka/hamamatsu/places?cat=play", "off");
+  assert.equal(offRes.status, 200);
+  const offHtml = await offRes.text();
+  assert.doesNotMatch(offHtml, /data-region-places-subfilters/);
+  assert.match(offHtml, /data-region-place="p2"/);
+  assert.match(offHtml, /data-region-place="h1"/);
+
+  const onRes = await get("/ja/regions/jp/shizuoka/hamamatsu/places?cat=play", "all");
+  assert.equal(onRes.status, 200);
+  const onHtml = await onRes.text();
+  assert.match(onHtml, /data-region-places-subfilters="1"/);
+  assert.match(onHtml, /\?cat=play&amp;sub=heritage/);
+  assert.match(onHtml, /\?cat=play&amp;sub=park/);
+  const subNav = onHtml.slice(onHtml.indexOf('data-region-places-subfilters="1"'), onHtml.indexOf("data-region-places-list"));
+  assert.doesNotMatch(subNav, /\sstyle=|\son\w+=/i);
+
+  const filteredRes = await get("/ja/regions/jp/shizuoka/hamamatsu/places?cat=play&sub=heritage", "all");
+  assert.equal(filteredRes.status, 200);
+  const filteredHtml = await filteredRes.text();
+  assert.match(filteredHtml, /data-region-place="h1"/);
+  assert.match(filteredHtml, /data-region-place="h2"/);
+  assert.doesNotMatch(filteredHtml, /data-region-place="p2"/);
+});

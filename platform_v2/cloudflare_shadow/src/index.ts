@@ -229,7 +229,7 @@ import { localizePublicLocationLabel } from "./observationDetailLinks";
 import { SPECIES_SURFACE_V1_FLAG, loadSpeciesSurfaceData, renderSpeciesSurfacePage, resolveSpeciesKey } from "./speciesSurfaceV1";
 import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts";
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage } from "./regionSeason";
-import { PLACE_CATEGORIES_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
+import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
 import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPlaceFactsHtml, runPlaceFactsBackfill } from "./placeFacts";
 import { isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
@@ -256,6 +256,7 @@ const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompati
 const regionSeasonOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SEASON_FLAG, v.principalId, v.role); };
 const placeFactsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_FACTS_FLAG, v.principalId, v.role); };
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
+const placeCategorySubfilterOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORY_SUBFILTER_FLAG, v.principalId, v.role); };
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_EVENTS_V2_FLAG, v.principalId, v.role); };
 const regionPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_PAGE_V1_FLAG, v.principalId, v.role); };
@@ -25968,9 +25969,16 @@ async function handleRegionPlacesRoute(
   const cat = url.searchParams.get("cat");
   if (!isPlaceCategoryId(cat)) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
-  const list = await loadRegionCategoryPlaces(env.OBS_DB, area, cat, Number(url.searchParams.get("page")));
+  const subfilterEnabled = placeCategorySubfilterOn(env, session);
+  const list = await loadRegionCategoryPlaces(
+    env.OBS_DB,
+    area,
+    cat,
+    Number(url.searchParams.get("page")),
+    subfilterEnabled ? { sub: url.searchParams.get("sub"), includeSubfilters: true } : undefined,
+  );
   const cspNonce = createHtmlCspNonce();
-  const page = renderRegionPlacesPage({ list, area, cat, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderRegionPlacesPage({ list, area, cat, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), subfilterEnabled });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
