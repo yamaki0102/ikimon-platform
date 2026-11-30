@@ -4,10 +4,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
-import { chromium } from "@playwright/test";
+import * as playwrightModule from "@playwright/test";
 import worker from "./index";
 import type { Env } from "./core/env";
 import { ACCEPTANCE_USER_ID } from "./journeyAuth";
+
+const chromium = ((playwrightModule as any).chromium ?? (playwrightModule as any).default?.chromium) as typeof import("@playwright/test").chromium;
 
 const CHROME_CANDIDATES = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
