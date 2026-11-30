@@ -49,7 +49,7 @@ function setup(t: test.TestContext, importRows: number) {
     const id = `v${i}`;
     mem.run(id);
     vis.run(id, `2026-03-${String(10 + i).padStart(2, "0")}T00:00:00Z`, "public");
-    occ.run(`o${i}`, id, names[i % names.length], "2026-03-01");
+    occ.run(`o${i}`, id, names[i % names.length] ?? "スズメ", "2026-03-01");
     rights.run(id, "active");
     asset.run(id, i === 1 ? "obs/o0.jpg" : `obs/o${i}.jpg`);
   }

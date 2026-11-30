@@ -61,7 +61,8 @@ test("published level caps", () => {
 test("simplify keeps shape", () => {
   const ring: Ring = [];
   for (let i = 0; i <= 100; i++) ring.push([i / 10, (i % 2) * 0.00001]);
-  ring.push([10, 10], [0, 10], ring[0]);
+  const first = ring[0];
+  if (first) ring.push([10, 10], [0, 10], first);
   const g = simplifyGeometry({ type: "Polygon", coordinates: [ring] }, 0.0003);
-  assert.ok(g.type === "Polygon" && g.coordinates[0].length < 10 && g.coordinates[0].length >= 4);
+  assert.ok(g.type === "Polygon" && (g.coordinates[0]?.length ?? 0) < 10 && (g.coordinates[0]?.length ?? 0) >= 4);
 });

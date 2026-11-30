@@ -11,8 +11,20 @@ function data(isShop: boolean): ShopPlacePerkSectionData {
     canManage: true,
     isShop,
     photos: [],
-    metrics: { submissionRate: 0.5, redemptionCount: 3, rejectionRate: 0.1, oneTapSaveRate: 0.2 },
-  } as ShopPlacePerkSectionData;
+    metrics: {
+      qrVisits: 6,
+      submittedCount: 3,
+      passedCount: 2,
+      rejectedCount: 1,
+      redeemedCount: 3,
+      oneTapSavedCount: 1,
+      takenDownCount: 0,
+      submissionRate: 0.5,
+      redemptionCount: 3,
+      rejectionRate: 0.1,
+      oneTapSaveRate: 0.2,
+    },
+  };
 }
 
 test("non-shop manager sees only collapsed setup details", () => {

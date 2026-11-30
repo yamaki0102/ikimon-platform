@@ -25,12 +25,12 @@ test("library page carries status band styles", async () => {
 
 test("top bar has no border shadow outline and no thin green strip", () => {
   const chrome = readFileSync(new URL("./zukanShellChrome.ts", import.meta.url), "utf8");
-  const rules = [...chrome.matchAll(/\.zt-topbar[^{]*\{([^}]*)\}/g), ...src.matchAll(/\.zt-topbar[^{]*\{([^}]*)\}/g)].map((m) => m[1]);
+  const rules = [...chrome.matchAll(/\.zt-topbar[^{]*\{([^}]*)\}/g), ...src.matchAll(/\.zt-topbar[^{]*\{([^}]*)\}/g)].map((m) => m[1] ?? "");
   assert.ok(rules.length > 0);
   for (const r of rules) assert.ok(!/border|box-shadow|outline/.test(r), r);
   for (const text of [chrome, shell, src]) {
     for (const m of text.matchAll(/\{([^{}]*)\}/g)) {
-      const d = m[1];
+      const d = m[1] ?? "";
       const h = d.match(/(?:^|;)height:(\d+(?:\.\d+)?)px/);
       if (h && Number(h[1]) < 8 && /background:(?:var\(--green|var\(--capture|#143f2e)/.test(d)) assert.fail(d);
     }

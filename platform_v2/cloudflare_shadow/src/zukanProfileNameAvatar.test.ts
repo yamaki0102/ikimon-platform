@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { Env } from "./core/env";
+import type { Env, R2Bucket } from "./core/env";
 import { handleSaveAccountSettingsDetail } from "./zukanAccountSettingsDetail";
 import { handleProfileAvatarGet, handleProfileAvatarUpload } from "./zukanProfileAvatar";
 import { loadProfileHubData, renderProfileHub } from "./zukanProfileHub";

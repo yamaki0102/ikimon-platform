@@ -63,7 +63,7 @@ test("malformed / uncalibrated responses fail closed, and low counts do not beco
   low.answers.count_aromia.choice="unknown";
   low.answers.count_aromia.probabilities={unknown:0.9,one:0.025,two_three:0.025,four_nine:0.025,ten_plus:0.025};
   assert.equal(parseMultiTaxaResult(valid,a,1,low).candidates.find(x=>x.taxonId==="aromia")?.countBand,"unknown");
-  const wrong={...a,assetSha256:"0".repeat(64)};
+  const wrong={...a,sha256:"0".repeat(64)};
   let calls=0;
   return generateMultiTaxaHints({run:async()=>{calls++;return valid}},wrong,1).then(out=>{
     assert.equal(out.status,"unavailable");assert.equal(calls,0);

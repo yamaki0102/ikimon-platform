@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+const recordScriptSource = readFileSync(new URL("./recordPageScriptAsset.ts", import.meta.url), "utf8");
 const recoverySource = readFileSync(new URL("./recordRecoveryHtml.ts", import.meta.url), "utf8");
 
 test("photo outbox dispatch overlaps independent media, read-model and AI queue sends", () => {
@@ -15,18 +16,19 @@ test("photo outbox dispatch overlaps independent media, read-model and AI queue 
 });
 
 test("native capture and recovery share WebP-first preparation without breaking JPEG drafts", () => {
-  assert.match(source, /PHOTO_UPLOAD_PREPARATION_SCRIPT/);
-  assert.match(source, /photoPreparationVersion: "webp2560-v1"/);
-  assert.match(source, /preparedPhotoUploads/);
+  assert.match(source, /recordPageScriptAsset\(\)\.path/);
+  assert.match(recordScriptSource, /PHOTO_UPLOAD_PREPARATION_SCRIPT/);
+  assert.match(recordScriptSource, /photoPreparationVersion: "webp2560-v1"/);
+  assert.match(recordScriptSource, /preparedPhotoUploads/);
   assert.match(recoverySource, /"jpeg2560-v1", "webp2560-v1"/);
   assert.match(recoverySource, /photoPreparationVersion: "webp2560-v1"/);
 });
 
 test("direct video retries persist a stable upload key before requesting the reservation", () => {
-  const persistKeyAt = source.indexOf("pendingMediaRetryVideoIdempotencyKey: pendingVideoIdempotencyKey");
-  const directUploadAt = source.indexOf('postJson("/api/v1/videos/direct-upload", {');
+  const persistKeyAt = recordScriptSource.indexOf("pendingMediaRetryVideoIdempotencyKey: pendingVideoIdempotencyKey");
+  const directUploadAt = recordScriptSource.indexOf('postJson("/api/v1/videos/direct-upload", {');
   assert.ok(persistKeyAt >= 0 && directUploadAt > persistKeyAt);
-  assert.match(source, /clientUploadKey: pendingVideoIdempotencyKey/);
+  assert.match(recordScriptSource, /clientUploadKey: pendingVideoIdempotencyKey/);
   assert.match(recoverySource, /pendingMediaRetryVideoIdempotencyKey: pendingVideoIdempotencyKey/);
   assert.match(recoverySource, /clientUploadKey: pendingVideoIdempotencyKey/);
 });
