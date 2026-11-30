@@ -18,7 +18,7 @@ const BUCKET = "ikimon-prod-media";
 const WOOD = "検証の森（架空）", POND = "検証の池（架空）", RIVER = "検証の川原（架空）", GARDEN = "検証の庭（架空）";
 const L = "assets/img/landing/";
 const E = "public/assets/event-discovery/";
-const V1B = new Set(["04", "05", "07", "08"]);
+const V1B = new Set(["04", "05", "07", "08", "09"]);
 const ROWS = [
   [1, "2026-05-03T09:10", WOOD, [34.71, 137.73], [34.71, 137.73], "アオサギ", L + "zukan-guest-v2-heron.webp", null],
   [2, "2026-05-03T09:40", WOOD, [34.7102, 137.7302], [34.71, 137.73], null, L + "zukan-guest-v2-pond.webp", null],
@@ -28,7 +28,7 @@ const ROWS = [
   [6, "2026-10-20T14:30", RIVER, [34.735, 137.755], [34.74, 137.76], "ススキ", L + "home-daily-place.webp", null],
   [7, "2026-11-28T08:15", GARDEN, null, null, null, E + "ryuyo-photo-butterfly-24ed2129e469.webp", null],
   [8, "2026-11-28T08:40", GARDEN, null, null, "ジョウビタキ", E + "ryuyo-photo-mantis-a263162fb3fc.webp", null],
-  [9, "2025-11-28T09:00", WOOD, [34.71, 137.73], [34.71, 137.73], "アオサギ", L + "zukan-guest-v2-heron.webp", null],
+  [9, "2025-11-28T09:00", WOOD, [34.71, 137.73], [34.71, 137.73], "クヌギ", E + "ryuyo-photo-leaf-0b26a34b41a8.webp", null],
 ].map(([n, jst, area, coords, cell, taxon, photo, note]) => {
   const nn = String(n).padStart(2, "0");
   const utc = new Date(Date.parse(jst + ":00+09:00")).toISOString();
@@ -73,8 +73,8 @@ export function buildSeedSql() {
 
 export function buildReseedMediaSql() {
   return photos().filter(r => V1B.has(r.nn)).map(r => {
-    const b = srcBytes(r), h = sha(b);
-    return `UPDATE asset_ledger SET object_key=${q(r.keys.original)}, sha256=${q(h)}, bytes=${b.length}, public_derivative_key=${q(r.keys.derived)}, public_derivative_sha256=${q(h)} WHERE asset_id=${q(`acceptance-v1-asset-${r.nn}`)} AND asset_id LIKE 'acceptance-v1-asset-%';`;
+    const b = srcBytes(r), h = sha(b), ts = stamp(r.utc);
+    return `UPDATE asset_ledger SET object_key=${q(r.keys.original)}, sha256=${q(h)}, mime='image/webp', bytes=${b.length}, processing_state='uploaded', exif_scrub_state='scrubbed', public_derivative_key=${q(r.keys.derived)}, public_derivative_sha256=${q(h)}, public_ready_at=${q(ts)}, public_derivative_verified_at=${q(ts)} WHERE asset_id=${q(`acceptance-v1-asset-${r.nn}`)} AND asset_id LIKE 'acceptance-v1-asset-%';`;
   }).join("\n") + "\n";
 }
 
