@@ -308,6 +308,7 @@ import {
   handlePlaceNearbyApi,
   handlePlaceProposeOrNearbyRoute,
 } from "./zukanPlaceProposalsAndNearby";
+import { handleCreatePlaceV4CorrectionProposal } from "./placeV4CorrectionProposals";
 import {
   createFixedPointStationRecord,
   listFixedPointsAndRecordsForPlace,
@@ -5503,6 +5504,16 @@ export const worker = {
       if (request.method === "GET" && observationEvidenceMatch?.[1]) {
         const session = await readCompatibleSession(request, env);
         return handleGetObservationEvidence(decodeURIComponent(observationEvidenceMatch[1]), session, env.OBS_DB);
+      }
+
+      const placeV4CorrectionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals$/);
+      if (request.method === "POST" && placeV4CorrectionMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env);
+        if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
+        if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        return handleCreatePlaceV4CorrectionProposal(decodeURIComponent(placeV4CorrectionMatch[1]), request, session, env);
       }
 
       const placeProposalApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/proposals$/);
