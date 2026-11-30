@@ -112,9 +112,9 @@ test("portal renders every section from real data shapes", async (t) => {
   assert.doesNotMatch(zoo, /<img/);
   const iwata = html.match(/<article class="ep-row"[^>]*data-event-id="xe_iwata"[\s\S]*?<\/article>/)![0];
   assert.match(iwata, /竜洋海洋公園（磐田市）/);
-  assert.match(iwata, /浜松市中心部から車で約30分/);
+  assert.doesNotMatch(html, /車で約|min by car/);
   assert.match(html, /data-ep-regions/);
-  assert.match(html, /data-ep-region="磐田市"[^>]*href="\/ja\/regions\/jp\/shizuoka\/iwata"[\s\S]*?車で約30分<br>行事 1件/);
+  assert.match(html, /data-ep-region="磐田市"[^>]*href="\/ja\/regions\/jp\/shizuoka\/iwata"[\s\S]*?行事 1件/);
   assert.doesNotMatch(html, /data-ep-region="袋井市"|data-ep-region="湖西市"|data-ep-region="掛川市"/);
   assert.match(html, /data-ep-prefecture href="\/ja\/regions\/jp\/shizuoka"/);
   assert.match(html, /静岡県の地域一覧/);
