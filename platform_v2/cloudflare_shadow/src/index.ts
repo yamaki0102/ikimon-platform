@@ -209,7 +209,7 @@ const libraryV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatible
 const EVENTS_V2_FLAG = "EVENTS_V2_ENABLED";
 const eventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_V2_FLAG, v.principalId, v.role); };
 import { handleIdentifyV3ApiRequest, loadIdentifyHomeEntryCount, loadIdentifyV3WorkspaceData, renderIdentifyV3Page, type IdentifyV3View } from "./identifyV3";
-import { injectIdentifyHomeEntry } from "./identifyHomeEntry";
+import { injectIdentifyHomeEntry, resolvePreviewIdentCount } from "./identifyHomeEntry";
 const IDENTIFY_V3_FLAG = "IDENTIFY_V3_ENABLED";
 const identifyV3On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, IDENTIFY_V3_FLAG, v.principalId, v.role); };
 import { inferTaxonGroupForLabel, parseMapTaxonGroupFilter } from "./zukanMapTaxonGroup";
@@ -24368,7 +24368,9 @@ export async function injectStateSplitHome(html: string, session: SessionSnapsho
   next = next.replace(/(data-home-view="member"[^>]*data-home-draft-owner=")[^"]*"/,
     (_match, prefix: string) => `${prefix}${escapeHtml(session.userId)}"`);
 
+  const previewIdentCount = resolvePreviewIdentCount(url, session);
   const identifyCountPromise: Promise<number> = (() => {
+    if (previewIdentCount !== null) return Promise.resolve(previewIdentCount);
     try {
       return identifyV3On(env, session as Parameters<typeof identifyV3On>[1])
         ? loadIdentifyHomeEntryCount(env, session.userId, lang).catch(() => 0)
