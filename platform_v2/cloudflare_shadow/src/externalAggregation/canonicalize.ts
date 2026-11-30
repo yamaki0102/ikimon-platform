@@ -19,7 +19,7 @@ interface RecordRow {
 
 const OFFICIAL_PATTERN = /市|県|財団|科学館|動物園|美術館|図書館|博物館|公社|ビューロー|協会|役所/;
 
-function orgType(name: string): string {
+export function orgType(name: string): string {
   if (/株式会社|有限会社|合同会社|（株）/.test(name.normalize("NFKC").replace(/\(株\)/g, "株式会社"))) return "company";
   if (/市役所|県庁|町役場|村役場|市$|県$|区役所|教育委員会/.test(name)) return "government";
   if (/図書館|美術館|科学館|動物園|博物館|公民館|センター/.test(name)) return "facility";

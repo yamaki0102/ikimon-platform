@@ -1,5 +1,6 @@
 import { EVENT_SHELF_V2_SCRIPT, EVENT_V2_CSS, renderEventShelfV2 } from "./externalAggregation/eventCardV2";
 import { EXT_SHELF_CSS, renderRegionExternalShelf, type ExtEventCard, type RegionEventShelfV2 } from "./externalAggregation/regionShelf";
+import { JOB_CSS, JOB_SHELF_SCRIPT, renderRegionJobShelf, type RegionJobShelf } from "./externalAggregation/jobs";
 import { regionPath, regionPathNoLang } from "./regionSlugs";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, cellHalfStep, headBar, parseCell, plural, shareScript, shell, tr } from "./invasiveMapV1";
 import { classifyInvasive } from "./mapInvasive";
@@ -28,6 +29,7 @@ export type RegionSurfaceData = {
   extEvents?: ExtEventCard[];
   extEventTotal?: number;
   eventShelfV2?: RegionEventShelfV2 | null;
+  jobShelf?: RegionJobShelf | null;
   categories?: RegionCategories | null;
   season?: RegionSeasonData | null;
 };
@@ -202,7 +204,7 @@ export function regionMapCardHtml(cells: readonly RegionCell[], mapHref: string,
   return `<div class="rs-rc" data-region-map="1"><div class="rs-rh">${tr(lang, copy?.title[0] ?? "この地域の地図", copy?.title[1] ?? "Map of this area")}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${tr(lang, copy?.aria[0] ?? "この地域の記録がある範囲（大まかな位置）", copy?.aria[1] ?? "Area with records in this region (approximate location)")}" preserveAspectRatio="xMidYMid meet"><rect width="${W}" height="${H}" rx="12" fill="#EDEFE7"/>${rects}</svg><p class="rs-rn">${tr(lang, copy?.note[0] ?? "記録がある範囲を、大まかに表示しています。", copy?.note[1] ?? "The area with records is shown roughly.")}</p><a class="rs-all" href="${esc(mapHref)}">${tr(lang, "地図で見る", "View on map")}</a></div>`;
 }
 
-export const regionSurfaceHasContent = (d: RegionSurfaceData): boolean => d.species.length > 0 || d.placeTotal > 0 || d.eventTotal > 0 || (d.extEvents?.length ?? 0) > 0 || (d.eventShelfV2?.items.length ?? 0) > 0;
+export const regionSurfaceHasContent = (d: RegionSurfaceData): boolean => d.species.length > 0 || d.placeTotal > 0 || d.eventTotal > 0 || (d.extEvents?.length ?? 0) > 0 || (d.eventShelfV2?.items.length ?? 0) > 0 || (d.jobShelf?.items.length ?? 0) > 0;
 
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dateLabel = (iso: string, lang: Lang = "ja"): string => {
@@ -334,6 +336,8 @@ export function renderRegionSurfacePage(options: {
   }
   const extShelf = shelfV2 ? "events-v2" : renderRegionExternalShelf(L, data.extEvents?.length ? { items: data.extEvents, total: data.extEventTotal ?? data.extEvents.length } : null, `${base}/events`);
   if (extShelf && !shelfV2) shelves.push(extShelf);
+  const jobShelf = renderRegionJobShelf(L, data.jobShelf);
+  if (jobShelf) shelves.push(jobShelf);
   const mapCard = regionMapCardHtml(data.cells ?? [], `${prefix}/map`, L);
   const body = `<div class="iv-col rs-col${mapCard ? " rs-wide" : ""}" data-region-surface="${esc(data.area)}"><div class="rs-main">
     ${headBar(`${prefix}/map`, L)}
@@ -356,15 +360,16 @@ export function renderRegionSurfacePage(options: {
   return shell({
     seo: { title: tr(L, `${data.area}の生きもの・場所 | ZUKAN`, `Wildlife and places in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: data.area,
-    extraCss: (shelfV2 ? EXTRA_CSS + EVENT_V2_CSS : extShelf ? EXTRA_CSS + EXT_SHELF_CSS : EXTRA_CSS) + (data.categories?.entries.length ? PLACE_CATEGORY_CSS : "") + (data.season ? REGION_SEASON_CSS : ""),
+    extraCss: (shelfV2 ? EXTRA_CSS + EVENT_V2_CSS : extShelf ? EXTRA_CSS + EXT_SHELF_CSS : EXTRA_CSS) + (data.categories?.entries.length ? PLACE_CATEGORY_CSS : "") + (data.season ? REGION_SEASON_CSS : "") + (jobShelf ? JOB_CSS : ""),
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
     pathname: base,
     body,
     cspNonce: options.cspNonce,
-    script: shelfV2 ? `${shareScript(options.lang)}
-${EVENT_SHELF_V2_SCRIPT}` : shareScript(options.lang),
+    script: (shelfV2 ? `${shareScript(options.lang)}
+${EVENT_SHELF_V2_SCRIPT}` : shareScript(options.lang)) + (jobShelf ? `
+${JOB_SHELF_SCRIPT}` : ""),
   });
 }
 

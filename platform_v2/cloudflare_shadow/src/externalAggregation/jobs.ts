@@ -1,0 +1,268 @@
+import { tr } from "../invasiveMapV1";
+import { esc, jstParts, nb, renderTitleUnits } from "./eventCardV2";
+import { SRC_COND, jstDay } from "./eventFacts";
+
+export const EXT_JOBS_V1_FLAG = "EXT_JOBS_V1_ENABLED";
+export const JOB_SHELF_VISIBLE = 5;
+export const JOB_SHELF_LOAD = 30;
+
+type Lang = "ja" | "en" | "es" | "pt-br";
+type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results?: T[] }>; first<T>(): Promise<T | null> } } };
+
+export type JobSourceRef = {
+  source_id: string;
+  source_name: string;
+  url: string;
+  posted_at: string | null;
+  last_seen_at: string;
+  deadline_at: string | null;
+  pay_text: string | null;
+  employment_type: string | null;
+  work_hours: string | null;
+};
+
+export type JobConflict = { field: "pay" | "deadline"; values: { source_name: string; value: string }[] };
+
+export type JobCard = {
+  job_id: string;
+  title: string;
+  organizer_name: string | null;
+  place_label: string | null;
+  employment_type: string | null;
+  pay_text: string | null;
+  deadline_at: string | null;
+  source_names: string[];
+  conflicts: JobConflict[];
+  href: string;
+};
+
+export type RegionJobShelf = { items: JobCard[]; total: number };
+
+export const JOB_SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND})`;
+const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
+
+type RecordRow = {
+  item_id: string;
+  url: string;
+  raw_json: string | null;
+  last_seen_at: string;
+  source_id: string;
+  source_name: string;
+};
+
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function toRef(r: RecordRow): JobSourceRef {
+  let raw: Record<string, unknown> = {};
+  try { const p = JSON.parse(r.raw_json ?? "{}"); if (p && typeof p === "object") raw = p as Record<string, unknown>; } catch { /* keep empty */ }
+  return {
+    source_id: r.source_id,
+    source_name: r.source_name.trim(),
+    url: r.url,
+    posted_at: str(raw.starts_at),
+    last_seen_at: r.last_seen_at,
+    deadline_at: str(raw.apply_deadline),
+    pay_text: str(raw.pay_text),
+    employment_type: str(raw.employment_type),
+    work_hours: str(raw.work_hours),
+  };
+}
+
+const payKey = (v: string): string => v.normalize("NFKC").replace(/\s+/g, "");
+
+export function jobConflicts(refs: readonly JobSourceRef[]): JobConflict[] {
+  const out: JobConflict[] = [];
+  const pay = refs.filter((r) => r.pay_text);
+  if (new Set(pay.map((r) => payKey(r.pay_text!))).size > 1) out.push({ field: "pay", values: pay.map((r) => ({ source_name: r.source_name, value: r.pay_text! })) });
+  const dl = refs.filter((r) => r.deadline_at);
+  if (new Set(dl.map((r) => r.deadline_at!.slice(0, 10))).size > 1) out.push({ field: "deadline", values: dl.map((r) => ({ source_name: r.source_name, value: r.deadline_at!.slice(0, 10) })) });
+  return out;
+}
+
+export function dayLabel(lang: Lang, iso: string): string {
+  const p = jstParts(iso);
+  return lang === "ja" ? `${p.month}月${p.day}日` : `${p.month}/${p.day}`;
+}
+
+async function loadRefs(db: Db, ids: readonly string[]): Promise<Map<string, JobSourceRef[]>> {
+  const map = new Map<string, JobSourceRef[]>();
+  if (ids.length === 0) return map;
+  const rows = (await db.prepare(
+    `SELECT i.item_id, r.url, r.raw_json, r.last_seen_at, s.source_id, s.name AS source_name
+       FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+      WHERE i.item_kind='job' AND i.item_id IN (SELECT value FROM json_each(?1)) AND ${SRC_COND}
+      ORDER BY i.item_id, CASE i.role WHEN 'official' THEN 0 ELSE 1 END, r.record_id`,
+  ).bind(JSON.stringify(ids)).all<RecordRow>()).results ?? [];
+  for (const r of rows) {
+    const list = map.get(r.item_id) ?? [];
+    list.push(toRef(r));
+    map.set(r.item_id, list);
+  }
+  return map;
+}
+
+type ShelfRow = {
+  job_id: string;
+  title: string;
+  employment_type: string | null;
+  pay_text: string | null;
+  deadline_at: string | null;
+  place_name: string | null;
+  ward_name: string | null;
+  organizer_name: string | null;
+};
+
+export async function loadRegionJobShelf(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; limit?: number }): Promise<RegionJobShelf> {
+  const empty: RegionJobShelf = { items: [], total: 0 };
+  try {
+    const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
+    if (!city) return empty;
+    const day = jstDay(now);
+    const where = `j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}`;
+    const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j WHERE ${where}`).bind(city.code, day).first<{ n: number }>();
+    const total = Number(totalRow?.n ?? 0);
+    if (total <= 0) return empty;
+    const limit = Math.max(1, Math.min(JOB_SHELF_LOAD, Math.trunc(options.limit ?? JOB_SHELF_LOAD)));
+    const rows = (await db.prepare(
+      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
+         FROM ext_jobs j
+         LEFT JOIN ext_places p ON p.place_id=j.place_id
+         LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
+         LEFT JOIN ext_orgs o ON o.org_id=j.org_id
+        WHERE ${where}
+        ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?3`,
+    ).bind(city.code, day, limit).all<ShelfRow>()).results ?? [];
+    const refs = await loadRefs(db, rows.map((r) => r.job_id));
+    const items: JobCard[] = rows.map((r) => {
+      const list = refs.get(r.job_id) ?? [];
+      return {
+        job_id: r.job_id,
+        title: r.title,
+        organizer_name: r.organizer_name?.trim() || null,
+        place_label: r.ward_name?.trim() || null,
+        employment_type: r.employment_type?.trim() || null,
+        pay_text: r.pay_text?.trim() || null,
+        deadline_at: r.deadline_at?.trim() || null,
+        source_names: [...new Set(list.map((x) => x.source_name))],
+        conflicts: jobConflicts(list),
+        href: `${options.hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
+      };
+    }).filter((c) => c.source_names.length > 0);
+    return { items, total: Math.max(total, items.length) };
+  } catch {
+    return empty;
+  }
+}
+
+export type ExtJobDetail = {
+  job_id: string;
+  title: string;
+  organizer_name: string | null;
+  venue_name: string | null;
+  ward_name: string | null;
+  city_name: string | null;
+  employment_type: string | null;
+  pay_text: string | null;
+  work_hours: string | null;
+  deadline_at: string | null;
+  sources: JobSourceRef[];
+};
+
+type DetailRow = {
+  job_id: string;
+  title: string;
+  employment_type: string | null;
+  pay_text: string | null;
+  deadline_at: string | null;
+  place_name: string | null;
+  ward_name: string | null;
+  city_name: string | null;
+  organizer_name: string | null;
+};
+
+export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date()): Promise<ExtJobDetail | null> {
+  if (!/^xj_[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+  try {
+    const row = await db.prepare(
+      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
+         FROM ext_jobs j
+         LEFT JOIN ext_places p ON p.place_id=j.place_id
+         LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
+         LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
+         LEFT JOIN ext_orgs o ON o.org_id=j.org_id
+        WHERE j.job_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}
+        LIMIT 1`,
+    ).bind(id, jstDay(now)).first<DetailRow>();
+    if (!row) return null;
+    const sources = (await loadRefs(db, [id])).get(id) ?? [];
+    const valid = sources.filter((s) => /^https?:\/\//i.test(s.url) && s.source_name !== "");
+    if (valid.length === 0) return null;
+    return {
+      job_id: row.job_id,
+      title: row.title,
+      organizer_name: row.organizer_name?.trim() || null,
+      venue_name: row.place_name?.trim() || null,
+      ward_name: row.ward_name?.trim() || null,
+      city_name: row.city_name?.trim() || null,
+      employment_type: row.employment_type?.trim() || null,
+      pay_text: row.pay_text?.trim() || null,
+      work_hours: valid.find((s) => s.work_hours)?.work_hours ?? null,
+      deadline_at: row.deadline_at?.trim() || null,
+      sources: valid,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function conflictText(lang: Lang, c: JobConflict): string {
+  const label = c.field === "pay" ? tr(lang, "給与の表記", "The pay") : tr(lang, "締切", "The deadline");
+  const list = c.values.map((v) => `${esc(v.source_name)}：${nb(c.field === "deadline" ? dayLabel(lang, v.value) : v.value)}`).join(tr(lang, "／", " / "));
+  return `${label}${tr(lang, "が掲載元で違います", " differs between sources")}（${list}）`;
+}
+
+export const JOB_CSS = `
+.jb-note{margin:2px 0 0;font-size:14px;line-height:1.65;color:#55615A}
+.jb-card{position:relative;margin-top:12px;padding:14px 16px;color:#17211B;background:#F7F7F3;border:1.5px solid #55615A;border-radius:14px}
+.jb-card[hidden]{display:none}
+.jb-ti{margin:0;font-size:17.5px;font-weight:800;line-height:1.45;overflow-wrap:break-word}
+.jb-link{color:#17211B;text-decoration:none}
+.jb-link::after{content:"";position:absolute;inset:0;border-radius:14px}
+.ev2-nw{white-space:nowrap}
+.jb-org{margin:2px 0 0;font-size:14.5px;font-weight:700;color:#55615A}
+.jb-facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.jb-f{display:inline-block;padding:2px 9px;font-size:13px;font-weight:700;color:#17211B;border:1.5px solid #55615A;border-radius:7px}
+.jb-diff{margin:9px 0 0;padding-left:10px;font-size:13.5px;font-weight:800;color:#17211B;border-left:4px solid #143F2E}
+.jb-srcs{margin:8px 0 0;padding-top:8px;font-size:13px;font-weight:600;color:#55615A;border-top:1px solid #55615A}
+.jb-more{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:0 16px;font:inherit;font-size:15.5px;font-weight:800;color:#143F2E;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:14px;cursor:pointer}
+.jb-more[hidden]{display:none}
+.jb-foot{margin:16px 0 0;font-size:13.5px;color:#55615A}
+`;
+
+export const JOB_SHELF_SCRIPT = `(function(){
+var root=document.querySelector('[data-jobs-shelf]');if(!root)return;
+var b=root.querySelector('[data-jobs-more]');if(!b)return;
+b.addEventListener('click',function(){[].forEach.call(root.querySelectorAll('[data-job-id][hidden]'),function(c){c.hidden=false});b.hidden=true});
+})();`;
+
+export function renderRegionJobShelf(lang: Lang, data: RegionJobShelf | null | undefined): string {
+  const items = data?.items ?? [];
+  if (items.length === 0) return "";
+  const total = Math.max(data?.total ?? 0, items.length);
+  const cards = items.map((c, i) => {
+    const facts = [
+      c.employment_type,
+      c.pay_text,
+      c.deadline_at ? tr(lang, `締切 ${dayLabel(lang, c.deadline_at)}`, `Apply by ${dayLabel(lang, c.deadline_at)}`) : null,
+    ].filter((v): v is string => Boolean(v)).map((v) => `<span class="jb-f ev2-nw">${esc(v)}</span>`).join("");
+    const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
+    const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
+    const n = c.source_names.length;
+    const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}</p>`;
+    return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${i >= JOB_SHELF_VISIBLE ? " hidden" : ""}><h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
+  }).join("");
+  const rest = items.length - JOB_SHELF_VISIBLE;
+  const more = rest > 0 ? `<button type="button" class="jb-more" data-jobs-more>${tr(lang, `もっと見る（あと ${rest}件）`, `See more (${rest} more)`)}</button>` : "";
+  return `<section data-region-shelf="jobs" data-jobs-shelf><div class="rs-shelf-h"><h2>${tr(lang, "募集", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}${more}<p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
+}
