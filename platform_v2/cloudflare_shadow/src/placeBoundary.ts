@@ -138,9 +138,9 @@ export function renderPlaceMapV4Svg(input: PlaceMapV4Input): string {
   const w = Math.max((maxLng - minLng) * kx, 1e-9);
   const h = Math.max(maxLat - minLat, 1e-9);
   const vw = 335;
-  const padX = 40;
-  const padY = 34;
-  const maxH = 260;
+  const padX = 60;
+  const padY = 56;
+  const maxH = 300;
   const scale = Math.min((vw - padX * 2) / w, (maxH - padY * 2) / h);
   const vh = Math.round(Math.max(h * scale + padY * 2, 150));
   const offX = (vw - w * scale) / 2;
@@ -166,11 +166,11 @@ export function renderPlaceMapV4Svg(input: PlaceMapV4Input): string {
   });
   for (const p of input.points) {
     const cx = px(p.lng), cy = py(p.lat);
-    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="14" fill="#143F2E"/><circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="5" fill="#FFFFFF"/>${chip(cx, cy + 18, p.label, 12)}`);
+    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="14" fill="#143F2E"/><circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="5" fill="#FFFFFF"/>${chip(cx, cy + 22, p.label, 12)}`);
   }
   for (const p of input.parking) {
     const cx = px(p.lng), cy = py(p.lat);
-    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="13" fill="#143F2E"/><text x="${fmt(cx)}" y="${fmt(cy + 5.5)}" text-anchor="middle" font-size="15" font-weight="800" fill="#FFFFFF">P</text>${chip(cx, cy + 17, p.label, 11.5)}`);
+    parts.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="13" fill="#143F2E"/><text x="${fmt(cx)}" y="${fmt(cy + 5.5)}" text-anchor="middle" font-size="15" font-weight="800" fill="#FFFFFF">P</text>${chip(cx, cy + 21, p.label, 11.5)}`);
   }
   return `<svg viewBox="0 0 ${vw} ${vh}" width="100%" role="img" aria-label="${escapeHtml(input.ariaLabel)}">${parts.join("")}</svg>`;
 }

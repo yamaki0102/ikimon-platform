@@ -184,7 +184,7 @@ test("v4 fixed points: only for viewers rolled in to monitoring, and only points
   assert.deepEqual([other.fixedPoints, other.siteHref], [[], null]);
 });
 
-const emptyData = (over: Partial<PlaceV4Data> = {}): PlaceV4Data => ({ counts: null, category: null, children: [], facilities: [], parking: [], fixedPoints: [], siteHref: null, externalMap: null, ...over });
+const emptyData = (over: Partial<PlaceV4Data> = {}): PlaceV4Data => ({ counts: null, category: null, children: [], facilities: [], parking: [], fixedPoints: [], siteHref: null, externalMap: null, access: null, ...over });
 const baseInput = (over: Partial<PlaceV4Input> = {}): PlaceV4Input => ({
   placeId: RENRI, prefix: "/ja", name: "連理の木の下で", locality: "静岡県浜松市", shopType: false, badge: "自然共生サイト",
   hasRecords: true, suppressed: false,
@@ -331,4 +331,25 @@ test("v4 switch on: page renders v4 inside the shared shell without the old atla
   assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
   assert.deepEqual(sectionIds(html).slice(0, 2), ["gate", "facilities"]);
   assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, ""), /<[^>]*\son[a-z]+\s*=/i);
+});
+
+test("v4 access scope facility shows in 行く前に and never leaks fixed-point numbers to others", async () => {
+  const html = renderPlaceV4(baseInput({ data: emptyData({ access: "入れる範囲が決まっています" }) }));
+  assert.match(html, /入れる範囲<\/div><div class="v">入れる範囲が決まっています/);
+  const built = buildPlaceV4Facilities([{ facility_kind: "access_scope", label: "入れる範囲が決まっています", details_json: "{}" }], { address: "", boundary: null, exposeLocation: true });
+  assert.equal(built.access, "入れる範囲が決まっています");
+  assert.deepEqual(built.facilities, []);
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI, "連理の木の下で");
+  const other = await loadPlaceV4Data({ ...baseLoad, env: env(db, {}), session: { userId: "someone" } });
+  assert.deepEqual([other.fixedPoints, other.siteHref], [[], null]);
+});
+
+test("v4 map labels sit below markers inside the viewBox; record cards without photo have no frame", () => {
+  const html = renderPlaceV4(baseInput({ data: emptyData({ fixedPoints: [{ seq: 1, label: "連理の木", lat: 34.815, lng: 137.735 }] }), recordCards: [{ href: "/x", mediaUrl: null, title: "7月19日の記録", meta: "" }] }));
+  assert.doesNotMatch(html, /class="rp"/);
+  const vb = /viewBox="0 0 335 (\d+)"/.exec(html);
+  const rect = /<rect x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="(\d+)"/.exec(html.slice(html.indexOf("<circle")));
+  assert.ok(vb && rect);
+  assert.ok(Number(rect![1]) + Number(rect![2]) <= Number(vb![1]));
 });
