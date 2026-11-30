@@ -19,6 +19,7 @@ import {
   normalizeSpeciesReaderKey,
   renderPlaceSpeciesReaderLayersHtml,
   renderSpeciesReaderLayerHtml,
+  speciesReaderKeyForRecord,
   spliceSpeciesReaderLiveStats,
   validateSpeciesReaderOutput,
   type SpeciesReaderAggregateInput,
@@ -334,5 +335,33 @@ test("dry-run generator processes 25 species in 1 call/species, validates rules,
     assert.match(sqlText, /'pending_review'/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("speciesReaderKeyForRecord prefers human-accepted ID then confirmed record label; weak sources yield none", async (t) => {
+  const accepted = baseDetail("ナミアゲハ");
+  const noAccepted = baseDetail("x");
+  noAccepted.observations[0]!.acceptedIdentification = null;
+  assert.equal(speciesReaderKeyForRecord(accepted, { speciesReaderKey: "カンサイタンポポ" }), "ナミアゲハ");
+  assert.equal(speciesReaderKeyForRecord(noAccepted, { speciesReaderKey: "カンサイタンポポ" }), "カンサイタンポポ");
+  assert.equal(speciesReaderKeyForRecord(noAccepted, { speciesReaderKey: null }), null);
+  assert.equal(speciesReaderKeyForRecord(noAccepted, {}), null);
+
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL("../migrations/observations/0090_species_reader_layers.sql", import.meta.url), "utf8"));
+  sqlite.prepare(`
+    INSERT INTO species_reader_layers (species_key, canonical_name, scientific_name, taxon_group, child_text, parent_text, teacher_text, review_status)
+    VALUES ('カンサイタンポポ', 'カンサイタンポポ', 'Taraxacum japonicum', 'plant', '子', '親', '先生', 'approved')
+  `).run();
+  const db = sqliteDb(sqlite);
+  const loaded = await loadSpeciesReaderLayerForRecord(db, speciesReaderKeyForRecord(noAccepted, { speciesReaderKey: "カンサイタンポポ" }));
+  assert.ok(loaded);
+  const html = renderSpeciesReaderLayerHtml({ enabled: true, layer: loaded });
+  assert.match(html, /data-species-reader-layer/);
+  assert.match(html, /data-species-key="カンサイタンポポ"/);
+
+  for (const weakKey of [null, "", "生きもの", "未同定"]) {
+    assert.equal(await loadSpeciesReaderLayerForRecord(db, speciesReaderKeyForRecord(noAccepted, { speciesReaderKey: weakKey })), null);
   }
 });

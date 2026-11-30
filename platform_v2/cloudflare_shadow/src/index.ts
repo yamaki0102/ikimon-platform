@@ -302,6 +302,7 @@ import { RECORD_READER_MODES_FLAG } from "./recordReaderModes";
 import {
   SPECIES_READER_LAYER_FLAG,
   loadSpeciesReaderLayerForRecord,
+  speciesReaderKeyForRecord,
   loadSpeciesReaderLayersForPlace,
   renderPlaceSpeciesReaderLayersHtml,
 } from "./speciesReaderLayer";
@@ -27155,7 +27156,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         speciesReaderLayer: recordLang === "ja" && speciesReaderLayerOn(env, session)
           ? await loadSpeciesReaderLayerForRecord(
               env.OBS_DB,
-              observationFirst.detail.observations.find((o) => o.state === "active" && o.acceptedIdentification?.proposedName)?.acceptedIdentification?.proposedName ?? null
+              speciesReaderKeyForRecord(observationFirst.detail, detail)
             ).catch(() => null)
           : null,
         publicationReturn: observationFirst.publicationReturn,
@@ -27827,6 +27828,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
   const relatedPhotoUrls = await queryPublicMapPhotoUrls(env);
   let effectiveTaxonLabel: string | null = !isWeakTaxonLabel(row.taxon_label) ? row.taxon_label : null;
   let displayNameStatus: "confirmed" | "proposed" = "confirmed";
+  let recordLabelForSpeciesLayer: string | null = effectiveTaxonLabel;
   if (!effectiveTaxonLabel) {
     const cardMeta = await queryPublicMapCardMeta(env, [visitId]).catch(() => new Map<string, PublicMapCardMeta>());
     const sharedTaxonLabel = cardMeta.get(visitId)?.taxonLabel ?? null;
@@ -27840,6 +27842,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     ).bind(visitId).first<{ taxon_label: string | null }>().catch(() => null);
     if (!isWeakTaxonLabel(obsTaxonRow?.taxon_label ?? null)) {
       effectiveTaxonLabel = obsTaxonRow!.taxon_label!;
+      recordLabelForSpeciesLayer = effectiveTaxonLabel;
     }
   }
   if (!effectiveTaxonLabel) {
@@ -27892,6 +27895,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     canonicalPath: `/observations/${encodeURIComponent(row.observation_id)}`,
     displayName,
     displayNameStatus,
+    speciesReaderKey: !isAwaitingId && displayNameStatus === "confirmed" ? recordLabelForSpeciesLayer : null,
     isAwaitingId,
     aiPersonPrimaryNames,
     aiCandidateLabel,
