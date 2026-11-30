@@ -233,7 +233,8 @@ test("ongoing events sort by today, show an until-date, and never crowd the orde
   const data = await loadEventsPortalV2(db as never, new Date());
   assert.equal(data.items[0]!.id, "xe_long");
   const html = (await get(envFor(db, "all"))).html;
-  assert.match(html, /まで開催中/);
+  assert.match(html, /\d+月\d+日（[日月火水木金土]）〜\d+月\d+日（[日月火水木金土]）/);
+  assert.match(html, /開催中/);
   assert.match(html, /<span class="ep-w">[日月火水木金土]まで<\/span>/);
   assert.deepEqual(ids(html).slice(0, 2), ["xe_long", "xe_long2"]);
   assert.equal(filterPortalItems(data.items, "free", "").some((i) => i.id === "xe_long"), true);

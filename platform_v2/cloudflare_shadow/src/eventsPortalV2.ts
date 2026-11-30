@@ -155,7 +155,7 @@ function whenOf(lang: Lang, i: PortalItem, today: string): When {
   if (s.ymd < today) {
     const end = e ?? s;
     return {
-      dateLine: ja ? `${dayLabel(end)}まで開催中` : `Open until ${dayLabel(end)}`,
+      dateLine: end.ymd > s.ymd ? `${dayLabel(s)}${ja ? "〜" : " – "}${dayLabel(end)}` : dayLabel(s),
       timeLine: tr(lang, "開催中", "Ongoing"),
       tileM: ja ? `${end.month}月` : String(end.month),
       tileD: String(end.day),
