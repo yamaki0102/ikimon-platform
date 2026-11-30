@@ -129,3 +129,9 @@ test("logged-in view: button only with an active filter, toggles to 保存済み
   assert.ok(html.indexOf("data-ef-save") > html.indexOf("data-region-events-cats"));
   sqlite.close();
 });
+
+test("saved filter title shows topic label, not key", async () => {
+  const { filterTitle } = await import("./eventSavedFilters");
+  const t = filterTitle("ja", "浜松市", { topic: "nature", f: "free" }, null);
+  assert.ok(t.includes("自然・生きもの") && !t.includes("nature"), t);
+});
