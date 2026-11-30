@@ -240,6 +240,7 @@ import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
+import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
@@ -257,6 +258,7 @@ const placeFactsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibl
 const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_CATEGORIES_FLAG, v.principalId, v.role); };
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_EVENTS_V2_FLAG, v.principalId, v.role); };
+const regionPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_PAGE_V1_FLAG, v.principalId, v.role); };
 const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
 const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_PORTAL_V2_FLAG, v.principalId, v.role); };
 const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production" });
@@ -3995,6 +3997,16 @@ export const worker = {
             const jobSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, jobSession) && extJobsOn(env, jobSession)) {
               return handleRegionJobDetailRoute(request, url, env, jobSession, jobResolved.label, jobDetailMatch[2]);
+            }
+          }
+        }
+        const townMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/town\/(\d{9})$/u);
+        if (townMatch?.[1] && townMatch[2]) {
+          const townResolved = resolveRegionSlugPath(townMatch[1].split("/"));
+          if (townResolved?.kind === "current" && townResolved.level === "city") {
+            const townSession = await readCompatibleSession(request, env).catch(() => null);
+            if (regionSurfaceV1On(env, townSession) && regionPageV1On(env, townSession)) {
+              return handleRegionTownRoute(request, url, env, townSession, townResolved.label, townMatch[2]);
             }
           }
         }
@@ -25843,6 +25855,39 @@ async function handleRegionSurfaceRoute(
       "cache-control": "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : "region-surface-v1",
+    },
+  });
+}
+
+async function handleRegionTownRoute(
+  request: Request,
+  url: URL,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  cityLabel: string,
+  code: string,
+): Promise<Response> {
+  const notFound = () => json({ error: "not_found" }, 404, { "cache-control": "no-store" });
+  if (!TOWN_CODE_RE.test(code)) return notFound();
+  const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+  const ref = await loadTownRef(env.OBS_DB, code);
+  if (!ref || ref.cityName !== cityLabel) return notFound();
+  const data = await loadTownPageData(env.OBS_DB, ref, {
+    photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids),
+    isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked,
+    jobHrefBase: regionPath(lang, cityLabel),
+  });
+  if (!townPageHasContent(data)) return notFound();
+  const cspNonce = createHtmlCspNonce();
+  const page = renderTownPage({ data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : page, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "region-town-v1",
     },
   });
 }
