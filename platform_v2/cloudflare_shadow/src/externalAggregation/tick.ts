@@ -2,6 +2,7 @@ import type { ScheduledController } from "../core/env";
 import { runCanonicalize } from "./canonicalize";
 import { runCanonicalizeJobs } from "./canonicalizeJobs";
 import { extractCsv } from "./extractCsv";
+import { HAMAMATSU_ODPF_EXTRACT_V } from "./extractHamamatsuOdpf";
 import { extractJsonLd } from "./extractJsonLd";
 import { extractRss } from "./extractRss";
 import { fetchSource, type FetchImpl, type FetchOutcome } from "./fetchSource";
@@ -37,19 +38,28 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
     const nowIso = new Date(nowMs).toISOString();
     const cutoff = new Date(nowMs - MIN_REFETCH_MS).toISOString();
     const fetchImpl: FetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+    const adapterIds = Object.keys(SOURCE_ADAPTERS).map((id) => `'${id.replace(/'/g, "''")}'`).join(",");
+    const staleExpr = adapterIds
+      ? `s.source_id IN (${adapterIds}) AND EXISTS (SELECT 1 FROM ext_source_records r WHERE r.source_id=s.source_id AND r.kind='event' AND r.gone_at IS NULL AND json_valid(r.raw_json) AND COALESCE(json_extract(r.raw_json,'$.extract_v'),0)<${HAMAMATSU_ODPF_EXTRACT_V})`
+      : "0";
     const due = (await env.OBS_DB.prepare(
-      `SELECT s.source_id,s.listing_url,s.method,f.etag,f.last_modified FROM ext_sources s
+      `SELECT s.source_id,s.listing_url,s.method,f.etag,f.last_modified,(${staleExpr}) AS force_refresh FROM ext_sources s
        LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
-       WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (f.last_fetched_at IS NULL OR f.last_fetched_at<?)
-       ORDER BY f.last_fetched_at IS NOT NULL, f.last_fetched_at, s.source_id LIMIT ?`,
-    ).bind(cutoff, MAX_SOURCES_PER_TICK).all<ExtSourceRow>()).results;
+       WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (f.last_fetched_at IS NULL OR f.last_fetched_at<? OR (${staleExpr}))
+       ORDER BY (${staleExpr}) DESC, f.last_fetched_at IS NOT NULL, f.last_fetched_at, s.source_id LIMIT ?`,
+    ).bind(cutoff, MAX_SOURCES_PER_TICK).all<ExtSourceRow & { force_refresh?: number }>()).results;
     for (const source of due) {
       let status = "error";
       let etag: string | null = source.etag;
       let lastModified: string | null = source.last_modified;
       try {
         const adapter = SOURCE_ADAPTERS[source.source_id];
-        const out = await fetchSource(adapter ? { ...source, listing_url: adapter.url } : source, fetchImpl);
+        const reqSource: ExtSourceRow = {
+          ...source,
+          ...(adapter ? { listing_url: adapter.url } : {}),
+          ...(source.force_refresh ? { etag: null, last_modified: null } : {}),
+        };
+        const out = await fetchSource(reqSource, fetchImpl);
         status = out.status === "ok" ? "ok" : out.status === "not_modified" ? "not_modified" : out.status === "robots_blocked" ? "robots_blocked" : `error:${out.httpStatus ?? "network"}`;
         if (out.status === "ok") {
           etag = out.etag;

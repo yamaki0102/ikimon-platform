@@ -55,6 +55,9 @@ const BACKFILL_SQL = `SELECT e.event_id FROM ext_events e WHERE
      WHERE i.item_kind='event' AND i.item_id=e.event_id
        AND json_valid(r.raw_json)
        AND (COALESCE(json_extract(r.raw_json,'$.fee_basic'),'')<>'' OR json_extract(r.raw_json,'$.fee_free')=1)))
+  OR (COALESCE(e.fee_text,'')<>'無料' AND EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id
+     WHERE i.item_kind='event' AND i.item_id=e.event_id
+       AND json_valid(r.raw_json) AND json_extract(r.raw_json,'$.fee_free')=1 AND COALESCE(json_extract(r.raw_json,'$.fee_basic'),'') IN ('','0円','0','無料')))
   OR (COALESCE(e.audience,'')='' AND EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id
      WHERE i.item_kind='event' AND i.item_id=e.event_id
        AND json_valid(r.raw_json) AND json_extract(r.raw_json,'$.kids')=1))
