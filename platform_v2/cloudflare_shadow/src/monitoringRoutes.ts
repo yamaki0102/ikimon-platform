@@ -3,7 +3,7 @@ import { loadSiteData, type MonitoringDb } from "./monitoringSiteData";
 import { loadReportDraftPage, renderReportDraftPage } from "./monitoringReportDraft";
 import { renderMonitoringSitePage } from "./monitoringSitePage";
 import { loadSpeciesPage, renderSpeciesPage } from "./monitoringSpeciesPage";
-import { monitoringAccess, pointHasPosition, type MonitoringShotType } from "./monitoringSites";
+import { monitoringAccess, siteCanShootPoint, type MonitoringShotType } from "./monitoringSites";
 import { loadPointPageData, renderPointPage, type PhotoLoader } from "./monitoringPointPage";
 import { renderShootPage } from "./monitoringShootPage";
 import { buildStampRows, loadMonitoringShots, renderStampBookPage } from "./monitoringStamps";
@@ -75,12 +75,12 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
     if (!point) return notFound();
     const data = await loadPointPageData(deps.obsDb, deps.photoLoader, site, point, userId, now);
     if (pm) return respond(renderPointPage(data, prefix, nonce));
-    if (!pointHasPosition(point) || !userId) return notFound();
+    if (!siteCanShootPoint(site, data.point) || !userId) return notFound();
     const asked = new URL(request.url).searchParams.get("type");
-    const shotType = (point.shotTypes.find((t) => t === asked) ?? data.remaining[0] ?? point.shotTypes[0]) as MonitoringShotType | undefined;
+    const shotType = (data.point.shotTypes.find((t) => t === asked) ?? data.remaining[0] ?? data.point.shotTypes[0]) as MonitoringShotType | undefined;
     if (!shotType) return notFound();
     const latest = data.shots.find((s) => s.shotType === shotType) ?? data.shots[0];
-    return respond(renderShootPage({ site, point, shotType, userId, referenceUrl: data.reference?.url ?? null, revisitOfVisitId: latest?.observationId ?? null, remaining: data.remaining, allTypes: point.shotTypes }, prefix, nonce));
+    return respond(renderShootPage({ site, point: data.point, shotType, userId, referenceUrl: data.reference?.url ?? null, revisitOfVisitId: latest?.observationId ?? null, remaining: data.remaining, allTypes: data.point.shotTypes }, prefix, nonce));
   }
   const data = await loadSiteData(deps.obsDb, site, deps.now);
   return respond(renderMonitoringSitePage({ site, data, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce }));
