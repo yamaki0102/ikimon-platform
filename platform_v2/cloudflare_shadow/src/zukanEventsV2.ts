@@ -198,6 +198,10 @@ function mapRow(row: Record<string, unknown>, participants: number, placeNames: 
   };
 }
 
+export function eventsV2OrganizerLabel(configJson: unknown): string | null {
+  return configText(parseConfig(configJson), ORGANIZER_KEYS);
+}
+
 const LIST_COLUMNS = `session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id,
   plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m,
   started_at, ended_at, target_species_json, config_json, field_id, template_source_session_id,

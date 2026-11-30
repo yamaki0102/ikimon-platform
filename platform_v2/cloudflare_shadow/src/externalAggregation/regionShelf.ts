@@ -59,6 +59,7 @@ export type RegionEventShelfV2Item = {
   capacity_text: string | null;
   tags: EventPurposeFilter[];
   photo_url: string | null;
+  fetched_at?: string | null;
 };
 export type RegionEventShelfV2 = {
   items: RegionEventShelfV2Item[];
@@ -93,13 +94,16 @@ export async function loadRegionEventShelfV2(
   now: Date = new Date(),
   options: {
     limit?: number;
+    candidateLimit?: number;
+    portal?: boolean;
     filter?: EventPurposeFilter | null;
     photoLoader?: PhotoUrlLoader;
     isProtected?: ProtectedCheck;
   } = {},
 ): Promise<RegionEventShelfV2> {
   const empty: RegionEventShelfV2 = { items: [], total: 0, extTotal: 0, zukanTotal: 0 };
-  const limit = Math.max(1, Math.min(SHELF_V2_LIMIT, Math.trunc(options.limit ?? SHELF_V2_LIMIT)));
+  const cap = options.candidateLimit ? Math.max(1, Math.min(300, Math.trunc(options.candidateLimit))) : SHELF_V2_LIMIT;
+  const limit = Math.max(1, Math.min(cap, Math.trunc(options.limit ?? cap)));
   const day = jstDay(now);
   const candidates: RegionEventShelfV2Item[] = [];
   let extTotal = 0;
@@ -123,7 +127,7 @@ export async function loadRegionEventShelfV2(
          JOIN ext_sources ss ON ss.source_id=rr.source_id
          WHERE ${extWhere}
          ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ?3`,
-      ).bind(city.code, day, SHELF_V2_LIMIT).all<ShelfV2ExtRow>()).results ?? [];
+      ).bind(city.code, day, cap).all<ShelfV2ExtRow>()).results ?? [];
       for (const r of extRows) {
         if (eventJstDay(r.ends_at ?? r.starts_at) < day) continue;
         const meta = parseRawFactMeta(r.raw_json);
@@ -158,6 +162,7 @@ export async function loadRegionEventShelfV2(
           capacity_text: meta.capacity_text ?? null,
           tags,
           photo_url: null,
+          ...(options.portal ? { fetched_at: r.fetched_at ?? null } : {}),
         });
       }
     }
@@ -177,7 +182,7 @@ export async function loadRegionEventShelfV2(
           AND s.field_id IN (SELECT place_id FROM places WHERE ${PLACE_AREA_SQL})
         ORDER BY s.started_at ASC, s.session_id ASC
         LIMIT ?3`,
-    ).bind(area, day, SHELF_V2_LIMIT).all<ZukanSessionRow>()).results ?? [];
+    ).bind(area, day, cap).all<ZukanSessionRow>()).results ?? [];
     for (const z of zRows) {
       if (eventJstDay(z.ended_at ?? z.started_at) < day) continue;
       zukanTotal += 1;
@@ -209,13 +214,15 @@ export async function loadRegionEventShelfV2(
   candidates.sort((a, b) => parseEventSortMs(a.starts_at) - parseEventSortMs(b.starts_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const filtered = options.filter ? candidates.filter((item) => item.tags.includes(options.filter!)) : candidates;
   const sliced = filtered.slice(0, limit);
-  const placeIds = [...new Set(sliced.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
-  const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
-    photoLoader: options.photoLoader,
-    isProtected: options.isProtected,
-  });
-  for (const item of sliced) {
-    if (item.zukan_place_id) item.photo_url = photoMap.get(item.zukan_place_id) ?? null;
+  if (!options.portal) {
+    const placeIds = [...new Set(sliced.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
+    const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
+      photoLoader: options.photoLoader,
+      isProtected: options.isProtected,
+    });
+    for (const item of sliced) {
+      if (item.zukan_place_id) item.photo_url = photoMap.get(item.zukan_place_id) ?? null;
+    }
   }
   return {
     items: sliced,
