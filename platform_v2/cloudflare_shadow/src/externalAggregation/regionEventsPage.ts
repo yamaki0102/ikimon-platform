@@ -20,6 +20,7 @@ import {
 } from "./eventFacts";
 import { EVENT_V2_CSS, renderEventCardV2, renderPurposeChips, type EventCardV2 } from "./eventCardV2";
 import { EXT_SHELF_CSS, type ExtEventCard } from "./regionShelf";
+import { classifyEventTopic, parseEventTopic, rankEventTopics, topicLabel, type EventTopicKey } from "./eventTopics";
 
 export { EVENT_PURPOSE_FILTERS, parseEventPurposeFilter };
 export type { EventPurposeFilter };
@@ -53,6 +54,8 @@ export type RegionEventList = {
   page: number;
   pages: number;
   cat: string | null;
+  topic?: EventTopicKey | null;
+  topics?: { key: EventTopicKey; count: number }[];
   ward: string | null;
   f?: EventPurposeFilter | null;
   wards: { code: string; name: string }[];
@@ -67,7 +70,7 @@ type Row = {
   event_id: string; title: string; starts_at: string; ends_at: string | null; all_day: number;
   place_name: string | null; ward_name: string | null; organizer_name: string | null;
   url: string; source_name: string; fetched_at: string;
-  category?: string | null; fee_text?: string | null; audience?: string | null;
+  category?: string | null; summary_short?: string | null; fee_text?: string | null; audience?: string | null;
   zukan_place_id?: string | null; raw_json?: string | null;
 };
 
@@ -83,12 +86,16 @@ export async function loadRegionEventList(
     cat?: string | null;
     ward?: string | null;
     f?: string | null;
+    topic?: string | null;
+    topicsV1?: boolean;
     extEventsV2?: boolean;
     photoLoader?: PhotoUrlLoader;
     isProtected?: ProtectedCheck;
   } = {},
 ): Promise<RegionEventList> {
-  const catChip = EVENT_CATEGORY_CHIPS.find((c) => c.key === opts.cat) ?? null;
+  const topicsOn = opts.topicsV1 === true && opts.extEventsV2 === true;
+  const topic = topicsOn ? parseEventTopic(opts.topic) : null;
+  const catChip = topicsOn ? null : EVENT_CATEGORY_CHIPS.find((c) => c.key === opts.cat) ?? null;
   const wardIn = (opts.ward ?? "").trim();
   const f = opts.extEventsV2 ? parseEventPurposeFilter(opts.f) : null;
   const page0 = Math.max(1, Math.floor(Number(opts.page)) || 1);
@@ -121,13 +128,14 @@ export async function loadRegionEventList(
 
     if (opts.extEventsV2) {
       const allRows = (await db.prepare(
-        `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.fee_text, e.audience,
+        `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.summary_short, e.fee_text, e.audience,
                 p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
                 o.display_name AS organizer_name, rr.url AS url, rr.raw_json AS raw_json,
                 ss.name AS source_name, rr.last_seen_at AS fetched_at
          ${from}
          ORDER BY e.starts_at ASC, e.event_id ASC`,
       ).bind(...binds).all<Row>()).results ?? [];
+      const topicById = new Map<string, EventTopicKey>();
       const mapped = allRows
         .filter((r) => eventJstDay(r.ends_at ?? r.starts_at) >= day)
         .map((r): RegionEventListItem => {
@@ -145,6 +153,7 @@ export async function loadRegionEventList(
             venue_name: r.place_name,
             apply_required: meta.apply_required,
           }, now);
+          if (topicsOn) topicById.set(r.event_id, classifyEventTopic({ title: r.title, summary: r.summary_short, category: r.category, audience: r.audience }));
           return {
             event_id: r.event_id,
             title: r.title,
@@ -164,11 +173,15 @@ export async function loadRegionEventList(
             capacity_text: meta.capacity_text ?? null,
           };
         });
-      const filtered = f ? mapped.filter((item) => item.tags?.includes(f)) : mapped;
+      const byPurpose = f ? mapped.filter((item) => item.tags?.includes(f)) : mapped;
+      const topicCounts = new Map<EventTopicKey, number>();
+      if (topicsOn) for (const item of byPurpose) { const t = topicById.get(item.event_id)!; topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1); }
+      const topicExtra = topicsOn ? { topic, topics: rankEventTopics(topicCounts) } : {};
+      const filtered = topic ? byPurpose.filter((item) => topicById.get(item.event_id) === topic) : byPurpose;
       const total = filtered.length;
       const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
       const page = Math.min(page0, pages);
-      if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), wards: wardRows };
+      if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, wards: wardRows };
       const items = filtered.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
       const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
       const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
@@ -180,7 +193,7 @@ export async function loadRegionEventList(
       }
       const sources = [...new Set(items.map((c) => c.source_name.trim()))];
       const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
-      return { items, total, page, pages, cat: catChip?.key ?? null, ward, f, wards: wardRows, sources, fetched };
+      return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ward, f, wards: wardRows, sources, fetched };
     }
 
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n ${from}`).bind(...binds).first<{ n: number }>();
@@ -240,9 +253,12 @@ export function renderRegionEventsPage(options: {
   const L = options.lang;
   const base = regionPath(L, area);
   const self = `${base}/events`;
-  const q = (o: { cat?: string | null; ward?: string | null; page?: number; f?: string | null }): string => {
+  const topicsUi = v2 && list.topics !== undefined;
+  const q = (o: { cat?: string | null; ward?: string | null; page?: number; f?: string | null; topic?: string | null }): string => {
     const p: string[] = [];
+    const topic = "topic" in o ? o.topic : list.topic;
     if (o.cat) p.push(`cat=${encodeURIComponent(o.cat)}`);
+    if (topicsUi && topic) p.push(`topic=${encodeURIComponent(topic)}`);
     if (o.ward) p.push(`ward=${encodeURIComponent(o.ward)}`);
     if (v2 && o.f) p.push(`f=${encodeURIComponent(o.f)}`);
     if (o.page && o.page > 1) p.push(`page=${o.page}`);
@@ -250,6 +266,10 @@ export function renderRegionEventsPage(options: {
   };
   const sep = L === "ja" ? " ・ " : " · ";
   const chip = (href: string, label: string, on: boolean): string => `<a class="rs-chip" href="${esc(href)}"${on ? ' aria-current="true"' : ""}>${esc(label)}</a>`;
+  const topicTotal = list.topics?.reduce((n, t) => n + t.count, 0) ?? 0;
+  const topicChips = topicsUi
+    ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "種類", "Type")}" data-region-events-topics="1">${chip(q({ ward: list.ward, f: list.f, topic: null }), `${tr(L, "すべて", "All")} ${topicTotal}`, !list.topic)}${(list.topics ?? []).map((t) => chip(q({ ward: list.ward, f: list.f, topic: t.key }), `${topicLabel(L, t.key)} ${t.count}`, list.topic === t.key)).join("")}</nav>`
+    : "";
   const catChips = `<nav class="rs-chips re-chips" aria-label="${tr(L, "種類", "Type")}" data-region-events-cats="1">${chip(q({ ward: list.ward, f: list.f }), tr(L, "すべて", "All"), list.cat === null)}${EVENT_CATEGORY_CHIPS.map((c) => chip(q({ cat: c.key, ward: list.ward, f: list.f }), L === "ja" ? c.ja : c.en, list.cat === c.key)).join("")}</nav>`;
   const wardChips = list.wards.length > 0
     ? `<nav class="rs-chips re-chips" aria-label="${tr(L, "区", "Ward")}" data-region-events-wards="1">${chip(q({ cat: list.cat, f: list.f }), tr(L, "全域", "All wards"), list.ward === null)}${list.wards.map((w) => chip(q({ cat: list.cat, ward: w.code, f: list.f }), w.name, list.ward === w.code)).join("")}</nav>`
@@ -299,7 +319,7 @@ export function renderRegionEventsPage(options: {
     <p class="iv-desc">${tr(L, `市や施設が公開している行事 ${list.total}件。申込みは元のページへ。`, `${list.total} events published by the city and venues. Apply on the original page.`)}</p>
     <a class="rs-all" data-region-events-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>
     ${purposeChips}
-    ${catChips}
+    ${topicsUi ? topicChips : catChips}
     ${wardChips}
     ${content}
   </div>`;

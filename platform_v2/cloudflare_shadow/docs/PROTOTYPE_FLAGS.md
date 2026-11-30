@@ -4,6 +4,7 @@
 | BIOSECURITY_GENERIC_ENABLED | 気になる外来種の見守り | zukan_biosecurity | /ja/biosecurity/gairai |
 | BIOSECURITY_NAGAETSURU_ENABLED | ナガエツルノゲイトウの見守り | zukan_biosecurity | /ja/biosecurity/nagaetsuru |
 | EVENTS_PORTAL_V2_ENABLED | イベントタブのポータルトップ（近くの行事・目的・地域） | zukan_events | /ja/community/events |
+| EVENTS_TOPICS_V1_ENABLED | 行事一覧の種類をトピック12種に細分 | zukan_events | /ja/regions/jp/shizuoka/hamamatsu/events |
 | EVENTS_V2_ENABLED | 観察会ページ v2（近くのイベント・詳細・当日・終了後） | zukan_events | /ja/community/events |
 | EXTERNAL_SHELVES_ENABLED | 地域ページの外部の行事の棚（市や施設の公開情報） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |
 | EXT_EVENTS_V2_ENABLED | 外部イベント第1段 v2（浜松市・行事の棚と詳細） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |

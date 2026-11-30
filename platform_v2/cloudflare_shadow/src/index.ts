@@ -243,6 +243,7 @@ import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
+import { EVENTS_TOPICS_V1_FLAG } from "./externalAggregation/eventTopics";
 import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
 import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
@@ -266,6 +267,7 @@ const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatib
 const regionPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_PAGE_V1_FLAG, v.principalId, v.role); };
 const orgPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, ORG_PAGE_V1_FLAG, v.principalId, v.role); };
 const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
+const eventsTopicsV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_TOPICS_V1_FLAG, v.principalId, v.role); };
 const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_PORTAL_V2_FLAG, v.principalId, v.role); };
 const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production" });
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
@@ -26062,7 +26064,7 @@ async function handleRegionEventsRoute(
 ): Promise<Response> {
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const v2 = extEventsV2On(env, session);
-  const list = await loadRegionEventList(env.OBS_DB, area, new Date(), { page: Number(url.searchParams.get("page")), cat: url.searchParams.get("cat"), ward: url.searchParams.get("ward"), ...(v2 ? { f: url.searchParams.get("f"), extEventsV2: true, photoLoader: (ids: readonly string[]) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id: string) => (await publicSafetyGateForObservation(id, env)).blocked } : {}) });
+  const list = await loadRegionEventList(env.OBS_DB, area, new Date(), { page: Number(url.searchParams.get("page")), cat: url.searchParams.get("cat"), ward: url.searchParams.get("ward"), ...(v2 ? { f: url.searchParams.get("f"), extEventsV2: true, ...(eventsTopicsV1On(env, session) ? { topicsV1: true, topic: url.searchParams.get("topic") } : {}), photoLoader: (ids: readonly string[]) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id: string) => (await publicSafetyGateForObservation(id, env)).blocked } : {}) });
   const cspNonce = createHtmlCspNonce();
   const page = renderRegionEventsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), extEventsV2: v2 });
   return new Response(request.method === "HEAD" ? null : page, {

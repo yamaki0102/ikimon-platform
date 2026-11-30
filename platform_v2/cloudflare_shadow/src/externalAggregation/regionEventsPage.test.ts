@@ -109,3 +109,63 @@ test("B2 loadRegionEventList supports ?f= purpose filters only when extEventsV2 
     assert.deepEqual(filtered.items.map((i) => i.event_id), chip === "rain" ? ["e-v2", "e-ok"] : ["e-v2"], `chip=${chip}`);
   }
 });
+
+function seedTopicEvents(sqlite: any) {
+  const rows: [string, string, string][] = [
+    ["t1", "星空観望会", "イベント"], ["t2", "里山体験教室「森の不思議探検隊」", "イベント"], ["t3", "親子でクリスマスケーキを作ろう", "講座・教室"],
+    ["t4", "リラックスヨガ", "スポーツ"], ["t5", "リラックスヨガ(木曜)", "スポーツ"], ["t6", "天竜二俣駅前マルシェ", "イベント"],
+  ];
+  rows.forEach(([id, title, cat], i) => {
+    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')")
+      .run(id, "o1", "p1", title, cat, `2026-12-1${i}T10:00:00+09:00`, "active", "22130");
+    sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .run(`r-${id}`, "S1", id, `https://x/${id}`, "event", "{}", "h", "2026-11-20", "2026-11-27T01:00:00Z");
+    sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);
+  });
+}
+
+test("topics v1: flag off keeps category chips and omits topic data", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  seedTopicEvents(sqlite);
+  for (const opts of [{ extEventsV2: true }, { extEventsV2: true, topic: "nature" }, { topicsV1: true, topic: "nature" }, { topicsV1: false, extEventsV2: true }]) {
+    const list = await loadRegionEventList(db, "浜松市", NOW, opts);
+    assert.equal("topics" in list, false);
+    assert.equal("topic" in list, false);
+    const html = renderRegionEventsPage({ list, area: "浜松市", lang: "ja", authenticated: false, extEventsV2: opts.extEventsV2 === true });
+    assert.match(html, /data-region-events-cats="1"/);
+    assert.doesNotMatch(html, /data-region-events-topics|topic=/);
+  }
+  const catList = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, cat: "スポーツ" });
+  assert.equal(catList.cat, null);
+});
+
+test("topics v1: chips use topic param with counts, nature first, filter narrows", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite);
+  seedTopicEvents(sqlite);
+  const all = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+  assert.equal(all.total, 7);
+  assert.equal(all.topic, null);
+  assert.equal(all.topics![0]!.key, "nature");
+  assert.equal(all.topics![0]!.count, 3);
+  assert.equal(all.topics!.reduce((n, t) => n + t.count, 0), 7);
+  const html = renderRegionEventsPage({ list: all, area: "浜松市", lang: "ja", authenticated: false, extEventsV2: true });
+  assert.match(html, /data-region-events-topics="1"/);
+  assert.doesNotMatch(html, /data-region-events-cats/);
+  assert.match(html, /aria-current="true"[^>]*>すべて 7</);
+  assert.match(html, /topic=nature"[^>]*>自然・生きもの 3</);
+  assert.ok(html.indexOf("自然・生きもの 3") < html.indexOf("スポーツ・運動 2"));
+  const nature = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, topic: "nature" });
+  assert.equal(nature.total, 3);
+  assert.deepEqual(nature.items.map((i) => i.event_id).sort(), ["e-ok", "t1", "t2"]);
+  assert.equal(nature.topics!.reduce((n, t) => n + t.count, 0), 7);
+  const natureHtml = renderRegionEventsPage({ list: nature, area: "浜松市", lang: "ja", authenticated: false, extEventsV2: true });
+  assert.match(natureHtml, /aria-current="true"[^>]*>自然・生きもの 3</);
+  assert.match(natureHtml, /topic=nature/);
+  const sports = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, topic: "sports" });
+  assert.equal(sports.total, 2);
+  const bad = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, topic: "nope" });
+  assert.equal(bad.total, 7);
+  assert.equal(bad.topic, null);
+});
