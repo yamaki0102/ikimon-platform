@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAdminIndex } from "../adminUnits";
+import { buildAdminIndex, type AdminGeometry } from "../adminUnits";
 import { migratedDb } from "./sqliteDb.testkit";
 import { resolveVenue } from "./venueResolve";
 
-const poly = { type: "Polygon" as const, coordinates: [[[137, 34], [138, 34], [138, 35], [137, 35], [137, 34]]] };
+const poly: AdminGeometry = { type: "Polygon", coordinates: [[[137, 34], [138, 34], [138, 35], [137, 35], [137, 34]]] };
 
 function setup() {
   const t = migratedDb();

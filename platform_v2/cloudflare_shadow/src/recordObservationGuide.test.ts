@@ -73,7 +73,7 @@ function backfillDb(rows: { id: string; owner: string; done?: boolean }[]) {
           return {
             async all() {
               if (!sql.includes("FROM observations o")) return { results: [] };
-              const n = (sql.match(/IN \(([?,]+)\)/)?.[1].split(",").length) ?? 0;
+              const n = (sql.match(/IN \(([?,]+)\)/)?.[1]?.split(",").length) ?? 0;
               const owners = args.slice(0, n) as string[];
               const limit = Number(args[args.length - 1]);
               const picked = rows.filter((r) => owners.includes(r.owner) && !r.done && !marked.includes(r.id)).slice(0, limit);
@@ -142,7 +142,7 @@ test("stores guide, skips unchanged material, skips human, empty is not stored",
   const a = fakeDb({});
   const r1 = await generateAndStoreObservationGuide({ ...base, db: a.db, generate: gen("穂が見えています。根元の毛を確かめてみてください。") });
   assert.deepEqual([r1.stored, r1.called], [true, true]);
-  const hash = JSON.parse(String(a.writes[0][4])).materialHash as string;
+  const hash = JSON.parse(String(a.writes[0]?.[4])).materialHash as string;
   const b = fakeDb({ existingHash: hash });
   const before = calls;
   const r2 = await generateAndStoreObservationGuide({ ...base, db: b.db, generate: gen("x") });

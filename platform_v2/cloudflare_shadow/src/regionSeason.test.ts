@@ -186,7 +186,7 @@ test("records link to places by boundary box without memberships; protected reco
   at("rare-2", "2026-07-02", 34.05, 137.05, { prec: "hidden" });
   at("rare-3", "2026-07-03", 34.05, 137.05, { aud: "private" });
   at("out-1", "2026-07-04", 35.0, 138.0);
-  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM record_place_memberships").get().n, 0);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM record_place_memberships").get() as { n: number }).n, 0);
   const r = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
   assert.deepEqual([r.scanned, r.assigned], [1, 1]);
   assert.deepEqual(peakRows(sqlite, "pA"), [

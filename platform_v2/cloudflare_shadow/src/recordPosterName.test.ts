@@ -20,7 +20,7 @@ test("renderer shows escaped 記録した人 row only with a name", () => {
   const d: ObservationFirstRecordDetail = {
     schema: "ikimon.observation-first-record-detail/v1", recordId: "v", owner: false, visibility: "public",
     observationCount: 0, proposalPolicy: { identification: true, media: true, disabledReason: null },
-    observations: [], privacy: { exactLocationExposed: false, publicLocationLabel: "x" },
+    observations: [], privacy: { exactLocationExposed: false, publicLocationLabel: "位置情報は公開範囲に合わせて保護されています" },
   };
   const pres = (posterName: string | null) => ({ lang: "ja" as const, title: "t", observedLabel: "d", note: null, media: [], actionNonce: "n", posterName });
   const h = renderObservationFirstRecordDetailHtml(d, pres("<b>太郎</b>"));

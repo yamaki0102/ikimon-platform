@@ -12,7 +12,7 @@ const base: ObservationFirstRecordDetail = {
   observationCount: 1,
   proposalPolicy: { identification: true, media: true, disabledReason: null },
   observations: [],
-  privacy: { exactLocationExposed: false, publicLocationLabel: "位置をぼかしています" },
+  privacy: { exactLocationExposed: false, publicLocationLabel: "位置情報は公開範囲に合わせて保護されています" },
 };
 
 const render = (lang: "ja" | "en", extra: Record<string, unknown>, detail = base) =>
