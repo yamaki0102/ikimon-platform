@@ -2937,9 +2937,12 @@ export const worker = {
       }
 
       if (request.method === "GET" && isMapAreaPolygonsApiPath(url.pathname)) {
-        const response = await getPublicMapAreaPolygons(url, env);
-        if (response) return response;
-        return getPublicMapEmptyGeoJson("area-polygons");
+        const session = await readCompatibleSession(request, env, false);
+        const isSignedIn = Boolean(session && !session.banned);
+        const response = (await getPublicMapAreaPolygons(url, env)) ?? getPublicMapEmptyGeoJson("area-polygons");
+        return isSignedIn
+          ? withAreaPolygonCacheHeaders(response, true)
+          : await redactAreaPolygonResponseForGuest(response);
       }
 
       if (request.method === "GET" && nativePathname === "/api/v1/map/effort-summary") {
@@ -13188,6 +13191,55 @@ type OverpassAreaElement = {
   center?: { lat?: number; lon?: number };
   bounds?: { minlat: number; minlon: number; maxlat: number; maxlon: number };
 };
+
+function areaPolygonVariantHeaders(sourceHeaders: Headers, status: number, signedIn: boolean): Headers {
+  const headers = new Headers(sourceHeaders);
+  const existingVary = headers.get("vary");
+  if (!existingVary) {
+    headers.set("vary", "cookie");
+  } else if (!/\bcookie\b/i.test(existingVary)) {
+    headers.set("vary", `${existingVary}, cookie`);
+  }
+  if (signedIn && status === 200) {
+    const cacheControl = headers.get("cache-control");
+    if (!cacheControl || !/no-store/i.test(cacheControl)) {
+      headers.set("cache-control", "private, max-age=60");
+    }
+  }
+  return headers;
+}
+
+function withAreaPolygonCacheHeaders(response: Response, signedIn: boolean): Response {
+  const headers = areaPolygonVariantHeaders(response.headers, response.status, signedIn);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function redactAreaPolygonResponseForGuest(response: Response): Promise<Response> {
+  if (!response.ok) return withAreaPolygonCacheHeaders(response, false);
+  const headers = areaPolygonVariantHeaders(response.headers, response.status, false);
+  const payload = await response.json() as {
+    features?: Array<{ properties?: Record<string, unknown> }>;
+  };
+  if (Array.isArray(payload.features)) {
+    for (const feature of payload.features) {
+      const props = feature?.properties;
+      if (!props || props.source !== "user_defined") continue;
+      props.name = "";
+      delete props.owner_url;
+      delete props.official_url;
+      delete props.story_url;
+    }
+  }
+  return new Response(JSON.stringify(payload), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 async function getPublicMapAreaPolygons(url: URL, env: Env, options: PublicMapAreaPolygonOptions = {}): Promise<Response | null> {
   const bbox = parseBboxParam(url.searchParams.get("bbox"));
