@@ -17,7 +17,7 @@ export type FilterParams = Partial<Record<typeof SAVED_FILTER_PARAMS[number], st
 type Row = { object_id: string; canonical_path: string; display_title: string; state: "saved" | "removed"; revision: number; saved_at: string;
   last_command_id: string };
 export type SavedFilterRow = { id: string; path: string; title: string; seen: string };
-export type SavedFilterView = { top: string; action: string; css: string };
+export type SavedFilterView = { top: string; action: string; css: string; script: string };
 export type SavedFilterCount = { total: number; newCount: number };
 export type SavedFilterCounter = (ref: { area: string; portal: boolean }, params: FilterParams, since: string | null) => Promise<SavedFilterCount | null>;
 type FilterAction = "save" | "remove" | "rename";
@@ -200,14 +200,23 @@ const CSS = `
 .re-saved-l{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:700;color:var(--ink,#17211B)}
 button.rs-chip{font-family:inherit;cursor:pointer}
 .re-save-msg{display:inline-flex;align-items:center;min-height:44px;font-size:14px;color:var(--ink,#17211B)}
-.ef-row{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
-.ef-row[data-ef-editing]>a,.ef-row[data-ef-editing]>.ef-b,.ef-row[data-ef-editing]>.ef-acts{display:none}
-.ef-acts,.ef-ed{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+.re-chips[data-saved-filters]{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.re-chips[data-saved-filters]::-webkit-scrollbar{display:none}
+.re-chips[data-saved-filters]>*{flex:none}
+.re-chips[data-saved-filters] .re-saved-l{white-space:nowrap}
+.ef-row{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:6px}
+.ef-pill{position:relative;display:inline-flex;align-items:center;flex:none}
+.re-chips .ef-pill>a.rs-chip{height:44px;box-sizing:border-box;padding-right:46px;white-space:nowrap}
+.re-chips .ef-pill>button.ef-b{position:absolute;right:2px;top:0;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;margin:0;border:0;background:transparent;color:#143F2E;border-radius:999px;font-size:18px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.re-chips .ef-pill:has(>a[aria-current="true"])>button.ef-b{color:#F7F7F3}
+.ef-row[data-ef-editing]>.ef-pill,.ef-row[data-ef-editing]>.ef-acts{display:none}
+.ef-acts,.ef-ed{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:6px}
 .ef-acts[hidden]{display:none}
-.ef-b{min-width:44px}
+.ef-acts .rs-chip,.ef-ed .rs-chip{white-space:nowrap}
+.ef-t{white-space:nowrap}
 .ef-n{margin-left:8px;font-size:13px;font-weight:700;opacity:.75}
 .ef-new{margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:800;color:#F7F7F3;background:#143F2E}
-.ef-in{min-height:44px;min-width:0;width:12em;max-width:100%;padding:0 14px;font:inherit;font-size:15px;color:#17211B;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:999px}
+.ef-in{min-height:44px;min-width:0;width:12em;flex:none;max-width:100%;padding:0 14px;font:inherit;font-size:15px;color:#17211B;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:999px}
 .ep .rs-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0 0}
 .ep .rs-chip{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:999px;border:1.5px solid #143F2E;background:#F7F7F3;color:#143F2E;font-size:14.5px;font-weight:800;text-decoration:none;white-space:nowrap}
 .ep .rs-chip[aria-current="true"]{background:#143F2E;color:#F7F7F3}
@@ -243,7 +252,7 @@ document.addEventListener('keydown',function(e){var el=e.target;if(!el||!el.clas
 if(e.key==='Enter'){e.preventDefault();var b=row.querySelector('[data-ef-ok]');if(b)b.click()}else if(e.key==='Escape'){closeEdit(row)}});})();`;
 
 export async function buildSavedFilterView(db: SavedDatabase, session: Session, input: {
-  lang: Lang; area: string; nonce: string | null | undefined; params: FilterParams; portal?: boolean; now?: Date; count?: SavedFilterCounter;
+  lang: Lang; area: string; nonce: string | null | undefined; params: FilterParams; portal?: boolean; now?: Date; count?: SavedFilterCounter; externalScript?: boolean;
 }): Promise<SavedFilterView | undefined> {
   if (!session || session.banned) return undefined;
   try {
@@ -269,6 +278,7 @@ export async function buildSavedFilterView(db: SavedDatabase, session: Session, 
     const script = `<script${input.nonce ? ` nonce="${esc(input.nonce)}"` : ""}>${SCRIPT}</script>`;
     const msgSpan = `<span class="re-save-msg" role="status" data-ef-msg="1"></span>`;
     const hasAction = Boolean(query);
+    const external = input.externalScript === true;
     const label = tr(lang, "保存した条件", "Saved filters");
     const renderRow = (r: SavedFilterRow): string => {
       const [pathOnly = "", qs = ""] = r.path.split("?");
@@ -276,13 +286,13 @@ export async function buildSavedFilterView(db: SavedDatabase, session: Session, 
       const cur = r.id === id;
       const n = c ? `<span class="ef-n">${esc(tr(lang, `${c.total}件`, String(c.total)))}</span>` : "";
       const badge = c && !cur && c.newCount > 0 ? `<span class="ef-new">${esc(tr(lang, `新着 ${c.newCount}`, `${c.newCount} new`))}</span>` : "";
-      return `<span class="ef-row" data-ef-row="${esc(r.id)}" data-ef-path="${esc(pathOnly)}" data-ef-query="${esc(qs)}">`
+      return `<span class="ef-row" data-ef-row="${esc(r.id)}" data-ef-path="${esc(pathOnly)}" data-ef-query="${esc(qs)}"><span class="ef-pill">`
         + `<a class="rs-chip" href="${esc(r.path)}"${cur ? ' aria-current="true"' : ""}><span class="ef-t">${esc(r.title)}</span>${n}${badge}</a>`
-        + `<button type="button" class="rs-chip ef-b" data-ef-menu="1" aria-expanded="false" aria-label="${esc(tr(lang, "この条件の操作", "Filter actions"))}">…</button>`
+        + `<button type="button" class="rs-chip ef-b" data-ef-menu="1" aria-expanded="false" aria-label="${esc(tr(lang, "この条件の操作", "Filter actions"))}">…</button></span>`
         + `<span class="ef-acts" hidden><button type="button" class="rs-chip ef-b" data-ef-rename="1">${esc(tr(lang, "名前を変える", "Rename"))}</button><button type="button" class="rs-chip ef-b" data-ef-del="1">${esc(tr(lang, "削除", "Delete"))}</button></span></span>`;
     };
     const top = rows.length
-      ? `<nav class="rs-chips re-chips" aria-label="${esc(label)}" data-saved-filters="1" data-ef-l-ok="${esc(tr(lang, "保存", "Save"))}" data-ef-l-cancel="${esc(tr(lang, "やめる", "Cancel"))}" data-ef-l-name="${esc(tr(lang, "条件の名前", "Filter name"))}" data-ef-l-fail="${esc(tr(lang, "変更できませんでした。しばらくしてからもう一度お試しください。", "Could not update. Please try again later."))}"><span class="re-saved-l">${esc(label)}</span>${rows.map(renderRow).join("")}${hasAction ? "" : msgSpan}</nav>${hasAction ? "" : script}`
+      ? `<nav class="rs-chips re-chips" aria-label="${esc(label)}" data-saved-filters="1" data-ef-l-ok="${esc(tr(lang, "保存", "Save"))}" data-ef-l-cancel="${esc(tr(lang, "やめる", "Cancel"))}" data-ef-l-name="${esc(tr(lang, "条件の名前", "Filter name"))}" data-ef-l-fail="${esc(tr(lang, "変更できませんでした。しばらくしてからもう一度お試しください。", "Could not update. Please try again later."))}"><span class="re-saved-l">${esc(label)}</span>${rows.map(renderRow).join("")}${hasAction ? "" : msgSpan}</nav>${hasAction || external ? "" : script}`
       : "";
     let action = "";
     if (hasAction) {
@@ -292,9 +302,9 @@ export async function buildSavedFilterView(db: SavedDatabase, session: Session, 
       action = `<div class="rs-chips re-chips" data-ef-actions="1"><button type="button" class="rs-chip" data-ef-save="1" data-ef-saved="${saved ? "1" : "0"}" aria-pressed="${saved}"${saved ? ' aria-current="true"' : ""}`
         + ` data-ef-id="${esc(id)}" data-ef-path="${esc(base)}" data-ef-query="${esc(query)}" data-ef-l-save="${esc(lbl)}" data-ef-l-saved="${esc(labelOn)}"`
         + ` data-ef-l-limit="${esc(tr(lang, `保存できる条件は${SAVED_FILTER_MAX}件までです。保存した条件の「…」から削除できます。`, `You can save up to ${SAVED_FILTER_MAX} filters. Delete one from the menu on a saved filter.`))}"`
-        + ` data-ef-l-fail="${esc(tr(lang, "保存できませんでした。しばらくしてからもう一度お試しください。", "Could not save. Please try again later."))}">${esc(saved ? labelOn : lbl)}</button>${msgSpan}</div>${script}`;
+        + ` data-ef-l-fail="${esc(tr(lang, "保存できませんでした。しばらくしてからもう一度お試しください。", "Could not save. Please try again later."))}">${esc(saved ? labelOn : lbl)}</button>${msgSpan}</div>${external ? "" : script}`;
     }
-    if (!top && !action) return undefined;
-    return { top, action, css: CSS };
+    if (!top && !action && !external) return undefined;
+    return { top, action, css: CSS, script: external ? script : "" };
   } catch { return undefined; }
 }

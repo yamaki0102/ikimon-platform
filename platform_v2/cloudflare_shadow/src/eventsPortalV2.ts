@@ -215,17 +215,24 @@ function namePartsKey(s: string): string {
   const keys = parts
     .map((p) => p.replace(/^.{2,4}?[市町村](?=.+)/, "").trim())
     .filter(Boolean);
-  return [...new Set(keys)].sort().join("\n");
+  const named = keys.filter((k) => !/^.{1,6}[市区町村郡]$/.test(k));
+  if (named.length && named.length < keys.length) return [...new Set(named)].sort().join("|");
+  return [...new Set(keys)].sort().join("|");
 }
 
-function placeLines(ctx: Ctx, i: PortalItem): string {
-  const venue = i.venue ? cleanVenueName(i.venue.trim()) : "";
-  let organizer = i.organizer?.trim() ?? "";
+export function dedupePlace(venueRaw: string | null, organizerRaw: string | null): { venue: string; organizer: string } {
+  const venue = venueRaw ? cleanVenueName(venueRaw.trim()) : "";
+  let organizer = organizerRaw?.trim() ?? "";
   if (venue && organizer) {
     const orgCore = coreName(organizer);
     if (orgCore && (venue.includes(orgCore) || organizer.includes(coreName(venue)))) organizer = "";
     else if (namePartsKey(venue) && namePartsKey(venue) === namePartsKey(organizer)) organizer = "";
   }
+  return { venue, organizer };
+}
+
+function placeLines(ctx: Ctx, i: PortalItem): string {
+  const { venue, organizer } = dedupePlace(i.venue, i.organizer);
   const parts = [venue ? nb(venue) : "", organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${organizer}`, `Hosted by ${organizer}`) : organizer) : ""].filter(Boolean);
   const line = parts.length ? `<p class="ep-pl">${parts.join(ctx.lang === "ja" ? "・" : " · ")}</p>` : "";
   const drive = "";
@@ -294,7 +301,7 @@ export function renderEventsPortalBody(input: {
   nonce: string;
   now: Date;
   home?: string;
-  saved?: Pick<SavedFilterView, "top" | "action">;
+  saved?: Pick<SavedFilterView, "top" | "action" | "script">;
 }): string {
   const { lang, data, view, f, q } = input;
   const home = input.home ?? PORTAL_HOME_AREA;
@@ -353,7 +360,8 @@ export function renderEventsPortalBody(input: {
 
   const savedTop = input.saved?.top ?? "";
   const savedAction = input.saved?.action ?? "";
-  const swap = view === "search" ? `<div data-ep-swap>${savedTop}${savedAction}${list}${footHtml}</div>` : `<div data-ep-swap>${savedTop}${renderChips(lang, base, view, f)}${savedAction}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`;
+  const savedScript = input.saved?.script ?? "";
+  const swap = savedScript + (view === "search" ? `<div data-ep-swap>${savedTop}${savedAction}${list}${footHtml}</div>` : `<div data-ep-swap>${savedTop}${renderChips(lang, base, view, f)}${savedAction}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`);
 
   let regionsHtml = "";
   if (view === "top") {
@@ -473,7 +481,7 @@ export async function handleEventsPortalV2(input: {
   const savedParams = normalizeFilterParams((k) => (k === "f" ? f : k === "q" ? q : null));
   const savedView = input.saved && input.session && !input.session.banned
     ? await buildSavedFilterView(input.saved.db, input.session, {
-      lang: input.lang, area: PORTAL_HOME_AREA, nonce, params: savedParams, portal: true, now,
+      lang: input.lang, area: PORTAL_HOME_AREA, nonce, params: savedParams, portal: true, now, externalScript: true,
       count: async (_ref, params, since) => {
         const hits = filterPortalItems(data.items, params.f ? parseEventPurposeFilter(params.f) : null, params.q ?? "");
         return { total: hits.length, newCount: since ? hits.filter((i) => (i.firstSeenAt ?? "") > since).length : 0 };
