@@ -167,3 +167,11 @@ test("new CSS never breaks mid-word and uses only the four brand colors", () => 
   assert.match(EVENT_V2_CSS, /transition:opacity \.25s/);
   assert.match(EVENT_V2_CSS, /\.ev2-chip\{[^}]*min-height:44px/);
 });
+
+test("primary source buttons keep white text after visit (a:visited override)", async () => {
+  const fs = await import("node:fs/promises");
+  const ev = await fs.readFile(new URL("./eventDetailPage.ts", import.meta.url), "utf8");
+  const jb = await fs.readFile(new URL("./jobDetailPage.ts", import.meta.url), "utf8");
+  assert.match(ev, /\.evd-btn-main,\.evd-btn-main:visited\{/);
+  assert.match(jb, /\.jbd-btn-main,\.jbd-btn-main:visited\{/);
+});

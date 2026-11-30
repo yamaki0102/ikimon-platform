@@ -43,7 +43,7 @@ export const EVENT_DETAIL_V2_CSS = `
 .evd-qbody{margin:0;font-size:15.5px}
 .evd-src{margin:14px 0 0;font-size:13px;color:#55615A}
 .evd-quote .evd-src{margin-top:10px;padding-top:8px;border-top:1px solid #55615A}
-.evd-btn-main{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
+.evd-btn-main,.evd-btn-main:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:22px;padding:0 16px;font-size:17px;font-weight:800;color:#F7F7F3;background:#143F2E;border-radius:14px;text-decoration:none}
 .evd-btn-sub{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:10px;padding:0 16px;font-size:15.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:14px;text-decoration:none}
 .evd-h2{margin:30px 0 4px;font-size:19px;font-weight:800}
 .evd-rec{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #55615A}
