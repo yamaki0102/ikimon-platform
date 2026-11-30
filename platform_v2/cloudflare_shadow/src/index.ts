@@ -236,6 +236,7 @@ import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
 import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobShelf } from "./externalAggregation/jobs";
 import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
+import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
@@ -257,6 +258,8 @@ const placeCategoriesOn = (env: Env, session: Awaited<ReturnType<typeof readComp
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_EVENTS_V2_FLAG, v.principalId, v.role); };
 const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
+const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_PORTAL_V2_FLAG, v.principalId, v.role); };
+const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production" });
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
 const MAP_INVASIVE_FLAG = "MAP_INVASIVE_LAYER_ENABLED";
 const MAP_INVASIVE_TOP_CHIP_FLAG = "MAP_INVASIVE_TOP_CHIP_ENABLED";
@@ -3438,6 +3441,10 @@ export const worker = {
         return createStewardshipActionFromForm(request, url, env, decodeURIComponent(stewardshipPostMatch[1]));
       }
 
+      if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/community/events") {
+        const portalSession = await readCompatibleSession(request, env).catch(() => null);
+        if (eventsPortalV2On(env, portalSession)) return eventsPortalV2Response(request, url, env, portalSession, (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br");
+      }
       const observationEventPageResponse = await handleObservationEventPages(request, url, env);
       if (observationEventPageResponse) {
         return observationEventPageResponse;
@@ -4798,6 +4805,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventsNearbyPageMatch) {
         const viewLang = (eventsNearbyPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
+        if (eventsPortalV2On(env, session)) return eventsPortalV2Response(request, url, env, session, viewLang);
         if (eventsV2On(env, session)) return handleEventsV2List(url, viewLang, session, env.OBS_DB);
         return handleNearbyEventsPageRoute(url, viewLang, session, env.OBS_DB);
       }
