@@ -32,10 +32,10 @@ export const EVENT_DETAIL_V2_CSS = `
 .evd-k{flex:none;width:74px;padding-top:1px;font-size:14px;font-weight:700;color:#55615A}
 .evd-v{min-width:0;font-size:15.5px;font-weight:600;overflow-wrap:break-word}
 .evd-v b{font-weight:800}
-.evd-factwrap{display:flex;gap:14px;align-items:flex-start;margin-top:16px}
+.evd-factwrap{display:flex;flex-direction:column;gap:14px;align-items:stretch;margin-top:16px}
 .evd-factwrap .evd-facts{flex:1;min-width:0;margin:0}
-.evd-map{flex:none;width:148px}
-.evd-mapbox{width:100%;height:132px;background:#F7F7F3;border:1.5px solid #55615A;border-radius:12px;overflow:hidden}
+.evd-map{flex:none;width:100%}
+.evd-mapbox{width:100%;height:200px;background:#F7F7F3;border:1.5px solid #55615A;border-radius:12px;overflow:hidden}
 .evd-pin{display:block;width:20px;height:20px;background:#143F2E;border:3px solid #F7F7F3;border-radius:50%}
 .evd-quote{margin-top:20px;padding:14px 16px;border:1.5px solid #55615A;border-radius:14px}
 .evd-qbody{margin:0;font-size:15.5px}
@@ -58,6 +58,7 @@ export const EVENT_DETAIL_V2_CSS = `
 .evd-cols{display:flex;gap:28px;align-items:flex-start}
 .evd-main{flex:1.55;min-width:0}
 .evd-side{flex:1;min-width:0}
+.evd-factwrap{flex-direction:row;align-items:flex-start}
 .evd-map{width:230px}
 .evd-mapbox{height:180px}
 }
@@ -140,7 +141,10 @@ export function renderExtEventDetailPage(options: {
     : "";
 
   const placeFacts: string[] = [];
-  placeFacts.push(fact(tr(L, "場所", "Place"), esc(venueLine ?? tr(L, "会場は出典元をご確認ください", "See the source for the venue"))));
+  const venueHtml = d.venue_name
+    ? `${nb(d.venue_name)}${d.ward_name ? nb(`（${d.ward_name}）`) : ""}`
+    : null;
+  placeFacts.push(fact(tr(L, "場所", "Place"), venueHtml ?? esc(tr(L, "会場は出典元をご確認ください", "See the source for the venue"))));
   if (d.access_text) placeFacts.push(fact(tr(L, "アクセス", "Access"), esc(d.access_text)));
   const hasMap = d.lat !== null && d.lng !== null && !d.venue_hidden;
   const map = hasMap
