@@ -1,5 +1,6 @@
 import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "../invasiveMapV1";
 import { MAPLIBRE_SELF_HOSTED_CSS_PATH, MAPLIBRE_SELF_HOSTED_JS_PATH } from "../../../src/ui/mapExplorerAssetPaths";
+import { externalMapLinks } from "../placeDetailV4Data";
 import { EXTRA_CSS } from "../regionSurfaceV1";
 import { regionPath, regionPathNoLang } from "../regionSlugs";
 import { esc, jstDateLabel, jstParts, nb, renderTitleUnits } from "./eventCardV2";
@@ -37,6 +38,7 @@ export const EVENT_DETAIL_V2_CSS = `
 .evd-map{flex:none;width:100%}
 .evd-mapbox{width:100%;height:200px;background:#F7F7F3;border:1.5px solid #55615A;border-radius:12px;overflow:hidden}
 .evd-pin{display:block;width:20px;height:20px;background:#143F2E;border:3px solid #F7F7F3;border-radius:50%}
+.evd-maplinks{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}.evd-maplinks a{font-size:13.5px;font-weight:700;color:#143F2E}
 .evd-quote{margin-top:20px;padding:14px 16px;border:1.5px solid #55615A;border-radius:14px}
 .evd-qbody{margin:0;font-size:15.5px}
 .evd-src{margin:14px 0 0;font-size:13px;color:#55615A}
@@ -147,8 +149,12 @@ export function renderExtEventDetailPage(options: {
   placeFacts.push(fact(tr(L, "場所", "Place"), venueHtml ?? esc(tr(L, "会場は出典元をご確認ください", "See the source for the venue"))));
   if (d.access_text) placeFacts.push(fact(tr(L, "アクセス", "Access"), esc(d.access_text)));
   const hasMap = d.lat !== null && d.lng !== null && !d.venue_hidden;
+  const mapLinks = hasMap ? externalMapLinks({ lat: d.lat, lng: d.lng, name: d.venue_name }) : null;
+  const mapLinksHtml = mapLinks
+    ? `<div class="evd-maplinks"><a href="${esc(mapLinks.googleHref)}" target="_blank" rel="noopener noreferrer">${tr(L, "Googleマップで開く", "Open in Google Maps")}</a><a href="${esc(mapLinks.appleHref)}" target="_blank" rel="noopener noreferrer">${tr(L, "Appleマップで開く", "Open in Apple Maps")}</a></div>`
+    : "";
   const map = hasMap
-    ? `<div class="evd-map" data-evd-map-wrap><div class="evd-mapbox" role="region" aria-label="${esc(tr(L, `${d.venue_name ?? ""}の地図`, `Map of ${d.venue_name ?? "the venue"}`))}" data-evd-map data-lat="${d.lat}" data-lng="${d.lng}" data-name="${esc(d.venue_name ?? "")}" data-style="${esc(EVENT_MAP_STYLE_URL)}" data-js="${esc(MAPLIBRE_SELF_HOSTED_JS_PATH)}" data-css="${esc(MAPLIBRE_SELF_HOSTED_CSS_PATH)}"></div></div>`
+    ? `<div class="evd-map" data-evd-map-wrap><div class="evd-mapbox" role="region" aria-label="${esc(tr(L, `${d.venue_name ?? ""}の地図`, `Map of ${d.venue_name ?? "the venue"}`))}" data-evd-map data-lat="${d.lat}" data-lng="${d.lng}" data-name="${esc(d.venue_name ?? "")}" data-style="${esc(EVENT_MAP_STYLE_URL)}" data-js="${esc(MAPLIBRE_SELF_HOSTED_JS_PATH)}" data-css="${esc(MAPLIBRE_SELF_HOSTED_CSS_PATH)}"></div>${mapLinksHtml}</div>`
     : "";
 
   const otherFacts: string[] = [];
