@@ -562,6 +562,35 @@ ${ZUKAN_RECORD_EFFORT_SCRIPT}
       }
       } finally { submitRequested = false; }
     });
+    let pageDisposed = false;
+    window.__zkNavCleanups = Array.isArray(window.__zkNavCleanups) ? window.__zkNavCleanups : [];
+    window.__zkNavCleanups.push(() => {
+      if (pageDisposed) return true;
+      if (submitting || volatileDraft) return false;
+      pageDisposed = true;
+      clearTimeout(draftTimer);
+      draftTimer = null;
+      let ok = true;
+      if (typeof ztDisposeCapture === "function") {
+        try { if (ztDisposeCapture() === false) ok = false; } catch (_) { ok = false; }
+      }
+      try {
+        document.querySelectorAll("video, audio").forEach((el) => {
+          const src = el && el.srcObject;
+          if (src && typeof src.getTracks === "function") {
+            src.getTracks().forEach((track) => track.stop());
+            el.srcObject = null;
+          }
+        });
+      } catch (_) {
+        ok = false;
+      }
+      try {
+        photoPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+        photoPreviewUrls = [];
+      } catch (_) {}
+      return ok;
+    });
   })();
 `;
 

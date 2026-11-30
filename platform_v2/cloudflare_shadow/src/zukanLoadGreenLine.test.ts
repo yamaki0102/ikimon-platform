@@ -3,13 +3,13 @@ import test from "node:test";
 import { isZukanSwapEligible, ZUKAN_NAV_ROUTER_JS } from "./zukanNavRouter.js";
 import { renderZukanChrome } from "./zukanShellChrome.js";
 
-test("bottom nav tabs other than record and map are swap-eligible", () => {
+test("bottom nav tabs including record and map are swap-eligible", () => {
   for (const lang of ["ja", "en"] as const) {
     const c = renderZukanChrome({ lang, activeNav: "library", authenticated: true, nonce: "n", pathname: `/${lang}/library` });
     const hrefs = [...c.bottomNavHtml.matchAll(/<nav class="zt-bottom-nav"[\s\S]*?<\/nav>/g)][0]![0].match(/href="([^"]+)"/g)!.map((h) => h.slice(6, -1));
     assert.equal(hrefs.length, 5);
     const full = hrefs.filter((h) => !isZukanSwapEligible(h, `https://zukan.earth/${lang}/library`));
-    assert.deepEqual(full, [`/${lang}/record`, `/${lang}/map`]);
+    assert.deepEqual(full, []);
   }
 });
 

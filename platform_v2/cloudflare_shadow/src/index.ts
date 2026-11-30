@@ -4108,6 +4108,7 @@ export const worker = {
                   placeTab: mapPlaceTabOn(env, session),
                   invasiveCellsApi: invasiveMapV1On(env, session) ? "/api/v1/map/invasive-cells" : null,
                   monitoringMapApi: session && !session.banned && monitoringMapEnabled(env, session) ? MONITORING_MAP_API_PATH : null,
+                  navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : "",
                 });
             return new Response(body, {
               status: 200,
@@ -23708,6 +23709,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
   </dialog>
   <script type="application/json" id="record-page-config">${JSON.stringify({ copy: mediaCopy, prefix, capture: captureCopy }).replace(/</g, "\\u003c")}</script>
   <script src="${recordPageScriptAsset().path}" defer></script>
+  ${zukanNavRouterScriptHtml(cspNonce)}
 </body>
 </html>`;
 }

@@ -251,15 +251,15 @@ test(
     assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "detail->library");
     assert.equal(await page.evaluate(() => performance.timeOrigin), to, "detail->library timeOrigin");
 
-    // 3. Places (/ja/map) and record (/ja/record) remain explicit full-reload exceptions
-    for (const exceptionHref of ["/ja/map", "/ja/record"]) {
+    // 3. Places (/ja/map) and record (/ja/record) swap in-document
+    for (const tabHref of ["/ja/map", "/ja/record"]) {
       await page.goto("/ja/library", { waitUntil: "load" });
       await page.evaluate(() => { (window as any).__zkMarker = 42; });
       const beforeOrigin = await page.evaluate(() => performance.timeOrigin);
-      await page.locator(`.zt-bottom-nav a[href="${exceptionHref}"]`).tap();
-      await page.waitForURL(`**${exceptionHref}**`);
-      assert.equal(await page.evaluate(() => (window as any).__zkMarker), undefined, `${exceptionHref} full reload`);
-      assert.ok((await page.evaluate(() => performance.timeOrigin)) > beforeOrigin, `${exceptionHref} new timeOrigin`);
+      await page.locator(`.zt-bottom-nav a[href="${tabHref}"], .zukan-app-nav.is-bottom a[href="${tabHref}"]`).first().tap();
+      await page.waitForURL(`**${tabHref}**`);
+      assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, `${tabHref} swap`);
+      assert.equal(await page.evaluate(() => performance.timeOrigin), beforeOrigin, `${tabHref} same timeOrigin`);
     }
 
     assert.deepEqual(falls, []);

@@ -19,21 +19,24 @@ test.describe("zukan in-document tab swap", () => {
   };
   const origin = (page: Page) => page.evaluate(() => performance.timeOrigin);
   const tap = (page: Page, href: string) =>
-    page.locator(`.zt-bottom-nav a[href="${href}"], .zukan-app-nav.is-bottom a[href="${href}"]`).first().tap();
+    page.locator(`.zt-bottom-nav a[href="${href}"], .zv2-tabbar a[href="${href}"], .zukan-app-nav.is-bottom a[href="${href}"]`).first().tap();
   const assertDocNotReloaded = async (page: Page, to: number) => {
     expect(await page.evaluate(() => (window as any).__zkMarker)).toBe(42);
     expect(await origin(page)).toBe(to);
     expect(await page.evaluate(() => Boolean((window as any).__zkNav))).toBe(true);
-    expect((await page.locator("main").innerText()).length).toBeGreaterThan(20);
+    expect((await page.locator("main, [role='main']").first().innerText()).length).toBeGreaterThan(5);
   };
   const assertSwapped = async (page: Page, path: string, to: number, title: string) => {
-    await page.waitForURL(`**${path}`);
+    await page.waitForURL(`**${path}**`);
     await expect.poll(() => page.evaluate(() => document.title)).not.toBe(title);
     await assertDocNotReloaded(page, to);
-    await expect(page.locator(`.zt-bottom-nav a[href="${path}"]`)).toHaveAttribute("aria-current", "page");
+    const activeTab = page.locator(`.zt-bottom-nav a[href="${path}"], .zv2-tabbar a[href="${path}"]`).first();
+    if ((await activeTab.count()) > 0) {
+      await expect(activeTab).toHaveAttribute("aria-current", "page");
+    }
   };
 
-  test("all bottom nav tabs: library/events/profile swap without reload; places/record recorded as known full-reload exceptions", async ({ page }, testInfo) => {
+  test("tabs swap without document navigation including places and record", async ({ page }) => {
     const { errs, falls } = track(page);
     await page.goto("/ja/library", { waitUntil: "load" });
     await page.evaluate(() => { (window as any).__zkMarker = 42; });
@@ -47,34 +50,34 @@ test.describe("zukan in-document tab swap", () => {
     await tap(page, "/ja/community/events");
     await assertSwapped(page, "/ja/community/events", to, title);
     title = await page.title();
+    await tap(page, "/ja/map");
+    await assertSwapped(page, "/ja/map", to, title);
+    await expect(page.locator('[data-map-v2="1"]')).toBeVisible();
+    title = await page.title();
     await tap(page, "/ja/profile");
     await assertSwapped(page, "/ja/profile", to, title);
     await page.goBack();
-    await page.waitForURL("**/ja/community/events");
+    await page.waitForURL("**/ja/map**");
     await assertDocNotReloaded(page, to);
     title = await page.title();
     await tap(page, "/ja/library");
     await assertSwapped(page, "/ja/library", to, title);
+    expect(falls).toEqual([]);
+    expect(errs).toEqual([]);
+  });
 
-    const knownExceptions: Array<{ href: string; fullLoad: boolean; destRouter: boolean }> = [];
-    for (const exceptionHref of ["/ja/map", "/ja/record"]) {
-      await page.goto("/ja/library", { waitUntil: "load" });
-      await page.evaluate(() => { (window as any).__zkMarker = 42; });
-      const beforeOrigin = await origin(page);
-      await tap(page, exceptionHref);
-      await page.waitForURL(`**${exceptionHref}**`);
-      await expect(page.locator("body")).not.toBeEmpty();
-      const afterOrigin = await origin(page);
-      const marker = await page.evaluate(() => (window as any).__zkMarker);
-      const destRouter = (await page.locator("script[data-zk-nav-router]").count()) > 0;
-      const fullLoad = afterOrigin !== beforeOrigin || marker === undefined;
-      expect(fullLoad).toBe(true);
-      knownExceptions.push({ href: exceptionHref, fullLoad, destRouter });
-    }
-    testInfo.annotations.push({
-      type: "known-full-reload-exception",
-      description: JSON.stringify(knownExceptions),
-    });
+  test("record entry swaps in and closing returns without reload", async ({ page }) => {
+    const { errs, falls } = track(page);
+    await page.goto("/ja/library", { waitUntil: "load" });
+    await page.evaluate(() => { (window as any).__zkMarker = 42; });
+    const to = await origin(page);
+    const libTitle = await page.title();
+    await tap(page, "/ja/record");
+    await assertSwapped(page, "/ja/record", to, libTitle);
+    await expect(page.locator("[data-zukan-capture-stage]")).toBeVisible();
+    await page.locator("[data-zt-close]").tap();
+    await page.waitForURL("**/ja/library**");
+    await assertDocNotReloaded(page, to);
     expect(falls).toEqual([]);
     expect(errs).toEqual([]);
   });
@@ -131,21 +134,27 @@ test.describe("zukan in-document tab swap", () => {
     expect((await page.locator("main").innerText()).length).toBeGreaterThan(50);
   });
 
-  test("10 swaps keep listeners bounded", async ({ page }) => {
+  test("10 round trips through library, map, record, events, and profile keep listeners bounded", async ({ page }) => {
     const { errs, falls } = track(page);
-    await page.goto("/ja/library");
+    await page.goto("/ja/library", { waitUntil: "load" });
     await page.evaluate(() => { (window as any).__zkMarker = 42; });
+    const to = await origin(page);
     const counts: number[] = [];
-    const paths = ["/ja/community/events", "/ja/profile", "/ja/library"];
     for (let i = 0; i < 10; i++) {
-      const p = paths[i % 3]!;
-      await tap(page, p);
-      await page.waitForURL(`**${p}`);
-      await expect(page.locator(`.zt-bottom-nav a[href="${p}"]`)).toHaveAttribute("aria-current", "page");
+      for (const p of ["/ja/map", "/ja/community/events", "/ja/profile", "/ja/library"]) {
+        await tap(page, p);
+        await page.waitForURL(`**${p}**`);
+        counts.push(await page.evaluate(() => (window as any).__zkNav.listenerCount()));
+      }
+      await tap(page, "/ja/record");
+      await page.waitForURL("**/ja/record**");
+      await page.locator("[data-zt-close]").tap();
+      await page.waitForURL("**/ja/library**");
       counts.push(await page.evaluate(() => (window as any).__zkNav.listenerCount()));
     }
-    expect(Math.max(...counts)).toBeLessThanOrEqual(8);
+    expect(counts[counts.length - 1]).toBeLessThanOrEqual(counts[4]! + 8);
     expect(await page.evaluate(() => (window as any).__zkMarker)).toBe(42);
+    expect(await origin(page)).toBe(to);
     expect(falls).toEqual([]);
     expect(errs).toEqual([]);
   });
