@@ -105,7 +105,7 @@ test("portal renders every section from real data shapes", async (t) => {
   assert.match(zk, /<img class="ep-thumb" src="\/thumb\/400\/a-safe"/);
   assert.match(zk, /9:00〜12:00/);
   const zoo = html.match(/<article class="ep-row"[^>]*data-event-id="xe_zoo"[\s\S]*?<\/article>/)![0];
-  assert.match(zoo, /出典：浜松市オープンデータ（イベント情報）/);
+  assert.match(zoo, /出典：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>/);
   assert.match(zoo, /（11月28日に取得）/);
   assert.match(zoo, /href="https:\/\/src\.example\/xe_zoo" target="_blank" rel="noopener nofollow">元のページへ ›<\/a>/);
   assert.match(zoo, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/events\/xe_zoo"/);

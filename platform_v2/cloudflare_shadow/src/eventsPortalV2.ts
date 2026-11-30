@@ -185,8 +185,18 @@ function hrefOf(ctx: Ctx, i: PortalItem): string {
   return i.url ?? "#";
 }
 
+function coreName(s: string): string {
+  return s.split("（")[0]!.split("(")[0]!.trim();
+}
+
 function placeLines(ctx: Ctx, i: PortalItem): string {
-  const parts = [i.venue ? nb(i.venue) : "", i.organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${i.organizer}`, `Hosted by ${i.organizer}`) : i.organizer) : ""].filter(Boolean);
+  const venue = i.venue?.trim() ?? "";
+  let organizer = i.organizer?.trim() ?? "";
+  if (venue && organizer) {
+    const orgCore = coreName(organizer);
+    if (orgCore && (venue.includes(orgCore) || organizer.includes(coreName(venue)))) organizer = "";
+  }
+  const parts = [venue ? nb(venue) : "", organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${organizer}`, `Hosted by ${organizer}`) : organizer) : ""].filter(Boolean);
   const line = parts.length ? `<p class="ep-pl">${parts.join(ctx.lang === "ja" ? "・" : " · ")}</p>` : "";
   const drive = "";
   return line + drive;
@@ -195,7 +205,8 @@ function placeLines(ctx: Ctx, i: PortalItem): string {
 function tail(ctx: Ctx, i: PortalItem): string {
   if (i.kind === "zukan_event") return `<span class="ep-own">${tr(ctx.lang, "ZUKANの行事・参加できます", "ZUKAN event · you can join")}</span>`;
   if (!i.sourceName?.trim() || !i.url || !/^https?:\/\//i.test(i.url)) return "";
-  return `<div class="ep-src"><span class="ep-from">${tr(ctx.lang, "出典：", "Source: ")}${esc(i.sourceName.trim())}${fetchedText(ctx.lang, i.fetchedAt).trim() ? nb(fetchedText(ctx.lang, i.fetchedAt).trim()) : ""}</span><a class="ep-go" href="${esc(i.url)}" target="_blank" rel="noopener nofollow">${tr(ctx.lang, "元のページへ ›", "Original page ›")}</a></div>`;
+  const srcUnits = i.sourceName.trim().split(/\s+/).map((t) => nb(t)).join(" ");
+  return `<div class="ep-src"><span class="ep-from">${tr(ctx.lang, "出典：", "Source: ")}${srcUnits}${fetchedText(ctx.lang, i.fetchedAt).trim() ? nb(fetchedText(ctx.lang, i.fetchedAt).trim()) : ""}</span><a class="ep-go" href="${esc(i.url)}" target="_blank" rel="noopener nofollow">${tr(ctx.lang, "元のページへ ›", "Original page ›")}</a></div>`;
 }
 
 function dataAttrs(i: PortalItem): string {
@@ -207,7 +218,7 @@ function renderFeature(ctx: Ctx, i: PortalItem): string {
   const photo = i.photo
     ? `<div class="ep-ph" data-ep-photo><img src="${esc(i.photo)}" alt="${esc(tr(ctx.lang, `${i.venue ?? i.title}の記録写真`, `Record photo at ${i.venue ?? i.title}`))}" width="414" height="128" loading="lazy" decoding="async">${i.venue ? `<span>${esc(tr(ctx.lang, `${i.venue}の記録から`, `From records at ${i.venue}`))}</span>` : ""}</div>`
     : "";
-  return `<article class="ep-feat" ${dataAttrs(i)} data-ep-feature>${photo}<div class="ep-bd"><p class="ep-dt">${esc(w.dateLine)}</p><h3 class="ep-ti ep-ti-lg"><a class="ep-link" href="${esc(hrefOf(ctx, i))}">${renderTitleUnits(i.title)}</a></h3>${placeLines(ctx, i)}${tail(ctx, i)}</div></article>`;
+  return `<article class="ep-feat" ${dataAttrs(i)} data-ep-feature>${photo}<div class="ep-bd ep-fbd"><div class="ep-tile" aria-hidden="true"><span class="ep-m">${esc(w.tileM)}</span><span class="ep-d">${esc(w.tileD)}</span><span class="ep-w">${esc(w.tileW)}</span></div><div class="ep-fmain"><p class="ep-dt">${esc(w.dateLine)}</p><h3 class="ep-ti ep-ti-lg"><a class="ep-link" href="${esc(hrefOf(ctx, i))}">${renderTitleUnits(i.title)}</a></h3>${placeLines(ctx, i)}${tail(ctx, i)}</div></div></article>`;
 }
 
 function renderTile(ctx: Ctx, i: PortalItem): string {
@@ -364,6 +375,8 @@ export const EVENTS_PORTAL_V2_CSS = `
 .ep-ph img{display:block;width:100%;height:128px;object-fit:cover}
 .ep-ph span{position:absolute;left:12px;bottom:10px;max-width:calc(100% - 24px);padding:2px 9px;font-size:12.5px;font-weight:700;color:#F7F7F3;background:#17211B;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ep-bd{padding:12px 16px 14px}
+.ep-fbd{display:flex;gap:13px}
+.ep-fmain{min-width:0;flex:1}
 .ep-dt{margin:0;font-size:15px;font-weight:800;color:#143F2E}
 .ep-ti{margin:1px 0 0;font-size:16.5px;font-weight:800;line-height:1.45;overflow-wrap:break-word}
 .ep-ti-lg{font-size:18.5px}
