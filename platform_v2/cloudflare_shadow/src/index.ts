@@ -182,6 +182,8 @@ const RECORD_PAGE_PER_MEDIA_FLAG = "RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
 const recordPagePerMediaOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_PAGE_PER_MEDIA_FLAG, v.principalId, v.role); };
 const PLACE_E_V2_FLAG = "PLACE_E_V2_ENABLED";
 const placeEV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_E_V2_FLAG, v.principalId, v.role); };
+const PLACE_PAGE_V4_FLAG = "PLACE_PAGE_V4_ENABLED";
+const placePageV4On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_PAGE_V4_FLAG, v.principalId, v.role); };
 const PLACE_PAGE_V3_FLAG = "PLACE_PAGE_V3_PROTOTYPE_ENABLED";
 const placePageV3On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_PAGE_V3_FLAG, v.principalId, v.role); };
 const RECORD_INLINE_EDIT_FLAG = "RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
@@ -268,6 +270,7 @@ import { renderQuietHome, renderSavedPage, renderSavedControl, renderSavedItemsS
 import { loadPlaceLinkedEvents } from "./placeInvasive";
 import { eventTiming } from "./zukanEventUi";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
+import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { handlePlaceFixedPointTimelineApi, handlePlaceTimelinePageRoute } from "./zukanPlaceShareAndTimeline";
 import { handlePlaceAboutOrSeasonsRoute, handlePlaceSeasonsApi } from "./zukanPlaceAboutAndSeasons";
 import {
@@ -2719,33 +2722,46 @@ async function getGlobalPlaceDetailPage(
     enabled: lang === "ja" && speciesReaderLayerOn(env, session),
     layers: speciesLayers,
   });
-  const e2Events = placeEV2On(env, session) ? await loadPlaceLinkedEvents(env.OBS_DB, canonicalPlaceId, lang, eventTiming) : [];
-  const regionArea = (placePageV3On(env, session) || placeEV2On(env, session)) && regionSurfaceV1On(env, session) ? await loadPlaceRegionArea(env.OBS_DB, canonicalPlaceId, normalizeSafePublicAreaLabelCandidate) : null;
-  const ownerRecords = authenticated && session && placeEV2On(env, session)
+  const v4On = lang === "ja" && placePageV4On(env, session);
+  const v4GuestPreview = v4On && authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
+  const e2On = !v4On && placeEV2On(env, session);
+  const e2Events = e2On || v4On ? await loadPlaceLinkedEvents(env.OBS_DB, canonicalPlaceId, lang, eventTiming) : [];
+  const regionArea = (placePageV3On(env, session) || placeEV2On(env, session) || v4On) && regionSurfaceV1On(env, session) ? await loadPlaceRegionArea(env.OBS_DB, canonicalPlaceId, normalizeSafePublicAreaLabelCandidate) : null;
+  const ownerRecords = authenticated && session && e2On
     ? await loadOwnerPlaceRecordSummary(env.OBS_DB, canonicalPlaceId, session.userId)
     : null;
   const boundary = (await loadPlaceBoundaries(env.OBS_DB, [canonicalPlaceId]).catch(() => new Map())).get(canonicalPlaceId) ?? null;
-  const body = renderGlobalPlaceDetailPage({
+  const v4Exposed = profile.policy?.publicLocationMode === "place";
+  const v4Data = v4On ? await loadPlaceV4Data({
+    env, placeId: canonicalPlaceId, name: profile.place.name, placeKind: profile.place.type, lang,
+    locality: v4Exposed ? (profile.place.localityLabel ?? "") : "", boundary, exposeLocation: v4Exposed,
+    suppressed: profile.publication?.status === "suppressed", session,
+  }) : null;
+  const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
     boundary,
-    savedItem,
+    savedItem: v4GuestPreview ? null : savedItem,
     ...(ownerRecords && ownerRecords.count > 0 ? { ownerRecords } : {}),
     savedStateAvailable,
-    viewerAuthenticated: authenticated,
+    viewerAuthenticated: authenticated && !v4GuestPreview,
     nocosilUsageHtml: renderNocosilOutcomeUsageHtml(placeUsages),
     fixedPointTimelineHtml,
     paperArchiveTimelineHtml: renderPaperArchiveTimelineHtml(paperPages),
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
-    ...(placePageV3On(env, session) ? { v3: true } : {}),
+    ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
+    ...(v4Data ? { v4: { data: v4Data, events: e2Events } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
-    ...(placeEV2On(env, session) ? { e2: true, e2Events } : {}),
-    ...(placeEV2On(env, session) && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
+    ...(e2On ? { e2: true, e2Events } : {}),
+    ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
     ...(lang === "ja" && fieldCardOn(env, session) ? { fieldCardHref: `/ja/places/${encodeURIComponent(canonicalPlaceId)}/card` } : {})
   });
+  const v4Nonce = v4Data ? createHtmlCspNonce() : "";
+  const body = v4Data ? applyCspNonceToHtmlScripts(rendered, v4Nonce) : rendered;
   const response = html(body, 200, {
-    "cache-control": authenticated ? "private, no-store" : "public, max-age=60, stale-while-revalidate=300",
+    ...(v4Data ? browserSecurityHeaders(v4Nonce, env.ENVIRONMENT === "production") : {}),
+    "cache-control": authenticated || v4Data ? "private, no-store" : "public, max-age=60, stale-while-revalidate=300",
     "x-ikimon-cloudflare-native": "global-place-detail",
   });
   return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
