@@ -164,7 +164,7 @@ const esc = (v: unknown): string =>
   String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
 export const PLACE_CATEGORY_CSS = `
-.pc-feat{display:block;margin-top:12px;padding:18px;border-radius:16px;background:linear-gradient(135deg,#7FA8A0,#3E6B5A 55%,#274E3E);color:#fff;text-decoration:none;min-height:44px}
+.pc-feat,.pc-feat:visited{display:block;margin-top:12px;padding:18px;border-radius:16px;background:linear-gradient(135deg,#7FA8A0,#3E6B5A 55%,#274E3E);color:#fff;text-decoration:none;min-height:44px}
 .pc-feat .pc-nm{font-size:21px;font-weight:900}
 .pc-feat .pc-ex{font-size:13.5px;font-weight:600;opacity:.92;margin-top:3px}
 .pc-feat .pc-ct{font-size:13.5px;font-weight:800;margin-top:8px}
