@@ -7,9 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { deflateSync } from "node:zlib";
-import { chromium } from "@playwright/test";
+import * as playwrightModule from "@playwright/test";
+const chromium = ((playwrightModule as any).chromium ?? (playwrightModule as any).default?.chromium) as typeof import("@playwright/test").chromium;
 import { buildApp } from "../../src/app";
-import * as bcrypt from "bcryptjs";
+import * as bcryptModule from "bcryptjs";
+const bcrypt = ((bcryptModule as any).hash ? bcryptModule : (bcryptModule as any).default) as typeof bcryptModule;
 import {
   listPublicSiteMapMaterializationPaths,
 } from "../../src/services/originalUiMaterializationRoutes";
