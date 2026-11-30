@@ -459,6 +459,7 @@ import {
 } from "./zukanRecordLinkAndDone";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { ZUKAN_RECORD_MEMO_ONLY_STYLES, renderRecordMemoOnlyHtml } from "./zukanRecordMemoOnly";
+import { ZUKAN_RECORD_EFFORT_STYLES, renderRecordEffortHtml } from "./zukanRecordEffort";
 import { ZUKAN_RECORD_ENTRY_STYLES, recordCaptureCopy, renderRecordEntryStageHtml } from "./zukanRecordEntry";
 import { observationFirstRecordDetailCopy, type ObservationRecordLang } from "./observationFirstRecordDetailI18n";
 import { handleZukanShareAndUnlinkRoute } from "./zukanShareAndUnlink";
@@ -23485,6 +23486,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     ${ZUKAN_RECORD_LINK_DONE_STYLES}
     ${ZUKAN_RECORD_ENTRY_STYLES}
     ${ZUKAN_RECORD_MEMO_ONLY_STYLES}
+    ${ZUKAN_RECORD_EFFORT_STYLES}
   </style>
 </head>
 <body class="zt-capturing" data-zukan-app-experience="v1" data-record-start="${escapeHtml(startMode)}" data-event-code="${escapeHtml(eventCode)}" data-event-session-id="${escapeHtml(eventSessionId)}" data-event-team-id="${escapeHtml(eventTeamId)}" data-event-participant-role="${escapeHtml(eventParticipantRole)}">
@@ -23526,6 +23528,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         <small id="record-public-location-preview" data-public-location-preview>${lang === "ja" ? "ほかの人にはこう見える: 正確な位置は非公開・24時間後にマス目または日付のみで表示" : "Public view: exact coordinates hidden; shown as grid/date after 24h"}</small>
       </div>
       ${renderRecordLinkSelectorHtml({ lang, hasEventContext: Boolean(eventSessionId || eventCode) })}
+      ${renderRecordEffortHtml(lang)}
       <div id="record-submit-panel" class="cf-record-submit" hidden><button type="button" id="record-review-open">${escapeHtml(mediaCopy.save)}</button></div>
       <div id="record-status" class="cf-record-status" role="status" aria-live="polite"></div>
       ${renderRecordDoneCardHtml({ lang, prefix })}
