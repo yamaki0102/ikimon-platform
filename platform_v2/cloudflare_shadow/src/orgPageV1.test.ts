@@ -194,7 +194,7 @@ test("orgPageV1 resolves renri, reads parent+child places, deduplicates photos, 
 
   assert.ok(data);
   assert.equal(data.childPlaces.length, 6);
-  assert.equal(data.placeTotal, 7);
+  assert.equal(data.placeTotal, 6);
   assert.equal(data.recordTotal, 4);
   assert.deepEqual(data.photos.map((p) => p.url), ["/derived/same.webp", "/derived/distinct.webp"]);
   assert.deepEqual(data.feed.map((f) => f.title), ["冬の観察会", "週末スタッフ募集", "秋の収穫祭"]);
@@ -202,7 +202,10 @@ test("orgPageV1 resolves renri, reads parent+child places, deduplicates photos, 
   const html = renderOrgPageV1({ data, lang: "ja", authenticated: true, displayName: "八巻" });
   assert.match(html, /class="zt-shell"/);
   assert.match(html, /連理の木/);
-  assert.match(html, /7<\/span>|7<span class="org-u">か所/);
+  assert.equal(data.placeTotal, data.childPlaces.length);
+  assert.match(html, /<div class="org-n">6<span class="org-u">か所/);
+  assert.match(html, /関わる場所・施設<span class="org-cnt">6件/);
+  assert.equal((html.match(/data-org-place="/g) ?? []).length, 6);
   assert.match(html, /子の場所1/);
   assert.match(html, /冬の観察会.*週末スタッフ募集.*秋の収穫祭/s);
   assert.match(html, /出典：浜松市/);
@@ -228,6 +231,9 @@ test("orgPageV1 resolves renri, reads parent+child places, deduplicates photos, 
     })),
     placeTotal: 26,
   };
+  const zeroRecordHtml = renderOrgPageV1({ data: { ...data, recordTotal: 0 }, lang: "ja", authenticated: false });
+  assert.doesNotMatch(zeroRecordHtml, /公開記録/);
+  assert.match(html, /公開記録/);
   const zeroLongHtml = renderOrgPageV1({ data: zeroData, lang: "ja", authenticated: false });
   assert.match(zeroLongHtml, /org-name-long/);
   assert.doesNotMatch(zeroLongHtml, /data-org-shelf="feed"/);

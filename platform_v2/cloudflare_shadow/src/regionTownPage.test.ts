@@ -4,7 +4,7 @@ import worker from "./index";
 import type { Env } from "./core/env";
 import { seedExt } from "./externalAggregation/regionShelf.testkit";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
-import { loadTownPageData, loadTownRef, renderTownPage, townFaceName, townPageHasContent } from "./regionTownPage";
+import { loadCityTownShelf, loadTownPageData, loadTownRef, renderTownPage, townFaceName, townPageHasContent } from "./regionTownPage";
 
 const NOW = new Date("2026-11-30T03:00:00Z");
 const TOWN = "221350010";
@@ -97,6 +97,28 @@ test("town definition: counts use admin town assignment only (records, species, 
   assert.equal(townFaceName("都田町"), "都田");
   assert.equal(townFaceName("二俣町二俣笹岡"), "二俣町二俣笹岡");
   assert.equal(townFaceName("本町"), "本町");
+});
+
+test("place count: city shelf == town page == listed places; non-public policy and hidden excluded", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedAll(sqlite);
+  seedPlace(sqlite, "pl7", "方針で非公開", { category: "eat" });
+  sqlite.prepare("INSERT INTO place_policies (place_id, place_visibility) VALUES ('pl7', 'hidden')").run();
+  seedPlace(sqlite, "pl8", "期限切れの場所", { category: "eat" });
+  sqlite.prepare("UPDATE places SET valid_to = '2026-01-01' WHERE place_id = 'pl8'").run();
+  const d = await load(sqlite, db);
+  const shelf = await loadCityTownShelf(db, "浜松市");
+  const row = shelf?.items.find((i) => i.code === TOWN);
+  assert.equal(d.placeTotal, 2);
+  assert.equal(row?.places, d.placeTotal);
+  assert.equal(row?.records, d.recordTotal);
+  assert.equal(d.places.length, d.placeTotal);
+  const cityHtml = await (await worker.fetch(new Request(CITY_URL), envFor(db, "all"))).text();
+  const townHtml = await (await worker.fetch(new Request(TOWN_URL), envFor(db, "all"))).text();
+  assert.match(cityHtml, /場所 2か所/);
+  assert.match(townHtml, /data-town-stat="places"><b>2<\/b>/);
+  assert.match(townHtml, /<small>2か所<\/small>/);
 });
 
 test("photo band: newest first, same photo never twice, protected records skipped, no external images", async (t) => {

@@ -2,6 +2,7 @@ import { REP, SOURCED } from "./externalAggregation/eventFacts";
 import { JOB_SOURCED } from "./externalAggregation/jobs";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shareScript, shell, tr } from "./invasiveMapV1";
 import { isPlaceCategoryId, placeCategoryDef } from "./placeCategories";
+import { PUBLIC_PLACE_PREDICATE } from "./regionTownPage";
 import { EXTRA_CSS, PLACE_KIND_LABELS, PLACE_KIND_LABELS_EN } from "./regionSurfaceV1";
 import { eventTiming } from "./zukanEventUi";
 
@@ -116,21 +117,15 @@ export async function loadOrgPageV1Data(
   if (!parent) return null;
 
   const childRows = await safeAll(() => db.prepare(
-    `SELECT p.place_id, p.canonical_name, p.place_kind, p.locality_label, c.primary_category AS category
+    `SELECT p.place_id, p.canonical_name, p.place_kind, p.locality_label, MIN(c.primary_category) AS category
        FROM place_relationships pr
        JOIN places p ON p.place_id = pr.subject_place_id
        LEFT JOIN place_category_assignments c ON c.place_id = p.place_id AND c.status = 'confirmed'
       WHERE pr.object_place_id = ?1
         AND pr.relationship_type IN ('parent', 'part_of')
         AND pr.valid_to IS NULL
-        AND p.public_profile_status = 'published'
-        AND p.valid_to IS NULL
-        AND p.superseded_by_place_id IS NULL
-        AND COALESCE(c.primary_category, '') <> '_hidden'
-        AND NOT EXISTS (
-          SELECT 1 FROM place_policies pp
-           WHERE pp.place_id = p.place_id AND pp.valid_to IS NULL AND pp.place_visibility <> 'public'
-        )
+        AND ${PUBLIC_PLACE_PREDICATE}
+      GROUP BY p.place_id
       ORDER BY p.canonical_name ASC, p.place_id ASC
       LIMIT 200`,
   ).bind(config.parentPlaceId).all<{
@@ -371,7 +366,7 @@ export async function loadOrgPageV1Data(
     hqAddress: config.hqAddress ?? parent.locality_label ?? null,
     hqPhone: config.hqPhone ?? null,
     hqWork: config.hqWork ?? null,
-    placeTotal: allPlaceIds.length,
+    placeTotal: Math.max(childPlaces.length, 1),
     recordTotal: distinctObs.size,
     photos,
     childPlaces,
@@ -460,8 +455,10 @@ export function renderOrgPageV1(options: {
 
   const stats: string[] = [
     `<div><div class="org-n">${data.placeTotal}<span class="org-u">${tr(lang, "か所", " places")}</span></div><div class="org-k">${tr(lang, "場所と拠点", "Places & sites")}</div></div>`,
-    `<div><div class="org-n">${data.recordTotal}<span class="org-u">${tr(lang, "件", " records")}</span></div><div class="org-k">${tr(lang, "公開記録", "Public records")}</div></div>`,
   ];
+  if (data.recordTotal > 0) {
+    stats.push(`<div><div class="org-n">${data.recordTotal}<span class="org-u">${tr(lang, "件", " records")}</span></div><div class="org-k">${tr(lang, "公開記録", "Public records")}</div></div>`);
+  }
   if (data.feed.length > 0) {
     stats.push(`<div><div class="org-n">${data.feed.length}<span class="org-u">${tr(lang, "件", " posts")}</span></div><div class="org-k">${tr(lang, "行事・募集", "Events & hiring")}</div></div>`);
   }
