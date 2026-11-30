@@ -1,4 +1,5 @@
 import { EVENT_CATEGORY_CHIPS } from "./externalAggregation/regionEventsPage";
+import { parseEventTopic, topicLabel } from "./externalAggregation/eventTopics";
 import { EVENT_PURPOSE_FILTERS, parseEventPurposeFilter } from "./externalAggregation/eventFacts";
 import { purposeChipLabel } from "./externalAggregation/eventCardV2";
 import { tr } from "./invasiveMapV1";
@@ -43,7 +44,7 @@ export async function filterObjectId(areaPath: string, params: FilterParams): Pr
 
 export function filterTitle(lang: Lang, area: string, params: FilterParams, wardName: string | null): string {
   const cat = EVENT_CATEGORY_CHIPS.find((c) => c.key === params.cat);
-  const parts = [area, wardName, cat ? (lang === "ja" ? cat.ja : cat.en) : null, params.f ? purposeChipLabel(lang, params.f as never) : null, params.topic ?? null]
+  const parts = [area, wardName, cat ? (lang === "ja" ? cat.ja : cat.en) : null, params.f ? purposeChipLabel(lang, params.f as never) : null, (() => { const t = parseEventTopic(params.topic); return t ? topicLabel(lang, t) : null; })()]
     .filter((p): p is string => Boolean(p));
   const joined = parts.join(lang === "ja" ? "・" : " · ");
   return joined.length > 40 ? `${joined.slice(0, 39)}…` : joined;
