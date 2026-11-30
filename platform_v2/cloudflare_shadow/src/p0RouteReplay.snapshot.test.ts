@@ -109,7 +109,8 @@ async function replay() {
       let record: { status: number; contentType: string | null; sha256: string };
       try {
         const response = await entry.fetch(request, env, ctx);
-        const text = await response.text();
+        const rawText = await response.text();
+        const text = rawText.replace(/\bnonce="[A-Za-z0-9+/=_-]+"/g, 'nonce="NONCE"');
         record = {
           status: response.status,
           contentType: response.headers.get("content-type"),
