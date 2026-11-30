@@ -111,6 +111,7 @@ test("detail page has one primary button, real map data, no quote frame, no exte
   assert.equal((html.match(/class="evd-btn-main"/g) ?? []).length, 1);
   assert.match(html, /class="evd-btn-main" data-evd-primary="1" href="https:\/\/src\.example\/xe_free" target="_blank" rel="noopener nofollow">詳細・申込みは出典元へ</);
   assert.match(html, /data-evd-map data-lat="34\.703" data-lng="137\.734"/);
+  assert.match(html, /class="evd-maplinks"><a href="https:\/\/www\.google\.com\/maps\/search\/\?api=1&amp;query=34\.703%2C137\.734" target="_blank" rel="noopener noreferrer">Googleマップで開く<\/a><a href="https:\/\/maps\.apple\.com\/\?q=34\.703%2C137\.734" target="_blank" rel="noopener noreferrer">Appleマップで開く<\/a>/);
   assert.match(html, /data-js="\/assets\/vendor\/maplibre-gl-4\.7\.1\.[a-f0-9]{12}\.js"/);
   assert.doesNotMatch(html, /data-evd-quote|BODYCOPY|ext\.example/);
   assert.match(html, /出典：浜松市オープンデータ（イベント情報）（主催：浜松市みどり課）/);
