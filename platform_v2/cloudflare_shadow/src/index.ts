@@ -552,6 +552,7 @@ import {
 import { handleRecordProposalRoute, submitReadingProposal, type ProposalDb, type ProposalDeps } from "./recordProposals";
 import { handleGbifConsentRoute } from "./gbifConsent";
 import { gbifDbFromD1 } from "./gbifDb";
+import { runMonthlyGbifEditionBuild, runScheduledMonthlyGbifEdition } from "./gbifEditionRunner";
 import { handleObservationEventApi, handlePublicProgramReceiverApi } from "./programs/api";
 import { handleObservationEventPages, handleSyntheticRenriBrowserQa } from "./programs/pages";
 import { cacheVerifiedOriginalUiObject, getCachedOriginalUiManifest, getCachedOriginalUiObject, indexOriginalUiManifest, storeOriginalUiManifest } from "./originalUiVersionCache";
@@ -3770,6 +3771,16 @@ export const worker = {
         return json({ ok: true, ...result, report }, 200, { "cache-control": "no-store" });
       }
 
+      if (request.method === "POST" && url.pathname === "/api/v1/admin/gbif-editions/build") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session?.userId || session.banned) return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+        if (!isMunicipalWalkMapAdminRole(session)) return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+        const result = await runMonthlyGbifEditionBuild(env, { source: "manual", force: true });
+        return json(result, 200, { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow, noarchive" });
+      }
+
       const adminAiNoteRefreshMatch = request.method === "POST"
         ? url.pathname.match(/^\/api\/v1\/admin\/records\/([^/]+)\/ai-note\/refresh$/u)
         : null;
@@ -5640,6 +5651,7 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationEventQuests(env));
     ctx.waitUntil(runScheduledSentinelEnvironmentSnapshots(env));
     ctx.waitUntil(runScheduledGbifAreaSummaryRefresh(env, controller));
+    ctx.waitUntil(runScheduledMonthlyGbifEdition(env, controller));
     ctx.waitUntil(runRecordHealthCheck(env).catch(() => null));
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
