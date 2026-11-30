@@ -1,41 +1,42 @@
 import * as flag0 from "./BIOSECURITY_GENERIC_ENABLED";
 import * as flag1 from "./BIOSECURITY_NAGAETSURU_ENABLED";
 import * as flag2 from "./EVENTS_PORTAL_V2_ENABLED";
-import * as flag3 from "./EVENTS_V2_ENABLED";
-import * as flag4 from "./EXTERNAL_SHELVES_ENABLED";
-import * as flag5 from "./EXT_EVENTS_V2_ENABLED";
-import * as flag6 from "./EXT_JOBS_V1_ENABLED";
-import * as flag7 from "./FIELD_CARD_ENABLED";
-import * as flag8 from "./GUEST_TOP_V2_PROTOTYPE_ENABLED";
-import * as flag9 from "./IDENTIFY_V3_ENABLED";
-import * as flag10 from "./INVASIVE_MAP_V1_ENABLED";
-import * as flag11 from "./LIBRARY_V2_ENABLED";
-import * as flag12 from "./MAP_INVASIVE_LAYER_ENABLED";
-import * as flag13 from "./MAP_INVASIVE_TOP_CHIP_ENABLED";
-import * as flag14 from "./MAP_PLACE_TAB_ENABLED";
-import * as flag15 from "./MAP_V2_ENABLED";
-import * as flag16 from "./MONITORING_V1_ENABLED";
-import * as flag17 from "./NOCOSIL_EVENT_START_LINK_ENABLED";
-import * as flag18 from "./OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
-import * as flag19 from "./ORG_PAGE_V1_ENABLED";
-import * as flag20 from "./PARCEL_LEDGER_ENABLED";
-import * as flag21 from "./PLACE_CATEGORIES_ENABLED";
-import * as flag22 from "./PLACE_CATEGORY_SUBFILTER_ENABLED";
-import * as flag23 from "./PLACE_E_V2_ENABLED";
-import * as flag24 from "./PLACE_FACTS_ENABLED";
-import * as flag25 from "./PLACE_PAGE_V3_PROTOTYPE_ENABLED";
-import * as flag26 from "./PLACE_PAGE_V4_ENABLED";
-import * as flag27 from "./PLACE_REGISTER_ENABLED";
-import * as flag28 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
-import * as flag29 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
-import * as flag30 from "./RECORD_READER_MODES_ENABLED";
-import * as flag31 from "./REGION_PAGE_V1_ENABLED";
-import * as flag32 from "./REGION_SEASON_ENABLED";
-import * as flag33 from "./REGION_SURFACE_V1_ENABLED";
-import * as flag34 from "./SEARCH_V2_ENABLED";
-import * as flag35 from "./SHOP_PHOTO_PERK_ENABLED";
-import * as flag36 from "./SPECIES_READER_LAYER_ENABLED";
-import * as flag37 from "./SPECIES_SURFACE_V1_ENABLED";
+import * as flag3 from "./EVENTS_TOPICS_V1_ENABLED";
+import * as flag4 from "./EVENTS_V2_ENABLED";
+import * as flag5 from "./EXTERNAL_SHELVES_ENABLED";
+import * as flag6 from "./EXT_EVENTS_V2_ENABLED";
+import * as flag7 from "./EXT_JOBS_V1_ENABLED";
+import * as flag8 from "./FIELD_CARD_ENABLED";
+import * as flag9 from "./GUEST_TOP_V2_PROTOTYPE_ENABLED";
+import * as flag10 from "./IDENTIFY_V3_ENABLED";
+import * as flag11 from "./INVASIVE_MAP_V1_ENABLED";
+import * as flag12 from "./LIBRARY_V2_ENABLED";
+import * as flag13 from "./MAP_INVASIVE_LAYER_ENABLED";
+import * as flag14 from "./MAP_INVASIVE_TOP_CHIP_ENABLED";
+import * as flag15 from "./MAP_PLACE_TAB_ENABLED";
+import * as flag16 from "./MAP_V2_ENABLED";
+import * as flag17 from "./MONITORING_V1_ENABLED";
+import * as flag18 from "./NOCOSIL_EVENT_START_LINK_ENABLED";
+import * as flag19 from "./OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
+import * as flag20 from "./ORG_PAGE_V1_ENABLED";
+import * as flag21 from "./PARCEL_LEDGER_ENABLED";
+import * as flag22 from "./PLACE_CATEGORIES_ENABLED";
+import * as flag23 from "./PLACE_CATEGORY_SUBFILTER_ENABLED";
+import * as flag24 from "./PLACE_E_V2_ENABLED";
+import * as flag25 from "./PLACE_FACTS_ENABLED";
+import * as flag26 from "./PLACE_PAGE_V3_PROTOTYPE_ENABLED";
+import * as flag27 from "./PLACE_PAGE_V4_ENABLED";
+import * as flag28 from "./PLACE_REGISTER_ENABLED";
+import * as flag29 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
+import * as flag30 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
+import * as flag31 from "./RECORD_READER_MODES_ENABLED";
+import * as flag32 from "./REGION_PAGE_V1_ENABLED";
+import * as flag33 from "./REGION_SEASON_ENABLED";
+import * as flag34 from "./REGION_SURFACE_V1_ENABLED";
+import * as flag35 from "./SEARCH_V2_ENABLED";
+import * as flag36 from "./SHOP_PHOTO_PERK_ENABLED";
+import * as flag37 from "./SPECIES_READER_LAYER_ENABLED";
+import * as flag38 from "./SPECIES_SURFACE_V1_ENABLED";
 
 export const FLAG_DEFINITIONS = [
   { ...flag0, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
@@ -76,6 +77,7 @@ export const FLAG_DEFINITIONS = [
   { ...flag35, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag36, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag37, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
+  { ...flag38, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
 ] as const;
 
 export const PROTOTYPE_FLAGS = [
@@ -117,4 +119,5 @@ export const PROTOTYPE_FLAGS = [
   { flag: flag35.flag, feature: flag35.feature, lane: flag35.lane, path: flag35.path, stagingEnabled: flag35.staging },
   { flag: flag36.flag, feature: flag36.feature, lane: flag36.lane, path: flag36.path, stagingEnabled: flag36.staging },
   { flag: flag37.flag, feature: flag37.feature, lane: flag37.lane, path: flag37.path, stagingEnabled: flag37.staging },
+  { flag: flag38.flag, feature: flag38.feature, lane: flag38.lane, path: flag38.path, stagingEnabled: flag38.staging },
 ] as const;
