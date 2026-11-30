@@ -200,12 +200,27 @@ function cleanVenueName(venue: string): string {
   return venue;
 }
 
+function namePartsKey(s: string): string {
+  const t = s.replace(/惠/g, "恵").replace(/（/g, "(").replace(/）/g, ")");
+  const parts: string[] = [];
+  const re = /\(([^()]*)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) { const p = m[1]!.trim(); if (p) parts.push(p); }
+  const outside = t.replace(/\([^()]*\)/g, "").trim();
+  if (outside) parts.push(outside);
+  const keys = parts
+    .map((p) => p.replace(/^.{2,4}?[市町村](?=.+)/, "").trim())
+    .filter(Boolean);
+  return [...new Set(keys)].sort().join("\n");
+}
+
 function placeLines(ctx: Ctx, i: PortalItem): string {
   const venue = i.venue ? cleanVenueName(i.venue.trim()) : "";
   let organizer = i.organizer?.trim() ?? "";
   if (venue && organizer) {
     const orgCore = coreName(organizer);
     if (orgCore && (venue.includes(orgCore) || organizer.includes(coreName(venue)))) organizer = "";
+    else if (namePartsKey(venue) && namePartsKey(venue) === namePartsKey(organizer)) organizer = "";
   }
   const parts = [venue ? nb(venue) : "", organizer ? nb(i.kind === "zukan_event" ? tr(ctx.lang, `主催 ${organizer}`, `Hosted by ${organizer}`) : organizer) : ""].filter(Boolean);
   const line = parts.length ? `<p class="ep-pl">${parts.join(ctx.lang === "ja" ? "・" : " · ")}</p>` : "";
