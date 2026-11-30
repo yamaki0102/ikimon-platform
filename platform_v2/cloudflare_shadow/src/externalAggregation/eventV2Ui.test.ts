@@ -54,7 +54,7 @@ test("switch off keeps the current shelf and list and 404s the detail path", asy
   assert.equal((await worker.fetch(new Request(`${REGION}/events/xe_free`), env)).status, 404);
 });
 
-test("switch on renders the v2 shelf with six chips, filter tags, nonce scripts and no inline handlers", async (t) => {
+test("switch on renders the v2 shelf with seven chips, filter tags, nonce scripts and no inline handlers", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedV2(sqlite);
@@ -63,8 +63,8 @@ test("switch on renders the v2 shelf with six chips, filter tags, nonce scripts 
   const html = await res.text();
   assert.match(html, /data-region-shelf="events-v2"/);
   assert.doesNotMatch(html, /data-region-shelf="ext-events"/);
-  assert.equal((html.match(/class="ev2-chip[ "]/g) ?? []).length, 6);
-  for (const label of ["今日", "今週末", "無料", "子どもと", "雨でも", "予約なし"]) assert.ok(html.includes(`>${label}</a>`), label);
+  assert.equal((html.match(/class="ev2-chip[ "]/g) ?? []).length, 7);
+  for (const label of ["今日", "今週末", "無料", "有料を除く", "子どもと", "雨でも", "予約なし"]) assert.ok(html.includes(`>${label}</a>`), label);
   assert.match(html, /data-event-id="xe_free"[^>]*data-tags="[^"]*free[^"]*"/);
   assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/events\/xe_free"/);
   assert.doesNotMatch(html, /<img class="ev2-thumb"[^>]*src="https?:/);
