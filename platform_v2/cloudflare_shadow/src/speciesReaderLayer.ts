@@ -242,6 +242,14 @@ function hydrateApprovedRow(
   };
 }
 
+export function speciesReaderKeyForRecord(
+  first: { observations: ReadonlyArray<{ state: string; acceptedIdentification?: { proposedName?: string | null } | null }> },
+  detail: { speciesReaderKey?: string | null }
+): string | null {
+  const accepted = first.observations.find((o) => o.state === "active" && o.acceptedIdentification?.proposedName)?.acceptedIdentification?.proposedName;
+  return accepted ?? detail.speciesReaderKey ?? null;
+}
+
 export async function loadSpeciesReaderLayerForRecord(
   db: Env["OBS_DB"],
   confirmedSpeciesName: string | null | undefined

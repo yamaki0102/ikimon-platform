@@ -10717,6 +10717,7 @@ test("public observation detail route exposes a safe read page and JSON without 
   assert.deepEqual(assertedHumanPayload.observation, {
     ...humanCandidatePayload.observation,
     displayName: "人間",
+    speciesReaderKey: "人間",
     isAwaitingId: false,
   });
   assert.equal(obs.observationAiReviewTargets.get("occ:visit-detail-contract:0"), namedPersonAiReview);
