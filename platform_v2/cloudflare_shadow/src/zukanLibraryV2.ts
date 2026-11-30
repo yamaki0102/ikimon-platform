@@ -556,7 +556,7 @@ export function renderLibraryV2Page(options: {
     searchHidden: sort === "old" ? { sort: "old" } : undefined,
     pathname: `${prefix}/library`,
     homeHref: `${prefix}/library`,
-    nonce: options.cspNonce,
+    nonce: options.cspNonce ?? undefined,
   });
 
   const trimmedSearch = (options.searchQuery ?? "").trim();
@@ -769,7 +769,7 @@ export function renderLibraryV2VisitDetailPage(
     displayName: options.displayName,
     pathname: `${prefix}/library/group`,
     homeHref: `${prefix}/library`,
-    nonce: options.cspNonce,
+    nonce: options.cspNonce ?? undefined,
   });
 
   const sections: string[] = [];

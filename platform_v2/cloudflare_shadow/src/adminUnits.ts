@@ -42,16 +42,23 @@ export function geometryBbox(geometry: AdminGeometry): [number, number, number, 
 export function pointInRing(lng: number, lat: number, ring: Ring): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
+    const ptI = ring[i];
+    const ptJ = ring[j];
+    if (!ptI || !ptJ) continue;
+    const [xi, yi] = ptI;
+    const [xj, yj] = ptJ;
     if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
 }
 
 function pointInPolygon(lng: number, lat: number, rings: Ring[]): boolean {
-  if (!rings.length || !pointInRing(lng, lat, rings[0])) return false;
-  for (let i = 1; i < rings.length; i++) if (pointInRing(lng, lat, rings[i])) return false;
+  const outer = rings[0];
+  if (!outer || !pointInRing(lng, lat, outer)) return false;
+  for (let i = 1; i < rings.length; i++) {
+    const hole = rings[i];
+    if (hole && pointInRing(lng, lat, hole)) return false;
+  }
   return true;
 }
 
@@ -144,15 +151,20 @@ function simplifyLine(pts: Position[], tol: number): Position[] {
   const tol2 = tol * tol;
   while (stack.length) {
     const [s, e] = stack.pop()!;
+    const p1 = pts[s];
+    const p2 = pts[e];
+    if (!p1 || !p2) continue;
     let maxD = -1;
     let idx = -1;
-    const [x1, y1] = pts[s];
-    const [x2, y2] = pts[e];
+    const [x1, y1] = p1;
+    const [x2, y2] = p2;
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len2 = dx * dx + dy * dy;
     for (let i = s + 1; i < e; i++) {
-      const [px, py] = pts[i];
+      const p = pts[i];
+      if (!p) continue;
+      const [px, py] = p;
       let d2: number;
       if (len2 === 0) d2 = (px - x1) ** 2 + (py - y1) ** 2;
       else {
@@ -171,19 +183,29 @@ function simplifyLine(pts: Position[], tol: number): Position[] {
     }
   }
   const out: Position[] = [];
-  for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[i]);
+  for (let i = 0; i < n; i++) {
+    const pt = pts[i];
+    if (keep[i] && pt) out.push(pt);
+  }
   return out;
 }
 
 export function simplifyRing(ring: Ring, tolerance: number): Ring {
   const n = ring.length;
   if (n <= 4) return ring;
-  const closed = ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1];
+  const firstPt = ring[0];
+  const lastPt = ring[n - 1];
+  if (!firstPt || !lastPt) return ring;
+  const closed = firstPt[0] === lastPt[0] && firstPt[1] === lastPt[1];
   const open = closed ? ring.slice(0, n - 1) : ring.slice();
+  const open0 = open[0];
+  if (!open0) return ring;
   let far = 0;
   let farD = -1;
   for (let i = 1; i < open.length; i++) {
-    const d = (open[i][0] - open[0][0]) ** 2 + (open[i][1] - open[0][1]) ** 2;
+    const pt = open[i];
+    if (!pt) continue;
+    const d = (pt[0] - open0[0]) ** 2 + (pt[1] - open0[1]) ** 2;
     if (d > farD) {
       farD = d;
       far = i;
@@ -191,7 +213,7 @@ export function simplifyRing(ring: Ring, tolerance: number): Ring {
   }
   if (far === 0) return ring;
   const a = simplifyLine(open.slice(0, far + 1), tolerance);
-  const b = simplifyLine(open.slice(far).concat([open[0]]), tolerance);
+  const b = simplifyLine(open.slice(far).concat([open0]), tolerance);
   const res = a.concat(b.slice(1));
   return res.length >= 4 ? res : ring;
 }
@@ -200,20 +222,28 @@ export function simplifyGeometry(geometry: AdminGeometry, tolerance: number, dec
   const f = 10 ** decimals;
   const round = (r: Ring): Ring => r.map(([x, y]) => [Math.round(x * f) / f, Math.round(y * f) / f] as Position);
   const simpRings = (rings: Ring[], force: boolean): Ring[] | null => {
-    const outer = round(simplifyRing(rings[0], tolerance));
+    const outerInput = rings[0];
+    if (!outerInput) return null;
+    const outer = round(simplifyRing(outerInput, tolerance));
     if (!force) {
       const bb = ringBbox(outer);
       if (outer.length < 4 || (bb[2] - bb[0] < tolerance && bb[3] - bb[1] < tolerance)) return null;
     }
-    const res: Ring[] = [outer.length >= 4 ? outer : round(rings[0])];
+    const res: Ring[] = [outer.length >= 4 ? outer : round(outerInput)];
     for (let i = 1; i < rings.length; i++) {
-      const s = round(simplifyRing(rings[i], tolerance));
+      const hole = rings[i];
+      if (!hole) continue;
+      const s = round(simplifyRing(hole, tolerance));
       if (s.length >= 4) res.push(s);
     }
     return res;
   };
-  if (geometry.type === "Polygon") return { type: "Polygon", coordinates: simpRings(geometry.coordinates, true)! };
+  if (geometry.type === "Polygon") return { type: "Polygon", coordinates: simpRings(geometry.coordinates, true) ?? [] };
   const polys = geometry.coordinates.map((p) => simpRings(p, false)).filter((p): p is Ring[] => p !== null);
-  if (!polys.length && geometry.coordinates.length) polys.push(simpRings(geometry.coordinates[0], true)!);
+  const firstPoly = geometry.coordinates[0];
+  if (!polys.length && firstPoly) {
+    const fallback = simpRings(firstPoly, true);
+    if (fallback) polys.push(fallback);
+  }
   return { type: "MultiPolygon", coordinates: polys };
 }

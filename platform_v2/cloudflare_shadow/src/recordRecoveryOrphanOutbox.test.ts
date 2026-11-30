@@ -21,7 +21,7 @@ test("discard clears orphan and failed record outbox items", () => {
 
 test("recovery inline scripts parse", () => {
   const html = render();
-  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter((s) => s.trim());
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "").filter((s) => s.trim());
   assert.ok(scripts.length > 0);
   for (const s of scripts) new vm.Script(s);
 });

@@ -27,7 +27,7 @@ function fakeDb(rows: Array<Record<string, unknown>>) {
 test("helper parses the 0062 polygon", async () => {
   const g = parsePlaceBoundaryGeometry(geometryJson);
   assert.equal(g?.type, "Polygon");
-  assert.equal(g?.coordinates[0].length, 19);
+  assert.equal(g?.coordinates[0]?.length, 19);
   assert.equal(parsePlaceBoundaryGeometry("{bad"), null);
   const map = await loadPlaceBoundaries(fakeDb([{ field_id: "7cb246a5", entity_key: PLACE, geometry_json: geometryJson }]), [PLACE]);
   assert.equal(map.get(PLACE)?.type, "Polygon");

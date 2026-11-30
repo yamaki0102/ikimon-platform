@@ -1,4 +1,4 @@
-import type { Env } from "./core/env";
+import type { Env, R2Bucket } from "./core/env";
 import { json } from "./core/http";
 
 type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;

@@ -85,6 +85,7 @@ export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | nul
   const polys = placeBoundaryPolygons(geometry);
   let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
   for (const poly of polys) for (const ring of poly) for (const [lng, lat] of ring) {
+    if (lng === undefined || lat === undefined) continue;
     if (lng < minLng) minLng = lng;
     if (lng > maxLng) maxLng = lng;
     if (lat < minLat) minLat = lat;
@@ -101,7 +102,10 @@ export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | nul
   const vh = Math.round(h * scale + pad * 2);
   const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
   const d = polys.map((poly) => poly.map((ring) =>
-    "M" + ring.map(([lng, lat]) => `${fmt(pad + (lng - minLng) * kx * scale)} ${fmt(pad + (maxLat - lat) * scale)}`).join("L") + "Z",
+    "M" + ring
+      .filter((pt): pt is [number, number] => pt[0] !== undefined && pt[1] !== undefined)
+      .map(([lng, lat]) => `${fmt(pad + (lng - minLng) * kx * scale)} ${fmt(pad + (maxLat - lat) * scale)}`)
+      .join("L") + "Z",
   ).join("")).join("");
   const title = lang === "ja" ? "この場所の範囲" : "Area of this place";
   const label = `${title}: ${name}`;

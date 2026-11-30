@@ -412,7 +412,7 @@ export function shell(options: {
     displayName: options.displayName,
     pathname: options.pathname,
     homeHref: options.authenticated ? `${prefix}/library` : `${prefix}/`,
-    nonce: options.cspNonce,
+    nonce: options.cspNonce ?? undefined,
   });
   return `<!doctype html>
 <html lang="${esc(options.lang)}">
