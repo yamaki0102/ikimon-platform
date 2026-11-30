@@ -352,7 +352,7 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 .zv2l-vmeta.first{margin-top:0}
 .zv2l-report{margin-top:12px;background:#F7F7F3;border-radius:10px;padding:13px 15px}
 .zv2l-rb{font-size:14.5px;color:#3C4A41;line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.zv2l-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px}
+.zv2l-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:12px}
 .zv2l-grid.one>*:first-child{grid-column:1/-1}
 .zv2l-more{aspect-ratio:4/3;background:#F7F7F3;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:3px;color:var(--green);font-size:15px;font-weight:800;text-decoration:none}
 .zv2l-more svg.zv2l-ic{width:17px;height:17px}
@@ -361,7 +361,7 @@ svg.zv2l-playic{fill:currentColor;stroke:none}
 img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-fb{display:none}
 .zv2l-nophoto .zv2l-fb{display:block}
-.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;aspect-ratio:4/3;text-decoration:none;color:inherit}
+.zv2l-cellv,.zv2l-cellm{position:relative;display:block;width:100%;min-width:0;aspect-ratio:4/3;text-decoration:none;color:inherit}
 .zv2l-ident,.zv2l-ident:link,.zv2l-ident:visited{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:12px;padding:0 14px;background:#EFF3EE;border-radius:10px;color:var(--green);font-size:14.5px;font-weight:800;text-decoration:none}
 .zv2l-ident .zv2l-idn{color:#3C4A41;font-weight:700}
 .zv2l-vbadge{position:absolute;left:4px;bottom:4px;width:24px;height:24px;border-radius:50%;background:rgba(9,25,16,.72);color:#fff;display:flex;align-items:center;justify-content:center}
@@ -421,7 +421,7 @@ img.zv2l-imgfail{color:transparent;font-size:0}
 .zv2l-repbox .rt{font-size:17px;font-weight:800;line-height:1.45}
 .zv2l-repbox .rb{font-size:15.5px;line-height:1.8;color:#26332A;margin-top:8px;white-space:pre-line}
 .zv2l-repbox .rm{font-size:14px;color:#55615A;margin-top:10px}
-.zv2l-photolist{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.zv2l-photolist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .zv2l-photolist img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block}
 .zv2l-vidwrap{position:relative}
 .zv2l-vidwrap img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;display:block}

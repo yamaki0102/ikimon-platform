@@ -681,7 +681,7 @@ test("library v2 list layout: approved v3 design — 2-column 4:3 photo grid, mo
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./zukanLibraryV2.ts", import.meta.url), "utf8");
   const rule = (sel: string): string => src.split("\n").find((l) => l.startsWith(sel))!;
-  assert.match(rule(".zv2l-grid{"), /grid-template-columns:1fr 1fr;gap:6px;margin-top:12px/);
+  assert.match(rule(".zv2l-grid{"), /grid-template-columns:repeat\(2,minmax\(0,1fr\)\);gap:6px;margin-top:12px/);
   assert.match(rule(".zv2l-grid img{"), /aspect-ratio:4\/3/);
   assert.match(rule(".zv2l-more{"), /aspect-ratio:4\/3;background:#F7F7F3/);
   assert.ok(!src.includes(".zv2l-more-ov"), "remainder must not be overlaid on a photo");

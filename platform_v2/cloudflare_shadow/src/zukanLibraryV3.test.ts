@@ -97,7 +97,7 @@ test("open visit keeps single primary publish action with description", () => {
 test("library list uses the approved v3 photo grid: 2 columns, 4:3 cells, max 4 cells with a ground tile", () => {
   const html = render();
   for (const m of html.matchAll(/data-library-thumbs="(\d+)"/g)) assert.ok(Number(m[1]) <= 4);
-  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:1fr 1fr/);
+  assert.match(html, /\.zv2l-grid\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(html, /aspect-ratio:4\/3/);
   assert.match(html, /class="zv2l-crow"/);
 });
