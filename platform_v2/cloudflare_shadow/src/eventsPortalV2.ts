@@ -15,6 +15,8 @@ import {
   type ProtectedCheck,
 } from "./externalAggregation/eventFacts";
 import { loadRegionEventShelfV2, type RegionEventShelfV2Item } from "./externalAggregation/regionShelf";
+import { buildSavedFilterView, normalizeFilterParams, type SavedFilterView } from "./eventSavedFilters";
+import type { SavedDatabase } from "./savedItems";
 
 export const EVENTS_PORTAL_V2_FLAG = "EVENTS_PORTAL_V2_ENABLED";
 
@@ -52,6 +54,7 @@ export type PortalItem = {
   sourceName: string | null;
   url: string | null;
   fetchedAt: string | null;
+  firstSeenAt: string | null;
   tags: readonly EventPurposeFilter[];
   placeId: string | null;
   photo: string | null;
@@ -80,6 +83,7 @@ function toItem(it: RegionEventShelfV2Item, city: string, home: string, minutes:
     sourceName: it.source_name,
     url: it.url,
     fetchedAt: it.fetched_at ?? null,
+    firstSeenAt: it.first_seen_at ?? null,
     tags: it.tags,
     placeId: it.zukan_place_id,
     photo: null,
@@ -290,6 +294,7 @@ export function renderEventsPortalBody(input: {
   nonce: string;
   now: Date;
   home?: string;
+  saved?: Pick<SavedFilterView, "top" | "action">;
 }): string {
   const { lang, data, view, f, q } = input;
   const home = input.home ?? PORTAL_HOME_AREA;
@@ -346,7 +351,9 @@ export function renderEventsPortalBody(input: {
   }
   const footHtml = foot ? `<p class="ep-note" data-ep-count>${esc(foot)}</p>` : "";
 
-  const swap = view === "search" ? `<div data-ep-swap>${list}${footHtml}</div>` : `<div data-ep-swap>${renderChips(lang, base, view, f)}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`;
+  const savedTop = input.saved?.top ?? "";
+  const savedAction = input.saved?.action ?? "";
+  const swap = view === "search" ? `<div data-ep-swap>${savedTop}${savedAction}${list}${footHtml}</div>` : `<div data-ep-swap>${savedTop}${renderChips(lang, base, view, f)}${savedAction}<section class="ep-sec" data-ep-near>${view === "top" ? `<h2 class="ep-h2">${tr(lang, "近くの行事", "Nearby events")}</h2>` : ""}${list}${footHtml}</section></div>`;
 
   let regionsHtml = "";
   if (view === "top") {
@@ -452,6 +459,7 @@ export async function handleEventsPortalV2(input: {
   extDetail: boolean;
   isProduction: boolean;
   now?: Date;
+  saved?: { db: SavedDatabase };
 }): Promise<Response> {
   const now = input.now ?? new Date();
   const f = (() => { const v = parseEventPurposeFilter(input.url.searchParams.get("f")); return v && PORTAL_CHIPS.includes(v) ? v : null; })();
@@ -462,15 +470,25 @@ export async function handleEventsPortalV2(input: {
   await attachPortalPhotos(input.db, matched.slice(0, view === "top" ? PORTAL_TOP_COUNT : PORTAL_ALL_COUNT), input.deps);
   const nonce = createHtmlCspNonce();
   const prefix = input.lang === "ja" ? "/ja" : `/${input.lang}`;
+  const savedParams = normalizeFilterParams((k) => (k === "f" ? f : k === "q" ? q : null));
+  const savedView = input.saved && input.session && !input.session.banned
+    ? await buildSavedFilterView(input.saved.db, input.session, {
+      lang: input.lang, area: PORTAL_HOME_AREA, nonce, params: savedParams, portal: true, now,
+      count: async (_ref, params, since) => {
+        const hits = filterPortalItems(data.items, params.f ? parseEventPurposeFilter(params.f) : null, params.q ?? "");
+        return { total: hits.length, newCount: since ? hits.filter((i) => (i.firstSeenAt ?? "") > since).length : 0 };
+      },
+    })
+    : undefined;
   const html = renderZukanCommonShell({
     lang: input.lang,
     title: tr(input.lang, "行事", "Events"),
     activeNav: "events",
     authenticated: Boolean(input.session && !input.session.banned),
     displayName: input.session?.displayName ?? null,
-    bodyHtml: renderEventsPortalBody({ lang: input.lang, data, view, f, q, extDetail: input.extDetail, nonce, now }),
+    bodyHtml: renderEventsPortalBody({ lang: input.lang, data, view, f, q, extDetail: input.extDetail, nonce, now, ...(savedView ? { saved: savedView } : {}) }),
     pathname: `${prefix}/community/events`,
-    extraCss: EVENTS_PORTAL_V2_CSS,
+    extraCss: EVENTS_PORTAL_V2_CSS + (savedView?.css ?? ""),
     cspNonce: nonce,
   });
   return new Response(input.method === "HEAD" ? null : html, {
