@@ -231,6 +231,7 @@ const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readComp
 import { handleMonitoringRoute } from "./monitoringRoutes";
 import { handleWalkRoute } from "./monitoringCandidatesPage";
 import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
+import { loadPlaceNatureChangeMetrics } from "./placeNatureChangeMetrics";
 import { PARCEL_LEDGER_FLAG, parcelLedgerLinkHtml, renderParcelLedgerPage } from "./parcelLedgerPage";
 import { loadParcel, parcelRefForObservation, recordsInParcel, recordsOutsideParcels } from "./parcelLookup";
 const parcelLedgerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return Boolean(env.PLACE_DB) && prototypeEnabledForViewer(env, PARCEL_LEDGER_FLAG, v.principalId, v.role); };
@@ -3070,6 +3071,36 @@ export const worker = {
         const year = Number.isInteger(yearParam) && yearParam >= 1900 && yearParam <= 2100 ? yearParam : new Date().getUTCFullYear();
         const report = await loadPlaceAnnualReportData(env, placeId, year);
         return json({ ok: true, bundle: buildPortableTakeawayBundle(report) }, 200, { "cache-control": "no-store" });
+      }
+
+      const natureMetricsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/nature-metrics$/);
+      if (request.method === "GET" && natureMetricsMatch?.[1]) {
+        let placeId: string;
+        try {
+          placeId = decodeURIComponent(natureMetricsMatch[1]);
+        } catch {
+          return json({ ok: false, error: "invalid_place_id" }, 400, { "cache-control": "no-store" });
+        }
+        if (!isSafeFieldId(placeId)) {
+          return json({ ok: false, error: "invalid_place_id" }, 400, { "cache-control": "no-store" });
+        }
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session?.userId || session.banned) {
+          return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+        }
+        if (!isMunicipalWalkMapAdminRole(session)) {
+          const fieldRole = await getFieldManagerRoleFromD1(session.userId, placeId, env).catch(() => null);
+          const isFieldOwner = fieldRole === "owner" || fieldRole === "steward"
+            || (await getUserObservationField(placeId, env).catch(() => null))?.owner_user_id === session.userId;
+          if (!isFieldOwner) {
+            return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+          }
+        }
+        const months = await loadPlaceNatureChangeMetrics(env.OBS_DB, placeId, session.userId);
+        return json({ ok: true, placeId, months }, 200, {
+          "cache-control": "private, no-store",
+          vary: "cookie, authorization",
+        });
       }
 
       const stewardshipLogMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/stewardship-logs$/);
