@@ -6,12 +6,14 @@ import { ZUKAN_RECORD_PLACE_TIME_SCRIPT } from "./zukanRecordPlaceAndTime";
 import { ZUKAN_RECORD_INPUT_SCRIPT } from "./zukanRecordInput";
 import { ZUKAN_RECORD_MEMO_ONLY_SCRIPT } from "./zukanRecordMemoOnly";
 import { ZUKAN_RECORD_CAPTURE_SCRIPT } from "./zukanRecordEntry";
+import { ZUKAN_RECORD_EFFORT_SCRIPT } from "./zukanRecordEffort";
 
 const RECORD_PAGE_SCRIPT_BODY = `window.ikimonFacePrivacyAssetBase = "/assets/face-privacy";
 ${FACE_PRIVACY_CLIENT_SCRIPT}
 ${ZUKAN_RECORD_PLACE_TIME_SCRIPT}
 ${ZUKAN_RECORD_INPUT_SCRIPT}
 ${ZUKAN_RECORD_MEMO_ONLY_SCRIPT}
+${ZUKAN_RECORD_EFFORT_SCRIPT}
   (() => {
     const __rc = JSON.parse(document.getElementById("record-page-config").textContent || "{}");
     const copy = __rc.copy;
@@ -443,7 +445,8 @@ ${ZUKAN_RECORD_MEMO_ONLY_SCRIPT}
             eventCode: eventContext.eventCode || null,
             eventSessionId: eventContext.eventSessionId || null,
             teamId: eventContext.teamId || null,
-            participantRole: eventContext.participantRole || null
+            participantRole: eventContext.participantRole || null,
+            ...ztEffortFields(formData.get("completeChecklist") === "1", formData.get("effortMinutes"))
           }
         });
         observationStored = true;
