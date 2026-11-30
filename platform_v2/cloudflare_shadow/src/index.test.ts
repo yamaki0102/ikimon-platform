@@ -34497,17 +34497,25 @@ test("otayori endpoints enforce 401/403 auth, server-side fields, 7 statuses, an
   }), env);
   assert.equal(unauthCreate.status, 401);
 
-  // 201 create: ignores client-supplied letterId/status/senderName
+  // 201 create: ignores client-supplied letterId/status/senderName and strips query/PII from pagePath
   const createRes = await worker.fetch(new Request("https://ikimon.life/api/v1/otayori", {
     method: "POST",
     headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie: userCookie },
-    body: JSON.stringify({ letterId: "spoofed", status: "replied", senderName: "spoofed", body: "地図が見やすくなりました" })
+    body: JSON.stringify({ letterId: "spoofed", status: "replied", senderName: "spoofed", body: "地図が見やすくなりました", pagePath: "/ja/places/plc_1?email=secret@example.com&token=xyz#h" })
   }), env);
   assert.equal(createRes.status, 201);
   const created = await createRes.json() as { letterId: string; status: string; notifyUser: boolean };
   assert.notEqual(created.letterId, "spoofed");
   assert.equal(created.status, "received");
   assert.equal(created.notifyUser, false);
+
+  // Owner GET checks page_path stored as pathname only
+  const ownerGet = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}`, {
+    headers: { cookie: userCookie }
+  }), env);
+  assert.equal(ownerGet.status, 200);
+  const ownerGetBody = await ownerGet.json() as { letter: { page_path: string } };
+  assert.equal(ownerGetBody.letter.page_path, "/ja/places/plc_1");
 
   // 403 for another user reading the letter
   const otherGet = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}`, {
@@ -34541,7 +34549,7 @@ test("otayori endpoints enforce 401/403 auth, server-side fields, 7 statuses, an
   assert.equal(replyRes.status, 200);
   assert.equal((await replyRes.json() as { notifyUser: boolean }).notifyUser, true);
 
-  // User page shows letter & reply
+  // User page shows letter & reply with unified status label
   const pageRes = await worker.fetch(new Request("https://ikimon.life/ja/otayori", {
     headers: { cookie: userCookie }
   }), env);
@@ -34549,7 +34557,36 @@ test("otayori endpoints enforce 401/403 auth, server-side fields, 7 statuses, an
   const pageHtml = await pageRes.text();
   assert.match(pageHtml, /地図が見やすくなりました/u);
   assert.match(pageHtml, /ありがとうございます！/u);
-  assert.match(pageHtml, /お返事あり/u);
+  assert.match(pageHtml, /お返事しました/u);
+
+  // Delete POST: 401 without login, 404 for another user, 200 for owner, then absent from list & GET 404
+  const unauthDelete = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}/delete`, {
+    method: "POST",
+    headers: { origin: "https://ikimon.life" }
+  }), env);
+  assert.equal(unauthDelete.status, 401);
+
+  const otherDelete = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}/delete`, {
+    method: "POST",
+    headers: { origin: "https://ikimon.life", cookie: otherCookie }
+  }), env);
+  assert.equal(otherDelete.status, 404);
+
+  const ownerDelete = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}/delete`, {
+    method: "POST",
+    headers: { origin: "https://ikimon.life", cookie: userCookie }
+  }), env);
+  assert.equal(ownerDelete.status, 200);
+
+  const afterDeleteGet = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}`, {
+    headers: { cookie: userCookie }
+  }), env);
+  assert.equal(afterDeleteGet.status, 404);
+
+  const afterDeletePage = await worker.fetch(new Request("https://ikimon.life/ja/otayori", {
+    headers: { cookie: userCookie }
+  }), env);
+  assert.doesNotMatch(await afterDeletePage.text(), /地図が見やすくなりました/u);
 });
 
 test("account withdrawal I12 shows what disappears first, requires confirmation, and connects to observation hide/session deletion", async () => {

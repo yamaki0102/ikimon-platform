@@ -39,7 +39,7 @@ test("otayori form post redirects with sent flag, JSON post keeps JSON, page sho
   const formRes = await worker.fetch(new Request("https://ikimon.life/api/v1/otayori", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://ikimon.life", cookie },
-    body: new URLSearchParams({ body: "ご要望です", pagePath: "/ja/" }).toString(),
+    body: new URLSearchParams({ body: "ひとことです", pagePath: "/ja/places/plc_1?secret=1&user=alice" }).toString(),
   }), env);
   assert.equal(formRes.status, 303);
   assert.equal(formRes.headers.get("location"), "/ja/otayori?sent=1");
@@ -55,10 +55,11 @@ test("otayori form post redirects with sent flag, JSON post keeps JSON, page sho
   const jsonRes = await worker.fetch(new Request("https://ikimon.life/api/v1/otayori", {
     method: "POST",
     headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
-    body: JSON.stringify({ body: "JSONの要望" }),
+    body: JSON.stringify({ body: "JSONのひとこと", pagePath: "/ja/library?foo=bar" }),
   }), env);
   assert.equal(jsonRes.status, 201);
-  assert.equal((await jsonRes.json() as { ok: boolean }).ok, true);
+  const created = await jsonRes.json() as { ok: boolean; letterId: string };
+  assert.equal(created.ok, true);
 
   const anonForm = await worker.fetch(new Request("https://ikimon.life/api/v1/otayori", {
     method: "POST",
@@ -71,7 +72,21 @@ test("otayori form post redirects with sent flag, JSON post keeps JSON, page sho
   const page = await worker.fetch(new Request("https://ikimon.life/ja/otayori?sent=1", { headers: { cookie } }), env);
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /ご要望を受け取りました。お返事があるときだけお知らせします。/u);
+  assert.match(html, /おたよりを受け付けました。お返事したときだけお知らせします。/u);
   assert.match(html, /zt-shell/u);
   assert.match(html, /zt-bottom-nav/u);
+
+  const delForm = await worker.fetch(new Request(`https://ikimon.life/api/v1/otayori/${created.letterId}/delete`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://ikimon.life", cookie },
+    body: new URLSearchParams({ lang: "ja" }).toString(),
+  }), env);
+  assert.equal(delForm.status, 303);
+  assert.equal(delForm.headers.get("location"), "/ja/otayori?deleted=1");
+
+  const afterDelPage = await worker.fetch(new Request("https://ikimon.life/ja/otayori?deleted=1", { headers: { cookie } }), env);
+  const afterHtml = await afterDelPage.text();
+  assert.match(afterHtml, /おたよりを削除しました。/u);
+  assert.doesNotMatch(afterHtml, /JSONのひとこと/u);
+  assert.match(afterHtml, /ひとことです/u);
 });

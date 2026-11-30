@@ -146,7 +146,7 @@ export async function handleMapFiltersRoute(
     <div class="zt-map-stage">
       ${pinItems || `<p>表示できる場所がありません。</p>`}
       <div class="zt-map-controls">
-        <a class="zt-map-feedback-btn" href="/${lang}/otayori?from=%2F${lang}%2Fmap%2Ffilters" aria-label="改善のご要望">？</a>
+        <a class="zt-map-feedback-btn" href="/${lang}/otayori?from=%2F${lang}%2Fmap%2Ffilters" aria-label="おたより">？</a>
         <button class="zt-map-locate-btn" type="button" aria-label="現在地へ移動">◎</button>
       </div>
     </div>

@@ -117,8 +117,8 @@ export function renderZukanProfileHubPage(options: {
           <span>${isEn ? "Language settings and account withdrawal" : "表示言語と退会の確認"}</span>
         </a>
         <a class="zt-hub-dest" data-zukan-otayori-profile="1" href="${escapeHtml(`${prefix}/otayori?from=${encodeURIComponent(`${prefix}/profile`)}`)}">
-          <strong>${isEn ? "Feedback" : "改善のご要望"}</strong>
-          <span>${isEn ? "Send requests or check replies" : "気づいたことやご要望を送る・お返事を見る"}</span>
+          <strong>${isEn ? "Letters" : "おたより"}</strong>
+          <span>${isEn ? "Send a quick note or check replies" : "気づいたことやひとことを送る・お返事を見る"}</span>
         </a>
       </div>
     </section>`;
