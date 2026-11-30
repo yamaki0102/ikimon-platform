@@ -244,6 +244,7 @@ import { loadExtEventDetail } from "./externalAggregation/eventDetail";
 import { renderExtEventDetailPage } from "./externalAggregation/eventDetailPage";
 import { loadRegionEventList, renderRegionEventsPage } from "./externalAggregation/regionEventsPage";
 import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
+import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
@@ -263,6 +264,7 @@ const placeCategorySubfilterOn = (env: Env, session: Awaited<ReturnType<typeof r
 const externalShelvesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXTERNAL_SHELVES_FLAG, v.principalId, v.role); };
 const extEventsV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_EVENTS_V2_FLAG, v.principalId, v.role); };
 const regionPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_PAGE_V1_FLAG, v.principalId, v.role); };
+const orgPageV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, ORG_PAGE_V1_FLAG, v.principalId, v.role); };
 const extJobsOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EXT_JOBS_V1_FLAG, v.principalId, v.role); };
 const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_PORTAL_V2_FLAG, v.principalId, v.role); };
 const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production" });
@@ -4094,6 +4096,16 @@ export const worker = {
           const regionSession = await readCompatibleSession(request, env).catch(() => null);
           if (regionSurfaceV1On(env, regionSession)) {
             return handleRegionSurfaceRoute(request, url, env, regionSession, regionMatch[1], Boolean(regionMatch[2]));
+          }
+        }
+      }
+
+      if (request.method === "GET" || request.method === "HEAD") {
+        const orgMatch = stripPublicLangPrefix(url.pathname).match(/^\/orgs\/([A-Za-z0-9_-]{1,64})$/u);
+        if (orgMatch?.[1]) {
+          const orgSession = await readCompatibleSession(request, env).catch(() => null);
+          if (orgPageV1On(env, orgSession)) {
+            return handleOrgPageV1Route(request, url, env, orgSession, orgMatch[1]);
           }
         }
       }
@@ -25867,6 +25879,44 @@ async function handleRegionSurfaceRoute(
       "cache-control": "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : "region-surface-v1",
+    },
+  });
+}
+
+async function handleOrgPageV1Route(
+  request: Request,
+  url: URL,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  slug: string,
+): Promise<Response> {
+  const notFound = () => json({ error: "not_found" }, 404, { "cache-control": "no-store" });
+  const config = resolveOrgV1Config(slug);
+  if (!config) return notFound();
+  const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+  const data = await loadOrgPageV1Data(env.OBS_DB, config, {
+    photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids),
+    isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked,
+    lang,
+  });
+  if (!data) return notFound();
+  const cspNonce = createHtmlCspNonce();
+  const page = renderOrgPageV1({
+    data,
+    lang,
+    authenticated: Boolean(session && !session.banned),
+    displayName: session?.displayName ?? null,
+    cspNonce,
+    origin: seoOrigin(env),
+  });
+  return new Response(request.method === "HEAD" ? null : page, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "org-page-v1",
     },
   });
 }
