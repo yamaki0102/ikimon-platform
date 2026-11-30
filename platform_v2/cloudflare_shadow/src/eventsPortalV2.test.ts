@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import worker from "./index";
 import type { Env } from "./core/env";
-import { EVENTS_PORTAL_V2_CSS, PORTAL_CHIPS, filterPortalItems, handleEventsPortalV2, loadEventsPortalV2 } from "./eventsPortalV2";
+import { EVENTS_PORTAL_V2_CSS, PORTAL_CHIPS, dedupePlace, filterPortalItems, handleEventsPortalV2, loadEventsPortalV2 } from "./eventsPortalV2";
 import { handleObservationEventPages } from "./programs/pages";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 import { loadRegionEventShelfV2 } from "./externalAggregation/regionShelf";
@@ -293,21 +293,23 @@ test("portal saved row: shown for a logged-in viewer with the flag, with count, 
   const plain = await portal(PAGE, session, false);
   assert.doesNotMatch(plain, /data-ef-|data-saved-filters|class="ef-row"/);
   const nn = (h: string): string => h.replace(/nonce="[^"]*"/g, "");
-  assert.equal(nn(await portal(PAGE, session)), nn(plain));
+  const noScript = (h: string): string => nn(h).replace(/<script >\(function\(\)\{if\(window\.__efB\)[\s\S]*?<\/script>/, "");
+  const bodyOf = (h: string): string => h.slice(h.indexOf("<div class=\"ep\"")).replace(/<script >[\s\S]*?<\/script>/g, "");
+  assert.equal(bodyOf(noScript(await portal(PAGE, session))), bodyOf(nn(plain)));
   assert.doesNotMatch(await portal(PAGE, null), /data-ef-|data-saved-filters|class="ef-row"/);
   assert.doesNotMatch(await portal(PAGE, { userId: "user-a", banned: true } as never), /data-ef-|data-saved-filters|class="ef-row"/);
   const none = await portal(PAGE, session);
-  assert.doesNotMatch(none, /data-saved-filters/);
-  assert.doesNotMatch(none, /data-ef-save/);
+  assert.doesNotMatch(bodyOf(nn(none)), /data-saved-filters/);
+  assert.doesNotMatch(bodyOf(nn(none)), /data-ef-save/);
   const withF = await portal(`${PAGE}?f=free`, session);
   assert.match(withF, /data-ef-save="1" data-ef-saved="0"/);
   assert.match(withF, /data-ef-path="\/ja\/community\/events" data-ef-query="f=free"/);
   assert.match(withF, />この条件を保存</);
-  assert.ok(withF.indexOf("data-ep-chips") < withF.indexOf("data-ef-save"));
-  assert.ok(withF.indexOf("data-ep-swap") < withF.indexOf("data-ef-save"));
+  assert.ok(withF.indexOf("data-ep-chips") < withF.indexOf("data-ef-save=\"1\""));
+  assert.ok(withF.indexOf("data-ep-swap") < withF.indexOf("data-ef-save=\"1\""));
   const searchView = await portal(`${PAGE}?q=${encodeURIComponent("冬鳥")}`, session);
   assert.match(searchView, new RegExp(`data-ef-query="q=${encodeURIComponent("冬鳥")}"`));
-  assert.doesNotMatch(await portal(`${PAGE}?q=${encodeURIComponent("あ".repeat(41))}`, session), /data-ef-save/);
+  assert.doesNotMatch(await portal(`${PAGE}?q=${encodeURIComponent("あ".repeat(41))}`, session), /data-ef-save="1"/);
 
   assert.equal((await handleEventFilterRequest(savedPost("save", { path: "/ja/community/events", query: "f=free" }), core.db, undefined, session, "save")).status, 200);
   core.sqlite.prepare("UPDATE user_saved_items SET updated_at='2026-11-25T00:00:00.000Z'").run();
@@ -349,4 +351,34 @@ test("portal route: a guest never gets saved-filter markup even with the saved-f
   const r = await get(env, `${PAGE}?f=free`);
   assert.equal(r.status, 200);
   assert.doesNotMatch(r.html, /data-ef-|data-saved-filters|class="ef-row"/);
+});
+
+test("portal: save script is outside the swapped region so it survives chip swaps, and the saved strip is one scrollable row", async (t) => {
+  const { db, sqlite } = migratedDb();
+  const core = coreDb();
+  t.after(() => { sqlite.close(); core.sqlite.close(); });
+  seedPortal(sqlite);
+  const session = { userId: "user-a", banned: false };
+  const portal = (path: string) => handleEventsPortalV2({ method: "GET", url: new URL(path), lang: "ja", session, db: db as never, deps: {}, extDetail: true, isProduction: false, saved: { db: core.db } }).then((r) => r.text());
+  for (const path of [PAGE, `${PAGE}?f=free`, `${PAGE}?q=${encodeURIComponent("冬鳥")}`]) {
+    const html = await portal(path);
+    assert.equal((html.match(/window\.__efB=1/g) ?? []).length, 1);
+    assert.ok(html.indexOf("window.__efB=1") < html.indexOf("data-ep-swap>"), path);
+    const swapped = html.slice(html.indexOf("<div data-ep-swap>"));
+    assert.doesNotMatch(swapped.slice(0, swapped.indexOf("</div>")), /window\.__efB/);
+  }
+  assert.equal((await handleEventFilterRequest(savedPost("save", { path: "/ja/community/events", query: "f=free" }), core.db, undefined, session, "save")).status, 200);
+  const html = await portal(`${PAGE}?f=free`);
+  assert.match(html, /<span class="ef-pill"><a class="rs-chip"[^>]*>[\s\S]*?<\/a><button type="button" class="rs-chip ef-b" data-ef-menu="1"[^>]*>…<\/button><\/span>/);
+  assert.match(html, /\.re-chips\[data-saved-filters\]\{display:flex;flex-wrap:nowrap;[^}]*overflow-x:auto/);
+  assert.match(html, /\.ef-pill>button\.ef-b\{position:absolute;[^}]*width:44px;[^}]*height:44px/);
+  assert.match(html, /\.ef-pill>a\.rs-chip\{height:44px/);
+});
+
+test("portal place line: venue with appended ward and a variant-kanji organizer for the same building collapse to one name", () => {
+  const venue = "浜松市旧浜松銀行協会(木下恵介記念館)（中央区）";
+  const organizer = "木下惠介記念館(旧浜松銀行協会)";
+  assert.deepEqual(dedupePlace(venue, organizer), { venue, organizer: "" });
+  assert.equal(dedupePlace(venue, "浜松市みどり課").organizer, "浜松市みどり課");
+  assert.equal(dedupePlace("佐鳴湖公園", "佐鳴湖の自然を守る会").organizer, "佐鳴湖の自然を守る会");
 });
