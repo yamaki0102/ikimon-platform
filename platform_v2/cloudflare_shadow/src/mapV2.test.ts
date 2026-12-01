@@ -454,3 +454,9 @@ test("map v2 tabbar offers regions instead of profile; profile stays on the head
   assert.doesNotMatch(html, /<a class="zv2-tab" href="\/ja\/profile">/);
   assert.match(html, /<a class="zv2-login" href="\/ja\/profile">ゆい<\/a>/);
 });
+
+test("map v2 regions pill style is in the base CSS, not only the desktop block", () => {
+  const html = renderMapExplorerV2Document({ basePath: "", lang: "ja", authenticated: false });
+  const base = html.split("@media (min-width: 960px)")[0] ?? "";
+  assert.match(base, /\.zv2-regions-m\{pointer-events:auto/);
+});
