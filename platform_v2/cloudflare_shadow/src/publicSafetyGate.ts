@@ -254,7 +254,8 @@ async function hasPendingFacePrivacyPhoto(db: PublicSafetyGateDb, observationId:
 async function collectObservationNameKeys(
   db: PublicSafetyGateDb,
   observationId: string,
-  taxonLabel: string | null | undefined
+  taxonLabel: string | null | undefined,
+  additionalNames: ReadonlyArray<string | null | undefined> = []
 ): Promise<string[]> {
   const keys = new Set<string>();
   const add = (value: string | null | undefined) => {
@@ -262,6 +263,7 @@ async function collectObservationNameKeys(
     if (key) keys.add(key);
   };
   add(taxonLabel);
+  for (const value of additionalNames) add(value);
 
   const occurrenceId = `occ:${observationId}:0`;
   try {
@@ -409,12 +411,12 @@ async function hasActiveWithholdOverride(
 export async function resolvePublicSafetyGateForObservation(
   db: PublicSafetyGateDb,
   observationId: string,
-  options: { taxonLabel?: string | null; publicCell?: string | null } = {}
+  options: { taxonLabel?: string | null; publicCell?: string | null; additionalNames?: ReadonlyArray<string | null | undefined> } = {}
 ): Promise<PublicSafetyGateDecision> {
   const [context, hasPendingFace, nameKeys, placeIds] = await Promise.all([
     loadCivicContext(db, observationId),
     hasPendingFacePrivacyPhoto(db, observationId),
-    collectObservationNameKeys(db, observationId, options.taxonLabel),
+    collectObservationNameKeys(db, observationId, options.taxonLabel, options.additionalNames),
     loadObservationPlaceIds(db, observationId),
   ]);
   const [species, overrideWithhold] = await Promise.all([
