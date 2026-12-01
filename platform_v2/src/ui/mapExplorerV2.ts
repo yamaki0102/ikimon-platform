@@ -281,7 +281,9 @@ a,button{font:inherit;color:inherit}
   .zv2-login{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:700;color:#143F2E;text-decoration:none;padding:0 14px;border-radius:999px}
   .zv2-shoot{background:#143F2E;color:#fff;font-size:15px;font-weight:800;border-radius:999px;padding:10px 20px;text-decoration:none}
   .zv2-panel{display:flex;flex-direction:column;position:absolute;top:64px;left:0;bottom:0;width:372px;z-index:30;background:#fff;border-right:1px solid #E4E9E4;padding:18px 20px;overflow-y:auto}
-  .zv2-pc-search{margin-bottom:12px}
+  .zv2-regions{display:inline-block;margin:0 0 12px;font-size:14.5px;font-weight:700;color:#143F2E;text-decoration:none}
+.zv2-regions-m{pointer-events:auto;flex:none;display:inline-flex;align-items:center;min-height:44px;margin-top:9px;padding:0 14px;border-radius:999px;background:#fff;color:#143F2E;font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;box-shadow:0 1px 6px rgba(9,25,16,.2)}
+.zv2-pc-search{margin-bottom:12px}
   .zv2-pc-search .zv2-sfield{box-shadow:none;border:1.5px solid #DDE2DC;background:#F7F7F3}
   .zv2-pc-chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px}
   .zv2-pc-chips .zv2-fchip{box-shadow:none;border:1.5px solid #DDE2DC}
@@ -399,6 +401,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         <input id="zv2-search-pc" class="zv2-sinput" type="search" placeholder="${isEn ? "Search places or records" : "場所や記録を探す"}" aria-label="${isEn ? "Search places or records" : "場所や記録を探す"}" />
       </label>
     </div>
+    <a class="zv2-regions" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore by region" : "地域から探す"} ›</a>
     <div class="zv2-pc-chips" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
     <div id="zv2-panel-content"></div>
   </aside>
@@ -421,6 +424,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       <input id="zv2-search-m" class="zv2-sinput" type="search" placeholder="${isEn ? "Search places or records" : "場所や記録を探す"}" aria-label="${isEn ? "Search places or records" : "場所や記録を探す"}" />
     </label>
     <div class="zv2-chips" id="zv2-chips-m" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
+    <a class="zv2-regions-m" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore by region" : "地域から探す"} ›</a>
     <div class="zv2-sdrop" id="zv2-sdrop" role="listbox" hidden></div>
   </div>
 

@@ -440,3 +440,9 @@ test("map v2 place stats count records posted after the import using the place p
   const mineBody = (await mine.json()) as { places: Array<{ placeId: string; recordCount: number | null; ownCount?: number }> };
   assert.equal(mineBody.places.find((p) => p.placeId === "plc_small")?.ownCount, 1);
 });
+
+test("map v2 links to the region index from the panel and the mobile topbar", () => {
+  const html = renderMapExplorerV2Document({ basePath: "", lang: "ja", authenticated: false });
+  assert.match(html, /<a class="zv2-regions" href="\/ja\/regions">地域から探す ›<\/a>/);
+  assert.match(html, /<a class="zv2-regions-m" href="\/ja\/regions">地域から探す ›<\/a>/);
+});
