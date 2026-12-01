@@ -433,6 +433,22 @@ export async function resolvePublicSafetyGateForObservation(
   });
 }
 
+async function markPublicSafetyGateEvaluatedWithoutRightsRow(
+  db: PublicSafetyGateDb,
+  observationId: string,
+  version: number
+): Promise<void> {
+  const stmt = db.prepare(
+    `INSERT INTO public_safety_gate_marks (observation_id, gate_version, evaluated_at)
+     VALUES (?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(observation_id) DO UPDATE SET
+       gate_version = excluded.gate_version,
+       evaluated_at = excluded.evaluated_at
+     WHERE public_safety_gate_marks.gate_version < excluded.gate_version`
+  ).bind(observationId, version);
+  if (stmt.run) await stmt.run();
+}
+
 export async function markPublicSafetyGateEvaluated(
   db: PublicSafetyGateDb,
   observationId: string,
@@ -442,7 +458,10 @@ export async function markPublicSafetyGateEvaluated(
     const existing = await db.prepare(
       "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ? LIMIT 1"
     ).bind(observationId).first<{ source_payload_json: string | null }>();
-    if (!existing) return;
+    if (!existing) {
+      await markPublicSafetyGateEvaluatedWithoutRightsRow(db, observationId, version);
+      return;
+    }
     let payload: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(existing.source_payload_json ?? "{}");
@@ -464,10 +483,25 @@ export async function markPublicSafetyGateEvaluated(
   }
 }
 
-const PENDING_GATE_BACKFILL_WHERE = `(o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
+const PUBLIC_SURFACE_CANDIDATE_SQL = "(o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))";
+
+const PENDING_GATE_BACKFILL_FROM = `FROM observations o
+         LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
+         LEFT JOIN public_safety_gate_marks marks ON marks.observation_id = o.observation_id
+        WHERE ${PUBLIC_SURFACE_CANDIDATE_SQL}
+          AND COALESCE(marks.gate_version, 0) < ?
           AND (
             rights.visit_id IS NULL
             OR rights.source_payload_json IS NULL
+            OR json_valid(rights.source_payload_json) = 0
+            OR COALESCE(CAST(json_extract(rights.source_payload_json, '$.publicSafetyGateVersion') AS INTEGER), 0) < ?
+          )`;
+
+const PENDING_GATE_BACKFILL_FROM_RIGHTS_ONLY = `FROM observations o
+         JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
+        WHERE ${PUBLIC_SURFACE_CANDIDATE_SQL}
+          AND (
+            rights.source_payload_json IS NULL
             OR json_valid(rights.source_payload_json) = 0
             OR COALESCE(CAST(json_extract(rights.source_payload_json, '$.publicSafetyGateVersion') AS INTEGER), 0) < ?
           )`;
@@ -478,16 +512,17 @@ export async function backfillPublicSafetyGateBatch(
   limit = 200
 ): Promise<{ processed: number; remaining: number }> {
   const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+  const hasMarks = await isReadable(db, "SELECT 1 FROM public_safety_gate_marks LIMIT 1");
+  const from = hasMarks ? PENDING_GATE_BACKFILL_FROM : PENDING_GATE_BACKFILL_FROM_RIGHTS_ONLY;
+  const versionBinds = hasMarks ? [PUBLIC_SAFETY_GATE_VERSION, PUBLIC_SAFETY_GATE_VERSION] : [PUBLIC_SAFETY_GATE_VERSION];
   let rows: Array<{ observation_id: string }> = [];
   try {
     const res = await db.prepare(
       `SELECT o.observation_id
-         FROM observations o
-         JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
-        WHERE ${PENDING_GATE_BACKFILL_WHERE}
+         ${from}
         ORDER BY o.observed_at DESC, o.observation_id ASC
         LIMIT ?`
-    ).bind(PUBLIC_SAFETY_GATE_VERSION, safeLimit).all<{ observation_id: string }>();
+    ).bind(...versionBinds, safeLimit).all<{ observation_id: string }>();
     rows = res.results ?? [];
   } catch (error) {
     if (isMissingSchemaError(error)) return { processed: 0, remaining: 0 };
@@ -499,12 +534,8 @@ export async function backfillPublicSafetyGateBatch(
     await markPublicSafetyGateEvaluated(db, row.observation_id, PUBLIC_SAFETY_GATE_VERSION);
     processed += 1;
   }
-  const pending = await db.prepare(
-    `SELECT COUNT(*) AS count
-       FROM observations o
-       JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
-      WHERE ${PENDING_GATE_BACKFILL_WHERE}`
-  ).bind(PUBLIC_SAFETY_GATE_VERSION).first<{ count: number }>();
+  const pending = await db.prepare(`SELECT COUNT(*) AS count ${from}`)
+    .bind(...versionBinds).first<{ count: number }>();
   return { processed, remaining: Number(pending?.count ?? 0) };
 }
 

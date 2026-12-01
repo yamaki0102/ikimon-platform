@@ -1088,3 +1088,100 @@ test("raising the gate version makes every published record with a rights row du
   assert.equal(readmodelRow(sqlite, "obs-current"), undefined);
   assert.equal(readmodelRow(sqlite, "obs-no-rights"), undefined);
 });
+
+function createMarksTestEnv() {
+  const base = createStep2TestEnv();
+  base.sqlite.exec(observationsMigration("0098_public_safety_gate_marks.sql"));
+  return base;
+}
+
+const seedObservationWithoutRights = (sqlite: DatabaseSync, id: string, taxonLabel: string) => {
+  seedObservation(sqlite, { id, taxonLabel });
+  sqlite.prepare("DELETE FROM observation_data_rights WHERE visit_id = ?").run(id);
+};
+
+const seedStaleReadmodelRow = (sqlite: DatabaseSync, id: string) => {
+  sqlite.prepare(
+    "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count, partition_month, public_area_label) VALUES (?, '35.68123,139.77123', '2026-06-01T10:00:00Z', 'x', 1, '2026-06', '渋谷区')"
+  ).run(id);
+};
+
+const gateMark = (sqlite: DatabaseSync, id: string) =>
+  sqlite.prepare("SELECT gate_version, evaluated_at FROM public_safety_gate_marks WHERE observation_id = ?").get(id) as
+    | { gate_version: number; evaluated_at: string }
+    | undefined;
+
+const rightsRowCount = (sqlite: DatabaseSync, id: string) =>
+  (sqlite.prepare("SELECT COUNT(*) AS n FROM observation_data_rights WHERE visit_id = ?").get(id) as { n: number }).n;
+
+test("backfill re-evaluates a published record without a rights row, marks it outside the rights table, and never creates a rights row", async () => {
+  const { sqlite, env } = createMarksTestEnv();
+  seedObservationWithoutRights(sqlite, "obs-nr-withheld", "ミゾゴイ");
+  seedStaleReadmodelRow(sqlite, "obs-nr-withheld");
+  seedObservationWithoutRights(sqlite, "obs-nr-ordinary", "スズメ");
+  seedStaleReadmodelRow(sqlite, "obs-nr-ordinary");
+
+  const tick1 = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.deepEqual(tick1, { processed: 2, remaining: 0 });
+  assert.equal(readmodelRow(sqlite, "obs-nr-withheld"), undefined);
+  assert.equal((readmodelRow(sqlite, "obs-nr-ordinary") as { public_cell: string }).public_cell, "35.68,139.77");
+  for (const id of ["obs-nr-withheld", "obs-nr-ordinary"]) {
+    assert.equal(gateMark(sqlite, id)?.gate_version, PUBLIC_SAFETY_GATE_VERSION);
+    assert.ok(gateMark(sqlite, id)?.evaluated_at);
+    assert.equal(rightsRowCount(sqlite, id), 0);
+  }
+
+  const tick2 = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.deepEqual(tick2, { processed: 0, remaining: 0 });
+});
+
+test("a record without a rights row is due for backfill again only while its mark is older than the gate version", async () => {
+  const { sqlite, env } = createMarksTestEnv();
+  seedObservationWithoutRights(sqlite, "obs-nr-old", "スズメ");
+  seedStaleReadmodelRow(sqlite, "obs-nr-old");
+  sqlite.prepare("INSERT INTO public_safety_gate_marks (observation_id, gate_version, evaluated_at) VALUES ('obs-nr-old', ?, '2026-01-01 00:00:00')").run(PUBLIC_SAFETY_GATE_VERSION - 1);
+  seedObservationWithoutRights(sqlite, "obs-nr-current", "ミゾゴイ");
+  seedStaleReadmodelRow(sqlite, "obs-nr-current");
+  sqlite.prepare("INSERT INTO public_safety_gate_marks (observation_id, gate_version, evaluated_at) VALUES ('obs-nr-current', ?, '2026-01-01 00:00:00')").run(PUBLIC_SAFETY_GATE_VERSION);
+
+  const tick = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.deepEqual(tick, { processed: 1, remaining: 0 });
+  assert.equal(gateMark(sqlite, "obs-nr-old")?.gate_version, PUBLIC_SAFETY_GATE_VERSION);
+  assert.notEqual(gateMark(sqlite, "obs-nr-old")?.evaluated_at, "2026-01-01 00:00:00");
+  assert.equal(gateMark(sqlite, "obs-nr-current")?.evaluated_at, "2026-01-01 00:00:00");
+  assert.ok(readmodelRow(sqlite, "obs-nr-current"));
+});
+
+test("records with a rights row keep their mark in the rights payload when the marks table exists", async () => {
+  const { sqlite, env } = createMarksTestEnv();
+  seedObservation(sqlite, { id: "obs-r-v1", taxonLabel: "ミゾゴイ" });
+  seedStaleReadmodelRow(sqlite, "obs-r-v1");
+  sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = '{\"publicSafetyGateVersion\":1,\"keep\":\"me\"}' WHERE visit_id = 'obs-r-v1'").run();
+  seedObservation(sqlite, { id: "obs-r-current", taxonLabel: "ミゾゴイ" });
+  seedStaleReadmodelRow(sqlite, "obs-r-current");
+  sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = ? WHERE visit_id = 'obs-r-current'").run(JSON.stringify({ publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION }));
+
+  const tick = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.deepEqual(tick, { processed: 1, remaining: 0 });
+  assert.deepEqual(rightsPayload(sqlite, "obs-r-v1"), { publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION, keep: "me" });
+  assert.equal(readmodelRow(sqlite, "obs-r-v1"), undefined);
+  assert.ok(readmodelRow(sqlite, "obs-r-current"));
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM public_safety_gate_marks").get() as { n: number }).n, 0);
+});
+
+test("saving a record without a rights row marks it at write time, and without the marks table the save still succeeds", async () => {
+  const marked = createMarksTestEnv();
+  seedObservationWithoutRights(marked.sqlite, "obs-nr-save", "スズメ");
+  await refreshPublicReadmodel("obs-nr-save", marked.env);
+  assert.ok(readmodelRow(marked.sqlite, "obs-nr-save"));
+  assert.equal(gateMark(marked.sqlite, "obs-nr-save")?.gate_version, PUBLIC_SAFETY_GATE_VERSION);
+  assert.equal(rightsRowCount(marked.sqlite, "obs-nr-save"), 0);
+  assert.deepEqual(await runScheduledPublicSafetyGateBackfill(marked.env, 200), { processed: 0, remaining: 0 });
+
+  const legacy = createStep2TestEnv();
+  seedObservationWithoutRights(legacy.sqlite, "obs-nr-save", "スズメ");
+  await refreshPublicReadmodel("obs-nr-save", legacy.env);
+  assert.ok(readmodelRow(legacy.sqlite, "obs-nr-save"));
+  assert.equal(rightsRowCount(legacy.sqlite, "obs-nr-save"), 0);
+  assert.deepEqual(await runScheduledPublicSafetyGateBackfill(legacy.env, 200), { processed: 0, remaining: 0 });
+});
