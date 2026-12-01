@@ -36,12 +36,13 @@ The experience must remain coherent as ZUKAN grows from the currently proven obs
 Persistent primary destinations:
 
 1. `ホーム`
-2. `記録`
+2. `イベント`（`参加` の責務。表示名はイベント）
 3. `場所`
-4. `参加`
-5. `自分`
+4. `地域`
 
 Global primary action: `撮る`
+
+`自分` is not a primary destination (owner decision 2026-12-01, #2475). It is reached from the persistent profile/avatar action at the header right and the account row at the bottom of the PC sidebar.
 
 `参加` is the stable user-facing responsibility for finding and returning to Programs. Today it may contain only the implemented observation-event profile. M9 may add other Program profiles behind the same responsibility without changing the primary IA.
 
@@ -50,12 +51,12 @@ Global primary action: `撮る`
 Bottom navigation is fixed to:
 
 1. `ホーム`
-2. `記録`
+2. `イベント`
 3. `撮る`
 4. `場所`
-5. `参加`
+5. `地域`
 
-`自分` is reached from the persistent profile/avatar action in the header.
+`自分` is reached from the persistent profile/avatar action in the header (all screens). Region surfaces (`/regions/**`, region events/jobs lists and details, town pages) mark `地域` as the current item. The map page's own tab bar uses the same order.
 
 Do not add a sixth bottom-navigation item.
 
@@ -67,7 +68,8 @@ Preserve existing canonical route behavior unless an adopted route migration cha
 - 記録 → `/records?view=mine`
 - 場所 → `/map?tab=places`
 - 参加 → current Program/Event discovery route, initially `/community/events`
-- 自分 → `/profile`
+- 地域 → `/regions`
+- 自分 → `/profile`（header avatar; not a nav item）
 - 撮る → existing global capture launcher / Record creation flow
 
 Existing deep links and redirects must continue to work.
@@ -402,8 +404,8 @@ If implementation uncovers a true product-choice conflict, privacy/rights ambigu
 
 ### 16.1 共通の構成
 
-- PCは既存の1161px境界以上で、ロゴ → ホーム・記録・場所・参加 → 右側の「撮る」・自分を一つのヘッダーに収める。同じ主ナビをサイドバーにも出さない。
-- 1160px以下はロゴと自分を上部、ホーム・記録・撮る・場所・参加を下部へ集約する。タブレットもリンクを無理に詰め込まず同じ構成にする。
+- PCは既存の1161px境界以上で、ロゴ → ホーム・イベント・場所・地域 → 右側の「撮る」・自分（アイコン）を一つのヘッダーに収める。同じ主ナビをサイドバーにも出さない。
+- 1160px以下はロゴと自分を上部、ホーム・イベント・撮る・場所・地域を下部へ集約する。タブレットもリンクを無理に詰め込まず同じ構成にする。
 - 地図のサイドパネルは検索結果と文脈だけを担う。旧「ホーム／記録を見る／マップ／ガイド」の別系統ナビは併設しない。
 - 「自分」は常に本人向けのアカウント入口。PCは右端のアカウント操作、スマホは右上から辿る。公開人物紹介の入口と混同しない。
 - 一つの画面・状態で主操作は一つ。永続的な「撮る」は共通操作であり、空カードごとに同じCTAを増やさない。
