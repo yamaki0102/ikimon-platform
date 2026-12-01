@@ -29997,15 +29997,24 @@ async function updateCompatibleOccurrenceObservedAt(
   }, 200, { "x-ikimon-cloudflare-native": "occurrence-detail-edit" });
 }
 
-async function updateCompatibleOccurrenceLocation(
+export async function updateCompatibleOccurrenceLocation(
   occurrenceId: string,
-  session: SessionSnapshot,
+  session: Pick<SessionSnapshot, "userId">,
   body: Record<string, unknown>,
   env: Env
 ): Promise<Response> {
   const latitude = normalizeCompatibleLatitude(body.latitude);
   const longitude = normalizeCompatibleLongitude(body.longitude);
   const publicCell = blurLocation(latitude, longitude);
+  const current = await env.OBS_DB.prepare(
+    "SELECT taxon_label FROM observations WHERE observation_id = ?"
+  ).bind(occurrenceId).first<{ taxon_label: string | null }>();
+  const safetyGate = await resolvePublicSafetyGateForObservation(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    occurrenceId,
+    { taxonLabel: current?.taxon_label, publicCell }
+  );
+  const readmodelPublicCell = applyCoarsenedPublicCell(publicCell, safetyGate.coarsen);
   const ownerPlan = await existingOwnerObservationDualWritePlan(occurrenceId, session.userId, env);
   const editPlan = observationDualWriteEnabled(env)
     ? await buildHumanObservationEditPlan({
@@ -30021,7 +30030,7 @@ async function updateCompatibleOccurrenceLocation(
     ).bind(latitude, longitude, publicCell, occurrenceId),
     env.OBS_DB.prepare(
       "UPDATE readmodel_public_observations SET public_cell = ?, public_area_label = NULL, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?"
-    ).bind(publicCell, occurrenceId),
+    ).bind(readmodelPublicCell, occurrenceId),
     compatibleOccurrenceDetailEditEvent(env, occurrenceId, session.userId, "location", { latitude, longitude, publicCell }),
     compatibleReadmodelRefreshOutbox(env, occurrenceId, null),
     ...observationDualWriteStatements(env, ownerPlan),

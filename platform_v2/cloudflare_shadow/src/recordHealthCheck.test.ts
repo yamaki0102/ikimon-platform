@@ -137,3 +137,86 @@ test("recordHealthCheck counts missing area, missing taxon, and mismatch awaitin
   assert.equal(history.length, 1);
   assert.equal(history[0]!.snapshot_date, "2026-11-24");
 });
+
+test("area backfill does not put a municipality back on a record the safety gate rounds to 10km", async () => {
+  const obsDb = new DatabaseSync(":memory:");
+  obsDb.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      observed_at TEXT,
+      taxon_label TEXT,
+      public_cell TEXT,
+      visibility TEXT,
+      emergency_hidden INTEGER DEFAULT 0,
+      public_area_label TEXT,
+      updated_at TEXT
+    );
+    CREATE TABLE readmodel_public_observations (
+      observation_id TEXT PRIMARY KEY,
+      public_cell TEXT,
+      observed_at TEXT,
+      taxon_label TEXT,
+      asset_count INTEGER,
+      public_area_label TEXT,
+      updated_at TEXT
+    );
+    CREATE TABLE observation_identifications (
+      identification_id TEXT PRIMARY KEY,
+      occurrence_id TEXT,
+      proposed_name TEXT,
+      stance TEXT,
+      is_current INTEGER,
+      created_at TEXT,
+      updated_at TEXT
+    );
+    CREATE TABLE gbif_sensitive_list_versions (list_version TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE gbif_sensitive_taxa (list_version TEXT NOT NULL, name_key TEXT NOT NULL, tier TEXT NOT NULL);
+    CREATE TABLE places (
+      place_id TEXT PRIMARY KEY,
+      public_cell TEXT,
+      prefecture TEXT,
+      municipality TEXT,
+      locality_label TEXT,
+      superseded_by_place_id TEXT,
+      updated_at TEXT
+    );
+    INSERT INTO gbif_sensitive_list_versions VALUES ('v1', 'active');
+    INSERT INTO gbif_sensitive_taxa VALUES ('v1', 'タンチョウ', 'coarse'), ('v1', 'ヒメボタル', 'fine');
+    INSERT INTO places VALUES ('place-coarse', '43.1,144.4', '北海道', '釧路市', NULL, NULL, '2026-06-01');
+    INSERT INTO places VALUES ('place-plain', '35.68,139.77', '東京都', '渋谷区', NULL, NULL, '2026-06-01');
+
+    INSERT INTO observations VALUES ('rec-coarse', '2026-06-01T01:00:00Z', 'タンチョウ', '43.06,144.35', 'public', 0, NULL, NULL);
+    INSERT INTO readmodel_public_observations VALUES ('rec-coarse', '43.1,144.4', '2026-06-01T01:00:00Z', 'タンチョウ', 1, NULL, NULL);
+
+    INSERT INTO observations VALUES ('rec-coarse-ident', '2026-06-02T01:00:00Z', NULL, '43.06,144.35', 'public', 0, NULL, NULL);
+    INSERT INTO readmodel_public_observations VALUES ('rec-coarse-ident', '43.1,144.4', '2026-06-02T01:00:00Z', NULL, 1, NULL, NULL);
+    INSERT INTO observation_identifications VALUES ('id-c', 'occ:rec-coarse-ident:0', 'タンチョウ', 'support', 1, '2026-06-02T02:00:00Z', '2026-06-02T02:00:00Z');
+
+    INSERT INTO observations VALUES ('rec-fine', '2026-06-03T01:00:00Z', 'ヒメボタル', '35.68,139.77', 'public', 0, NULL, NULL);
+    INSERT INTO readmodel_public_observations VALUES ('rec-fine', '35.68,139.77', '2026-06-03T01:00:00Z', 'ヒメボタル', 1, NULL, NULL);
+
+    INSERT INTO observations VALUES ('rec-plain', '2026-06-04T01:00:00Z', 'スズメ', '35.68,139.77', 'public', 0, NULL, NULL);
+    INSERT INTO readmodel_public_observations VALUES ('rec-plain', '35.68,139.77', '2026-06-04T01:00:00Z', 'スズメ', 1, NULL, NULL);
+  `);
+  const env = { OBS_DB: makeFakeDb(obsDb), CORE_DB: makeFakeDb(new DatabaseSync(":memory:")) } as unknown as Env;
+  const labels = (id: string) => ({
+    obs: (obsDb.prepare("SELECT public_area_label AS l FROM observations WHERE observation_id = ?").get(id) as { l: string | null }).l,
+    rm: (obsDb.prepare("SELECT public_area_label AS l FROM readmodel_public_observations WHERE observation_id = ?").get(id) as { l: string | null }).l
+  });
+
+  const internal = await backfillRecordHealthGaps(env, { limit: 50, includeArea: true });
+  assert.equal(internal.backfilledArea, 2);
+  assert.deepEqual(labels("rec-coarse"), { obs: null, rm: null });
+  assert.deepEqual(labels("rec-coarse-ident"), { obs: null, rm: null });
+  assert.deepEqual(labels("rec-fine"), { obs: "東京都渋谷区", rm: "東京都渋谷区" });
+  assert.deepEqual(labels("rec-plain"), { obs: "東京都渋谷区", rm: "東京都渋谷区" });
+
+  const external = await backfillRecordHealthGaps(env, { limit: 50, resolveMunicipality: async () => "北海道釧路市" });
+  assert.equal(external.backfilledArea, 0);
+  assert.deepEqual(labels("rec-coarse"), { obs: null, rm: null });
+
+  const prefectureOnly = await backfillRecordHealthGaps(env, { limit: 50, resolveMunicipality: async () => "北海道" });
+  assert.equal(prefectureOnly.backfilledArea, 2);
+  assert.deepEqual(labels("rec-coarse"), { obs: "北海道", rm: "北海道" });
+  assert.deepEqual(labels("rec-coarse-ident"), { obs: "北海道", rm: "北海道" });
+});
