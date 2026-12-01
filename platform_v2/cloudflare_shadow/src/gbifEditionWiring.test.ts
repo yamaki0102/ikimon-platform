@@ -128,9 +128,11 @@ async function seedObsDb(): Promise<DatabaseSync> {
     "0067_record_observation_foundation.sql",
     "0085_gbif_export.sql",
     "0095_sensitive_redlist_moe2020.sql",
+    "0097_public_safety_collection_risk_overrides.sql",
   ]) {
     obs.exec(migration(file));
   }
+  obs.exec("CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);");
   const db = gbifDbFromD1(wrapSqliteD1(obs));
   const matches: Array<[string, RawGbifMatch]> = [
     ["Passer montanus", {
