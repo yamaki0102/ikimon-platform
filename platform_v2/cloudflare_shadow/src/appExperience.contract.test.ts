@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { observationEventPageHtml, renderCloudflareRecordHtml, renderRecordsProductSection } from "./index";
-import { ZUKAN_DESIGN_FOUNDATION_STYLES, isAppExperiencePath, renderAppExperienceNavigation } from "../../src/ui/appExperience";
+import { ZUKAN_DESIGN_FOUNDATION_STYLES, appExperienceActiveIndex, isAppExperiencePath, renderAppExperienceNavigation } from "../../src/ui/appExperience";
 
 test("shared design foundation keeps semantic visual roles and accessibility invariants", () => {
   for (const token of [
@@ -38,6 +38,27 @@ test("shared chrome preserves language and guest/member record destinations with
   assert.equal(isAppExperiencePath("/ja/records?view=mine"), true);
   assert.equal(isAppExperiencePath("/ja/admin"), false);
   assert.equal(isAppExperiencePath("/ja/learn"), false);
+});
+
+test("app experience nav offers regions instead of me, profile stays on the account link", () => {
+  for (const lang of ["ja", "en", "es", "pt-br"]) {
+    const nav = renderAppExperienceNavigation(lang, 5, "bottom", true);
+    assert.match(nav, new RegExp(`href="/${lang}/regions" aria-current="page"`));
+    assert.doesNotMatch(nav, new RegExp(`href="/${lang}/profile"`));
+  }
+  const jaNav = renderAppExperienceNavigation("ja", -1, "bottom", true);
+  assert.match(jaNav, />地域<\/span><\/a>/);
+  assert.doesNotMatch(jaNav, />自分<\/span><\/a>/);
+  assert.equal(appExperienceActiveIndex("/ja/regions"), 5);
+  assert.equal(appExperienceActiveIndex("/ja/regions/jp/shizuoka/hamamatsu"), 5);
+  assert.equal(appExperienceActiveIndex("/ja/profile"), -1);
+});
+
+test("record page location actions form a styled wrapping row", () => {
+  const pageHtml = renderCloudflareRecordHtml({ userId: "fixture", displayName: "fixture" } as never, new URL("https://zukan.earth/ja/record"), "fixture");
+  assert.match(pageHtml, /\.record-loc-actions\{display:flex;flex-wrap:wrap/);
+  assert.match(pageHtml, /\.record-loc-actions #record-use-location\{min-height:44px/);
+  assert.match(pageHtml, /\.record-loc-actions a\{white-space:nowrap\}/);
 });
 
 test("event shell navigation uses the request language and membership", async () => {
