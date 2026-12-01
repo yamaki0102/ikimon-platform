@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { jstYearFromMs, parseLibraryV2SearchToken } from "./zukanLibraryV2";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { isTestTaxonLabel } from "./zukanSearchPromptAndSuggest";
 import {
   PLACE_SEARCH_SELECT,
@@ -168,12 +169,13 @@ export async function querySearchV2Results(rawQuery: string, type: SearchV2Type,
     type === "all" || type === "records"
       ? (async () => {
           type Raw = { observation_id: string; taxon_label: string | null; observed_at: string; public_area_label?: string | null; asset_id?: string | null };
-          const full = textClause(["o.taxon_label", "o.public_area_label"], parsed.textTokens);
+          const full = textClause(["o.taxon_label", "r.public_area_label"], parsed.textTokens);
           const rows: Raw[] = await db
             .prepare(
-              `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
+              `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
                  FROM observations o
-                WHERE o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0 AND ${full.sql}
+                 JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+                WHERE ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0 AND ${full.sql}
                 ORDER BY o.observed_at DESC LIMIT ${recordFetchLimit}`,
             )
             .bind(...full.binds)
@@ -182,7 +184,7 @@ export async function querySearchV2Results(rawQuery: string, type: SearchV2Type,
             .catch(async () => {
               const min = textClause(["taxon_label"], parsed.textTokens);
               return db
-                .prepare(`SELECT observation_id, taxon_label, observed_at FROM observations WHERE visibility = 'public' AND ${min.sql} ORDER BY observed_at DESC LIMIT ${recordFetchLimit}`)
+                .prepare(`SELECT observation_id, taxon_label, observed_at FROM observations WHERE ${publicReadmodelGateSql("")} AND ${min.sql} ORDER BY observed_at DESC LIMIT ${recordFetchLimit}`)
                 .bind(...min.binds)
                 .all<Raw>()
                 .then((r) => r.results)
@@ -214,7 +216,7 @@ export async function loadSearchV2Suggestions(rawQuery: string, db: Db, lang: Se
   const ce = textClause(["title"], parsed.textTokens);
   const [species, places, events] = await Promise.all([
     db
-      .prepare(`SELECT TRIM(taxon_label) AS label FROM observations WHERE visibility = 'public' AND taxon_label IS NOT NULL AND TRIM(taxon_label) <> '' AND ${c.sql} GROUP BY TRIM(taxon_label) ORDER BY MAX(created_at) DESC LIMIT 12`)
+      .prepare(`SELECT TRIM(taxon_label) AS label FROM observations WHERE ${publicReadmodelGateSql("")} AND taxon_label IS NOT NULL AND TRIM(taxon_label) <> '' AND ${c.sql} GROUP BY TRIM(taxon_label) ORDER BY MAX(created_at) DESC LIMIT 12`)
       .bind(...c.binds)
       .all<{ label: string }>()
       .then((r) => r.results)

@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { PLACE_SEARCH_SELECT, ZUKAN_SEARCH_CSS, highlightMatch, mapPlaceSearchRow, renderSearchBar, renderSearchHead, renderSearchRow, thumbUrlOf, type PlaceSearchInfo } from "./zukanSearchUi";
 
 type SessionLike = {
@@ -26,7 +27,7 @@ async function queryPublicSuggestions(q: string, db: Env["OBS_DB"]): Promise<Sug
           .prepare(
             `SELECT DISTINCT TRIM(taxon_label) AS label
                FROM observations
-              WHERE visibility = 'public'
+              WHERE ${publicReadmodelGateSql("")}
                 AND taxon_label IS NOT NULL
                 AND TRIM(taxon_label) <> ''
                 AND taxon_label LIKE ?
@@ -39,7 +40,7 @@ async function queryPublicSuggestions(q: string, db: Env["OBS_DB"]): Promise<Sug
           .prepare(
             `SELECT DISTINCT TRIM(taxon_label) AS label
                FROM observations
-              WHERE visibility = 'public'
+              WHERE ${publicReadmodelGateSql("")}
                 AND taxon_label IS NOT NULL
                 AND TRIM(taxon_label) <> ''
               ORDER BY created_at DESC

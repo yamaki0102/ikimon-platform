@@ -40,6 +40,8 @@ function setupDb(t: test.TestContext) {
       public_cell TEXT NOT NULL,
       visibility TEXT NOT NULL
     );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_cell TEXT);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id, public_cell) VALUES (NEW.observation_id, NEW.public_cell); END;
   `);
   sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, public_cell, visibility) VALUES (?, ?, ?, ?, 'public')").run(
     "obs-pub-1",

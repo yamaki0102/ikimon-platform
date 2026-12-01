@@ -5,6 +5,7 @@ import {
   type PlaceAtlasRef,
   type PlaceAtlasSourceRecord,
 } from "../../src/services/placeAtlasContract";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import {
   buildPublicCellGeometry,
   parsePublicCellId,
@@ -709,7 +710,7 @@ async function loadVisitLocations(
                 o.exact_lat, o.exact_lng, o.visibility AS public_visibility
            FROM observations o
           WHERE o.observation_id IN (${chunk.map(() => "?").join(", ")})
-            AND o.visibility = 'public'
+            AND ${publicReadmodelGateSql("o")}
             AND COALESCE(o.emergency_hidden, 0) = 0
             AND EXISTS (
               SELECT 1

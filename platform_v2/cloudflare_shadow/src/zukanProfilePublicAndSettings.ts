@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, json, readJson } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader } from "./zukanSubpageUi";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 type SessionLike = {
   userId: string;
@@ -131,10 +132,11 @@ export async function handlePublicUserProfileRoute(
   } else {
     const stats = await db.prepare(
       `SELECT COUNT(*) AS public_records,
-              COUNT(DISTINCT NULLIF(TRIM(taxon_label), '')) AS zukan_species,
-              COUNT(DISTINCT NULLIF(TRIM(public_cell), '')) AS places_count
-         FROM observations
-        WHERE owner_user_id = ? AND visibility = 'public'`
+              COUNT(DISTINCT NULLIF(TRIM(o.taxon_label), '')) AS zukan_species,
+              COUNT(DISTINCT NULLIF(TRIM(r.public_cell), '')) AS places_count
+         FROM observations o
+         JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+        WHERE o.owner_user_id = ? AND ${publicReadmodelGateSql("o")}`
     ).bind(targetUserId).first<{
       public_records: number;
       zukan_species: number;

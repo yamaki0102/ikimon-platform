@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { classifyInvasive, invasiveItemInfo, type InvasiveItemInfo } from "./mapInvasive";
 import { resolveRecordReaderGroup } from "./recordReaderModes";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 export const SPECIES_READER_LAYER_FLAG = "SPECIES_READER_LAYER_ENABLED";
 
@@ -177,10 +178,11 @@ export function spliceSpeciesReaderLiveStats(template: string, stats: SpeciesRea
 
 async function queryLiveSpeciesAggregate(db: Env["OBS_DB"], canonicalName: string): Promise<SpeciesReaderLiveStats> {
   const rows = (await db.prepare(
-    `SELECT observed_at, public_cell
-       FROM observations
-      WHERE taxon_label = ?
-        AND visibility = 'public'
+    `SELECT r.observed_at, r.public_cell
+       FROM readmodel_public_observations r
+       JOIN observations o ON o.observation_id = r.observation_id
+      WHERE r.taxon_label = ?
+        AND ${publicReadmodelGateSql("o")}
       LIMIT 1000`
   ).bind(canonicalName).all<{ observed_at: string | null; public_cell: string | null }>()).results;
 

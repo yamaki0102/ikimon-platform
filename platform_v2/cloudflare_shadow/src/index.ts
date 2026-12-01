@@ -288,7 +288,7 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
-import { applyCoarsenedPublicCell, coarsenPublicAreaLabelForSafety, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization } from "./publicSafetyGate";
+import { applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, markPublicSafetyGateEvaluated, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization } from "./publicSafetyGate";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
 import {
@@ -5830,6 +5830,7 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
+    ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
   },
 
@@ -34056,10 +34057,12 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   if (safetyGate.action === "withhold") {
     await clearObservationPublicAreaLabel(observationId, env);
     await deletePublicReadmodelRow(observationId, env);
+    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
     return;
   }
   if (safetyGate.action === "hold") {
     await deletePublicReadmodelRow(observationId, env);
+    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
     return;
   }
 
@@ -34118,6 +34121,15 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   ).run();
   await upsertPublicMapSnapshotRow({ ...observation, public_cell: publicCell }, publicReadyAssetCount?.count ?? 0, env);
   await syncPublicSafetyGeneralizationMetadata(observationId, safetyGate.generalization, env);
+  await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+}
+
+export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number }> {
+  return backfillPublicSafetyGateBatch(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    (observationId) => refreshPublicReadmodel(observationId, env),
+    limit
+  );
 }
 
 async function syncPublicSafetyGeneralizationMetadata(

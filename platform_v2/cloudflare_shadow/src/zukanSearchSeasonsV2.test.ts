@@ -30,6 +30,8 @@ function setup(t: test.TestContext) {
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT, title TEXT, started_at TEXT, ended_at TEXT, field_id TEXT, event_code TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, taxon_label TEXT, observed_at TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, public_area_label TEXT, owner_user_id TEXT, created_at TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
     CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, exif_scrub_state TEXT);
     CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);
   `);

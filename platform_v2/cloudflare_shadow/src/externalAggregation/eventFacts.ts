@@ -1,4 +1,5 @@
 import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
+import { publicReadmodelGateSql } from "../publicSafetyGate";
 
 export const EXT_EVENTS_V2_FLAG = "EXT_EVENTS_V2_ENABLED";
 
@@ -297,7 +298,7 @@ export async function loadSafeObservationRowsForPlaces(
               AND m.membership_state = 'confirmed'
               AND m.public_precision = 'place'
               AND m.removed_at IS NULL
-              AND o.visibility = 'public'
+              AND ${publicReadmodelGateSql("o")}
               AND COALESCE(o.emergency_hidden, 0) = 0
               AND NOT EXISTS (
                 SELECT 1 FROM observation_data_rights rights

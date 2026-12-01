@@ -2,6 +2,7 @@ import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { MONITORING_SITE_CSS, renderSiteMap } from "./monitoringSitePage";
 import { loadSiteData, type MonitoringDb, type SiteData } from "./monitoringSiteData";
 import type { MonitoringSite } from "./monitoringSites";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 
@@ -23,7 +24,7 @@ export async function loadReportEffort(db: MonitoringDb | null | undefined, site
     const shots = (await db.prepare(
       `SELECT o.observation_id FROM civic_observation_contexts c JOIN observations o ON o.observation_id = c.visit_id
         WHERE c.field_id = ?1 AND json_extract(c.source_payload_json, '$.monitoring.v') = 1
-          AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+          AND ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
           AND c.risk_lane = 'normal' AND c.audience_scope = 'public' AND c.public_precision IN ('municipality', 'mesh')
           AND NOT EXISTS (SELECT 1 FROM observation_data_rights rights WHERE rights.visit_id = o.observation_id AND rights.withdrawal_status IS NOT NULL AND rights.withdrawal_status <> 'active')
         LIMIT 2000`,

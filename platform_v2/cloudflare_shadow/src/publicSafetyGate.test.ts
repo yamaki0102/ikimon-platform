@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { queryPublicMapRows, refreshPublicReadmodel } from "./index";
+import { queryPublicMapRows, refreshPublicReadmodel, runScheduledPublicSafetyGateBackfill } from "./index";
 import { evaluatePublicSafetyGate } from "./publicSafetyGate";
+import { loadRegionCounts } from "./regionCounts";
+import { loadSpeciesSurfaceData } from "./speciesSurfaceV1";
+import { loadNewCandidates } from "./zukanMapPlaceSummary";
+import { handleMyRecordsApi } from "./zukanMyRecordsList";
+import { loadPlacePublicRecordsAndPhotos } from "./zukanPlaceRecordsAndPhotos";
+import { querySearchV2Results } from "./zukanSearchV2";
 
 function createTestEnv() {
   const sqlite = new DatabaseSync(":memory:");
@@ -292,5 +298,132 @@ test("ordinary record is published unchanged", async () => {
   const rights = sqlite.prepare(
     "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?"
   ).get("obs-normal") as { source_payload_json: string };
-  assert.equal(rights.source_payload_json, "{}");
+  assert.deepEqual(JSON.parse(rights.source_payload_json), { publicSafetyGateVersion: 1 });
+});
+
+test("public safety gate enforced across search, place, species, map/place summary, region counts while owner view keeps own records", async () => {
+  const { sqlite, env } = createTestEnv();
+  sqlite.exec(`
+    ALTER TABLE observations ADD COLUMN created_at TEXT;
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT, municipality TEXT, prefecture TEXT, metadata_json TEXT);
+    CREATE TABLE place_boundaries (place_id TEXT, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, bbox_south REAL, bbox_north REAL, bbox_west REAL, bbox_east REAL, boundary_geojson TEXT);
+    CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);
+    CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT, started_at TEXT);
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY);
+    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT);
+  `);
+  sqlite.prepare("INSERT INTO places VALUES ('plc-1', '代々木公園', 'published', NULL, '東京都渋谷区', '渋谷区', '東京都', NULL)").run();
+  sqlite.prepare("INSERT INTO place_boundaries VALUES ('plc-1', 1, NULL, NULL, 35.60, 35.75, 139.65, 139.85, NULL)").run();
+
+  seedObservation(sqlite, { id: "obs-withheld", taxonLabel: "ミゾゴイ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  seedObservation(sqlite, { id: "obs-face", taxonLabel: "ヒヨドリ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区", facePrivacy: "pending" });
+  seedObservation(sqlite, { id: "obs-coarse", taxonLabel: "タンチョウ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区", facePrivacy: "no_faces" });
+  seedObservation(sqlite, { id: "obs-ok", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区", facePrivacy: "no_faces" });
+
+  for (const id of ["obs-withheld", "obs-face", "obs-coarse", "obs-ok"]) {
+    sqlite.prepare("UPDATE observations SET exact_lat = 35.6812, exact_lng = 139.7671, created_at = '2026-06-01T00:00:00Z' WHERE observation_id = ?").run(id);
+    sqlite.prepare("UPDATE observation_data_rights SET record_consent = 'public_summary' WHERE visit_id = ?").run(id);
+    sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, 'plc-1', 'confirmed', 'place', NULL)").run(id);
+    await refreshPublicReadmodel(id, env);
+  }
+
+  // 1. Search
+  const searchAll = await querySearchV2Results("夏", "records", env.OBS_DB as never);
+  const searchIds = searchAll.records.map((r) => r.observationId);
+  assert.equal(searchIds.includes("obs-withheld"), false);
+  assert.equal(searchIds.includes("obs-face"), false);
+  assert.equal(searchIds.includes("obs-coarse"), true);
+  assert.equal(searchIds.includes("obs-ok"), true);
+  assert.equal(searchAll.records.find((r) => r.observationId === "obs-coarse")?.areaLabel, null);
+  assert.equal(searchAll.records.find((r) => r.observationId === "obs-ok")?.areaLabel, "渋谷区");
+
+  // 2. Place records/photos
+  const placeData = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
+  const placeIds = placeData.records.map((r) => r.observationId);
+  assert.deepEqual(placeIds.sort(), ["obs-coarse", "obs-ok"]);
+
+  // 3. Species surface
+  assert.equal(await loadSpeciesSurfaceData(env.OBS_DB as never, "ミゾゴイ", async () => new Map()), null);
+  const hiyodori = await loadSpeciesSurfaceData(env.OBS_DB as never, "ヒヨドリ", async () => new Map());
+  assert.equal(hiyodori, null);
+  const tancho = await loadSpeciesSurfaceData(env.OBS_DB as never, "タンチョウ", async () => new Map());
+  assert.ok(tancho);
+  assert.equal(tancho.total, 1);
+  assert.equal(tancho.cells[0]?.cell, "35.7,139.8");
+  assert.equal(tancho.areas.length, 0);
+
+  // 4. Map view & place summary
+  const mapRows = await queryPublicMapRows(env);
+  const mapIds = mapRows.map((r) => r.observation_id);
+  assert.equal(mapIds.includes("obs-withheld"), false);
+  assert.equal(mapIds.includes("obs-face"), false);
+  assert.equal(mapRows.find((r) => r.observation_id === "obs-coarse")?.public_cell, "35.7,139.8");
+
+  const placeCands = await loadNewCandidates(env.OBS_DB as never, "plc-1");
+  const candIds = placeCands.map((c) => c.id);
+  assert.equal(candIds.includes("obs-withheld"), false);
+  assert.equal(candIds.includes("obs-face"), false);
+  assert.equal(candIds.includes("obs-coarse"), true);
+  assert.equal(candIds.includes("obs-ok"), true);
+
+  // 5. Region counts
+  const regionCounts = await loadRegionCounts(env.OBS_DB as never, "渋谷区");
+  assert.equal(regionCounts.records, 1);
+  assert.equal(regionCounts.species, 1);
+
+  // 6. Owner view still shows own withheld & face-pending records
+  const myRes = await handleMyRecordsApi(new URL("https://zukan.earth/api/v1/my/records"), { userId: "user-1" }, env.OBS_DB as never);
+  assert.equal(myRes.status, 200);
+  const myJson = (await myRes.json()) as { records: Array<{ observationId: string }> };
+  const myIds = myJson.records.map((r) => r.observationId);
+  assert.deepEqual(myIds.sort(), ["obs-coarse", "obs-face", "obs-ok", "obs-withheld"]);
+});
+
+test("scheduled backfill re-evaluates un-evaluated public withheld record and removes readmodel row after one tick", async () => {
+  const { sqlite, env } = createTestEnv();
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS public_map_snapshot_records_v1 (
+      snapshot_key TEXT,
+      occurrence_id TEXT,
+      visit_id TEXT,
+      observed_at TEXT,
+      observed_year INTEGER,
+      taxon_group TEXT,
+      display_name TEXT,
+      is_ai_candidate INTEGER,
+      is_awaiting_id INTEGER,
+      locality_label TEXT,
+      locality_scope TEXT,
+      cell_1000 TEXT,
+      cell_3000 TEXT,
+      cell_10000 TEXT,
+      asset_count INTEGER,
+      PRIMARY KEY (snapshot_key, occurrence_id)
+    );
+    CREATE TABLE IF NOT EXISTS public_map_snapshot_meta (
+      snapshot_key TEXT PRIMARY KEY,
+      generated_at TEXT,
+      source_sample_size INTEGER,
+      public_record_count INTEGER,
+      refreshed_by TEXT,
+      policy_json TEXT
+    );
+  `);
+  seedObservation(sqlite, { id: "obs-legacy-withheld", taxonLabel: "ミゾゴイ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare(
+    "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count, partition_month, public_area_label) VALUES ('obs-legacy-withheld', '35.68,139.77', '2026-06-01T00:00:00Z', 'ミゾゴイ', 0, '2026-06', '渋谷区')"
+  ).run();
+  sqlite.prepare(
+    "INSERT INTO public_map_snapshot_records_v1 (snapshot_key, occurrence_id, visit_id, observed_at, observed_year, taxon_group, display_name, is_ai_candidate, is_awaiting_id, locality_label, locality_scope, cell_1000, cell_3000, cell_10000, asset_count) VALUES ('public-map:v1:global', 'occ:obs-legacy-withheld:0', 'obs-legacy-withheld', '2026-06-01T00:00:00Z', 2026, 'bird', 'ミゾゴイ', 0, 0, '渋谷区', 'blurred', '35.68,139.77', '35.68,139.77', '35.68,139.77', 0)"
+  ).run();
+
+  const tick1 = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.equal(tick1.processed, 1);
+  assert.equal(sqlite.prepare("SELECT * FROM readmodel_public_observations WHERE observation_id = ?").get("obs-legacy-withheld"), undefined);
+  assert.equal(sqlite.prepare("SELECT * FROM public_map_snapshot_records_v1 WHERE visit_id = ?").get("obs-legacy-withheld"), undefined);
+  const rights = sqlite.prepare("SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?").get("obs-legacy-withheld") as { source_payload_json: string };
+  assert.equal(JSON.parse(rights.source_payload_json).publicSafetyGateVersion, 1);
+
+  const tick2 = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.equal(tick2.processed, 0);
 });

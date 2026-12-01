@@ -18,7 +18,7 @@ function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; shot
               let results: unknown[] = [];
               if (sql.includes("FROM place_boundaries")) results = [];
               else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }];
-              else if (sql.includes("readmodel_public_observations")) results = opts.records;
+              else if (sql.includes("FROM readmodel_public_observations r")) results = opts.records;
               else if (sql.includes("FROM observation_identifications")) results = Object.entries(opts.votes ?? {}).filter(([id]) => binds.includes(id)).flatMap(([id, names]) => names.map((n, i) => ({ occurrence_id: id, actor_user_id: `u${i}`, proposed_name: n })));
               else if (sql.includes("track_sessions")) results = opts.walks ?? [];
               else if (sql.includes("civic_observation_contexts")) results = sql.includes("o.observation_id FROM") ? (opts.shots ?? []) : [];

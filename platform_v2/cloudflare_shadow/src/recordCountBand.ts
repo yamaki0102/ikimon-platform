@@ -1,5 +1,6 @@
 import { isLocationDelayed24Hours } from "./locationPrivacy.js";
 import type { AiNoteCountFact } from "./recordAiNote.js";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 export type BandQuery = (sql: string, values: unknown[]) => Promise<Array<Record<string, unknown>>>;
 export type BandPublicRow = { observation_id: string; public_cell: string; observed_at: string; public_area_label?: string | null; taxon_label?: string | null };
@@ -78,7 +79,7 @@ export async function eligiblePublicIds(query: BandQuery, ids: string[]): Promis
   for (const part of chunk([...new Set(ids)], 80)) {
     const marks = part.map(() => "?").join(",");
     const base = `SELECT o.observation_id AS id FROM observations o
-      WHERE o.observation_id IN (${marks}) AND o.visibility = 'public' AND o.emergency_hidden = 0 AND o.public_cell <> 'hidden'
+      WHERE o.observation_id IN (${marks}) AND ${publicReadmodelGateSql("o")} AND o.emergency_hidden = 0 AND o.public_cell <> 'hidden'
         AND NOT EXISTS (SELECT 1 FROM observation_data_rights r WHERE r.visit_id = o.observation_id AND r.withdrawal_status IS NOT NULL AND r.withdrawal_status <> 'active')`;
     const civic = ` AND NOT EXISTS (SELECT 1 FROM civic_observation_contexts c WHERE c.visit_id = o.observation_id
         AND (COALESCE(c.risk_lane, 'normal') <> 'normal' OR COALESCE(c.audience_scope, 'private') <> 'public' OR COALESCE(c.public_precision, 'municipality') NOT IN ('municipality', 'mesh')))`;

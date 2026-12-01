@@ -184,6 +184,11 @@ test("only approved entries pass load and splice live stats onto record detail &
     VALUES ('o1', 'd1', 'u1', '2026-06-10T01:00:00Z', 'ナミアゲハ', 'cell_hamamatsu', 'public'),
            ('o2', 'd2', 'u1', '2026-10-05T01:00:00Z', 'ナミアゲハ', 'cell_kakegawa', 'public')
   `).run();
+  sqlite.prepare(`
+    INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count)
+    VALUES ('o1', 'cell_hamamatsu', '2026-06-10T01:00:00Z', 'ナミアゲハ', 0),
+           ('o2', 'cell_kakegawa', '2026-10-05T01:00:00Z', 'ナミアゲハ', 0)
+  `).run();
 
   sqlite.prepare(`
     INSERT INTO species_reader_layers

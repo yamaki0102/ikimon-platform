@@ -34,6 +34,8 @@ function setup(t: test.TestContext, importRows: number) {
     CREATE TABLE production_import_occurrences (occurrence_id TEXT PRIMARY KEY, visit_id TEXT, scientific_name TEXT, vernacular_name TEXT, created_at TEXT, taxon_rank TEXT);
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, observed_at TEXT, taxon_label TEXT, exact_lat REAL, exact_lng REAL, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, owner_user_id TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
     CREATE TABLE asset_ledger (observation_id TEXT, public_derivative_key TEXT, processing_state TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, mime TEXT, width INTEGER, height INTEGER, bytes INTEGER);
     INSERT INTO places VALUES ('p1','連理の木','published',NULL,'park','浜松市中央区');
     INSERT INTO places VALUES ('p-draft','x','draft',NULL,'park',NULL);

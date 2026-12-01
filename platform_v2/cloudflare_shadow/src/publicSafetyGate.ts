@@ -3,6 +3,14 @@ import { publicSafetyDecisionForContext, type PublicSafetyContextRow } from "./p
 import { facePrivacyStatusFromMetadata } from "./publicMediaRepair";
 import { disclosePublicLocation, type LocationProtection } from "./recordPublicLocation";
 
+export const PUBLIC_SAFETY_GATE_VERSION = 1;
+
+export function publicReadmodelGateSql(obsAlias = "o", rmAlias = "psg_r"): string {
+  const col = obsAlias ? `${obsAlias}.observation_id` : "observation_id";
+  const vis = obsAlias ? `${obsAlias}.visibility` : "visibility";
+  return `${vis} = 'public' AND EXISTS (SELECT 1 FROM readmodel_public_observations ${rmAlias} WHERE ${rmAlias}.observation_id = ${col})`;
+}
+
 export type PublicSafetyAction = "publish" | "withhold" | "hold";
 export type PublicSafetyCoarsen = "none" | "10km";
 export type PublicSafetyGeneralization = {
@@ -27,6 +35,7 @@ export type PublicSafetyGateStatement = {
   bind(...values: unknown[]): {
     first<T = Record<string, unknown>>(): Promise<T | null>;
     all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+    run?(): Promise<unknown>;
   };
 };
 
@@ -289,4 +298,81 @@ export async function resolvePublicSafetyGateForObservation(
     hasPendingFacePrivacy: hasPendingFace,
     publicCell: options.publicCell,
   });
+}
+
+export async function markPublicSafetyGateEvaluated(
+  db: PublicSafetyGateDb,
+  observationId: string,
+  version = PUBLIC_SAFETY_GATE_VERSION
+): Promise<void> {
+  try {
+    const existing = await db.prepare(
+      "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ? LIMIT 1"
+    ).bind(observationId).first<{ source_payload_json: string | null }>();
+    if (!existing) {
+      const stmt = db.prepare(
+        `INSERT INTO observation_data_rights (visit_id, occurrence_id, record_consent, source_payload_json, updated_at)
+         VALUES (?, ?, 'public', ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(visit_id) DO UPDATE SET
+           source_payload_json = excluded.source_payload_json,
+           updated_at = CURRENT_TIMESTAMP`
+      ).bind(observationId, `occ:${observationId}:0`, JSON.stringify({ publicSafetyGateVersion: version }));
+      if (stmt.run) await stmt.run();
+      return;
+    }
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(existing.source_payload_json ?? "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        payload = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      payload = {};
+    }
+    if (Number(payload.publicSafetyGateVersion ?? 0) >= version) return;
+    payload.publicSafetyGateVersion = version;
+    const stmt = db.prepare(
+      "UPDATE observation_data_rights SET source_payload_json = ?, updated_at = CURRENT_TIMESTAMP WHERE visit_id = ?"
+    ).bind(JSON.stringify(payload), observationId);
+    if (stmt.run) await stmt.run();
+  } catch (error) {
+    if (isMissingSchemaError(error)) return;
+    throw error;
+  }
+}
+
+export async function backfillPublicSafetyGateBatch(
+  db: PublicSafetyGateDb,
+  refreshFn: (observationId: string) => Promise<void>,
+  limit = 200
+): Promise<{ processed: number }> {
+  const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
+  let rows: Array<{ observation_id: string }> = [];
+  try {
+    const res = await db.prepare(
+      `SELECT o.observation_id
+         FROM observations o
+         LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
+        WHERE (o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
+          AND (
+            rights.visit_id IS NULL
+            OR rights.source_payload_json IS NULL
+            OR json_valid(rights.source_payload_json) = 0
+            OR COALESCE(CAST(json_extract(rights.source_payload_json, '$.publicSafetyGateVersion') AS INTEGER), 0) < ?
+          )
+        ORDER BY o.observed_at DESC, o.observation_id ASC
+        LIMIT ?`
+    ).bind(PUBLIC_SAFETY_GATE_VERSION, safeLimit).all<{ observation_id: string }>();
+    rows = res.results ?? [];
+  } catch (error) {
+    if (isMissingSchemaError(error)) return { processed: 0 };
+    throw error;
+  }
+  let processed = 0;
+  for (const row of rows) {
+    await refreshFn(row.observation_id);
+    await markPublicSafetyGateEvaluated(db, row.observation_id, PUBLIC_SAFETY_GATE_VERSION);
+    processed += 1;
+  }
+  return { processed };
 }

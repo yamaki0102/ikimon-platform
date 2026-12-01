@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { displayRecordName, PLACE_SEARCH_SELECT, RECORD_THUMB_SQL, SEARCH_ICON_CALENDAR, ZUKAN_SEARCH_CSS, formatShortDate, highlightMatch, mapPlaceSearchRow, renderSearchBar, renderSearchEmptyIcon, renderSearchHead, renderSearchRow, thumbUrlOf, type PlaceSearchInfo } from "./zukanSearchUi";
 
 export type SearchResultType = "all" | "places" | "events" | "records";
@@ -79,10 +80,11 @@ async function querySearchResults(query: string, type: SearchResultType, db: Env
     type === "all" || type === "records"
       ? db
           .prepare(
-            `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.public_area_label AS public_area_label,
+            `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label,
                     ${RECORD_THUMB_SQL} AS asset_id
                FROM observations o
-              WHERE o.visibility = 'public'
+               JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+              WHERE ${publicReadmodelGateSql("o")}
                 AND COALESCE(o.emergency_hidden, 0) = 0
                 AND (? = '' OR o.taxon_label LIKE ?)
               ORDER BY o.observed_at DESC
@@ -96,7 +98,7 @@ async function querySearchResults(query: string, type: SearchResultType, db: Env
               .prepare(
                 `SELECT observation_id, taxon_label, observed_at
                    FROM observations
-                  WHERE visibility = 'public' AND (? = '' OR taxon_label LIKE ?)
+                  WHERE ${publicReadmodelGateSql("")} AND (? = '' OR taxon_label LIKE ?)
                   ORDER BY observed_at DESC
                   LIMIT 30`
               )

@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { assertSameOriginRequest, escapeHtml, html } from "./core/http";
 import { publicLangFromPath, readCompatibleSession } from "./core/shared";
 import { loadUserLibraryGroup, type TopLibraryGroup } from "./zukanTopPage";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked";
 
@@ -289,7 +290,7 @@ export async function handleSharedAlbumView(
     try {
       const placeholders = photos.map(() => "?").join(", ");
       const rows = await env.OBS_DB.prepare(
-        `SELECT observation_id FROM observations WHERE observation_id IN (${placeholders}) AND COALESCE(emergency_hidden, 0) = 0 AND visibility = 'public'`
+        `SELECT observation_id FROM observations WHERE observation_id IN (${placeholders}) AND COALESCE(emergency_hidden, 0) = 0 AND ${publicReadmodelGateSql("")}`
       ).bind(...photos.map((p) => p.observationId)).all<{ observation_id: string }>();
       const visible = new Set((rows.results ?? []).map((r) => r.observation_id));
       photos = photos.filter((p) => visible.has(p.observationId));
@@ -433,7 +434,7 @@ export async function handleZukanOrgLinkRoute(
     if (candidates.length > 0) {
       try {
         const rows = await env.OBS_DB.prepare(
-          `SELECT observation_id FROM observations WHERE observation_id IN (${candidates.map(() => "?").join(", ")}) AND owner_user_id = ? AND visibility = 'public' AND COALESCE(emergency_hidden, 0) = 0`
+          `SELECT observation_id FROM observations WHERE observation_id IN (${candidates.map(() => "?").join(", ")}) AND owner_user_id = ? AND ${publicReadmodelGateSql("")} AND COALESCE(emergency_hidden, 0) = 0`
         ).bind(...candidates.map((p) => p.observationId), session.userId).all<{ observation_id: string }>();
         publicIds = new Set((rows.results ?? []).map((r) => r.observation_id));
       } catch {

@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { ZUKAN_SEARCH_V2_CSS, parseSearchV2Query, placeRowMeta, type SearchV2Lang } from "./zukanSearchV2";
 import { RECORD_THUMB_SQL, SEARCH_ICON_CALENDAR, ZUKAN_SEARCH_CSS, renderSearchEmptyIcon, renderSearchHead, renderSearchRow, thumbUrlOf } from "./zukanSearchUi";
 
@@ -37,7 +38,7 @@ async function loadSeasonRows(db: Db): Promise<SeasonRow[]> {
          JOIN record_place_memberships m ON m.record_id = o.observation_id
          JOIN places p ON p.place_id = m.place_id
         WHERE m.membership_state = 'confirmed' AND m.public_precision = 'place' AND m.removed_at IS NULL
-          AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+          AND ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
           AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL
         ORDER BY o.observed_at DESC LIMIT 1500`,
     )

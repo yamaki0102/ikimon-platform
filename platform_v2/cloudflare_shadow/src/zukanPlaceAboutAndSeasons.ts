@@ -1,4 +1,5 @@
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader } from "./zukanSubpageUi";
 
 const escapeHtml = (value: string): string =>
@@ -100,7 +101,7 @@ export async function handlePlaceSeasonsApi(
          AND m.membership_state = 'confirmed'
          AND m.public_precision = 'place'
          AND m.removed_at IS NULL
-         AND o.visibility = 'public'
+         AND ${publicReadmodelGateSql("o")}
          AND COALESCE(o.emergency_hidden, 0) = 0`
     )
     .bind(placeId)
@@ -156,7 +157,7 @@ export async function handlePlaceAboutOrSeasonsRoute(
              AND m.membership_state = 'confirmed'
              AND m.public_precision = 'place'
              AND m.removed_at IS NULL
-             AND o.visibility = 'public'
+             AND ${publicReadmodelGateSql("o")}
              AND COALESCE(o.emergency_hidden, 0) = 0`
         )
         .bind(place.place_id)
@@ -198,7 +199,7 @@ export async function handlePlaceAboutOrSeasonsRoute(
            AND m.membership_state = 'confirmed'
            AND m.public_precision = 'place'
            AND m.removed_at IS NULL
-           AND o.visibility = 'public'
+           AND ${publicReadmodelGateSql("o")}
            AND COALESCE(o.emergency_hidden, 0) = 0`
       )
       .bind(place.place_id)
