@@ -19,9 +19,9 @@ export interface TickDeps {
   now?: number;
 }
 
-async function extract(source: ExtSourceRow, out: FetchOutcome, fetchedAt: string): Promise<ExtractedFact[]> {
+async function extract(source: ExtSourceRow, out: FetchOutcome, fetchedAt: string, fetchImpl: FetchImpl): Promise<ExtractedFact[]> {
   const adapter = SOURCE_ADAPTERS[source.source_id];
-  if (adapter) return adapter.extract(out.body, source.source_id, fetchedAt);
+  if (adapter) return adapter.extract(out.body, source.source_id, fetchedAt, fetchImpl);
   const { body, contentType } = out;
   const path = new URL(source.listing_url).pathname.toLowerCase();
   if (source.method === "rss" || /xml|rss|atom/i.test(contentType) || /^\s*<\?xml|^\s*<rss|^\s*<feed/i.test(body)) {
@@ -64,7 +64,7 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
         if (out.status === "ok") {
           etag = out.etag;
           lastModified = out.lastModified;
-          const facts = await extract(source, out, nowIso);
+          const facts = await extract(source, out, nowIso, fetchImpl);
           await ingestFacts(env.OBS_DB, source.source_id, facts, nowIso);
         } else if (out.status === "not_modified") {
           await touchSourceRecords(env.OBS_DB, source.source_id, nowIso);

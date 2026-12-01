@@ -4,7 +4,7 @@ import { clean, normalizeDateValue, resolveUrl } from "./util";
 
 export const HAMAMATSU_JOBS_FALLBACK_URL = "https://www.city.hamamatsu.shizuoka.jp/shise/shokuinsaiyo/hi_oshirase.html";
 export const HAMAMATSU_JOB_CATEGORY = "職員募集";
-const EMPLOYMENT = /正規職員|会計年度任用職員|任期付職員|臨時職員|嘱託職員/u;
+export const EMPLOYMENT_PATTERN = /正規職員|会計年度任用職員|任期付職員|臨時職員|嘱託職員/u;
 
 const cell = (r: unknown[], i: number): string => (i >= 0 && r[i] !== null && r[i] !== undefined ? String(r[i]).trim() : "");
 const stripWeekday = (s: string) => s.replace(/[(（][^)）]*[)）]\s*$/, "").trim();
@@ -51,7 +51,7 @@ export async function extractHamamatsuOdpfJobs(body: string, sourceId: string, f
       venue_name: clean(cell(r, c.venue)), venue_address: clean(cell(r, c.addr)),
       lat: geo ? lat : null, lng: geo ? lng : null, organizer_name: organizer, category: HAMAMATSU_JOB_CATEGORY,
       apply_required: true, apply_deadline: deadline,
-      employment_type: EMPLOYMENT.exec(title)?.[0] ?? null,
+      employment_type: EMPLOYMENT_PATTERN.exec(title)?.[0] ?? null,
       fetched_at: fetchedAt,
     });
   }
