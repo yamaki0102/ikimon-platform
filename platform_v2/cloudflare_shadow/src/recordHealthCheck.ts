@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { coarsenPublicAreaLabelForSafety, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb } from "./publicSafetyGate";
 
 export const RECORD_HEALTH_SNAPSHOTS_CREATE_SQL = `
 CREATE TABLE IF NOT EXISTS record_health_snapshots (
@@ -265,7 +266,17 @@ export async function backfillRecordHealthGaps(
       const rawCity = options.resolveMunicipality
         ? await options.resolveMunicipality(row.public_cell).catch(() => null)
         : await resolveInternalMunicipalityFromCell(env, row.public_cell);
-      const city = normalizeMunicipalityLabel(rawCity);
+      const resolvedCity = normalizeMunicipalityLabel(rawCity);
+      const city = resolvedCity
+        ? coarsenPublicAreaLabelForSafety(
+          resolvedCity,
+          (await resolvePublicSafetyGateForObservation(
+            env.OBS_DB as unknown as PublicSafetyGateDb,
+            row.observation_id,
+            { taxonLabel: row.obs_taxon_label, publicCell: row.public_cell }
+          )).coarsen
+        )
+        : null;
       if (city) {
         await env.OBS_DB.prepare(
           `UPDATE observations
