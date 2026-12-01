@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { renderOtayoriFloatingButton } from "./otayori";
 import { OWNER_AREA_LABEL_NO_LOCATION, loadOwnerAreaLabels } from "./ownerAreaLabel";
 import { renderZukanErrorState, renderZukanSheet, renderZukanShellDocument } from "./zukanShell";
@@ -300,6 +301,7 @@ const ASSET_LEDGER_PUBLIC_PHOTO_SUBQUERY = `(
      AND a.exif_scrub_state = 'scrubbed'
      AND a.public_ready_at IS NOT NULL
      AND a.mime LIKE 'image/%'
+     AND ${publicMediaNotWithheldSql("a.observation_id")}
    ORDER BY COALESCE(a.public_ready_at, a.public_derivative_verified_at, a.uploaded_at, '') DESC
    LIMIT 1
 )`;

@@ -1,4 +1,5 @@
 import { REP, SOURCED } from "./externalAggregation/eventFacts";
+import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { JOB_SOURCED } from "./externalAggregation/jobs";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shareScript, shell, tr } from "./invasiveMapV1";
 import { isPlaceCategoryId, placeCategoryDef } from "./placeCategories";
@@ -158,7 +159,7 @@ export async function loadOrgPageV1Data(
   const [nativeObsRows, importObsRows] = await Promise.all([
     safeAll(() => db.prepare(
       `SELECT DISTINCT m.record_id AS obs_id, m.place_id, o.observed_at,
-              EXISTS(SELECT 1 FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.processing_state = 'uploaded' AND a.public_derivative_key IS NOT NULL) AS has_photo
+              EXISTS(SELECT 1 FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.processing_state = 'uploaded' AND a.public_derivative_key IS NOT NULL AND ${publicMediaNotWithheldSql("a.observation_id")}) AS has_photo
          FROM record_place_memberships m
          JOIN observations o ON o.observation_id = m.record_id
         WHERE m.place_id IN (${marks})

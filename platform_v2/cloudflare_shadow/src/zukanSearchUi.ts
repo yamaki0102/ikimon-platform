@@ -1,4 +1,4 @@
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicReadmodelGateSql, publicMediaNotWithheldSql } from "./publicSafetyGate";
 
 const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
@@ -85,10 +85,10 @@ const PUBLIC_MEMBERSHIP = `m.membership_state = 'confirmed' AND m.public_precisi
 
 export const PLACE_SEARCH_SELECT = `SELECT p.place_id AS place_id, p.canonical_name AS name, p.locality_label AS locality_label,
   (SELECT COUNT(*) FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP}) AS record_count,
-  (SELECT a.asset_id FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id JOIN asset_ledger a ON a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP} ORDER BY o.observed_at DESC LIMIT 1) AS thumb_asset_id
+  (SELECT a.asset_id FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id JOIN asset_ledger a ON a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP} ORDER BY o.observed_at DESC LIMIT 1) AS thumb_asset_id
   FROM places p`;
 
-export const RECORD_THUMB_SQL = `(SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1)`;
+export const RECORD_THUMB_SQL = `(SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} LIMIT 1)`;
 
 export type PlaceSearchInfo = { placeId: string; name: string; locality: string | null; recordCount: number | null; thumbAssetId: string | null };
 

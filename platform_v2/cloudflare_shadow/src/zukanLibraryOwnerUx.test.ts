@@ -33,7 +33,7 @@ function fixture(t: test.TestContext) {
     CREATE TABLE asset_ledger (observation_id TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT, mime TEXT, width INTEGER, height INTEGER, bytes INTEGER);
     CREATE TABLE observation_ai_review_targets (occurrence_id TEXT, ai_assessment_status TEXT, candidate_vernacular_name TEXT, candidate_scientific_name TEXT, ai_recommended_taxon_name TEXT);
     CREATE TABLE observation_reassessment_requests (observation_id TEXT, request_kind TEXT, request_state TEXT, updated_at TEXT);
-    CREATE TABLE readmodel_public_observations (observation_id TEXT, public_area_label TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT, public_area_label TEXT, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE civic_observation_contexts (visit_id TEXT, field_id TEXT);
     CREATE TABLE places (place_id TEXT, canonical_name TEXT, public_profile_status TEXT);
   `);

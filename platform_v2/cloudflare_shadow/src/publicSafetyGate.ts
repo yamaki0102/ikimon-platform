@@ -3,7 +3,7 @@ import { publicSafetyDecisionForContext, type PublicSafetyContextRow } from "./p
 import { facePrivacyStatusFromMetadata } from "./publicMediaRepair";
 import { disclosePublicLocation, type LocationProtection } from "./recordPublicLocation";
 
-export const PUBLIC_SAFETY_GATE_VERSION = 1;
+export const PUBLIC_SAFETY_GATE_VERSION = 2;
 
 export function publicReadmodelGateSql(obsAlias = "o", rmAlias = "psg_r"): string {
   const col = obsAlias ? `${obsAlias}.observation_id` : "observation_id";
@@ -11,8 +11,15 @@ export function publicReadmodelGateSql(obsAlias = "o", rmAlias = "psg_r"): strin
   return `${vis} = 'public' AND EXISTS (SELECT 1 FROM readmodel_public_observations ${rmAlias} WHERE ${rmAlias}.observation_id = ${col})`;
 }
 
+export const PUBLIC_MEDIA_WITHHELD_ASSET_COUNT = -1;
+
+export function publicMediaNotWithheldSql(observationIdExpr = "o.observation_id", rmAlias = "pmw_r"): string {
+  return `NOT EXISTS (SELECT 1 FROM readmodel_public_observations ${rmAlias} WHERE ${rmAlias}.observation_id = ${observationIdExpr} AND ${rmAlias}.asset_count < 0)`;
+}
+
 export type PublicSafetyAction = "publish" | "withhold" | "hold";
-export type PublicSafetyCoarsen = "none" | "10km";
+export type PublicSafetyCoarsen = "none" | "100m" | "10km";
+export type PublicSafetySpeciesTier = LocationProtection | "fine";
 export type PublicSafetyGeneralization = {
   dataGeneralizations: string;
   coordinateUncertaintyInMeters: number;
@@ -22,13 +29,16 @@ export type PublicSafetyGateDecision = {
   coarsen: PublicSafetyCoarsen;
   generalization: PublicSafetyGeneralization | null;
   reason: string | null;
+  mediaWithheld: boolean;
 };
 
 export type PublicSafetyGateInput = {
   context: PublicSafetyContextRow | null;
-  speciesTier: LocationProtection;
+  speciesTier: PublicSafetySpeciesTier;
   hasPendingFacePrivacy: boolean;
   publicCell?: string | null;
+  collectionRisk?: boolean;
+  overrideWithhold?: boolean;
 };
 
 export type PublicSafetyGateStatement = {
@@ -46,8 +56,16 @@ export type PublicSafetyGateDb = {
 const isMissingSchemaError = (error: unknown): boolean =>
   error instanceof Error && /no such (?:table|column):/i.test(error.message);
 
-const strictTier = (a: LocationProtection, b: LocationProtection): LocationProtection =>
-  a === "withhold" || b === "withhold" ? "withhold" : a === "coarse" || b === "coarse" ? "coarse" : "none";
+const SPECIES_TIER_RANK: Record<PublicSafetySpeciesTier, number> = { none: 0, fine: 1, coarse: 2, withhold: 3 };
+
+const strictTier = (a: PublicSafetySpeciesTier, b: PublicSafetySpeciesTier): PublicSafetySpeciesTier =>
+  SPECIES_TIER_RANK[a] >= SPECIES_TIER_RANK[b] ? a : b;
+
+const speciesTierFromListValue = (value: string): PublicSafetySpeciesTier =>
+  value === "withhold" ? "withhold" : value === "fine" ? "fine" : "coarse";
+
+const coarsenForSpeciesTier = (tier: PublicSafetySpeciesTier): PublicSafetyCoarsen =>
+  tier === "coarse" ? "10km" : tier === "fine" ? "100m" : "none";
 
 const PREFECTURE_LABEL_RE = /^(?:東京都|北海道|京都府|大阪府|.+県)$/u;
 
@@ -60,7 +78,40 @@ export function coarsenPublicAreaLabelForSafety(
   return PREFECTURE_LABEL_RE.test(areaLabel) ? areaLabel : null;
 }
 
+const FINE_CELL_DECIMALS = 3;
+
+function publicCellDecimals(publicCell: string | null | undefined): number | null {
+  const [latRaw, lngRaw] = (publicCell ?? "").trim().replace(/^cell:/, "").split(",");
+  const lat = /^-?\d+(?:\.(\d+))?$/.exec((latRaw ?? "").trim());
+  const lng = /^-?\d+(?:\.(\d+))?$/.exec((lngRaw ?? "").trim());
+  if (!lat || !lng) return null;
+  return Math.max(lat[1]?.length ?? 0, lng[1]?.length ?? 0);
+}
+
+function snapPublicCellToFineGrid(publicCell: string): string {
+  const decimals = publicCellDecimals(publicCell);
+  if (decimals === null || decimals <= FINE_CELL_DECIMALS) return publicCell;
+  const trimmed = publicCell.trim();
+  const prefix = trimmed.startsWith("cell:") ? "cell:" : "";
+  const [latRaw, lngRaw] = trimmed.replace(/^cell:/, "").split(",");
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return publicCell;
+  const factor = 10 ** FINE_CELL_DECIMALS;
+  const snap = (value: number) => (Math.round(value * factor) / factor).toFixed(FINE_CELL_DECIMALS);
+  return `${prefix}${snap(lat)},${snap(lng)}`;
+}
+
+export function generalizationForPublishedCell(
+  decision: Pick<PublicSafetyGateDecision, "coarsen" | "generalization">,
+  publishedCell: string | null | undefined
+): PublicSafetyGeneralization | null {
+  if (decision.coarsen !== "100m") return decision.generalization;
+  return publicCellDecimals(publishedCell) === FINE_CELL_DECIMALS ? decision.generalization : null;
+}
+
 export function applyCoarsenedPublicCell(publicCell: string, coarsen: PublicSafetyCoarsen): string {
+  if (coarsen === "100m") return snapPublicCellToFineGrid(publicCell);
   if (coarsen !== "10km") return publicCell;
   const disclosed = disclosePublicLocation({
     publicCell,
@@ -74,7 +125,16 @@ export function applyCoarsenedPublicCell(publicCell: string, coarsen: PublicSafe
   return publicCell;
 }
 
-export function buildCoarseGeneralization(publicCell?: string | null): PublicSafetyGeneralization {
+export function buildCoarseGeneralization(
+  publicCell?: string | null,
+  coarsen: Exclude<PublicSafetyCoarsen, "none"> = "10km"
+): PublicSafetyGeneralization {
+  if (coarsen === "100m") {
+    return {
+      dataGeneralizations: "Coordinates replaced by the center of a public grid cell (about 100 m) due to sensitive species protection.",
+      coordinateUncertaintyInMeters: 100,
+    };
+  }
   let coordinateUncertaintyInMeters = 10000;
   if (publicCell) {
     const disclosed = disclosePublicLocation({
@@ -101,6 +161,17 @@ export function evaluatePublicSafetyGate(input: PublicSafetyGateInput): PublicSa
       coarsen: "none",
       generalization: null,
       reason: contextDecision.reason,
+      mediaWithheld: false,
+    };
+  }
+
+  if (input.overrideWithhold === true) {
+    return {
+      action: "withhold",
+      coarsen: "none",
+      generalization: null,
+      reason: "override:withhold",
+      mediaWithheld: false,
     };
   }
 
@@ -110,11 +181,12 @@ export function evaluatePublicSafetyGate(input: PublicSafetyGateInput): PublicSa
       coarsen: "none",
       generalization: null,
       reason: "sensitive_species:withhold",
+      mediaWithheld: false,
     };
   }
 
-  const coarsen: PublicSafetyCoarsen = input.speciesTier === "coarse" ? "10km" : "none";
-  const generalization = coarsen === "10km" ? buildCoarseGeneralization(input.publicCell) : null;
+  const coarsen = coarsenForSpeciesTier(input.speciesTier);
+  const generalization = coarsen === "none" ? null : buildCoarseGeneralization(input.publicCell, coarsen);
 
   if (input.hasPendingFacePrivacy) {
     return {
@@ -122,23 +194,16 @@ export function evaluatePublicSafetyGate(input: PublicSafetyGateInput): PublicSa
       coarsen,
       generalization,
       reason: "face_privacy:pending",
-    };
-  }
-
-  if (coarsen === "10km") {
-    return {
-      action: "publish",
-      coarsen,
-      generalization,
-      reason: "sensitive_species:coarse",
+      mediaWithheld: false,
     };
   }
 
   return {
     action: "publish",
-    coarsen: "none",
-    generalization: null,
-    reason: null,
+    coarsen,
+    generalization,
+    reason: coarsen === "10km" ? "sensitive_species:coarse" : coarsen === "100m" ? "sensitive_species:fine" : null,
+    mediaWithheld: input.collectionRisk === true,
   };
 }
 
@@ -255,28 +320,88 @@ async function collectObservationNameKeys(
   return [...keys];
 }
 
-async function resolveSensitiveSpeciesTier(
+type SensitiveTaxonRow = { name_key: string; tier: string; collection_risk?: number | null };
+
+async function loadSensitiveTaxonRows(
+  db: PublicSafetyGateDb,
+  listVersion: string,
+  nameKeys: readonly string[]
+): Promise<SensitiveTaxonRow[]> {
+  const placeholders = nameKeys.map(() => "?").join(", ");
+  const where = `FROM gbif_sensitive_taxa WHERE list_version = ? AND name_key IN (${placeholders})`;
+  try {
+    const rows = await db.prepare(`SELECT name_key, tier, collection_risk ${where}`)
+      .bind(listVersion, ...nameKeys).all<SensitiveTaxonRow>();
+    return rows.results;
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+  }
+  const rows = await db.prepare(`SELECT name_key, tier ${where}`)
+    .bind(listVersion, ...nameKeys).all<SensitiveTaxonRow>();
+  return rows.results;
+}
+
+async function resolveSensitiveSpecies(
   db: PublicSafetyGateDb,
   nameKeys: readonly string[]
-): Promise<LocationProtection> {
-  if (nameKeys.length === 0) return "none";
+): Promise<{ tier: PublicSafetySpeciesTier; collectionRisk: boolean }> {
+  const none = { tier: "none" as PublicSafetySpeciesTier, collectionRisk: false };
+  if (nameKeys.length === 0) return none;
   try {
     const version = await db.prepare(
       "SELECT list_version FROM gbif_sensitive_list_versions WHERE status = 'active' LIMIT 1"
     ).bind().first<{ list_version: string }>();
-    if (!version?.list_version) return "none";
-    const placeholders = nameKeys.map(() => "?").join(", ");
-    const rows = await db.prepare(
-      `SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ? AND name_key IN (${placeholders})`
-    ).bind(version.list_version, ...nameKeys).all<{ name_key: string; tier: string }>();
-    let tier: LocationProtection = "none";
-    for (const row of rows.results) {
-      const rowTier: LocationProtection = row.tier === "withhold" ? "withhold" : "coarse";
-      tier = strictTier(tier, rowTier);
+    if (!version?.list_version) return none;
+    const rows = await loadSensitiveTaxonRows(db, version.list_version, nameKeys);
+    let tier: PublicSafetySpeciesTier = "none";
+    let collectionRisk = false;
+    for (const row of rows) {
+      tier = strictTier(tier, speciesTierFromListValue(row.tier));
+      if (Number(row.collection_risk ?? 0) === 1) collectionRisk = true;
     }
-    return tier;
+    return { tier, collectionRisk };
   } catch (error) {
-    if (isMissingSchemaError(error)) return "none";
+    if (isMissingSchemaError(error)) return none;
+    throw error;
+  }
+}
+
+async function loadObservationPlaceIds(db: PublicSafetyGateDb, observationId: string): Promise<string[]> {
+  try {
+    const rows = await db.prepare(
+      `SELECT DISTINCT place_id
+       FROM record_place_memberships
+       WHERE record_id = ? AND membership_state = 'confirmed' AND removed_at IS NULL`
+    ).bind(observationId).all<{ place_id: string | null }>();
+    return rows.results.map((row) => row.place_id).filter((id): id is string => typeof id === "string" && id !== "");
+  } catch (error) {
+    if (isMissingSchemaError(error)) return [];
+    throw error;
+  }
+}
+
+async function hasActiveWithholdOverride(
+  db: PublicSafetyGateDb,
+  nameKeys: readonly string[],
+  placeIds: readonly string[]
+): Promise<boolean> {
+  const targets: Array<[string, readonly string[]]> = [["name_key", nameKeys], ["place", placeIds]];
+  try {
+    for (const [targetType, targetKeys] of targets) {
+      if (targetKeys.length === 0) continue;
+      const placeholders = targetKeys.map(() => "?").join(", ");
+      const row = await db.prepare(
+        `SELECT 1 AS hit
+         FROM public_safety_overrides
+         WHERE lifted_at IS NULL AND effect = 'withhold'
+           AND target_type = ? AND target_key IN (${placeholders})
+         LIMIT 1`
+      ).bind(targetType, ...targetKeys).first<{ hit: number }>();
+      if (row) return true;
+    }
+    return false;
+  } catch (error) {
+    if (isMissingSchemaError(error)) return false;
     throw error;
   }
 }
@@ -286,17 +411,23 @@ export async function resolvePublicSafetyGateForObservation(
   observationId: string,
   options: { taxonLabel?: string | null; publicCell?: string | null } = {}
 ): Promise<PublicSafetyGateDecision> {
-  const [context, hasPendingFace, nameKeys] = await Promise.all([
+  const [context, hasPendingFace, nameKeys, placeIds] = await Promise.all([
     loadCivicContext(db, observationId),
     hasPendingFacePrivacyPhoto(db, observationId),
     collectObservationNameKeys(db, observationId, options.taxonLabel),
+    loadObservationPlaceIds(db, observationId),
   ]);
-  const speciesTier = await resolveSensitiveSpeciesTier(db, nameKeys);
+  const [species, overrideWithhold] = await Promise.all([
+    resolveSensitiveSpecies(db, nameKeys),
+    hasActiveWithholdOverride(db, nameKeys, placeIds),
+  ]);
   return evaluatePublicSafetyGate({
     context,
-    speciesTier,
+    speciesTier: species.tier,
     hasPendingFacePrivacy: hasPendingFace,
     publicCell: options.publicCell,
+    collectionRisk: species.collectionRisk,
+    overrideWithhold,
   });
 }
 
@@ -331,11 +462,19 @@ export async function markPublicSafetyGateEvaluated(
   }
 }
 
+const PENDING_GATE_BACKFILL_WHERE = `(o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
+          AND (
+            rights.visit_id IS NULL
+            OR rights.source_payload_json IS NULL
+            OR json_valid(rights.source_payload_json) = 0
+            OR COALESCE(CAST(json_extract(rights.source_payload_json, '$.publicSafetyGateVersion') AS INTEGER), 0) < ?
+          )`;
+
 export async function backfillPublicSafetyGateBatch(
   db: PublicSafetyGateDb,
   refreshFn: (observationId: string) => Promise<void>,
   limit = 200
-): Promise<{ processed: number }> {
+): Promise<{ processed: number; remaining: number }> {
   const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
   let rows: Array<{ observation_id: string }> = [];
   try {
@@ -343,19 +482,13 @@ export async function backfillPublicSafetyGateBatch(
       `SELECT o.observation_id
          FROM observations o
          JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
-        WHERE (o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
-          AND (
-            rights.visit_id IS NULL
-            OR rights.source_payload_json IS NULL
-            OR json_valid(rights.source_payload_json) = 0
-            OR COALESCE(CAST(json_extract(rights.source_payload_json, '$.publicSafetyGateVersion') AS INTEGER), 0) < ?
-          )
+        WHERE ${PENDING_GATE_BACKFILL_WHERE}
         ORDER BY o.observed_at DESC, o.observation_id ASC
         LIMIT ?`
     ).bind(PUBLIC_SAFETY_GATE_VERSION, safeLimit).all<{ observation_id: string }>();
     rows = res.results ?? [];
   } catch (error) {
-    if (isMissingSchemaError(error)) return { processed: 0 };
+    if (isMissingSchemaError(error)) return { processed: 0, remaining: 0 };
     throw error;
   }
   let processed = 0;
@@ -364,5 +497,167 @@ export async function backfillPublicSafetyGateBatch(
     await markPublicSafetyGateEvaluated(db, row.observation_id, PUBLIC_SAFETY_GATE_VERSION);
     processed += 1;
   }
-  return { processed };
+  const pending = await db.prepare(
+    `SELECT COUNT(*) AS count
+       FROM observations o
+       JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
+      WHERE ${PENDING_GATE_BACKFILL_WHERE}`
+  ).bind(PUBLIC_SAFETY_GATE_VERSION).first<{ count: number }>();
+  return { processed, remaining: Number(pending?.count ?? 0) };
+}
+
+export type PublicSafetyOverrideTarget = { targetType: "name_key" | "place"; targetKey: string };
+export type PublicSafetyOverrideBatchOptions = { limit?: number; cursor?: string | null };
+export type PublicSafetyOverrideBatchResult = { processed: number; remaining: number; nextCursor: string | null };
+
+function normalizeOverrideTarget(target: PublicSafetyOverrideTarget): PublicSafetyOverrideTarget {
+  if (target.targetType !== "name_key" && target.targetType !== "place") {
+    throw new Error("public_safety_override_target_type_invalid");
+  }
+  const targetKey = target.targetType === "name_key" ? nameKeyOf(target.targetKey) : String(target.targetKey ?? "").trim();
+  if (!targetKey) throw new Error("public_safety_override_target_key_required");
+  return { targetType: target.targetType, targetKey };
+}
+
+async function isReadable(db: PublicSafetyGateDb, sql: string): Promise<boolean> {
+  try {
+    await db.prepare(sql).bind().first();
+    return true;
+  } catch (error) {
+    if (isMissingSchemaError(error)) return false;
+    throw error;
+  }
+}
+
+const looseNameSql = (column: string): string => `REPLACE(REPLACE(LOWER(COALESCE(${column}, '')), ' ', ''), '　', '')`;
+
+async function overrideTargetScope(
+  db: PublicSafetyGateDb,
+  target: PublicSafetyOverrideTarget
+): Promise<{ where: string; binds: unknown[] }> {
+  if (target.targetType === "place") {
+    return {
+      where: `EXISTS (SELECT 1 FROM record_place_memberships m
+                WHERE m.record_id = o.observation_id AND m.place_id = ?
+                  AND m.membership_state = 'confirmed' AND m.removed_at IS NULL)`,
+      binds: [target.targetKey],
+    };
+  }
+  const occurrenceIds = "(o.observation_id, 'occ:' || o.observation_id || ':0')";
+  const sources: Array<{ probe: string; sql: (match: (column: string) => string) => string; columns: number }> = [
+    {
+      probe: "SELECT 1 FROM observation_identifications LIMIT 1",
+      sql: (match) => `EXISTS (SELECT 1 FROM observation_identifications i WHERE i.occurrence_id IN ${occurrenceIds} AND i.is_current = 1 AND ${match("i.proposed_name")})`,
+      columns: 1,
+    },
+    {
+      probe: "SELECT 1 FROM observation_identification_claims LIMIT 1",
+      sql: (match) => `EXISTS (SELECT 1 FROM observation_identification_claims c WHERE c.observation_id = o.observation_id AND (${match("c.proposed_name")} OR ${match("c.proposed_scientific_name")} OR ${match("c.accepted_name")}))`,
+      columns: 3,
+    },
+    {
+      probe: "SELECT 1 FROM observation_ai_review_targets LIMIT 1",
+      sql: (match) => `EXISTS (SELECT 1 FROM observation_ai_review_targets t WHERE t.occurrence_id IN ${occurrenceIds} AND (${match("t.scientific_name")} OR ${match("t.vernacular_name")} OR ${match("t.candidate_scientific_name")} OR ${match("t.candidate_vernacular_name")} OR ${match("t.ai_recommended_taxon_name")}))`,
+      columns: 5,
+    },
+  ];
+  const match = (column: string) => `${looseNameSql(column)} = ?`;
+  const looseKey = target.targetKey.replace(/\s+/gu, "");
+  const clauses = [match("o.taxon_label")];
+  const binds: unknown[] = [looseKey];
+  for (const source of sources) {
+    if (!(await isReadable(db, source.probe))) continue;
+    clauses.push(source.sql(match));
+    for (let i = 0; i < source.columns; i += 1) binds.push(looseKey);
+  }
+  return { where: `(${clauses.join(" OR ")})`, binds };
+}
+
+export async function reevaluatePublicSafetyOverrideTarget(
+  db: PublicSafetyGateDb,
+  target: PublicSafetyOverrideTarget,
+  refreshFn: (observationId: string) => Promise<void>,
+  options: PublicSafetyOverrideBatchOptions = {}
+): Promise<PublicSafetyOverrideBatchResult> {
+  const normalized = normalizeOverrideTarget(target);
+  const safeLimit = Math.max(1, Math.min(500, Math.trunc(options.limit ?? 200)));
+  const scope = await overrideTargetScope(db, normalized);
+  const from = `FROM observations o
+      WHERE (o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
+        AND ${scope.where}
+        AND o.observation_id > ?`;
+  const rows = await db.prepare(
+    `SELECT o.observation_id ${from} ORDER BY o.observation_id ASC LIMIT ?`
+  ).bind(...scope.binds, options.cursor ?? "", safeLimit).all<{ observation_id: string }>();
+  let processed = 0;
+  let lastId: string | null = null;
+  for (const row of rows.results ?? []) {
+    await refreshFn(row.observation_id);
+    await markPublicSafetyGateEvaluated(db, row.observation_id, PUBLIC_SAFETY_GATE_VERSION);
+    lastId = row.observation_id;
+    processed += 1;
+  }
+  if (lastId === null) return { processed: 0, remaining: 0, nextCursor: null };
+  const pending = await db.prepare(`SELECT COUNT(*) AS count ${from}`)
+    .bind(...scope.binds, lastId).first<{ count: number }>();
+  const remaining = Number(pending?.count ?? 0);
+  return { processed, remaining, nextCursor: remaining > 0 ? lastId : null };
+}
+
+export async function addPublicSafetyOverride(
+  db: PublicSafetyGateDb,
+  input: PublicSafetyOverrideTarget & { reason: string; createdBy: string; nowSec?: number; overrideId?: string },
+  refreshFn: (observationId: string) => Promise<void>,
+  options: PublicSafetyOverrideBatchOptions = {}
+): Promise<PublicSafetyOverrideBatchResult & { overrideId: string; created: boolean }> {
+  const target = normalizeOverrideTarget(input);
+  const reason = String(input.reason ?? "").trim();
+  const createdBy = String(input.createdBy ?? "").trim();
+  if (!reason) throw new Error("public_safety_override_reason_required");
+  if (!createdBy) throw new Error("public_safety_override_actor_required");
+  const existing = await db.prepare(
+    `SELECT id FROM public_safety_overrides
+      WHERE lifted_at IS NULL AND effect = 'withhold' AND target_type = ? AND target_key = ?
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1`
+  ).bind(target.targetType, target.targetKey).first<{ id: string }>();
+  let overrideId = existing?.id ?? null;
+  const created = overrideId === null;
+  if (overrideId === null) {
+    overrideId = input.overrideId ?? `pso_${crypto.randomUUID()}`;
+    const stmt = db.prepare(
+      `INSERT INTO public_safety_overrides (id, target_type, target_key, effect, reason, created_by, created_at)
+       VALUES (?, ?, ?, 'withhold', ?, ?, ?)`
+    ).bind(overrideId, target.targetType, target.targetKey, reason, createdBy, Math.trunc(input.nowSec ?? Date.now() / 1000));
+    if (!stmt.run) throw new Error("public_safety_override_write_unavailable");
+    await stmt.run();
+  }
+  const batch = await reevaluatePublicSafetyOverrideTarget(db, target, refreshFn, options);
+  return { ...batch, overrideId, created };
+}
+
+export async function liftPublicSafetyOverride(
+  db: PublicSafetyGateDb,
+  input: PublicSafetyOverrideTarget & { liftedBy: string; nowSec?: number },
+  refreshFn: (observationId: string) => Promise<void>,
+  options: PublicSafetyOverrideBatchOptions = {}
+): Promise<PublicSafetyOverrideBatchResult & { lifted: number }> {
+  const target = normalizeOverrideTarget(input);
+  const liftedBy = String(input.liftedBy ?? "").trim();
+  if (!liftedBy) throw new Error("public_safety_override_actor_required");
+  const active = await db.prepare(
+    `SELECT COUNT(*) AS count FROM public_safety_overrides
+      WHERE lifted_at IS NULL AND effect = 'withhold' AND target_type = ? AND target_key = ?`
+  ).bind(target.targetType, target.targetKey).first<{ count: number }>();
+  const lifted = Number(active?.count ?? 0);
+  if (lifted > 0) {
+    const stmt = db.prepare(
+      `UPDATE public_safety_overrides SET lifted_at = ?, lifted_by = ?
+        WHERE lifted_at IS NULL AND effect = 'withhold' AND target_type = ? AND target_key = ?`
+    ).bind(Math.trunc(input.nowSec ?? Date.now() / 1000), liftedBy, target.targetType, target.targetKey);
+    if (!stmt.run) throw new Error("public_safety_override_write_unavailable");
+    await stmt.run();
+  }
+  const batch = await reevaluatePublicSafetyOverrideTarget(db, target, refreshFn, options);
+  return { ...batch, lifted };
 }

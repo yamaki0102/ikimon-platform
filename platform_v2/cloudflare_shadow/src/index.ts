@@ -288,7 +288,7 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
-import { applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, markPublicSafetyGateEvaluated, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization } from "./publicSafetyGate";
+import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
 import {
@@ -25246,7 +25246,7 @@ export async function ownerHomeRecordPage(ownerUserId: string, env: Env, limit =
   const lastPageRow = Array.isArray(pageRows) ? pageRows[pageRows.length - 1] : undefined;
   const nextCursor = Array.isArray(rows?.results) && rows.results.length > limit && lastPageRow ? encodePageCursor(lastPageRow.observed_at, lastPageRow.observation_id) : null;
   const ownerIds = Array.isArray(pageRows) ? [...new Set(pageRows.map((row) => row.observation_id))] : [];
-  const mediaKinds = await queryPublicMapMediaKinds(env, ownerIds).catch(() => new Map<string, HomeRecordMediaKind>());
+  const mediaKinds = await queryPublicMapMediaKinds(env, ownerIds, { ownerView: true }).catch(() => new Map<string, HomeRecordMediaKind>());
   const legacyNames = await resolveWeakLabels(env.OBS_DB, Array.isArray(pageRows) ? pageRows.map((row) => ({ id: row.observation_id, label: row.taxon_label })) : []);
   const items = pageRows.map((row) => ({
     ...publicMapObservationItem({
@@ -25736,13 +25736,15 @@ async function publicDerivedMediaAccess(
             a.public_derivative_verified_at,
             a.public_derivative_metadata_json,
             a.exif_scrub_state,
-            a.public_ready_at
+            a.public_ready_at,
+            (SELECT pmw_r.asset_count FROM readmodel_public_observations pmw_r WHERE pmw_r.observation_id = a.observation_id) AS public_asset_count
        FROM asset_ledger a
        LEFT JOIN observations o ON o.observation_id = a.observation_id
        LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
       WHERE a.public_derivative_key = ?
       LIMIT 1`
   ).bind(key).first<{
+    public_asset_count: number | null;
     asset_owner_user_id: string | null;
     observation_owner_user_id: string | null;
     visibility: string | null;
@@ -25760,7 +25762,8 @@ async function publicDerivedMediaAccess(
   // public contract remains intact; public eligibility for ledger rows is gated.
   if (!row) return "public";
   if (row.visibility === "public" && row.emergency_hidden === 0
-    && (row.withdrawal_status === null || row.withdrawal_status === "active")) {
+    && (row.withdrawal_status === null || row.withdrawal_status === "active")
+    && Number(row.public_asset_count ?? 0) >= 0) {
     return publicDerivedLedgerAssetIsPublic(row) ? "public-current" : "denied";
   }
   const session = await readCompatibleSession(request, env).catch(() => null);
@@ -26342,7 +26345,8 @@ export async function queryPublicMapRows(env: Env): Promise<PublicMapRow[]> {
 }
 
 // Cells with fewer than 3 distinct recorders are published at 10km (0.1 degree) instead of 1km.
-async function coarsenSparsePublicCells(env: Env, rows: PublicMapRow[]): Promise<PublicMapRow[]> {
+async function coarsenSparsePublicCells(env: Env, sourceRows: PublicMapRow[]): Promise<PublicMapRow[]> {
+  const rows = sourceRows.map((row) => (Number(row.asset_count) < 0 ? { ...row, asset_count: 0 } : row));
   const ids = [...new Set(rows.map((row) => row.observation_id))];
   const owners = new Map<string, string | null>();
   let lookupFailed = false;
@@ -26482,6 +26486,7 @@ async function queryPublicMapPhotoUrls(env: Env, ids?: readonly string[]): Promi
         AND a.exif_scrub_state = 'scrubbed'
         AND a.public_ready_at IS NOT NULL
         AND a.mime LIKE 'image/%'
+        AND ${publicMediaNotWithheldSql("a.observation_id")}
         ${presentablePublicPhotoSql("a")}
         ${scope.sql}
       ORDER BY a.public_ready_at DESC
@@ -26496,7 +26501,7 @@ async function queryPublicMapPhotoUrls(env: Env, ids?: readonly string[]): Promi
   return map;
 }
 
-async function queryPublicMapMediaKinds(env: Env, ids?: readonly string[]): Promise<Map<string, HomeRecordMediaKind>> {
+async function queryPublicMapMediaKinds(env: Env, ids?: readonly string[], options: { ownerView?: boolean } = {}): Promise<Map<string, HomeRecordMediaKind>> {
   const map = new Map<string, HomeRecordMediaKind>();
   if (ids && ids.length === 0) return map;
   const importedScope = observationIdScope("COALESCE(visit_id, occurrence_id)", ids);
@@ -26522,6 +26527,7 @@ async function queryPublicMapMediaKinds(env: Env, ids?: readonly string[]): Prom
          FROM asset_ledger
         WHERE observation_id IS NOT NULL
           AND processing_state = 'uploaded'
+          ${options.ownerView ? "" : `AND ${publicMediaNotWithheldSql("asset_ledger.observation_id")}`}
           ${nativeScope.sql}
         GROUP BY observation_id
         LIMIT 5000`, nativeScope.binds
@@ -27348,6 +27354,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         aiNextPhoto: detail.nextPhoto,
         aiNote: recordLang === "ja" ? await loadRecordAiNoteForPage(env, detail.visitId, observationFirst.detail.owner, ctx, observationFirst.ownerUserId) : [],
         notice: url.searchParams.get("action") === "updated" ? copy.updatedNotice : null,
+        ownerPublicMediaWithheld: observationFirst.detail.owner && detail.ownerPublicMediaWithheld,
         viewerAuthenticated: Boolean(session && !session.banned),
         savedControlHtml: savedContinuity.controlHtml,
         savedScriptHtml: savedContinuity.scriptHtml,
@@ -27936,11 +27943,12 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     ? await env.OBS_DB.prepare(
         `SELECT o.observation_id, COALESCE(r.public_cell, o.public_cell, '') AS public_cell,
                 o.observed_at, o.taxon_label,
-                COALESCE(r.asset_count, (
+                COALESCE(CASE WHEN r.asset_count >= 0 THEN r.asset_count END, (
                   SELECT COUNT(*) FROM asset_ledger a
                    WHERE a.observation_id = o.observation_id
                      AND a.processing_state = 'uploaded'
                 ), 0) AS asset_count,
+                CASE WHEN r.asset_count < 0 THEN 1 ELSE 0 END AS public_media_withheld,
                 o.note, o.visibility,
                 art.ai_assessment_status,
                 (SELECT rr.request_state FROM observation_reassessment_requests rr
@@ -28008,11 +28016,16 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
       ORDER BY a.created_at ASC
      LIMIT 24`
   ).bind(visitId).all<PublicObservationDetailAssetRow>();
+  const publicMediaWithheld = ownerUserId
+    ? Number((row as { public_media_withheld?: number | null }).public_media_withheld ?? 0) === 1
+    : Number(row.asset_count ?? 0) < 0;
   const eligibleAssets = ownerUserId
     ? assets.results
-    : assets.results.filter((asset) => publicDerivedLedgerAssetIsPublic(asset));
+    : publicMediaWithheld
+      ? []
+      : assets.results.filter((asset) => publicDerivedLedgerAssetIsPublic(asset));
 
-  const mediaRegions = await readPublicObservationMediaRegions(env, visitId);
+  const mediaRegions = !ownerUserId && publicMediaWithheld ? [] : await readPublicObservationMediaRegions(env, visitId);
   const regionsByAssetId = new Map<string, PublicDetailMediaRegion[]>();
   for (const region of mediaRegions) {
     const list = regionsByAssetId.get(region.assetId) ?? [];
@@ -28164,6 +28177,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     audioAssets,
     assetCount: photoAssets.length + videoAssets.length + audioAssets.length,
     sourceAssetCount: eligibleAssets.length,
+    ownerPublicMediaWithheld: Boolean(ownerUserId) && publicMediaWithheld && eligibleAssets.length > 0,
     mediaDedup: {
       ruleVersion: photoDedupPlan.ruleVersion,
       sourcePhotoCount: sourcePhotoAssets.length,
@@ -34186,6 +34200,8 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
        AND public_derivative_metadata_json IS NOT NULL`
   ).bind(observationId).first<{ count: number }>();
   const publicCell = applyCoarsenedPublicCell(observation.public_cell, safetyGate.coarsen);
+  const publicAssetCount = safetyGate.mediaWithheld ? 0 : publicReadyAssetCount?.count ?? 0;
+  const readmodelAssetCount = safetyGate.mediaWithheld ? PUBLIC_MEDIA_WITHHELD_ASSET_COUNT : publicAssetCount;
   const publicAreaLabel = coarsenPublicAreaLabelForSafety(
     normalizeSafePublicAreaLabelCandidate(observation.public_area_label),
     safetyGate.coarsen
@@ -34208,20 +34224,46 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
     publicCell,
     observation.observed_at,
     observation.taxon_label,
-    publicReadyAssetCount?.count ?? 0,
+    readmodelAssetCount,
     partitionMonth,
     publicAreaLabel
   ).run();
-  await upsertPublicMapSnapshotRow({ ...observation, public_cell: publicCell }, publicReadyAssetCount?.count ?? 0, env);
-  await syncPublicSafetyGeneralizationMetadata(observationId, safetyGate.generalization, env);
+  await upsertPublicMapSnapshotRow({ ...observation, public_cell: publicCell }, publicAssetCount, env);
+  await syncPublicSafetyGeneralizationMetadata(observationId, generalizationForPublishedCell(safetyGate, publicCell), env);
   await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
 }
 
-export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number }> {
+export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number; remaining: number }> {
   return backfillPublicSafetyGateBatch(
     env.OBS_DB as unknown as PublicSafetyGateDb,
     (observationId) => refreshPublicReadmodel(observationId, env),
     limit
+  );
+}
+
+export async function addPublicSafetyOverrideAndReevaluate(
+  env: Env,
+  input: PublicSafetyOverrideTarget & { reason: string; createdBy: string },
+  options: PublicSafetyOverrideBatchOptions = {}
+) {
+  return addPublicSafetyOverride(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    input,
+    (observationId) => refreshPublicReadmodel(observationId, env),
+    options
+  );
+}
+
+export async function liftPublicSafetyOverrideAndReevaluate(
+  env: Env,
+  input: PublicSafetyOverrideTarget & { liftedBy: string },
+  options: PublicSafetyOverrideBatchOptions = {}
+) {
+  return liftPublicSafetyOverride(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    input,
+    (observationId) => refreshPublicReadmodel(observationId, env),
+    options
   );
 }
 

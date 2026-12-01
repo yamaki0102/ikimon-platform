@@ -5,7 +5,7 @@ import {
   type PlaceAtlasRef,
   type PlaceAtlasSourceRecord,
 } from "../../src/services/placeAtlasContract";
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicMediaNotWithheldSql, publicReadmodelGateSql } from "./publicSafetyGate";
 import {
   buildPublicCellGeometry,
   parsePublicCellId,
@@ -804,6 +804,7 @@ export async function loadPhotoUrls(
             AND exif_scrub_state = 'scrubbed'
             AND public_ready_at IS NOT NULL
             AND mime LIKE 'image/%'
+            AND ${publicMediaNotWithheldSql("asset_ledger.observation_id")}
             AND NOT (
               COALESCE(width, 0) = 320
               AND COALESCE(height, 0) = 240

@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { MONITORING_FLAG, MONITORING_SITES } from "./monitoringSites";
 import { boundaryBbox } from "./monitoringSiteData";
 import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
@@ -332,8 +333,8 @@ export async function loadIdentifyV3WorkspaceData(
   const obsRows = await env.OBS_DB.prepare(
     `SELECT o.observation_id, o.owner_user_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng, o.location_accuracy_m,
             o.public_cell, o.public_area_label,
-            (SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' ORDER BY a.uploaded_at DESC LIMIT 1) AS derivative_key,
-            (SELECT COUNT(*) FROM asset_ledger a2 WHERE a2.observation_id = o.observation_id) AS photo_count,
+            (SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} ORDER BY a.uploaded_at DESC LIMIT 1) AS derivative_key,
+            (SELECT COUNT(*) FROM asset_ledger a2 WHERE a2.observation_id = o.observation_id AND ${publicMediaNotWithheldSql("a2.observation_id")}) AS photo_count,
             ai.vernacular_name AS ai_vernacular, ai.scientific_name AS ai_scientific, ai.ai_recommended_taxon_name, ai.source_payload_json AS ai_payload
        FROM observations o
        LEFT JOIN observation_ai_review_targets ai ON ai.occurrence_id = o.observation_id

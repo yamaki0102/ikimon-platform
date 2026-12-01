@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { queryPublicMapRows, refreshPublicReadmodel, runScheduledPublicSafetyGateBackfill } from "./index";
-import { evaluatePublicSafetyGate } from "./publicSafetyGate";
+import { addPublicSafetyOverrideAndReevaluate, liftPublicSafetyOverrideAndReevaluate, queryPublicMapRows, refreshPublicReadmodel, runScheduledPublicSafetyGateBackfill } from "./index";
+import {
+  PUBLIC_MEDIA_WITHHELD_ASSET_COUNT,
+  PUBLIC_SAFETY_GATE_VERSION,
+  applyCoarsenedPublicCell,
+  buildCoarseGeneralization,
+  evaluatePublicSafetyGate,
+  generalizationForPublishedCell,
+  reevaluatePublicSafetyOverrideTarget,
+  resolvePublicSafetyGateForObservation,
+  type PublicSafetyGateDb,
+} from "./publicSafetyGate";
 import { loadRegionCounts } from "./regionCounts";
 import { loadSpeciesSurfaceData } from "./speciesSurfaceV1";
 import { loadNewCandidates } from "./zukanMapPlaceSummary";
@@ -162,7 +174,7 @@ function seedObservation(
 test("evaluatePublicSafetyGate handles withhold, coarse, pending face, and ordinary records", () => {
   assert.deepEqual(
     evaluatePublicSafetyGate({ context: null, speciesTier: "withhold", hasPendingFacePrivacy: false }),
-    { action: "withhold", coarsen: "none", generalization: null, reason: "sensitive_species:withhold" }
+    { action: "withhold", coarsen: "none", generalization: null, reason: "sensitive_species:withhold", mediaWithheld: false }
   );
 
   const coarse = evaluatePublicSafetyGate({
@@ -187,7 +199,7 @@ test("evaluatePublicSafetyGate handles withhold, coarse, pending face, and ordin
 
   assert.deepEqual(
     evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: false }),
-    { action: "publish", coarsen: "none", generalization: null, reason: null }
+    { action: "publish", coarsen: "none", generalization: null, reason: null, mediaWithheld: false }
   );
 });
 
@@ -298,7 +310,7 @@ test("ordinary record is published unchanged", async () => {
   const rights = sqlite.prepare(
     "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?"
   ).get("obs-normal") as { source_payload_json: string };
-  assert.deepEqual(JSON.parse(rights.source_payload_json), { publicSafetyGateVersion: 1 });
+  assert.deepEqual(JSON.parse(rights.source_payload_json), { publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION });
 });
 
 test("public safety gate enforced across search, place, species, map/place summary, region counts while owner view keeps own records", async () => {
@@ -422,8 +434,657 @@ test("scheduled backfill re-evaluates un-evaluated public withheld record and re
   assert.equal(sqlite.prepare("SELECT * FROM readmodel_public_observations WHERE observation_id = ?").get("obs-legacy-withheld"), undefined);
   assert.equal(sqlite.prepare("SELECT * FROM public_map_snapshot_records_v1 WHERE visit_id = ?").get("obs-legacy-withheld"), undefined);
   const rights = sqlite.prepare("SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?").get("obs-legacy-withheld") as { source_payload_json: string };
-  assert.equal(JSON.parse(rights.source_payload_json).publicSafetyGateVersion, 1);
+  assert.equal(JSON.parse(rights.source_payload_json).publicSafetyGateVersion, PUBLIC_SAFETY_GATE_VERSION);
 
   const tick2 = await runScheduledPublicSafetyGateBackfill(env, 200);
   assert.equal(tick2.processed, 0);
+});
+
+const BLOCKED_CONTEXT = { audience_scope: "private", public_precision: "hidden", risk_lane: "normal" };
+
+test("blocked context fixture is actually blocked by the context rule", () => {
+  const decision = evaluatePublicSafetyGate({ context: BLOCKED_CONTEXT, speciesTier: "none", hasPendingFacePrivacy: false });
+  assert.equal(decision.action, "withhold");
+  assert.ok(decision.reason);
+  assert.doesNotMatch(decision.reason, /override|sensitive_species|face_privacy/);
+});
+
+test("buildCoarseGeneralization distinguishes 100m from 10km", () => {
+  const fine = buildCoarseGeneralization("35.68,139.77", "100m");
+  assert.match(fine.dataGeneralizations, /100 m/);
+  assert.doesNotMatch(fine.dataGeneralizations, /10 km/);
+  assert.equal(fine.coordinateUncertaintyInMeters, 100);
+  assert.equal(buildCoarseGeneralization(null, "100m").coordinateUncertaintyInMeters, 100);
+
+  const coarseDefault = buildCoarseGeneralization("35.68,139.77");
+  const coarseExplicit = buildCoarseGeneralization("35.68,139.77", "10km");
+  assert.deepEqual(coarseDefault, coarseExplicit);
+  assert.match(coarseDefault.dataGeneralizations, /10 km/);
+  assert.ok(coarseDefault.coordinateUncertaintyInMeters >= 5000);
+  assert.equal(buildCoarseGeneralization().coordinateUncertaintyInMeters, 10000);
+});
+
+test("fine species tier publishes with 100m coarsening and a 100m generalization", () => {
+  const decision = evaluatePublicSafetyGate({
+    context: null,
+    speciesTier: "fine",
+    hasPendingFacePrivacy: false,
+    publicCell: "35.68,139.77",
+  });
+  assert.equal(decision.action, "publish");
+  assert.equal(decision.coarsen, "100m");
+  assert.equal(decision.reason, "sensitive_species:fine");
+  assert.equal(decision.mediaWithheld, false);
+  assert.ok(decision.generalization);
+  assert.match(decision.generalization.dataGeneralizations, /100 m/);
+  assert.equal(decision.generalization.coordinateUncertaintyInMeters, 100);
+});
+
+test("fine species tier with pending face holds and keeps 100m coarsening", () => {
+  const decision = evaluatePublicSafetyGate({
+    context: null,
+    speciesTier: "fine",
+    hasPendingFacePrivacy: true,
+    publicCell: "35.68,139.77",
+  });
+  assert.equal(decision.action, "hold");
+  assert.equal(decision.coarsen, "100m");
+  assert.equal(decision.reason, "face_privacy:pending");
+  assert.equal(decision.mediaWithheld, false);
+  assert.ok(decision.generalization);
+  assert.match(decision.generalization.dataGeneralizations, /100 m/);
+
+  const coarseHeld = evaluatePublicSafetyGate({ context: null, speciesTier: "coarse", hasPendingFacePrivacy: true });
+  assert.equal(coarseHeld.action, "hold");
+  assert.equal(coarseHeld.coarsen, "10km");
+});
+
+test("mediaWithheld is true only when the record publishes with collection risk", () => {
+  for (const speciesTier of ["none", "fine", "coarse"] as const) {
+    const risky = evaluatePublicSafetyGate({ context: null, speciesTier, hasPendingFacePrivacy: false, collectionRisk: true });
+    assert.equal(risky.action, "publish");
+    assert.equal(risky.mediaWithheld, true);
+
+    const safe = evaluatePublicSafetyGate({ context: null, speciesTier, hasPendingFacePrivacy: false, collectionRisk: false });
+    assert.equal(safe.action, "publish");
+    assert.equal(safe.mediaWithheld, false);
+
+    const unspecified = evaluatePublicSafetyGate({ context: null, speciesTier, hasPendingFacePrivacy: false });
+    assert.equal(unspecified.mediaWithheld, false);
+  }
+
+  const riskyOrdinary = evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: false, collectionRisk: true });
+  assert.deepEqual(riskyOrdinary, { action: "publish", coarsen: "none", generalization: null, reason: null, mediaWithheld: true });
+
+  const held = evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: true, collectionRisk: true });
+  assert.equal(held.action, "hold");
+  assert.equal(held.mediaWithheld, false);
+
+  const speciesWithheld = evaluatePublicSafetyGate({ context: null, speciesTier: "withhold", hasPendingFacePrivacy: false, collectionRisk: true });
+  assert.equal(speciesWithheld.action, "withhold");
+  assert.equal(speciesWithheld.mediaWithheld, false);
+
+  const overridden = evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: false, collectionRisk: true, overrideWithhold: true });
+  assert.equal(overridden.action, "withhold");
+  assert.equal(overridden.mediaWithheld, false);
+
+  const contextBlocked = evaluatePublicSafetyGate({ context: BLOCKED_CONTEXT, speciesTier: "none", hasPendingFacePrivacy: false, collectionRisk: true });
+  assert.equal(contextBlocked.action, "withhold");
+  assert.equal(contextBlocked.mediaWithheld, false);
+});
+
+test("overrideWithhold withholds an otherwise publishable record with an override reason", () => {
+  assert.deepEqual(
+    evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: false, overrideWithhold: true }),
+    { action: "withhold", coarsen: "none", generalization: null, reason: "override:withhold", mediaWithheld: false }
+  );
+  assert.equal(
+    evaluatePublicSafetyGate({ context: null, speciesTier: "none", hasPendingFacePrivacy: false, overrideWithhold: false }).action,
+    "publish"
+  );
+});
+
+test("gate priority is context block > override > species withhold > face hold > publish", () => {
+  const contextOnly = evaluatePublicSafetyGate({ context: BLOCKED_CONTEXT, speciesTier: "none", hasPendingFacePrivacy: false });
+
+  const everything = evaluatePublicSafetyGate({
+    context: BLOCKED_CONTEXT,
+    speciesTier: "withhold",
+    hasPendingFacePrivacy: true,
+    overrideWithhold: true,
+    collectionRisk: true,
+  });
+  assert.equal(everything.action, "withhold");
+  assert.equal(everything.reason, contextOnly.reason);
+
+  const overrideOverSpeciesAndFace = evaluatePublicSafetyGate({
+    context: null,
+    speciesTier: "withhold",
+    hasPendingFacePrivacy: true,
+    overrideWithhold: true,
+  });
+  assert.equal(overrideOverSpeciesAndFace.action, "withhold");
+  assert.equal(overrideOverSpeciesAndFace.reason, "override:withhold");
+
+  for (const speciesTier of ["fine", "coarse"] as const) {
+    const overrideOverCoarsen = evaluatePublicSafetyGate({
+      context: null,
+      speciesTier,
+      hasPendingFacePrivacy: true,
+      overrideWithhold: true,
+      publicCell: "35.68,139.77",
+    });
+    assert.equal(overrideOverCoarsen.action, "withhold");
+    assert.equal(overrideOverCoarsen.reason, "override:withhold");
+    assert.equal(overrideOverCoarsen.coarsen, "none");
+    assert.equal(overrideOverCoarsen.generalization, null);
+  }
+
+  const speciesOverFace = evaluatePublicSafetyGate({ context: null, speciesTier: "withhold", hasPendingFacePrivacy: true });
+  assert.equal(speciesOverFace.action, "withhold");
+  assert.equal(speciesOverFace.reason, "sensitive_species:withhold");
+
+  const faceOverPublish = evaluatePublicSafetyGate({ context: null, speciesTier: "coarse", hasPendingFacePrivacy: true });
+  assert.equal(faceOverPublish.action, "hold");
+  assert.equal(faceOverPublish.reason, "face_privacy:pending");
+
+  const publish = evaluatePublicSafetyGate({ context: null, speciesTier: "coarse", hasPendingFacePrivacy: false });
+  assert.equal(publish.action, "publish");
+  assert.equal(publish.reason, "sensitive_species:coarse");
+});
+
+test("sensitive list tier string fine resolves to 100m while other tiers keep their meaning and the strictest wins", async () => {
+  const { sqlite, env } = createTestEnv();
+  const db = (env as unknown as { OBS_DB: PublicSafetyGateDb }).OBS_DB;
+  sqlite.exec(`
+    INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier) VALUES
+      ('v1', 'ギフチョウ', 'fine'),
+      ('v1', 'luehdorfia japonica', 'fine'),
+      ('v1', 'ナゾノイキモノ', 'unexpected_tier');
+  `);
+
+  seedObservation(sqlite, { id: "obs-fine", taxonLabel: "ギフチョウ" });
+  const fine = await resolvePublicSafetyGateForObservation(db, "obs-fine", { taxonLabel: "ギフチョウ", publicCell: "35.68,139.77" });
+  assert.equal(fine.action, "publish");
+  assert.equal(fine.coarsen, "100m");
+  assert.equal(fine.reason, "sensitive_species:fine");
+  assert.equal(fine.mediaWithheld, false);
+  assert.match(fine.generalization?.dataGeneralizations ?? "", /100 m/);
+
+  seedObservation(sqlite, { id: "obs-coarse-db", taxonLabel: "タンチョウ" });
+  const coarse = await resolvePublicSafetyGateForObservation(db, "obs-coarse-db", { taxonLabel: "タンチョウ" });
+  assert.equal(coarse.coarsen, "10km");
+
+  seedObservation(sqlite, { id: "obs-unknown-tier", taxonLabel: "ナゾノイキモノ" });
+  const unknownTier = await resolvePublicSafetyGateForObservation(db, "obs-unknown-tier", { taxonLabel: "ナゾノイキモノ" });
+  assert.equal(unknownTier.action, "publish");
+  assert.equal(unknownTier.coarsen, "10km");
+
+  seedObservation(sqlite, { id: "obs-fine-and-coarse", taxonLabel: "ギフチョウ" });
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-fc', 'occ:obs-fine-and-coarse:0', 'expert-1', 'Grus japonensis', 'support', 1)"
+  ).run();
+  const fineAndCoarse = await resolvePublicSafetyGateForObservation(db, "obs-fine-and-coarse", { taxonLabel: "ギフチョウ" });
+  assert.equal(fineAndCoarse.coarsen, "10km");
+
+  seedObservation(sqlite, { id: "obs-fine-and-withhold", taxonLabel: "ギフチョウ" });
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-fw', 'occ:obs-fine-and-withhold:0', 'expert-1', 'Gorsachius goisagi', 'support', 1)"
+  ).run();
+  const fineAndWithhold = await resolvePublicSafetyGateForObservation(db, "obs-fine-and-withhold", { taxonLabel: "ギフチョウ" });
+  assert.equal(fineAndWithhold.action, "withhold");
+  assert.equal(fineAndWithhold.reason, "sensitive_species:withhold");
+
+  seedObservation(sqlite, { id: "obs-fine-face", taxonLabel: "ギフチョウ", facePrivacy: "pending" });
+  const fineFace = await resolvePublicSafetyGateForObservation(db, "obs-fine-face", { taxonLabel: "ギフチョウ" });
+  assert.equal(fineFace.action, "hold");
+  assert.equal(fineFace.coarsen, "100m");
+});
+
+const observationsMigration = (name: string) =>
+  readFileSync(path.join(process.cwd(), "migrations", "observations", name), "utf8");
+
+function createStep2TestEnv() {
+  const base = createTestEnv();
+  base.sqlite.exec(observationsMigration("0097_public_safety_collection_risk_overrides.sql"));
+  base.sqlite.exec(
+    "CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);"
+  );
+  const db = (base.env as unknown as { OBS_DB: PublicSafetyGateDb }).OBS_DB;
+  return { ...base, db };
+}
+
+const insertOverride = (
+  sqlite: DatabaseSync,
+  row: { id: string; targetType: string; targetKey: string; liftedAt?: number | null }
+) => {
+  sqlite.prepare(
+    `INSERT INTO public_safety_overrides (id, target_type, target_key, effect, reason, created_by, created_at, lifted_at, lifted_by)
+     VALUES (?, ?, ?, 'withhold', 'test', 'admin-1', 1780000000, ?, ?)`
+  ).run(row.id, row.targetType, row.targetKey, row.liftedAt ?? null, row.liftedAt ? "admin-2" : null);
+};
+
+test("migration 0097 is additive on the real sensitive list schema and keeps existing rows at collection_risk 0", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(observationsMigration("0085_gbif_export.sql"));
+  sqlite.exec(`
+    INSERT INTO gbif_sensitive_list_versions (list_version, status) VALUES ('v1', 'active');
+    INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier) VALUES ('v1', 'タンチョウ', 'coarse'), ('v1', 'ミゾゴイ', 'withhold');
+  `);
+  sqlite.exec(observationsMigration("0097_public_safety_collection_risk_overrides.sql"));
+
+  const rows = sqlite.prepare(
+    "SELECT name_key, tier, collection_risk, collection_risk_source FROM gbif_sensitive_taxa ORDER BY tier"
+  ).all() as Array<{ name_key: string; tier: string; collection_risk: number; collection_risk_source: string | null }>;
+  assert.deepEqual(rows.map((r) => ({ ...r })), [
+    { name_key: "タンチョウ", tier: "coarse", collection_risk: 0, collection_risk_source: null },
+    { name_key: "ミゾゴイ", tier: "withhold", collection_risk: 0, collection_risk_source: null },
+  ]);
+
+  insertOverride(sqlite, { id: "ovr-1", targetType: "name_key", targetKey: "タンチョウ" });
+  assert.throws(() => insertOverride(sqlite, { id: "ovr-2", targetType: "taxon", targetKey: "タンチョウ" }));
+  assert.throws(() =>
+    sqlite.prepare(
+      "INSERT INTO public_safety_overrides (id, target_type, target_key, effect, reason, created_by, created_at) VALUES ('ovr-3', 'place', 'plc-1', 'coarse', 'r', 'a', 1)"
+    ).run()
+  );
+  const plan = sqlite.prepare(
+    "EXPLAIN QUERY PLAN SELECT 1 FROM public_safety_overrides WHERE lifted_at IS NULL AND effect = 'withhold' AND target_type = 'place' AND target_key IN ('plc-1')"
+  ).all() as Array<{ detail: string }>;
+  assert.ok(plan.some((step) => step.detail.includes("idx_public_safety_overrides_active_target")));
+});
+
+test("collection risk mark on a matching sensitive row reaches the decision as publish without media", async () => {
+  const { sqlite, db } = createStep2TestEnv();
+  sqlite.exec(`
+    INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier, collection_risk, collection_risk_source) VALUES
+      ('v1', 'エビネ', 'coarse', 1, 'moe-collection-pressure'),
+      ('v1', 'calanthe discolor', 'coarse', 0, NULL);
+  `);
+
+  seedObservation(sqlite, { id: "obs-risk", taxonLabel: "エビネ" });
+  const risk = await resolvePublicSafetyGateForObservation(db, "obs-risk", { taxonLabel: "エビネ", publicCell: "35.68,139.77" });
+  assert.equal(risk.action, "publish");
+  assert.equal(risk.coarsen, "10km");
+  assert.equal(risk.mediaWithheld, true);
+
+  seedObservation(sqlite, { id: "obs-risk-ident", taxonLabel: "Calanthe discolor" });
+  const unmarked = await resolvePublicSafetyGateForObservation(db, "obs-risk-ident", { taxonLabel: "Calanthe discolor" });
+  assert.equal(unmarked.action, "publish");
+  assert.equal(unmarked.mediaWithheld, false);
+
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-risk', 'occ:obs-risk-ident:0', 'expert-1', 'エビネ', 'support', 1)"
+  ).run();
+  const oneOfMany = await resolvePublicSafetyGateForObservation(db, "obs-risk-ident", { taxonLabel: "Calanthe discolor" });
+  assert.equal(oneOfMany.mediaWithheld, true);
+
+  seedObservation(sqlite, { id: "obs-no-risk", taxonLabel: "タンチョウ" });
+  const coarseOnly = await resolvePublicSafetyGateForObservation(db, "obs-no-risk", { taxonLabel: "タンチョウ" });
+  assert.equal(coarseOnly.action, "publish");
+  assert.equal(coarseOnly.mediaWithheld, false);
+
+  seedObservation(sqlite, { id: "obs-risk-face", taxonLabel: "エビネ", facePrivacy: "pending" });
+  const held = await resolvePublicSafetyGateForObservation(db, "obs-risk-face", { taxonLabel: "エビネ" });
+  assert.equal(held.action, "hold");
+  assert.equal(held.mediaWithheld, false);
+});
+
+test("an active name_key override withholds the record and a lifted one does not", async () => {
+  const { sqlite, db } = createStep2TestEnv();
+  seedObservation(sqlite, { id: "obs-ovr", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-ovr-other", taxonLabel: "ハシブトガラス" });
+
+  const before = await resolvePublicSafetyGateForObservation(db, "obs-ovr", { taxonLabel: "スズメ" });
+  assert.equal(before.action, "publish");
+
+  insertOverride(sqlite, { id: "ovr-lifted", targetType: "name_key", targetKey: "スズメ", liftedAt: 1780000500 });
+  const lifted = await resolvePublicSafetyGateForObservation(db, "obs-ovr", { taxonLabel: "スズメ" });
+  assert.equal(lifted.action, "publish");
+  assert.equal(lifted.reason, null);
+
+  insertOverride(sqlite, { id: "ovr-active", targetType: "name_key", targetKey: "スズメ" });
+  const active = await resolvePublicSafetyGateForObservation(db, "obs-ovr", { taxonLabel: "スズメ" });
+  assert.equal(active.action, "withhold");
+  assert.equal(active.reason, "override:withhold");
+  assert.equal(active.mediaWithheld, false);
+
+  const other = await resolvePublicSafetyGateForObservation(db, "obs-ovr-other", { taxonLabel: "ハシブトガラス" });
+  assert.equal(other.action, "publish");
+
+  sqlite.prepare("UPDATE public_safety_overrides SET lifted_at = 1780000900, lifted_by = 'admin-2' WHERE id = 'ovr-active'").run();
+  const afterLift = await resolvePublicSafetyGateForObservation(db, "obs-ovr", { taxonLabel: "スズメ" });
+  assert.equal(afterLift.action, "publish");
+
+  seedObservation(sqlite, { id: "obs-ovr-ident", taxonLabel: "ハシブトガラス" });
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-ovr', 'occ:obs-ovr-ident:0', 'expert-1', 'ムクドリ', 'support', 1)"
+  ).run();
+  insertOverride(sqlite, { id: "ovr-ident", targetType: "name_key", targetKey: "ムクドリ" });
+  const viaIdent = await resolvePublicSafetyGateForObservation(db, "obs-ovr-ident", { taxonLabel: "ハシブトガラス" });
+  assert.equal(viaIdent.action, "withhold");
+  assert.equal(viaIdent.reason, "override:withhold");
+});
+
+test("a place override withholds records of that place only and never matches a record without a place", async () => {
+  const { sqlite, db } = createStep2TestEnv();
+  seedObservation(sqlite, { id: "obs-in-place", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-other-place", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-no-place", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-removed-place", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-named-like-place", taxonLabel: "plc-1" });
+  sqlite.exec(`
+    INSERT INTO record_place_memberships VALUES ('obs-in-place', 'plc-1', 'confirmed', 'place', NULL);
+    INSERT INTO record_place_memberships VALUES ('obs-other-place', 'plc-2', 'confirmed', 'place', NULL);
+    INSERT INTO record_place_memberships VALUES ('obs-removed-place', 'plc-1', 'confirmed', 'place', '2026-06-02T00:00:00Z');
+  `);
+  insertOverride(sqlite, { id: "ovr-place", targetType: "place", targetKey: "plc-1" });
+
+  const inPlace = await resolvePublicSafetyGateForObservation(db, "obs-in-place", { taxonLabel: "スズメ" });
+  assert.equal(inPlace.action, "withhold");
+  assert.equal(inPlace.reason, "override:withhold");
+
+  for (const id of ["obs-other-place", "obs-no-place", "obs-removed-place"]) {
+    const decision = await resolvePublicSafetyGateForObservation(db, id, { taxonLabel: "スズメ" });
+    assert.equal(decision.action, "publish", id);
+  }
+
+  const nameCollision = await resolvePublicSafetyGateForObservation(db, "obs-named-like-place", { taxonLabel: "plc-1" });
+  assert.equal(nameCollision.action, "publish");
+
+  sqlite.prepare("UPDATE public_safety_overrides SET lifted_at = 1780000900 WHERE id = 'ovr-place'").run();
+  const lifted = await resolvePublicSafetyGateForObservation(db, "obs-in-place", { taxonLabel: "スズメ" });
+  assert.equal(lifted.action, "publish");
+});
+
+test("environments without the overrides table or the collection_risk column keep the previous decisions", async () => {
+  const { sqlite, env } = createTestEnv();
+  const db = (env as unknown as { OBS_DB: PublicSafetyGateDb }).OBS_DB;
+  assert.throws(() => sqlite.prepare("SELECT 1 FROM public_safety_overrides").get(), /no such table/);
+  assert.throws(() => sqlite.prepare("SELECT collection_risk FROM gbif_sensitive_taxa").get(), /no such column/);
+
+  seedObservation(sqlite, { id: "obs-pre-plain", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-pre-coarse", taxonLabel: "タンチョウ" });
+  seedObservation(sqlite, { id: "obs-pre-withhold", taxonLabel: "ミゾゴイ" });
+
+  assert.deepEqual(
+    await resolvePublicSafetyGateForObservation(db, "obs-pre-plain", { taxonLabel: "スズメ" }),
+    { action: "publish", coarsen: "none", generalization: null, reason: null, mediaWithheld: false }
+  );
+  const coarse = await resolvePublicSafetyGateForObservation(db, "obs-pre-coarse", { taxonLabel: "タンチョウ" });
+  assert.equal(coarse.action, "publish");
+  assert.equal(coarse.coarsen, "10km");
+  assert.equal(coarse.mediaWithheld, false);
+  const withhold = await resolvePublicSafetyGateForObservation(db, "obs-pre-withhold", { taxonLabel: "ミゾゴイ" });
+  assert.equal(withhold.action, "withhold");
+  assert.equal(withhold.reason, "sensitive_species:withhold");
+
+  await refreshPublicReadmodel("obs-pre-plain", env);
+  assert.ok(sqlite.prepare("SELECT * FROM readmodel_public_observations WHERE observation_id = ?").get("obs-pre-plain"));
+
+  sqlite.exec(observationsMigration("0097_public_safety_collection_risk_overrides.sql"));
+  insertOverride(sqlite, { id: "ovr-no-memberships", targetType: "name_key", targetKey: "スズメ" });
+  assert.throws(() => sqlite.prepare("SELECT 1 FROM record_place_memberships").get(), /no such table/);
+  const withoutMemberships = await resolvePublicSafetyGateForObservation(db, "obs-pre-plain", { taxonLabel: "スズメ" });
+  assert.equal(withoutMemberships.action, "withhold");
+  assert.equal(withoutMemberships.reason, "override:withhold");
+});
+
+const readmodelRow = (sqlite: DatabaseSync, id: string) =>
+  sqlite.prepare(
+    "SELECT public_cell, public_area_label, asset_count FROM readmodel_public_observations WHERE observation_id = ?"
+  ).get(id) as { public_cell: string; public_area_label: string | null; asset_count: number } | undefined;
+
+const rightsPayload = (sqlite: DatabaseSync, id: string) =>
+  JSON.parse(
+    (sqlite.prepare("SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?").get(id) as { source_payload_json: string })
+      .source_payload_json
+  ) as { dataGeneralizations?: string; coordinateUncertaintyInMeters?: number; publicSafetyGateVersion?: number };
+
+test("applyCoarsenedPublicCell snaps to a 100m grid, never refines a coarser cell, and keeps 10km behavior", () => {
+  assert.equal(applyCoarsenedPublicCell("35.68123,139.76789", "100m"), "35.681,139.768");
+  assert.equal(applyCoarsenedPublicCell("cell:35.681249,139.767891", "100m"), "cell:35.681,139.768");
+  assert.equal(applyCoarsenedPublicCell("35.681,139.768", "100m"), "35.681,139.768");
+  assert.equal(applyCoarsenedPublicCell("35.68,139.77", "100m"), "35.68,139.77");
+  assert.equal(applyCoarsenedPublicCell("35.7,139.8", "100m"), "35.7,139.8");
+  assert.equal(applyCoarsenedPublicCell("hidden", "100m"), "hidden");
+  assert.equal(applyCoarsenedPublicCell("unknown", "100m"), "unknown");
+  assert.equal(applyCoarsenedPublicCell("35.68,139.77", "10km"), "35.7,139.8");
+  assert.equal(applyCoarsenedPublicCell("35.68,139.77", "none"), "35.68,139.77");
+  assert.equal(applyCoarsenedPublicCell("35.68123,139.76789", "none"), "35.68123,139.76789");
+
+  const fine = evaluatePublicSafetyGate({ context: null, speciesTier: "fine", hasPendingFacePrivacy: false });
+  assert.equal(generalizationForPublishedCell(fine, "35.681,139.768")?.coordinateUncertaintyInMeters, 100);
+  assert.equal(generalizationForPublishedCell(fine, "35.68,139.77"), null);
+  const coarse = evaluatePublicSafetyGate({ context: null, speciesTier: "coarse", hasPendingFacePrivacy: false });
+  assert.deepEqual(generalizationForPublishedCell(coarse, "35.7,139.8"), coarse.generalization);
+});
+
+test("fine tier through refreshPublicReadmodel publishes a 100m cell with matching 100m metadata and never the precise cell", async () => {
+  const { sqlite, env } = createTestEnv();
+  sqlite.exec("INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier) VALUES ('v1', 'ギフチョウ', 'fine')");
+
+  seedObservation(sqlite, { id: "obs-fine-precise", taxonLabel: "ギフチョウ", publicCell: "35.681249,139.767891", publicAreaLabel: "渋谷区" });
+  await refreshPublicReadmodel("obs-fine-precise", env);
+  const precise = readmodelRow(sqlite, "obs-fine-precise");
+  assert.ok(precise);
+  assert.equal(precise.public_cell, "35.681,139.768");
+  assert.equal(precise.public_area_label, "渋谷区");
+  const precisePayload = rightsPayload(sqlite, "obs-fine-precise");
+  assert.match(precisePayload.dataGeneralizations ?? "", /100 m/);
+  assert.equal(precisePayload.coordinateUncertaintyInMeters, 100);
+
+  seedObservation(sqlite, { id: "obs-fine-standard", taxonLabel: "ギフチョウ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare("UPDATE observations SET exact_lat = 35.681249, exact_lng = 139.767891 WHERE observation_id = 'obs-fine-standard'").run();
+  await refreshPublicReadmodel("obs-fine-standard", env);
+  const standard = readmodelRow(sqlite, "obs-fine-standard");
+  assert.ok(standard);
+  assert.equal(standard.public_cell, "35.68,139.77");
+  assert.equal(standard.public_area_label, "渋谷区");
+  const standardPayload = rightsPayload(sqlite, "obs-fine-standard");
+  assert.equal(standardPayload.dataGeneralizations, undefined);
+  assert.equal(standardPayload.coordinateUncertaintyInMeters, undefined);
+
+  seedObservation(sqlite, { id: "obs-coarse-still", taxonLabel: "タンチョウ", publicCell: "43.06,144.35", publicAreaLabel: "釧路市" });
+  await refreshPublicReadmodel("obs-coarse-still", env);
+  assert.equal(readmodelRow(sqlite, "obs-coarse-still")?.public_cell, "43.1,144.4");
+  assert.equal(readmodelRow(sqlite, "obs-coarse-still")?.public_area_label, null);
+  assert.match(rightsPayload(sqlite, "obs-coarse-still").dataGeneralizations ?? "", /10 km/);
+});
+
+function createStep3SurfaceEnv() {
+  const base = createStep2TestEnv();
+  base.sqlite.exec(`
+    ALTER TABLE observations ADD COLUMN created_at TEXT;
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT, municipality TEXT, prefecture TEXT, metadata_json TEXT);
+    CREATE TABLE place_boundaries (place_id TEXT, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, bbox_south REAL, bbox_north REAL, bbox_west REAL, bbox_east REAL, boundary_geojson TEXT);
+    CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT, started_at TEXT);
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY);
+    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT);
+    INSERT INTO places VALUES ('plc-1', '代々木公園', 'published', NULL, '東京都渋谷区', '渋谷区', '東京都', NULL);
+    INSERT INTO places VALUES ('plc-2', '井の頭公園', 'published', NULL, '東京都武蔵野市', '武蔵野市', '東京都', NULL);
+    INSERT INTO place_boundaries VALUES ('plc-1', 1, NULL, NULL, 35.60, 35.75, 139.65, 139.85, NULL);
+  `);
+  const seedPlaced = (id: string, taxonLabel: string, placeId: string | null = "plc-1") => {
+    seedObservation(base.sqlite, { id, taxonLabel, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+    base.sqlite.prepare("UPDATE observations SET exact_lat = 35.6812, exact_lng = 139.7671, created_at = '2026-06-01T00:00:00Z' WHERE observation_id = ?").run(id);
+    if (placeId) base.sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, ?, 'confirmed', 'place', NULL)").run(id, placeId);
+  };
+  return { ...base, seedPlaced };
+}
+
+test("mediaWithheld records are public without photos on public surfaces while other records keep theirs", async () => {
+  const { sqlite, env, seedPlaced } = createStep3SurfaceEnv();
+  sqlite.exec(`
+    INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier, collection_risk, collection_risk_source) VALUES
+      ('v1', 'エビネ', 'coarse', 1, 'test'),
+      ('v1', 'サギソウ', 'coarse', 0, NULL);
+  `);
+  seedPlaced("obs-risk", "エビネ");
+  seedPlaced("obs-plain-sensitive", "サギソウ");
+  seedPlaced("obs-ordinary", "スズメ");
+  seedPlaced("obs-stale-count", "メジロ");
+  for (const id of ["obs-risk", "obs-plain-sensitive", "obs-ordinary", "obs-stale-count"]) await refreshPublicReadmodel(id, env);
+  sqlite.exec("UPDATE readmodel_public_observations SET asset_count = 0 WHERE observation_id = 'obs-stale-count'");
+
+  assert.equal(readmodelRow(sqlite, "obs-risk")?.asset_count, PUBLIC_MEDIA_WITHHELD_ASSET_COUNT);
+  assert.equal(readmodelRow(sqlite, "obs-risk")?.public_cell, "35.7,139.8");
+  assert.equal(readmodelRow(sqlite, "obs-plain-sensitive")?.asset_count, 1);
+  assert.equal(readmodelRow(sqlite, "obs-ordinary")?.asset_count, 1);
+
+  const mapRows = await queryPublicMapRows(env);
+  assert.equal(mapRows.find((r) => r.observation_id === "obs-risk")?.asset_count, 0);
+  assert.equal(mapRows.find((r) => r.observation_id === "obs-ordinary")?.asset_count, 1);
+
+  const place = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
+  const placeRecord = (id: string) => place.records.find((r) => r.observationId === id);
+  assert.ok(placeRecord("obs-risk"));
+  assert.equal(placeRecord("obs-risk")?.photoAssetId, null);
+  assert.equal(placeRecord("obs-risk")?.observedAt, "2026-06-01T10:00:00Z");
+  assert.equal(placeRecord("obs-plain-sensitive")?.photoAssetId, "asset-obs-plain-sensitive");
+  assert.equal(placeRecord("obs-ordinary")?.photoAssetId, "asset-obs-ordinary");
+  assert.equal(placeRecord("obs-stale-count")?.photoAssetId, "asset-obs-stale-count");
+  assert.deepEqual(place.photos.map((photo) => photo.observationId).sort(), ["obs-ordinary", "obs-plain-sensitive", "obs-stale-count"]);
+
+  const search = await querySearchV2Results("夏", "records", env.OBS_DB as never);
+  const searchRecord = (id: string) => search.records.find((r) => r.observationId === id);
+  assert.ok(searchRecord("obs-risk"));
+  assert.equal(searchRecord("obs-risk")?.assetId, null);
+  assert.equal(searchRecord("obs-ordinary")?.assetId, "asset-obs-ordinary");
+
+  const mine = await handleMyRecordsApi(new URL("https://zukan.earth/api/v1/my/records"), { userId: "user-1" }, env.OBS_DB as never);
+  const mineJson = (await mine.json()) as { records: Array<{ observationId: string; [key: string]: unknown }> };
+  const ownRisk = mineJson.records.find((r) => r.observationId === "obs-risk");
+  assert.ok(ownRisk);
+  assert.match(JSON.stringify(ownRisk), /asset-obs-risk/);
+
+  sqlite.exec("UPDATE gbif_sensitive_taxa SET collection_risk = 0 WHERE name_key = 'エビネ'");
+  await refreshPublicReadmodel("obs-risk", env);
+  assert.equal(readmodelRow(sqlite, "obs-risk")?.asset_count, 1);
+  const placeAfter = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
+  assert.equal(placeAfter.records.find((r) => r.observationId === "obs-risk")?.photoAssetId, "asset-obs-risk");
+});
+
+test("adding a name_key override removes published records at once, lifting restores them, and other records do not move", async () => {
+  const { sqlite, env, seedPlaced } = createStep3SurfaceEnv();
+  seedPlaced("obs-target-a", "スズメ");
+  seedPlaced("obs-target-b", "ハシブトガラス");
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-b', 'occ:obs-target-b:0', 'expert-1', 'スズメ', 'support', 1)"
+  ).run();
+  seedPlaced("obs-other", "ヒヨドリ");
+  seedPlaced("obs-target-withheld-species", "ミゾゴイ");
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-w', 'occ:obs-target-withheld-species:0', 'expert-1', 'スズメ', 'support', 1)"
+  ).run();
+  for (const id of ["obs-target-a", "obs-target-b", "obs-other", "obs-target-withheld-species"]) await refreshPublicReadmodel(id, env);
+  assert.ok(readmodelRow(sqlite, "obs-target-a"));
+  assert.ok(readmodelRow(sqlite, "obs-target-b"));
+  assert.ok(readmodelRow(sqlite, "obs-other"));
+  assert.equal(readmodelRow(sqlite, "obs-target-withheld-species"), undefined);
+  const otherUpdatedAt = () =>
+    (sqlite.prepare("SELECT updated_at FROM readmodel_public_observations WHERE observation_id = 'obs-other'").get() as { updated_at: string }).updated_at;
+  sqlite.exec("UPDATE readmodel_public_observations SET updated_at = '2000-01-01 00:00:00' WHERE observation_id = 'obs-other'");
+
+  const added = await addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: " スズメ ", reason: "採取の報告", createdBy: "admin-1" });
+  assert.equal(added.created, true);
+  assert.equal(added.processed, 3);
+  assert.equal(added.remaining, 0);
+  assert.equal(added.nextCursor, null);
+  assert.equal(readmodelRow(sqlite, "obs-target-a"), undefined);
+  assert.equal(readmodelRow(sqlite, "obs-target-b"), undefined);
+  assert.ok(readmodelRow(sqlite, "obs-other"));
+  assert.equal(otherUpdatedAt(), "2000-01-01 00:00:00");
+  const place = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
+  assert.deepEqual(place.records.map((r) => r.observationId), ["obs-other"]);
+  assert.deepEqual((await queryPublicMapRows(env)).map((r) => r.observation_id), ["obs-other"]);
+  const stored = sqlite.prepare("SELECT target_type, target_key, effect, reason, created_by, lifted_at FROM public_safety_overrides WHERE id = ?").get(added.overrideId) as Record<string, unknown>;
+  assert.deepEqual({ ...stored }, { target_type: "name_key", target_key: "スズメ", effect: "withhold", reason: "採取の報告", created_by: "admin-1", lifted_at: null });
+
+  const again = await addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", reason: "重複", createdBy: "admin-2" });
+  assert.equal(again.created, false);
+  assert.equal(again.overrideId, added.overrideId);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM public_safety_overrides").get() as { n: number }).n, 1);
+
+  const lifted = await liftPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", liftedBy: "admin-2" });
+  assert.equal(lifted.lifted, 1);
+  assert.equal(lifted.processed, 3);
+  assert.equal(lifted.remaining, 0);
+  assert.ok(readmodelRow(sqlite, "obs-target-a"));
+  assert.ok(readmodelRow(sqlite, "obs-target-b"));
+  assert.equal(readmodelRow(sqlite, "obs-target-withheld-species"), undefined);
+  assert.equal(otherUpdatedAt(), "2000-01-01 00:00:00");
+  const liftedRow = sqlite.prepare("SELECT lifted_at, lifted_by FROM public_safety_overrides WHERE id = ?").get(added.overrideId) as { lifted_at: number | null; lifted_by: string | null };
+  assert.ok(liftedRow.lifted_at);
+  assert.equal(liftedRow.lifted_by, "admin-2");
+
+  const liftAgain = await liftPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", liftedBy: "admin-2" });
+  assert.equal(liftAgain.lifted, 0);
+
+  await assert.rejects(() => addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "  ", reason: "x", createdBy: "admin-1" }));
+  await assert.rejects(() => addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", reason: " ", createdBy: "admin-1" }));
+});
+
+test("a place override re-evaluates only that place in bounded batches and reports what remains", async () => {
+  const { sqlite, env, db, seedPlaced } = createStep3SurfaceEnv();
+  seedPlaced("obs-p1-a", "スズメ", "plc-1");
+  seedPlaced("obs-p1-b", "ヒヨドリ", "plc-1");
+  seedPlaced("obs-p1-c", "メジロ", "plc-1");
+  seedPlaced("obs-p2", "スズメ", "plc-2");
+  seedPlaced("obs-noplace", "スズメ", null);
+  for (const id of ["obs-p1-a", "obs-p1-b", "obs-p1-c", "obs-p2", "obs-noplace"]) await refreshPublicReadmodel(id, env);
+
+  const first = await addPublicSafetyOverrideAndReevaluate(env, { targetType: "place", targetKey: "plc-1", reason: "盗掘の報告", createdBy: "admin-1" }, { limit: 2 });
+  assert.equal(first.processed, 2);
+  assert.equal(first.remaining, 1);
+  assert.equal(first.nextCursor, "obs-p1-b");
+  assert.equal(readmodelRow(sqlite, "obs-p1-a"), undefined);
+  assert.equal(readmodelRow(sqlite, "obs-p1-b"), undefined);
+  assert.ok(readmodelRow(sqlite, "obs-p1-c"));
+
+  const refresh = (id: string) => refreshPublicReadmodel(id, env);
+  const second = await reevaluatePublicSafetyOverrideTarget(db, { targetType: "place", targetKey: "plc-1" }, refresh, { limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(second, { processed: 1, remaining: 0, nextCursor: null });
+  assert.equal(readmodelRow(sqlite, "obs-p1-c"), undefined);
+  assert.ok(readmodelRow(sqlite, "obs-p2"));
+  assert.ok(readmodelRow(sqlite, "obs-noplace"));
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM public_safety_overrides").get() as { n: number }).n, 1);
+
+  const lifted = await liftPublicSafetyOverrideAndReevaluate(env, { targetType: "place", targetKey: "plc-1", liftedBy: "admin-1" }, { limit: 500 });
+  assert.equal(lifted.processed, 3);
+  for (const id of ["obs-p1-a", "obs-p1-b", "obs-p1-c"]) assert.ok(readmodelRow(sqlite, id));
+});
+
+test("raising the gate version makes every published record with a rights row due for backfill again", async () => {
+  assert.equal(PUBLIC_SAFETY_GATE_VERSION, 2);
+  const { sqlite, env } = createStep2TestEnv();
+  const ids = ["obs-v1-a", "obs-v1-b", "obs-v1-c"];
+  seedObservation(sqlite, { id: "obs-v1-a", taxonLabel: "スズメ" });
+  seedObservation(sqlite, { id: "obs-v1-b", taxonLabel: "ヒヨドリ" });
+  seedObservation(sqlite, { id: "obs-v1-c", taxonLabel: "メジロ" });
+  for (const id of ids) {
+    sqlite.prepare(
+      "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count, partition_month, public_area_label) VALUES (?, '35.68,139.77', '2026-06-01T10:00:00Z', 'x', 1, '2026-06', '渋谷区')"
+    ).run(id);
+    sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = '{\"publicSafetyGateVersion\":1}' WHERE visit_id = ?").run(id);
+  }
+  insertOverride(sqlite, { id: "ovr-v2", targetType: "name_key", targetKey: "ヒヨドリ" });
+  seedObservation(sqlite, { id: "obs-current", taxonLabel: "ツバメ" });
+  sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = ? WHERE visit_id = 'obs-current'").run(JSON.stringify({ publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION }));
+  seedObservation(sqlite, { id: "obs-no-rights", taxonLabel: "カワセミ" });
+  sqlite.exec("DELETE FROM observation_data_rights WHERE visit_id = 'obs-no-rights'");
+
+  const tick1 = await runScheduledPublicSafetyGateBackfill(env, 2);
+  assert.deepEqual(tick1, { processed: 2, remaining: 1 });
+  const tick2 = await runScheduledPublicSafetyGateBackfill(env, 2);
+  assert.deepEqual(tick2, { processed: 1, remaining: 0 });
+  const tick3 = await runScheduledPublicSafetyGateBackfill(env, 2);
+  assert.deepEqual(tick3, { processed: 0, remaining: 0 });
+
+  for (const id of ids) assert.equal(rightsPayload(sqlite, id).publicSafetyGateVersion, 2);
+  assert.ok(readmodelRow(sqlite, "obs-v1-a"));
+  assert.equal(readmodelRow(sqlite, "obs-v1-b"), undefined);
+  assert.ok(readmodelRow(sqlite, "obs-v1-c"));
+  assert.equal(readmodelRow(sqlite, "obs-current"), undefined);
+  assert.equal(readmodelRow(sqlite, "obs-no-rights"), undefined);
 });

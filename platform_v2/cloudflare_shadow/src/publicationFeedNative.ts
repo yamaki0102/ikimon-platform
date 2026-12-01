@@ -1,4 +1,5 @@
 import { formatPublicDateOnly } from "./locationPrivacy";
+import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { isMeaningfulPublicObservationLabel } from "../../src/services/observationQualityGate";
 import {
   PUBLICATION_FEED_DEFINITIONS,
@@ -96,6 +97,7 @@ const PUBLICATION_FEED_NATIVE_SQL = `
        AND asset.exif_scrub_state = 'scrubbed'
        AND asset.public_ready_at IS NOT NULL
        AND asset.mime LIKE 'image/%'
+       AND ${publicMediaNotWithheldSql("asset.observation_id")}
        AND NOT (COALESCE(asset.width, 0) = 320 AND COALESCE(asset.height, 0) = 240 AND COALESCE(asset.bytes, 0) BETWEEN 1 AND 12000)
        AND NOT (COALESCE(asset.width, 0) = 1 AND COALESCE(asset.height, 0) = 1)
   ),
@@ -119,6 +121,7 @@ const PUBLICATION_FEED_NATIVE_SQL = `
        AND asset.exif_scrub_state = 'scrubbed'
        AND asset.public_ready_at IS NOT NULL
        AND asset.mime LIKE 'image/%'
+       AND ${publicMediaNotWithheldSql("asset.observation_id")}
        AND NOT (COALESCE(asset.width, 0) = 320 AND COALESCE(asset.height, 0) = 240 AND COALESCE(asset.bytes, 0) BETWEEN 1 AND 12000)
        AND NOT (COALESCE(asset.width, 0) = 1 AND COALESCE(asset.height, 0) = 1)
        AND EXISTS (

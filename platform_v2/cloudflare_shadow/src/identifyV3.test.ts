@@ -888,6 +888,7 @@ test("site filter: only in-polygon records (bbox corner outside the polygon is d
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, exact_lat REAL, exact_lng REAL, location_accuracy_m REAL, public_cell TEXT, public_area_label TEXT, visibility TEXT NOT NULL DEFAULT 'public', emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, exif_scrub_state TEXT, public_derivative_key TEXT, uploaded_at TEXT);
     CREATE TABLE observation_ai_review_targets (occurrence_id TEXT PRIMARY KEY, vernacular_name TEXT, scientific_name TEXT, ai_recommended_taxon_name TEXT, source_payload_json TEXT NOT NULL DEFAULT '{}');
     CREATE TABLE observation_identifications (identification_id TEXT PRIMARY KEY, occurrence_id TEXT NOT NULL, actor_user_id TEXT NOT NULL, proposed_name TEXT NOT NULL, is_current INTEGER NOT NULL DEFAULT 1, updated_at TEXT);

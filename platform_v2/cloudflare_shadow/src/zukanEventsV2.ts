@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { escapeHtml } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_EVENT_CSS, eventTiming, phaseChip, renderEventHero, EVENT_ICON_CAMERA, EVENT_ICON_SHARE, type EventPhase } from "./zukanEventUi";
@@ -303,20 +304,21 @@ export async function loadEventsV2Records(
   }
   if (drafts.length === 0) return empty;
 
-  const media = new Map<string, { vis: string; hidden: number; photo: string | null; owner: string | null }>();
+  const media = new Map<string, { vis: string; hidden: number; mediaWithheld: boolean; photo: string | null; owner: string | null }>();
   const obsIds = drafts.map((d) => d.observationId).filter((v): v is string => Boolean(v));
   if (obsIds.length > 0) {
     try {
       const res = await db
         .prepare(
           `SELECT o.observation_id, o.owner_user_id, COALESCE(o.visibility, 'private') AS vis, COALESCE(o.emergency_hidden, 0) AS hidden,
+                  CASE WHEN ${publicMediaNotWithheldSql("o.observation_id")} THEN 0 ELSE 1 END AS media_withheld,
                   (SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.processing_state = 'uploaded' AND a.public_derivative_key IS NOT NULL AND (a.mime IS NULL OR a.mime LIKE 'image/%') ORDER BY COALESCE(a.uploaded_at, '') DESC LIMIT 1) AS derivative_key
              FROM observations o WHERE o.observation_id IN (${obsIds.map(() => "?").join(", ")})`
         )
         .bind(...obsIds)
-        .all<{ observation_id: string; owner_user_id: string | null; vis: string; hidden: number; derivative_key: string | null }>();
+        .all<{ observation_id: string; owner_user_id: string | null; vis: string; hidden: number; media_withheld: number | null; derivative_key: string | null }>();
       for (const r of res.results ?? []) {
-        media.set(r.observation_id, { vis: r.vis, hidden: Number(r.hidden), owner: r.owner_user_id, photo: r.derivative_key ? `/${String(r.derivative_key).replace(/^\/+/, "")}` : null });
+        media.set(r.observation_id, { vis: r.vis, hidden: Number(r.hidden), mediaWithheld: Number(r.media_withheld ?? 0) === 1, owner: r.owner_user_id, photo: r.derivative_key ? `/${String(r.derivative_key).replace(/^\/+/, "")}` : null });
       }
     } catch { /* optional */ }
   }
@@ -328,7 +330,7 @@ export async function loadEventsV2Records(
     if (m && m.hidden === 1) continue;
     const mine = Boolean(viewerUserId && (d.actor === viewerUserId || m?.owner === viewerUserId));
     let photo: string | null = null;
-    if (m?.photo && (m.vis === "public" || mine) && !usedPhotos.has(m.photo)) {
+    if (m?.photo && ((m.vis === "public" && !m.mediaWithheld) || mine) && !usedPhotos.has(m.photo)) {
       photo = m.photo;
       usedPhotos.add(m.photo);
     }
