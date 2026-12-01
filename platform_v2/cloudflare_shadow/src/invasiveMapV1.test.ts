@@ -261,34 +261,25 @@ test("invasive faces carry back/share, per-species links, biosecurity link and n
   }
 });
 
-test("taraxacum-officinale renders map cells on the species page and in the cells payload", () => {
+test("taraxacum-officinale serves map cells in the payload and links the species page to the real map", () => {
   const records = buildInvasiveRecords([row("t1", "セイヨウタンポポ"), row("t2", "セイヨウタンポポ", "34.80,137.80")], { nowMs: NOW });
   const payload = mapCellsPayload(records, "taraxacum-officinale");
   assert.equal(payload.cells.length, 2);
   assert.equal(payload.cells[0]!.species[0]!.slug, "taraxacum-officinale");
   const html = renderInvasiveSpeciesPage({ slug: "taraxacum-officinale", records, lang: "ja", authenticated: false })!;
-  assert.match(html, /data-invasive-plot="1"/);
-  assert.equal((html.match(/<g><rect /g) ?? []).length, 2);
+  assert.doesNotMatch(html, /data-invasive-plot="1"/);
   assert.match(html, /map\?taxon_group=invasive&amp;species=taraxacum-officinale/);
 });
 
-test("found-places plot labels each cell with its municipality when uniform", () => {
+test("found-places section lists municipalities without an abstract plot", () => {
   const records = buildInvasiveRecords([
     row("p1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "掛川市"),
     row("p2", "ナガエツルノゲイトウ", "34.90,138.10", "2026-11-10T01:00:00Z", "袋井市"),
   ], { nowMs: NOW });
-  const cells = summarizeCells(records);
-  assert.equal(cells.find((c) => c.count === 1 && c.lat === 34.7)?.area, "掛川市");
   const html = renderInvasiveSpeciesPage({ slug: "alternanthera-philoxeroides", records, lang: "ja", authenticated: false })!;
-  assert.match(html, /data-invasive-plot="1"/);
-  assert.match(html, />掛川市<\/text>/);
-  assert.match(html, />袋井市<\/text>/);
-});
-
-test("found-places plot omits the municipality label when a cell mixes areas", () => {
-  const records = buildInvasiveRecords([
-    row("m1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "掛川市"),
-    row("m2", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "袋井市"),
-  ], { nowMs: NOW });
-  assert.equal(summarizeCells(records)[0]!.area, null);
+  assert.doesNotMatch(html, /data-invasive-plot="1"/);
+  assert.match(html, /見つかっている場所/);
+  assert.match(html, /掛川市/);
+  assert.match(html, /袋井市/);
+  assert.match(html, /地図で広がりを見る/);
 });
