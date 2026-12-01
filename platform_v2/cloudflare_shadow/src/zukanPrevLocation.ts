@@ -98,6 +98,7 @@ export async function handlePrevLocation(userId: string, db: PrevLocationDb): Pr
 
 export const ZUKAN_PREV_LOCATION_STYLES = `
   .zt-pl{display:inline-block;max-width:100%;min-width:0}
+  .zt-pl:has(> .zt-pl-card:not([hidden])){flex:1 1 100%}
   .zt-pl[hidden],.zt-pl [hidden]{display:none!important}
   .zt-pl-open{min-height:44px;padding:8px 16px;border:1.5px solid var(--teal,#143F2E);border-radius:14px;background:#fff;color:var(--teal,#143F2E);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
   .zt-pl-card{display:grid;gap:8px;margin-top:8px;padding:14px;border:1px solid var(--line,#d8ddd5);border-radius:16px;background:#fff;color:var(--ink,#17211B);min-width:0}

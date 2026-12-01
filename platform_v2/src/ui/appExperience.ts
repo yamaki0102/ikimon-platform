@@ -10,11 +10,11 @@ const labels = {
   es: ["Inicio", "Registros", "Capturar", "Lugares", "Participar", "Cuenta", "Ir al contenido", "Páginas principales"],
   "pt-br": ["Início", "Registros", "Capturar", "Lugares", "Participar", "Conta", "Ir ao conteúdo", "Páginas principais"],
 };
-const navLabels: Record<keyof typeof labels, Record<"lib" | "events" | "capture" | "places" | "me", string>> = {
-  ja: { lib: "ライブラリ", events: "イベント", capture: "撮る", places: "場所", me: "自分" },
-  en: { lib: "Library", events: "Events", capture: "Capture", places: "Places", me: "Me" },
-  es: { lib: "Biblioteca", events: "Eventos", capture: "Capturar", places: "Lugares", me: "Yo" },
-  "pt-br": { lib: "Biblioteca", events: "Eventos", capture: "Capturar", places: "Lugares", me: "Eu" },
+const navLabels: Record<keyof typeof labels, Record<"lib" | "events" | "capture" | "places" | "regions", string>> = {
+  ja: { lib: "ライブラリ", events: "イベント", capture: "撮る", places: "場所", regions: "地域" },
+  en: { lib: "Library", events: "Events", capture: "Capture", places: "Places", regions: "Regions" },
+  es: { lib: "Biblioteca", events: "Eventos", capture: "Capturar", places: "Lugares", regions: "Regiones" },
+  "pt-br": { lib: "Biblioteca", events: "Eventos", capture: "Capturar", places: "Lugares", regions: "Regiões" },
 };
 const loginLabels: Record<keyof typeof labels, string> = {
   ja: "ログイン",
@@ -33,8 +33,9 @@ const navIcons = {
   events: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/>',
   capture: '<path d="M14.5 5h-5L8 7H5.5A2.5 2.5 0 0 0 3 9.5v8A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-8A2.5 2.5 0 0 0 18.5 7H16z"/><circle cx="12" cy="13" r="3.4"/>',
   places: '<path d="M19 10.2c0 5-7 10.8-7 10.8S5 15.2 5 10.2a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/>',
-  me: '<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c.6-3.7 3.4-5.6 7-5.6s6.4 1.9 7 5.6"/>',
+  regions: '<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z"/><path d="M9 4v14M15 6v14"/>',
 } as const;
+const accountIcon = '<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c.6-3.7 3.4-5.6 7-5.6s6.4 1.9 7 5.6"/>';
 
 function normalizeAppLang(lang: string): keyof typeof labels {
   const lower = lang.toLowerCase();
@@ -60,7 +61,7 @@ export function appExperienceActiveIndex(path: string): number {
   if (pathname === "/record" || pathname.startsWith("/record/")) return 2;
   if (pathname === "/map" || pathname.startsWith("/map/") || pathname.startsWith("/places/")) return 3;
   if (pathname === "/community/events" || pathname.startsWith("/community/events/")) return 4;
-  if (pathname === "/profile" || pathname.startsWith("/profile/")) return 5;
+  if (pathname === "/regions" || pathname.startsWith("/regions/")) return 5;
   return -1;
 }
 
@@ -82,13 +83,13 @@ export function renderAppExperienceNavigation(lang: string, active: number, plac
   const prefix = `/${language}`;
   const guestLibraryPath = `${prefix}/`;
   const memberLibraryPath = `${prefix}/library`;
-  // Nav keys keep the historical index space used by callers: 0 home/library, 1 records, 2 capture, 3 places, 4 events, 5 me.
+  // Nav keys keep the historical index space used by callers: 0 home/library, 1 records, 2 capture, 3 places, 4 events, 5 regions.
   const items: Array<{ key: number; name: keyof typeof navIcons; href: string; library?: boolean }> = [
     { key: 0, name: "lib", href: member ? memberLibraryPath : guestLibraryPath, library: true },
     { key: 4, name: "events", href: `${prefix}/community/events` },
     { key: 2, name: "capture", href: `${prefix}/record` },
     { key: 3, name: "places", href: `${prefix}/map?tab=places` },
-    { key: 5, name: "me", href: `${prefix}/profile` },
+    { key: 5, name: "regions", href: `${prefix}/regions` },
   ];
   const order = placement === "header" ? [0, 1, 3, 4, 2] : [0, 1, 2, 3, 4];
   const navClass = placement === "bottom" ? "zukan-app-nav is-bottom global-record-launcher" : "zukan-app-nav is-header";
@@ -132,7 +133,7 @@ export function renderAppExperienceHeader(
   const brandSrc = options?.brandLockupSrc ? escapeAttr(options.brandLockupSrc) : "/assets/brand/zukan-lockup.svg";
   const loginRedirect = options?.currentPath ?? `${prefix}/profile`;
   const defaultAccountHtml = member
-    ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${navIcons.me}</svg></a>`
+    ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
     : `<a class="ik-ui-action zukan-app-account home-header-login site-login-link" href="${prefix}/login?redirect=${encodeURIComponent(loginRedirect)}">${loginLabels[language]}</a>`;
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
   return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div><a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="132" height="32"></a>${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;

@@ -819,11 +819,11 @@ test("primary mobile navigation is capture-first and keeps camera separate from 
   assert.match(launcher, />イベント<\/span>/);
   assert.match(launcher, />撮る<\/span>/);
   assert.match(launcher, />場所<\/span>/);
-  assert.match(launcher, />自分<\/span>/);
+  assert.match(launcher, />地域<\/span>/);
   assert.ok(launcher.indexOf(">ライブラリ</span>") < launcher.indexOf(">イベント</span>"));
   assert.ok(launcher.indexOf(">イベント</span>") < launcher.indexOf(">撮る</span>"));
   assert.ok(launcher.indexOf(">撮る</span>") < launcher.indexOf(">場所</span>"));
-  assert.ok(launcher.indexOf(">場所</span>") < launcher.indexOf(">自分</span>"));
+  assert.ok(launcher.indexOf(">場所</span>") < launcher.indexOf(">地域</span>"));
   assert.match(launcher, /data-global-record-trigger="photo"/);
   assert.doesNotMatch(launcher, /data-global-record-trigger="gallery"/);
   assert.match(launcher, /global-record-choice is-active[^>]+href="\/ja\/"[^>]*aria-current="page"/);
@@ -850,7 +850,9 @@ test("primary mobile navigation is capture-first and keeps camera separate from 
     currentPath: "/ja/profile",
   });
   const profileLauncher = profileHtml.match(/<nav class="[^"]*global-record-launcher"[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.match(profileLauncher, /aria-current="page"[^>]*>[\s\S]*?<span>自分<\/span>/);
+  assert.doesNotMatch(profileLauncher, /aria-current="page"/);
+  assert.match(profileLauncher, />地域<\/span>/);
+  assert.match(profileHtml, /class="site-account-icon" href="\/ja\/profile"/);
 });
 
 test("browse navigation gives active state to the matching destination", () => {
@@ -859,7 +861,7 @@ test("browse navigation gives active state to the matching destination", () => {
     { path: "/ja/map?tab=places", label: "場所" },
     { path: "/ja/records?view=mine", label: "ライブラリ" },
     { path: "/ja/community/events", label: "イベント" },
-    { path: "/ja/profile", label: "自分" },
+    { path: "/ja/regions", label: "地域" },
   ];
 
   for (const surface of surfaces) {
@@ -952,7 +954,7 @@ test("site shell localizes the mobile global record launcher", () => {
   assert.match(html, />Events<\/span>/);
   assert.match(html, />Capture<\/span>/);
   assert.match(html, />Places<\/span>/);
-  assert.match(html, />Me<\/span>/);
+  assert.match(html, />Regions<\/span>/);
   assert.match(html, /class="home-header-login site-login-link" href="\/en\/login\?redirect=%2Fprofile">Sign in</);
   assert.match(html, /Capture a record/);
   assert.match(html, /Choose from device/);

@@ -23712,6 +23712,9 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     .cf-record-saved-links a{display:flex;align-items:center;justify-content:center;min-height:52px;padding:8px 14px;border:1.5px solid var(--teal);border-radius:16px;background:white;color:var(--teal);text-decoration:none;font-weight:700;font-size:16px}
     .cf-record-saved-links a.is-primary{background:var(--teal);color:white}
     .cf-record-brand:focus-visible,.cf-record-pick:has(input:focus-visible),.cf-record-field :is(input,textarea):focus-visible,.cf-record-coordinates summary:focus-visible,.cf-record-submit button:focus-visible,.cf-record-photo button:focus-visible,.cf-record-add:focus-visible,.cf-record-zoom button:focus-visible,.cf-record-confirm-actions button:focus-visible{outline:2px solid var(--zukan-focus-outline);outline-offset:2px;box-shadow:0 0 0 4px var(--zukan-focus-yellow-300)}
+    .record-loc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+    .record-loc-actions #record-use-location{min-height:44px;padding:8px 16px;border:1.5px solid var(--teal);border-radius:14px;background:#fff;color:var(--teal);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+    .record-loc-actions a{white-space:nowrap}
     @media (max-width:520px){.cf-record-shell{width:calc(100% - 16px);margin-top:14px}.cf-record-hero h1{font-size:26px}.cf-record-coordinate-grid{grid-template-columns:1fr}.cf-record-header{padding:11px 12px}.cf-record-profile{max-width:46%}}
     ${APP_EXPERIENCE_STYLES}
     ${ZUKAN_RECORD_PLACE_TIME_STYLES}

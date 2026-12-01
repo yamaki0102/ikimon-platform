@@ -62,7 +62,8 @@ for (const language of ["ja", "en", "es", "pt-br"]) {
       assert.equal((guest.match(/aria-current="page"/g) ?? []).length, 1);
       assert.ok(guest.includes(`/${language}/`));
       assert.ok(member.includes(`/${language}/library`));
-      assert.ok(member.includes(`/${language}/profile`));
+      assert.ok(member.includes(`/${language}/regions`));
+      assert.ok(!member.includes(`/${language}/profile`));
       assert.ok(guest.includes(`/${language}/map?tab=places`));
       assert.ok(guest.includes(`/${language}/community/events`));
       assert.ok(guest.includes(`/${language}/record`));
