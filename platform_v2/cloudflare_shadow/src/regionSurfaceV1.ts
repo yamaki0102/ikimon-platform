@@ -175,6 +175,9 @@ export async function loadPlaceRegionArea(db: Db, placeId: string, normalize: (v
   } catch { return null; }
 }
 
+export const absenceNoteHtml = (lang: Lang = "ja"): string =>
+  `<p class="iv-note" data-absence-note="1">${tr(lang, "記録がない場所は、その種がいないことを示しません。", "A place with no records does not mean the species is absent there.")}</p>`;
+
 export function regionMapCardHtml(cells: readonly RegionCell[], mapHref: string, lang: Lang = "ja", copy?: { title: [string, string]; aria: [string, string]; note: [string, string] }): string {
   const parsed = cells.map((c) => ({ ...c, p: parseCell(c.cell), h: cellHalfStep(c.cell) })).filter((c): c is typeof c & { p: { lat: number; lng: number } } => c.p !== null);
   if (parsed.length === 0) return "";
@@ -302,6 +305,7 @@ export function renderRegionSurfacePage(options: {
     const invasiveCount = fineSpecies.filter((s) => s.invasiveSlug).length;
     shelves.push(`<section data-region-shelf="bio" id="rs-bio"><div class="rs-shelf-h"><h2>${tr(L, "生物", "Wildlife")}<small>${tr(L, "記録されている種", "Species recorded")} ${fineSpecies.length}</small></h2><a class="rs-all" href="${esc(`${base}/species`)}">${tr(L, "すべて見る", "See all")}</a></div>
     ${top.map((s) => speciesRow(s, photos.get(s.name) ?? null, prefix, L, options.speciesSurface)).join("")}
+    ${absenceNoteHtml(L)}
     ${options.invasiveAvailable && invasiveCount > 0 ? invasiveCallout(base, invasiveCount, L) : ""}</section>`);
   }
   if (data.placeTotal > 0) {
@@ -434,7 +438,7 @@ export function renderRegionSpeciesListPage(options: {
   const invasiveCount = fine.filter((s) => s.invasiveSlug).length;
   const callout = options.invasiveAvailable && invasiveCount > 0 ? invasiveCallout(base, invasiveCount, L) : "";
   const list = shown.length
-    ? `<p class="iv-note">${tr(L, "記録が多い順に並べています。", "Sorted by number of records.")}</p><div data-region-species-list="1">${shown.map((s) => speciesRow(s, photos.get(s.name) ?? null, prefix, L, options.speciesSurface)).join("")}</div>`
+    ? `<p class="iv-note">${tr(L, "記録が多い順に並べています。", "Sorted by number of records.")}</p>${absenceNoteHtml(L)}<div data-region-species-list="1">${shown.map((s) => speciesRow(s, photos.get(s.name) ?? null, prefix, L, options.speciesSurface)).join("")}</div>`
     : `<p class="rs-foot" data-region-empty="1">${tr(L, "この地域では、名前の確認が済んだ生きものの記録が、まだ集まっていません。", "No records of wildlife with confirmed names have been gathered in this area yet.")}</p><div class="rs-cta"><a class="iv-btn" href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>`;
   const coarseHtml = coarseShown.length
     ? `<section data-region-coarse="1"><div class="rs-shelf-h"><h2>${tr(L, "名前が大まかな記録", "Records with broad names")}<small>${tr(L, `${coarseShown.length}件`, plural(coarseShown.length, "name", "names"))}</small></h2></div><p class="iv-note">${tr(L, "科や目など、種まで確認できていない名前です。", "Names at family, order or similar level, not confirmed to species.")}</p>${coarseShown.map((s) => speciesRow(s, coarsePhotos.get(s.name) ?? null, prefix, L, false)).join("")}</section>`

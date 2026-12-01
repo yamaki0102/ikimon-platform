@@ -41,6 +41,7 @@ function setup() {
   );
   obs.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, observed_at TEXT, taxon_label TEXT, public_area_label TEXT, exact_lat REAL, exact_lng REAL);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, mime TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, event_code TEXT, title TEXT, organizer_user_id TEXT, started_at TEXT, ended_at TEXT);
     CREATE TABLE observation_event_participants (session_id TEXT, user_id TEXT);

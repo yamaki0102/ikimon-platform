@@ -2219,3 +2219,22 @@ test("record page links to the identify page for signed-in viewers and owners on
   const anon = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: false });
   assert.doesNotMatch(anon, /data-of-link="identify"/);
 });
+
+test("owner sees one line when the public side shows no photos, and visitors never see it", () => {
+  const options = {
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [{ mediaId: "asset-1", mediaKind: "photo" as const, url: "https://media.example/safe.jpg" }],
+    actionNonce: "nonce-media-withheld",
+    viewerAuthenticated: true,
+  };
+  const owner = renderObservationFirstRecordDetailHtml(detail, { ...options, ownerPublicMediaWithheld: true });
+  assert.equal((owner.match(/公開先では写真は出ていません/g) ?? []).length, 1);
+  assert.match(owner, /<img[^>]+https:\/\/media\.example\/safe\.jpg/);
+  const ownerOrdinary = renderObservationFirstRecordDetailHtml(detail, options);
+  assert.doesNotMatch(ownerOrdinary, /公開先では写真は出ていません/);
+  const visitor = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...options, media: [], ownerPublicMediaWithheld: true });
+  assert.doesNotMatch(visitor, /公開先では写真は出ていません/);
+  assert.doesNotMatch(visitor, /<img[^>]+media\.example/);
+});

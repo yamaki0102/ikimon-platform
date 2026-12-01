@@ -41,6 +41,7 @@ function setup() {
   );
   obs.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, observed_at TEXT, taxon_label TEXT, public_area_label TEXT, note TEXT, visibility TEXT, exact_lat REAL, exact_lng REAL);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, mime TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT);
   `);
   obs.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, taxon_label, public_area_label, note, visibility) VALUES (?,?,?,?,?,?,?)").run("o1", "u1", "2026-11-20T09:00:00.000Z", "朝の光のクスノキ", "連理の木の下で", "朝のクスノキ", "public");

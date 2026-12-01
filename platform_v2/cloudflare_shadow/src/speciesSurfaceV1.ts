@@ -3,7 +3,7 @@ import { regionPath } from "./regionSlugs";
 import { INVASIVE_LEARN_PATH, classifyInvasive } from "./mapInvasive";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { inferTaxonGroupForLabel, resolveTaxonGroups } from "./zukanMapTaxonGroup";
-import { EXTRA_CSS, GROUP_LABELS, isHigherRankName, regionMapCardHtml, type RegionCell } from "./regionSurfaceV1";
+import { EXTRA_CSS, GROUP_LABELS, absenceNoteHtml, isHigherRankName, regionMapCardHtml, type RegionCell } from "./regionSurfaceV1";
 
 export const SPECIES_SURFACE_V1_FLAG = "SPECIES_SURFACE_V1_ENABLED";
 
@@ -176,7 +176,7 @@ export function renderSpeciesSurfacePage(options: {
     <h1 class="iv-title iv-nb" style="white-space:normal">${esc(data.name)}</h1>
     ${data.scientificName ? `<div class="iv-sci"><i>${esc(data.scientificName)}</i></div>` : ""}
     <section data-species-part="basic"><div class="iv-h"><span>${tr(L, "基本情報", "Basic information")}</span></div>${basic}</section>
-    <section data-species-part="records"><div class="iv-h"><span>${tr(L, "記録と分布", "Records and distribution")}</span></div>${mapCard}
+    <section data-species-part="records"><div class="iv-h"><span>${tr(L, "記録と分布", "Records and distribution")}</span></div>${mapCard}${absenceNoteHtml(L)}
       ${areaRows ? `<div class="iv-h"><span>${tr(L, "記録がある地域", "Regions with records")}</span><span class="iv-cnt">${tr(L, `${data.areas.length}か所`, plural(data.areas.length, "area", "areas"))}</span></div><div>${areaRows}</div>` : ""}
       <div class="iv-h"><span>${tr(L, "最近の記録", "Recent records")}</span></div><div data-species-recent="1">${recentRows}</div>
     </section>

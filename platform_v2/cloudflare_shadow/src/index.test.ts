@@ -32545,6 +32545,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
       visibility TEXT,
       emergency_hidden INTEGER DEFAULT 0
     );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (
       asset_id TEXT PRIMARY KEY,
       observation_id TEXT NOT NULL,

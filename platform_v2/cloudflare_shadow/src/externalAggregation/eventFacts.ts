@@ -1,5 +1,5 @@
 import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
-import { publicReadmodelGateSql } from "../publicSafetyGate";
+import { publicMediaNotWithheldSql, publicReadmodelGateSql } from "../publicSafetyGate";
 
 export const EXT_EVENTS_V2_FLAG = "EXT_EVENTS_V2_ENABLED";
 
@@ -293,6 +293,7 @@ export async function loadSafeObservationRowsForPlaces(
              JOIN observations o ON o.observation_id = m.record_id
              LEFT JOIN asset_ledger a ON a.observation_id = o.observation_id
               AND a.exif_scrub_state = 'scrubbed'
+              AND ${publicMediaNotWithheldSql("a.observation_id")}
               AND COALESCE(a.mime, 'image/') LIKE 'image/%'
             WHERE m.place_id IN (SELECT value FROM json_each(?1))
               AND m.membership_state = 'confirmed'

@@ -33,6 +33,8 @@ test("region page shows only shelves with content and never repeats a photo", ()
   const html = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: true, invasiveAvailable: true });
   assert.match(html, /data-region-shelf="bio"/);
   assert.doesNotMatch(html, /data-region-shelf="places"/);
+  assert.equal((html.match(/記録がない場所は、その種がいないことを示しません。/g) ?? []).length, 1);
+  assert.match(html, /data-region-shelf="bio"[\s\S]*data-absence-note="1"/);
   assert.doesNotMatch(html, /data-region-shelf="events"/);
   assert.match(html, /data-region-guide="1"/);
   assert.match(html, /\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82\/species/);
@@ -56,12 +58,14 @@ test("region page shelves for places and events appear with real rows", () => {
 test("species list filters by group and shows the empty state", () => {
   const all = renderRegionSpeciesListPage({ data: sample(), group: null, lang: "ja", authenticated: false });
   assert.match(all, /data-region-chips="1"/);
+  assert.equal((all.match(/記録がない場所は、その種がいないことを示しません。/g) ?? []).length, 1);
   assert.match(all, /カワセミ/);
   const plants = renderRegionSpeciesListPage({ data: sample(), group: "plant", lang: "ja", authenticated: false });
   assert.doesNotMatch(plants, /カワセミ/);
   assert.match(plants, /ナガエツルノゲイトウ/);
   const empty = renderRegionSpeciesListPage({ data: sample({ species: [] }), group: null, lang: "ja", authenticated: false });
   assert.match(empty, /data-region-empty="1"/);
+  assert.doesNotMatch(empty, /data-absence-note/);
   assert.doesNotMatch(empty, /data-region-chips/);
   assert.equal(regionSurfaceHasContent(sample({ species: [], recordTotal: 0 })), false);
 });
