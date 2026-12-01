@@ -201,6 +201,7 @@ export function renderExtEventDetailPage(options: {
   </div>`;
 
   return shell({
+    activeNav: "regions",
     seo: {
       title: tr(L, `${d.title} | ZUKAN`, `${d.title} | ZUKAN`),
       description: tr(L, `${jstDateLabel(L, d.starts_at)}${venueLine ? ` ${venueLine}` : ""}の行事。出典：${d.source.source_name}。`, `Event on ${jstDateLabel(L, d.starts_at)}${venueLine ? ` at ${venueLine}` : ""}. Source: ${d.source.source_name}.`),

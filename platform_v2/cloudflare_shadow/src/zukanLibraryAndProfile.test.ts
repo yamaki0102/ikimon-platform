@@ -58,7 +58,8 @@ test("profile hub (I1) renders in common ZUKAN shell with library, events, and s
   const html = renderZukanProfileHubPage({ lang: "ja", displayName: "テスト花子" });
 
   assert.match(html, /class="zt-shell"/);
-  assert.match(html, /href="\/ja\/profile" aria-current="page"/);
+  assert.match(html, /href="\/ja\/profile"/);
+  assert.match(html, /href="\/ja\/regions">/);
   assert.match(html, /data-testid="self-control-hub"/);
   assert.match(html, /data-testid="profile-heading">テスト花子<\/h1>/);
   assert.match(html, /href="\/ja\/library"/);

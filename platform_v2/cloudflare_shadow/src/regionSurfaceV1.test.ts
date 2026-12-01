@@ -304,3 +304,10 @@ test("region page quick nav links to the shelves that exist on the page", () => 
   assert.match(html, /<section data-region-shelf="bio" id="rs-bio"/);
   assert.doesNotMatch(html, /href="#rs-events"/);
 });
+
+test("region page bottom nav highlights regions and offers no profile tab", () => {
+  const html = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: true, displayName: "確認用" });
+  assert.match(html, /<a class="zt-nav-item" href="\/ja\/regions" aria-current="page">/);
+  assert.doesNotMatch(html, /<a class="zt-nav-item" href="\/ja\/profile">/);
+  assert.match(html, /<a class="zt-avatar" href="\/ja\/profile" aria-label="自分">確<\/a>/);
+});

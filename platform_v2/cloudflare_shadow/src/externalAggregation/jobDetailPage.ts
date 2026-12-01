@@ -99,6 +99,7 @@ export function renderExtJobDetailPage(options: {
   </div>`;
 
   return shell({
+    activeNav: "regions",
     seo: {
       title: `${d.title} | ZUKAN`,
       description: tr(L, `${area}の募集。出典：${primary.source_name}。`, `Opening in ${area}. Source: ${primary.source_name}.`),

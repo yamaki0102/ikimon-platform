@@ -359,6 +359,7 @@ export function renderRegionEventsPage(options: {
     ${content}
   </div>`;
   return shell({
+    activeNav: "regions",
     seo: {
       title: tr(L, `${area}のまちの行事 | ZUKAN`, `Events in ${area} | ZUKAN`),
       description: tr(L, `${area}で開かれる行事の一覧。市や施設が公開している情報から集めています。`, `Upcoming events in ${area}, gathered from information published by the city and venues.`),

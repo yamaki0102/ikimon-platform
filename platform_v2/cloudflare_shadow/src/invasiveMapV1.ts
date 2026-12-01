@@ -402,12 +402,13 @@ export function shell(options: {
   body: string;
   cspNonce?: string | null;
   script?: string;
+  activeNav?: "places" | "regions" | "events" | "library" | "profile" | "none";
 }): string {
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
   const nonceAttr = options.cspNonce ? ` nonce="${esc(options.cspNonce)}"` : "";
   const chrome = renderZukanChrome({
     lang: options.lang,
-    activeNav: "places",
+    activeNav: options.activeNav ?? "places",
     authenticated: options.authenticated,
     displayName: options.displayName,
     pathname: options.pathname,

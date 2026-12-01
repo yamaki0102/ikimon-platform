@@ -338,6 +338,7 @@ export function renderTownPage(options: {
     ? [data.recordTotal > 0 ? `記録${data.recordTotal}件` : "", data.speciesTotal > 0 ? `生きもの${data.speciesTotal}種` : "", data.placeTotal > 0 ? `場所${data.placeTotal}か所` : ""].filter(Boolean)
     : [data.recordTotal > 0 ? `${data.recordTotal} records` : "", data.placeTotal > 0 ? `${data.placeTotal} places` : ""].filter(Boolean);
   return shell({
+    activeNav: "regions",
     seo: {
       title: tr(L, `${face}の記録・場所 | ZUKAN`, `Records and places in ${face} | ZUKAN`),
       description: tr(L, `${full}の記録と場所。${parts.join("、")}。ZUKANの公開記録から集めています。`, `Records and places in ${full}: ${parts.join(", ")}. Gathered from public records on ZUKAN.`),

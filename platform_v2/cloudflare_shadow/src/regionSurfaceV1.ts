@@ -384,6 +384,7 @@ export function renderRegionSurfacePage(options: {
     ? `${data.area}の生きものと場所。${parts.join("、")}。ZUKANの公開記録から集めています。`
     : `Wildlife and places in ${data.area}: ${parts.join(", ")}. Gathered from public records on ZUKAN.`;
   return shell({
+    activeNav: "regions",
     seo: { title: tr(L, `${data.area}の生きもの・場所 | ZUKAN`, `Wildlife and places in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: data.area,
     extraCss: (shelfV2 ? EXTRA_CSS + EVENT_V2_CSS : extShelf ? EXTRA_CSS + EXT_SHELF_CSS : EXTRA_CSS) + (data.categories?.entries.length ? PLACE_CATEGORY_CSS : "") + (data.season ? REGION_SEASON_CSS : "") + (jobShelf ? JOB_CSS : ""),
@@ -452,6 +453,7 @@ export function renderRegionSpeciesListPage(options: {
     ? `${data.area}で記録されている生きもの${fine.length}種の一覧。ZUKANの公開記録から。`
     : `${plural(fine.length, "species", "species")} recorded in ${data.area}. From public records on ZUKAN.`;
   return shell({
+    activeNav: "regions",
     seo: { title: tr(L, `${data.area}の生きもの一覧 | ZUKAN`, `Wildlife in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area, "/species"), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: tr(L, `${data.area}の生物`, `Wildlife in ${data.area}`),
     extraCss: EXTRA_CSS,
@@ -527,6 +529,7 @@ export function renderRegionIndexPage(options: {
   </div>`;
   const description = tr(L, "ZUKANの公開記録がある地域の一覧。地域ごとの生きものと場所を見られます。", "Areas with public records on ZUKAN. Browse wildlife and places by region.");
   return shell({
+    activeNav: "regions",
     seo: { title: tr(L, "地域から探す | ZUKAN", "Explore by region | ZUKAN"), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: "/regions", image: null },
     title: tr(L, "地域から探す", "Explore by region"),
     extraCss: EXTRA_CSS + INDEX_CSS,
