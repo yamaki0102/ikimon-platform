@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { addPublicSafetyOverrideAndReevaluate, liftPublicSafetyOverrideAndReevaluate, queryPublicMapRows, refreshPublicReadmodel, runScheduledPublicSafetyGateBackfill } from "./index";
+import { addPublicSafetyOverrideAndReevaluate, liftPublicSafetyOverrideAndReevaluate, queryPublicMapRows, refreshPublicReadmodel, runScheduledPublicSafetyGateBackfill, updateCompatibleOccurrenceLocation } from "./index";
 import {
   PUBLIC_MEDIA_WITHHELD_ASSET_COUNT,
   PUBLIC_SAFETY_GATE_VERSION,
@@ -1233,4 +1233,62 @@ test("a sensitive record with a rights row keeps its generalization statement in
   assert.equal(cleared.dataGeneralizations, undefined);
   assert.equal(cleared.coordinateUncertaintyInMeters, undefined);
   assert.equal(cleared.keep, "me");
+});
+
+test("a location edit keeps the readmodel cell at the gate's 10km rounding before the queued refresh runs", async () => {
+  const { sqlite, env } = createTestEnv();
+  sqlite.exec(`
+    CREATE TABLE observation_detail_edit_events (
+      edit_id TEXT PRIMARY KEY,
+      observation_id TEXT,
+      actor_user_id TEXT,
+      edit_kind TEXT,
+      payload_json TEXT
+    );
+    CREATE TABLE outbox (
+      outbox_id TEXT PRIMARY KEY,
+      topic TEXT,
+      target_id TEXT,
+      payload_json TEXT,
+      partition_month TEXT
+    );
+  `);
+  const obsDb = (env as unknown as { OBS_DB: { batch?: (statements: Array<{ run(): Promise<unknown> }>) => Promise<unknown[]> } }).OBS_DB;
+  obsDb.batch = async (statements) => {
+    const results: unknown[] = [];
+    for (const statement of statements) results.push(await statement.run());
+    return results;
+  };
+  const cellOf = (table: string, id: string) =>
+    sqlite.prepare(`SELECT public_cell, public_area_label FROM ${table} WHERE observation_id = ?`).get(id) as
+      { public_cell: string; public_area_label: string | null } | undefined;
+
+  seedObservation(sqlite, { id: "obs-edit-coarse", taxonLabel: "タンチョウ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  seedObservation(sqlite, { id: "obs-edit-plain", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  seedObservation(sqlite, { id: "obs-edit-ident", taxonLabel: null, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare(
+    "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-edit', 'occ:obs-edit-ident:0', 'user-2', 'タンチョウ', 'support', 1)"
+  ).run();
+  for (const id of ["obs-edit-coarse", "obs-edit-plain", "obs-edit-ident"]) await refreshPublicReadmodel(id, env);
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-coarse")?.public_cell, "35.7,139.8");
+
+  for (const id of ["obs-edit-coarse", "obs-edit-plain", "obs-edit-ident"]) {
+    const response = await updateCompatibleOccurrenceLocation(id, { userId: "user-1" }, { latitude: 43.0621, longitude: 141.3644 }, env);
+    assert.equal(response.status, 200);
+    assert.equal(cellOf("observations", id)?.public_cell, "43.06,141.36");
+    assert.equal(cellOf("observations", id)?.public_area_label, null);
+    assert.equal(cellOf("readmodel_public_observations", id)?.public_area_label, null);
+  }
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-coarse")?.public_cell, "43.1,141.4");
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-ident")?.public_cell, "43.1,141.4");
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-plain")?.public_cell, "43.06,141.36");
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM outbox WHERE topic = 'readmodel.refresh'").get() as { n: number }).n,
+    3
+  );
+
+  for (const id of ["obs-edit-coarse", "obs-edit-plain", "obs-edit-ident"]) await refreshPublicReadmodel(id, env);
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-coarse")?.public_cell, "43.1,141.4");
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-ident")?.public_cell, "43.1,141.4");
+  assert.equal(cellOf("readmodel_public_observations", "obs-edit-plain")?.public_cell, "43.06,141.36");
 });
