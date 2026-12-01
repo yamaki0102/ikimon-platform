@@ -38,8 +38,12 @@ export type AreaDecision = {
 };
 
 export const AREA_BACKFILL_CANDIDATE_SQL = `SELECT o.observation_id, o.public_cell, o.visibility, o.emergency_hidden, o.taxon_label,
-  (SELECT group_concat(i.proposed_name, '|') FROM observation_identifications i
-    WHERE i.is_current = 1 AND i.occurrence_id IN ('occ:' || o.observation_id || ':0', o.observation_id)) AS names,
+  COALESCE((SELECT group_concat(i.proposed_name, '|') FROM observation_identifications i
+    WHERE i.is_current = 1 AND i.occurrence_id IN ('occ:' || o.observation_id || ':0', o.observation_id)), '')
+  || '|' || COALESCE((SELECT group_concat(COALESCE(k.proposed_name, '') || '|' || COALESCE(k.proposed_scientific_name, '') || '|' || COALESCE(k.accepted_name, ''), '|')
+    FROM observation_identification_claims k WHERE k.observation_id = o.observation_id), '')
+  || '|' || COALESCE((SELECT group_concat(COALESCE(a.scientific_name, '') || '|' || COALESCE(a.vernacular_name, '') || '|' || COALESCE(a.candidate_scientific_name, '') || '|' || COALESCE(a.candidate_vernacular_name, '') || '|' || COALESCE(a.ai_recommended_taxon_name, ''), '|')
+    FROM observation_ai_review_targets a WHERE a.occurrence_id IN ('occ:' || o.observation_id || ':0', o.observation_id)), '') AS names,
   o.public_area_label AS obs_label,
   CASE WHEN r.observation_id IS NULL THEN 0 ELSE 1 END AS rm_exists,
   r.public_area_label AS rm_label,
@@ -181,6 +185,9 @@ export function decideAreaLabel(
 
   const existing = normalizeSafePublicAreaLabelCandidate(row.obs_label);
   if (!isEmpty(row.obs_label)) {
+    if (tier === "coarse" && Number(row.rm_exists ?? 0) === 1 && isEmpty(row.rm_label)) {
+      return skip(row, "sensitive_coarse_readmodel_cleared", { cell: cell.key, tier });
+    }
     if (existing && Number(row.rm_exists ?? 0) === 1 && isEmpty(row.rm_label)) {
       return {
         observationId: row.observation_id, action: "sync_readmodel", reason: "readmodel_empty_obs_has_label", label: existing,
