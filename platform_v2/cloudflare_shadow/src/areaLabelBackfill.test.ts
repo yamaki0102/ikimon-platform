@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   AREA_BACKFILL_ACTIVE_LIST_VERSION_SQL,
+  AREA_BACKFILL_CANDIDATE_SQL,
   buildAreaBackfillSensitiveTaxaSql,
   buildAreaBackfillSql,
   buildAreaPreviewCsv,
@@ -61,6 +62,53 @@ test("観察側にあって読み取りモデルが空なら読み取りモデ�
   const sql = buildAreaBackfillSql([d]).updates;
   assert.match(sql, /UPDATE readmodel_public_observations/u);
   assert.doesNotMatch(sql, /UPDATE observations/u);
+});
+
+test("10km に丸める種の記録は読み取りモデルの同期対象から外す（通常の記録は従来どおり）", () => {
+  const tiers = new Map<string, SensitiveTier>([["ヤンバルクイナ", "coarse"]]);
+  const coarse = decideAreaLabel(row({ taxon_label: "ヤンバルクイナ", obs_label: "名護市" }), cells({}), tiers);
+  assert.equal(coarse.action, "skip");
+  assert.equal(coarse.reason, "sensitive_coarse_readmodel_cleared");
+  assert.equal(coarse.tier, "coarse");
+  assert.equal(coarse.fillReadmodel, false);
+  const viaName = decideAreaLabel(row({ taxon_label: "同定待ち", names: "||ヤンバルクイナ|", obs_label: "名護市" }), cells({}), tiers);
+  assert.equal(viaName.action, "skip");
+  const prefectureOnly = decideAreaLabel(row({ taxon_label: "ヤンバルクイナ", obs_label: "沖縄県" }), cells({}), tiers);
+  assert.equal(prefectureOnly.action, "skip");
+  const normal = decideAreaLabel(row({ obs_label: "名護市" }), cells({}), tiers);
+  assert.equal(normal.action, "sync_readmodel");
+  assert.equal(normal.label, "名護市");
+  const { updates, statementCount } = buildAreaBackfillSql([coarse, viaName, prefectureOnly, normal]);
+  assert.equal(statementCount, 1);
+  assert.match(updates, /UPDATE readmodel_public_observations SET public_area_label = '名護市'/u);
+  assert.equal(decideAreaLabel(row({ taxon_label: "ヤンバルクイナ", obs_label: "名護市", rm_label: "沖縄県" }), cells({}), tiers).reason, "already_labeled");
+});
+
+test("候補SQLはゲートと同じ範囲の名前（現在の同定・同定の主張・AIの候補）を集める", (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, public_cell TEXT, visibility TEXT, emergency_hidden INTEGER, taxon_label TEXT, public_area_label TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT);
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, risk_lane TEXT, audience_scope TEXT, public_precision TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE observation_identifications (occurrence_id TEXT, proposed_name TEXT, is_current INTEGER);
+    CREATE TABLE observation_identification_claims (observation_id TEXT, proposed_name TEXT, proposed_scientific_name TEXT, accepted_name TEXT);
+    CREATE TABLE observation_ai_review_targets (occurrence_id TEXT PRIMARY KEY, scientific_name TEXT, vernacular_name TEXT, candidate_scientific_name TEXT, candidate_vernacular_name TEXT, ai_recommended_taxon_name TEXT);
+    INSERT INTO observations VALUES ('a', '26.64,127.97', 'public', 0, '同定待ち', '名護市'), ('b', '26.64,127.97', 'public', 0, '同定待ち', '名護市'),
+      ('c', '26.64,127.97', 'public', 0, '同定待ち', '名護市'), ('d', '26.64,127.97', 'public', 0, '同定待ち', '名護市'), ('e', '26.64,127.97', 'public', 0, 'ヒヨドリ', '名護市');
+    INSERT INTO readmodel_public_observations VALUES ('a', NULL), ('b', NULL), ('c', NULL), ('d', NULL), ('e', NULL);
+    INSERT INTO observation_identifications VALUES ('occ:a:0', 'ヤンバルクイナ', 1), ('occ:e:0', 'ヤンバルクイナ', 0);
+    INSERT INTO observation_identification_claims VALUES ('b', '鳥', NULL, 'ヤンバルクイナ'), ('c', '鳥', 'Hypotaenidia okinawae', NULL);
+    INSERT INTO observation_ai_review_targets VALUES ('occ:d:0', NULL, NULL, NULL, 'ヤンバルクイナ', NULL);
+  `);
+  const rows = db.prepare(AREA_BACKFILL_CANDIDATE_SQL).all() as unknown as AreaBackfillRow[];
+  const tiers = new Map<string, SensitiveTier>([["ヤンバルクイナ", "coarse"], ["hypotaenidia okinawae", "coarse"]]);
+  const decisions = rows.map((r) => decideAreaLabel(r, cells({}), tiers));
+  assert.deepEqual(decisions.map((d) => [d.observationId, d.action, d.tier]), [
+    ["a", "skip", "coarse"], ["b", "skip", "coarse"], ["c", "skip", "coarse"], ["d", "skip", "coarse"], ["e", "sync_readmodel", "none"],
+  ]);
+  assert.equal(buildAreaBackfillSql(decisions).statementCount, 1);
 });
 
 test("非公開・緊急非表示・撤回・安全ゲート・セル不明・海外は埋めない", () => {
