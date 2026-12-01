@@ -271,3 +271,24 @@ test("taraxacum-officinale renders map cells on the species page and in the cell
   assert.equal((html.match(/<g><rect /g) ?? []).length, 2);
   assert.match(html, /map\?taxon_group=invasive&amp;species=taraxacum-officinale/);
 });
+
+test("found-places plot labels each cell with its municipality when uniform", () => {
+  const records = buildInvasiveRecords([
+    row("p1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "掛川市"),
+    row("p2", "ナガエツルノゲイトウ", "34.90,138.10", "2026-11-10T01:00:00Z", "袋井市"),
+  ], { nowMs: NOW });
+  const cells = summarizeCells(records);
+  assert.equal(cells.find((c) => c.count === 1 && c.lat === 34.7)?.area, "掛川市");
+  const html = renderInvasiveSpeciesPage({ slug: "alternanthera-philoxeroides", records, lang: "ja", authenticated: false })!;
+  assert.match(html, /data-invasive-plot="1"/);
+  assert.match(html, />掛川市<\/text>/);
+  assert.match(html, />袋井市<\/text>/);
+});
+
+test("found-places plot omits the municipality label when a cell mixes areas", () => {
+  const records = buildInvasiveRecords([
+    row("m1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "掛川市"),
+    row("m2", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "袋井市"),
+  ], { nowMs: NOW });
+  assert.equal(summarizeCells(records)[0]!.area, null);
+});
