@@ -11,6 +11,7 @@ import {
 } from "./gbifDwcaExport.js";
 import { createGbifHttpMatcher, decideTaxonMatch, loadLatestMatches, refreshTaxonMatches, storeTaxonMatch, type RawGbifMatch, type TaxonMatcher } from "./gbifTaxonMatch.js";
 import { computePublicLocationView } from "./locationPrivacy.js";
+import { applyCoarsenedPublicCell, generalizationForPublishedCell, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb } from "./publicSafetyGate.js";
 import { cellGridDeg, disclosePublicLocation, publicDateJst, publicRadiusM, radiusLabelJa } from "./recordPublicLocation.js";
 
 const migration = (name: string) => readFileSync(path.join(process.cwd(), "migrations", "observations", name), "utf8");
@@ -26,10 +27,14 @@ const FACE_SAFE = JSON.stringify({
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function openDb(): DatabaseSync {
+function openDb(over: { safetySchema?: boolean } = {}): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
   for (const file of ["0001_observation_write_contract.sql", "0004_public_derivative_gate.sql", "0012_public_derivative_binary_verification.sql", "0023_observation_identification_disputes.sql", "0030_observation_data_rights.sql", "0043_civic_observation_contexts.sql", "0067_record_observation_foundation.sql", "0085_gbif_export.sql"]) db.exec(migration(file));
+  if (over.safetySchema !== false) {
+    db.exec(migration("0097_public_safety_collection_risk_overrides.sql"));
+    db.exec("CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);");
+  }
   return db;
 }
 
@@ -502,4 +507,167 @@ test("taxon matching: only exact accepted matches are adopted; results are versi
   const http = createGbifHttpMatcher((async (url: string) => { urls.push(url); return new Response(JSON.stringify(CROW), { status: 200 }); }) as unknown as typeof fetch);
   assert.equal((await http.match({ name: "Corvus macrorhynchos", rank: "species" }))!.matchType, "EXACT");
   assert.match(urls[0]!, /^https:\/\/api\.gbif\.org\/v1\/species\/match\?name=Corvus\+macrorhynchos&strict=true&rank=SPECIES$/);
+});
+
+const gateDbOf = (db: DatabaseSync): PublicSafetyGateDb => ({
+  prepare: (sql) => ({
+    bind: (...values) => ({
+      first: async <T>() => (db.prepare(sql).get(...(values as Array<string | number | null>)) ?? null) as T | null,
+      all: async <T>() => ({ results: db.prepare(sql).all(...(values as Array<string | number | null>)) as T[] }),
+    }),
+  }),
+});
+
+function addSensitiveTaxon(db: DatabaseSync, nameKey: string, tier: string, collectionRisk = 0) {
+  db.prepare("INSERT OR IGNORE INTO gbif_sensitive_list_versions (list_version, status, activated_at) VALUES ('v-gate', 'active', '2026-11-01')").run();
+  db.exec("PRAGMA ignore_check_constraints = ON;");
+  db.prepare("INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier, collection_risk) VALUES ('v-gate', ?, ?, ?)").run(nameKey, tier, collectionRisk);
+  db.exec("PRAGMA ignore_check_constraints = OFF;");
+}
+
+function addOverride(db: DatabaseSync, id: string, targetType: "name_key" | "place", targetKey: string) {
+  db.prepare("INSERT INTO public_safety_overrides (id, target_type, target_key, reason, created_by, created_at) VALUES (?, ?, ?, 'test', 'admin-1', 1)").run(id, targetType, targetKey);
+}
+
+async function buildWithDbList(db: DatabaseSync): Promise<GbifEditionBuild> {
+  return build(db, { sensitive: (await loadActiveSensitiveList(dbOf(db))) ?? ACTIVE_LIST });
+}
+
+async function sceneWithPhotos(db: DatabaseSync) {
+  await eligibleScene(db);
+  db.prepare("UPDATE record_observations SET count_mode = 'exact', count_value = 3 WHERE observation_id = ?").run(uuid(1));
+  addAsset(db, "rec-1", "asset-01"); addAsset(db, "rec-1", "asset-02");
+  linkMedia(db, uuid(1), "asset-01"); linkMedia(db, uuid(1), "asset-02");
+  assert.equal((await consent(db, "rec-1", "media", "on", { assetId: "asset-01" }))!.status, 200);
+  assert.equal((await consent(db, "rec-1", "media", "on", { assetId: "asset-02" }))!.status, 200);
+}
+
+const NORMAL_OCCURRENCE_ROW = "urn:uuid:00000000-0000-4000-8000-000000000001\tHumanObservation\tpresent\t2026-11-10\tJP\t35.68\t139.77\tWGS84\t800\tCorvus macrorhynchos\tspecies\tAnimalia\tChordata\tAves\tPasseriformes\tCorvidae\tCorvus\thttps://www.gbif.org/species/2482468\tハシブトガラス\t3\tあおぞら\tcommunity consensus\thttps://creativecommons.org/licenses/by/4.0/\tあおぞら\thttps://zukan.earth/ja/observations/rec-1\tCoordinates replaced by the center of a public grid cell (about 1 km); event date given to the day.\tOriginal coordinates, time of day and detailed place names are withheld.\t2026-12-01";
+const NORMAL_MEDIA_ROWS = [
+  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-01.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by-nc/4.0/\tあおぞら",
+  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-02.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by-nc/4.0/\tあおぞら",
+];
+const NORMAL_ROW_DIGEST = "ea1f63f5496d50241b7f035464ad42b04719bcb01e6fb2de9bbdf479902c20ae";
+
+test("safety gate: a record the gate does not touch is exported byte for byte as before the gate was wired in", async () => {
+  const db = openDb();
+  await sceneWithPhotos(db);
+  addSensitiveTaxon(db, "grus japonensis", "coarse", 1);
+  addOverride(db, "ovr-other", "name_key", "ミゾゴイ");
+  addOverride(db, "ovr-other-place", "place", "plc-elsewhere");
+  for (const edition of [await build(db), await buildWithDbList(db)]) {
+    assert.deepEqual(lines(edition.files["occurrence.txt"]).slice(1), [NORMAL_OCCURRENCE_ROW]);
+    assert.deepEqual(lines(edition.files["multimedia.txt"]).slice(1), NORMAL_MEDIA_ROWS);
+    assert.equal(edition.rows[0]!.digest, NORMAL_ROW_DIGEST);
+    assert.equal(edition.rows[0]!.mediaCount, 2);
+    assert.deepEqual(edition.held, []);
+  }
+});
+
+test("safety gate: an active override on the species or the place removes the occurrence row and its photos; lifting restores them", async () => {
+  for (const [targetType, targetKey] of [["name_key", "corvus macrorhynchos"], ["name_key", "ハシブトガラス"], ["name_key", "corvus"], ["place", "plc-1"]] as const) {
+    const db = openDb();
+    await sceneWithPhotos(db);
+    await eligibleScene(db, "rec-2", uuid(2));
+    db.prepare("UPDATE observation_identification_claims SET proposed_name = 'スズメ', proposed_scientific_name = 'Passer montanus' WHERE observation_id = ?").run(uuid(2));
+    await addMatch(db, "Passer montanus", "species", { ...CROW, usageKey: 5231190, canonicalName: "Passer montanus", species: "Passer montanus", genus: "Passer", family: "Passeridae" });
+    db.prepare("INSERT INTO record_place_memberships VALUES ('rec-1', 'plc-1', 'confirmed', 'place', NULL)").run();
+    db.prepare("INSERT INTO record_place_memberships VALUES ('rec-2', 'plc-2', 'confirmed', 'place', NULL)").run();
+    assert.equal((await build(db)).rows.length, 2);
+
+    addOverride(db, "ovr-1", targetType, targetKey);
+    const stopped = await build(db);
+    assert.deepEqual(stopped.rows.map((row) => row.recordId), ["rec-2"], `${targetType}:${targetKey}`);
+    assert.equal(stopped.mediaRows.length, 0);
+    assert.deepEqual(stopped.held, [{ observationId: uuid(1), recordId: "rec-1", reason: "public_safety_override" }]);
+    assert.doesNotMatch(stopped.files["occurrence.txt"], /Corvus|rec-1\b/);
+    assert.doesNotMatch(stopped.files["multimedia.txt"], /asset-0|rec-1\b/);
+
+    db.prepare("UPDATE public_safety_overrides SET lifted_at = 2, lifted_by = 'admin-1' WHERE id = 'ovr-1'").run();
+    const lifted = await build(db);
+    assert.equal(lifted.rows.length, 2);
+    assert.equal(lifted.rows.find((row) => row.recordId === "rec-1")!.digest, NORMAL_ROW_DIGEST);
+    assert.equal(lifted.mediaRows.length, 2);
+  }
+});
+
+test("safety gate: a stopped record leaves the next edition as a withdrawal", async () => {
+  const db = openDb();
+  await eligibleScene(db);
+  await recordEdition(dbOf(db), await build(db));
+  addOverride(db, "ovr-1", "name_key", "corvus macrorhynchos");
+  const next = await build(db, { nowMs: NOW + 60_000 });
+  assert.deepEqual((await recordEdition(dbOf(db), next)).withdrawnOccurrenceIds, [`urn:uuid:${uuid(1)}`]);
+});
+
+test("safety gate: a collection-risk species keeps its occurrence row but exports no photo", async () => {
+  const db = openDb();
+  await sceneWithPhotos(db);
+  addSensitiveTaxon(db, "corvus macrorhynchos", "fine", 1);
+  const edition = await buildWithDbList(db);
+  assert.deepEqual(lines(edition.files["occurrence.txt"]).slice(1), [NORMAL_OCCURRENCE_ROW], "fine tier stays at the standard precision");
+  assert.equal(edition.rows[0]!.mediaCount, 0);
+  assert.deepEqual(edition.mediaRows, []);
+  assert.equal(lines(edition.files["multimedia.txt"]).length, 1);
+  assert.doesNotMatch(Object.values(edition.files).join("\n"), /derived\/|asset-0/);
+
+  db.prepare("UPDATE gbif_sensitive_taxa SET collection_risk = 0").run();
+  const withoutRisk = await buildWithDbList(db);
+  assert.deepEqual(lines(withoutRisk.files["occurrence.txt"]).slice(1), [NORMAL_OCCURRENCE_ROW]);
+  assert.deepEqual(lines(withoutRisk.files["multimedia.txt"]).slice(1), NORMAL_MEDIA_ROWS);
+});
+
+test("safety gate: a coarse species is generalized exactly as on the public surfaces", async () => {
+  const db = openDb();
+  await sceneWithPhotos(db);
+  db.prepare("UPDATE observations SET taxon_label = 'ハシブトガラス' WHERE observation_id = 'rec-1'").run();
+  addSensitiveTaxon(db, "ハシブトガラス", "coarse", 0);
+  const publicDecision = await resolvePublicSafetyGateForObservation(gateDbOf(db), "rec-1", { taxonLabel: "ハシブトガラス", publicCell: CELL });
+  assert.equal(publicDecision.action, "publish");
+  assert.equal(publicDecision.coarsen, "10km");
+  const publicCell = applyCoarsenedPublicCell(CELL, publicDecision.coarsen);
+  const publicGeneralization = generalizationForPublishedCell(publicDecision, publicCell)!;
+
+  const edition = await buildWithDbList(db);
+  assert.equal(edition.rows.length, 1);
+  const v = edition.rows[0]!.values;
+  assert.equal(`${v.decimalLatitude},${v.decimalLongitude}`, publicCell.replace(/^cell:/, ""));
+  assert.equal(`${v.decimalLatitude},${v.decimalLongitude}`, "35.7,139.8");
+  assert.equal(v.coordinateUncertaintyInMeters, String(publicGeneralization.coordinateUncertaintyInMeters));
+  assert.equal(v.coordinateUncertaintyInMeters, "8000");
+  assert.equal(v.dataGeneralizations, `${publicGeneralization.dataGeneralizations} Event date given to the day.`);
+  assert.match(v.dataGeneralizations!, /about 10 km/);
+  assert.equal(edition.mediaRows.length, 2, "coarse alone does not withhold photos");
+
+  db.prepare("UPDATE gbif_sensitive_taxa SET collection_risk = 1").run();
+  const risky = await buildWithDbList(db);
+  assert.equal(risky.rows[0]!.values.decimalLatitude, "35.7");
+  assert.equal(risky.mediaRows.length, 0);
+
+  db.prepare("UPDATE gbif_sensitive_taxa SET tier = 'withhold'").run();
+  const withheld = await buildWithDbList(db);
+  assert.equal(withheld.rows.length, 0);
+  assert.equal(withheld.mediaRows.length, 0);
+  assert.equal(withheld.held[0]!.reason, "location_protected_withhold");
+});
+
+test("safety gate: a record held on the public surfaces for a pending face check is not exported", async () => {
+  const db = openDb();
+  await sceneWithPhotos(db);
+  db.prepare("UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = 'asset-02'").run(JSON.stringify({ facePrivacy: { status: "pending" } }));
+  assert.equal((await resolvePublicSafetyGateForObservation(gateDbOf(db), "rec-1", { publicCell: CELL })).action, "hold");
+  const edition = await build(db);
+  assert.equal(edition.rows.length, 0);
+  assert.equal(edition.mediaRows.length, 0);
+  assert.equal(edition.held[0]!.reason, "public_safety_hold");
+});
+
+test("safety gate: when the override or collection-risk inputs cannot be read, no edition is built", async () => {
+  const db = openDb({ safetySchema: false });
+  await eligibleScene(db);
+  await assert.rejects(build(db), /no such table: public_safety_overrides/);
+  db.exec(migration("0097_public_safety_collection_risk_overrides.sql"));
+  await assert.rejects(build(db), /no such table: record_place_memberships/);
+  db.exec("CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);");
+  assert.equal((await build(db)).rows.length, 1);
 });

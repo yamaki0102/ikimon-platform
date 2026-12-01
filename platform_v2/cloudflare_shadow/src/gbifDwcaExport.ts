@@ -4,6 +4,7 @@ import { evaluateHumanConfirmation, type ConfirmationClaim, type ClaimActorKind,
 import { chunkOf, isMissingSchema, marks, randomUuid, sha256Text, type GbifDb, type GbifStatement } from "./gbifDb.js";
 import { loadLatestMatches, matchLookupKey, nameKeyOf, type AcceptedTaxonMatch } from "./gbifTaxonMatch.js";
 import { metadataProvesPublicFaceSafety, safeDerivedKey } from "./publicationFeedNative.js";
+import { resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGateDecision, type PublicSafetySpeciesTier } from "./publicSafetyGate.js";
 import { disclosePublicLocation, publicDateJst, type LocationProtection } from "./recordPublicLocation.js";
 
 export const GBIF_EXPORT_RULE_VERSION = "gbif-dwca/1";
@@ -27,10 +28,11 @@ export const MULTIMEDIA_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ["creator", `${DCT}creator`], ["license", `${DCT}license`], ["rightsHolder", `${DCT}rightsHolder`],
 ];
 
-export type SensitiveLookup = { listVersion: string; tierOf(nameKey: string): LocationProtection };
+export type SensitiveLookup = { listVersion: string; tierOf(nameKey: string): PublicSafetySpeciesTier };
 export type HeldReason =
   | "no_human_claim" | "single_voter" | "objection" | "taxon_unmatched" | "no_consensus" | "rank_too_coarse" | "expert_conflict"
-  | "unstable_under_14_days" | "sensitive_list_unavailable" | "location_hidden" | "location_delayed" | "location_unparseable" | "location_protected_withhold" | "date_unparseable";
+  | "unstable_under_14_days" | "sensitive_list_unavailable" | "location_hidden" | "location_delayed" | "location_unparseable" | "location_protected_withhold" | "date_unparseable"
+  | "public_safety_override" | "public_safety_withhold" | "public_safety_hold";
 export type HeldRow = { observationId: string; recordId: string; reason: HeldReason };
 
 export type ExportRow = {
@@ -69,7 +71,7 @@ export type BuildInput = {
 
 type Candidate = {
   observationId: string; recordId: string; ownerUserId: string; countMode: string; countValue: number | null; verificationStatus: string;
-  roUpdatedAt: string; reviewedAt: string | null; observedAt: string; publicCell: string; alias: string | null;
+  roUpdatedAt: string; reviewedAt: string | null; observedAt: string; publicCell: string; alias: string | null; taxonLabel: string | null;
 };
 
 export async function loadActiveSensitiveList(db: GbifDb): Promise<SensitiveLookup | null> {
@@ -77,8 +79,8 @@ export async function loadActiveSensitiveList(db: GbifDb): Promise<SensitiveLook
     const version = (await db.query("SELECT list_version FROM gbif_sensitive_list_versions WHERE status = 'active' LIMIT 1", []))[0];
     if (!version) return null;
     const rows = await db.query("SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ?", [version.list_version]);
-    const tiers = new Map<string, LocationProtection>();
-    for (const row of rows) tiers.set(String(row.name_key), row.tier === "withhold" ? "withhold" : "coarse");
+    const tiers = new Map<string, PublicSafetySpeciesTier>();
+    for (const row of rows) tiers.set(String(row.name_key), row.tier === "withhold" ? "withhold" : row.tier === "fine" ? "fine" : "coarse");
     return { listVersion: String(version.list_version), tierOf: (key) => tiers.get(key) ?? "none" };
   } catch (error) {
     if (isMissingSchema(error)) return null;
@@ -94,7 +96,28 @@ const msOf = (value: unknown): number => {
 };
 
 const tabSafe = (value: unknown): string => String(value ?? "").replace(/[\t\r\n]+/g, " ").trim();
-const strictTier = (a: LocationProtection, b: LocationProtection): LocationProtection => (a === "withhold" || b === "withhold" ? "withhold" : a === "coarse" || b === "coarse" ? "coarse" : "none");
+const TIER_RANK: Record<PublicSafetySpeciesTier, number> = { none: 0, fine: 1, coarse: 2, withhold: 3 };
+const strictTier = (a: PublicSafetySpeciesTier, b: PublicSafetySpeciesTier): PublicSafetySpeciesTier => (TIER_RANK[a] >= TIER_RANK[b] ? a : b);
+
+const gateDbOf = (db: GbifDb): PublicSafetyGateDb => ({
+  prepare: (sql) => ({
+    bind: (...values) => ({
+      first: async <T>() => ((await db.query(sql, values))[0] ?? null) as T | null,
+      all: async <T>() => ({ results: (await db.query(sql, values)) as T[] }),
+    }),
+  }),
+});
+
+async function assertSafetyGateInputsReadable(db: GbifDb): Promise<void> {
+  await db.query("SELECT 1 FROM public_safety_overrides LIMIT 1", []);
+  await db.query("SELECT collection_risk FROM gbif_sensitive_taxa LIMIT 1", []);
+  await db.query("SELECT 1 FROM record_place_memberships LIMIT 1", []);
+}
+
+const gateHeldReason = (decision: PublicSafetyGateDecision): HeldReason =>
+  decision.reason === "override:withhold" ? "public_safety_override"
+    : decision.reason === "sensitive_species:withhold" ? "location_protected_withhold"
+      : decision.action === "hold" ? "public_safety_hold" : "public_safety_withhold";
 
 async function loadCandidates(input: BuildInput, afterId: string, limit: number): Promise<Candidate[]> {
   const captive = input.allowUnknownCaptive ? "ro.captive_context IN ('wild', 'unknown')" : "ro.captive_context = 'wild'";
@@ -103,7 +126,7 @@ async function loadCandidates(input: BuildInput, afterId: string, limit: number)
     : `JOIN gbif_consent_events cd ON cd.record_runtime = 'cloudflare_d1' AND cd.record_id = ro.record_id AND cd.scope = 'data' AND cd.decision = 'on'
          AND NOT EXISTS (SELECT 1 FROM gbif_consent_events n WHERE n.supersedes_id = cd.consent_id)`;
   const sql = (withCivic: boolean) => `SELECT ro.observation_id, ro.record_id, ro.owner_user_id, ro.count_mode, ro.count_value, ro.verification_status,
-         ro.updated_at AS ro_updated_at, ro.reviewed_at, o.observed_at, o.public_cell, cd.attribution_alias
+         ro.updated_at AS ro_updated_at, ro.reviewed_at, o.observed_at, o.public_cell, o.taxon_label, cd.attribution_alias
     FROM record_observations ro
     JOIN observations o ON o.observation_id = ro.record_id
     ${consentJoin}
@@ -128,6 +151,7 @@ async function loadCandidates(input: BuildInput, afterId: string, limit: number)
     countMode: String(row.count_mode), countValue: row.count_value == null ? null : Number(row.count_value),
     verificationStatus: String(row.verification_status), roUpdatedAt: String(row.ro_updated_at ?? ""), reviewedAt: row.reviewed_at == null ? null : String(row.reviewed_at),
     observedAt: String(row.observed_at), publicCell: String(row.public_cell), alias: row.attribution_alias == null ? null : String(row.attribution_alias),
+    taxonLabel: row.taxon_label == null ? null : String(row.taxon_label),
   }));
 }
 
@@ -240,6 +264,8 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
   const held: HeldRow[] = [];
   let candidateCount = 0;
   let after = "";
+  await assertSafetyGateInputsReadable(input.db);
+  const gateDb = gateDbOf(input.db);
   for (;;) {
     const page = await loadCandidates(input, after, 200);
     if (page.length === 0) break;
@@ -291,7 +317,7 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
       if (!(input.nowMs - stableSince >= stableMs)) { holdRow("unstable_under_14_days"); continue; }
 
       if (!input.sensitive) { holdRow("sensitive_list_unavailable"); continue; }
-      let tier: LocationProtection = "none";
+      let tier: PublicSafetySpeciesTier = "none";
       const names = new Set<string>();
       for (const key of [taxon.name, taxon.lineage.species, taxon.lineage.genus]) if (key) names.add(nameKeyOf(key));
       for (const sibling of siblings.get(candidate.recordId) ?? []) {
@@ -302,7 +328,13 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
       }
       for (const key of names) if (key) tier = strictTier(tier, input.sensitive.tierOf(key));
 
-      const location = disclosePublicLocation({ publicCell: candidate.publicCell, observedAt: candidate.observedAt, nowMs: input.nowMs, protection: tier });
+      const gate = await resolvePublicSafetyGateForObservation(gateDb, candidate.recordId, {
+        taxonLabel: candidate.taxonLabel, publicCell: candidate.publicCell, additionalNames: [...names],
+      });
+      if (gate.action !== "publish") { holdRow(gateHeldReason(gate)); continue; }
+      const protection: LocationProtection = tier === "withhold" ? "withhold" : tier === "coarse" || gate.coarsen === "10km" ? "coarse" : "none";
+
+      const location = disclosePublicLocation({ publicCell: candidate.publicCell, observedAt: candidate.observedAt, nowMs: input.nowMs, protection });
       if (location.status === "withheld") { holdRow(`location_${location.reason}` as HeldReason); continue; }
       const eventDate = publicDateJst(candidate.observedAt);
       if (!eventDate) { holdRow("date_unparseable"); continue; }
@@ -310,6 +342,7 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
       const occurrenceId = `urn:uuid:${candidate.observationId}`;
       const alias = candidate.alias ?? "";
       const km = location.gridMeters / 1000;
+      const publicGeneralization = gate.coarsen === "10km" && location.gridMeters === 10000 ? gate.generalization : null;
       const values: Record<string, string> = {
         occurrenceID: occurrenceId, basisOfRecord: "HumanObservation", occurrenceStatus: "present", eventDate, countryCode: "JP",
         decimalLatitude: String(location.centerLat), decimalLongitude: String(location.centerLng), geodeticDatum: "WGS84",
@@ -320,11 +353,13 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
         individualCount: candidate.countMode === "exact" && candidate.countValue && candidate.countValue > 0 ? String(candidate.countValue) : "",
         recordedBy: alias, identificationVerificationStatus: taxon.basis === "expert_verified" ? "expert verified" : "community consensus",
         license: GBIF_DATA_LICENSE_URI, rightsHolder: alias, references: `${baseUrl}/ja/observations/${encodeURIComponent(candidate.recordId)}`,
-        dataGeneralizations: `Coordinates replaced by the center of a public grid cell (about ${km} km); event date given to the day.`,
+        dataGeneralizations: publicGeneralization
+          ? `${publicGeneralization.dataGeneralizations} Event date given to the day.`
+          : `Coordinates replaced by the center of a public grid cell (about ${km} km); event date given to the day.`,
         informationWithheld: "Original coordinates, time of day and detailed place names are withheld.",
         modified: new Date(stableSince).toISOString().slice(0, 10),
       };
-      const media = (mediaByObservation.get(candidate.observationId) ?? []).map((item): ExportMediaRow => ({
+      const media = (gate.mediaWithheld ? [] : mediaByObservation.get(candidate.observationId) ?? []).map((item): ExportMediaRow => ({
         occurrenceId, assetId: item.assetId,
         values: {
           occurrenceID: occurrenceId, type: "StillImage", format: item.mime, identifier: `${baseUrl}/${item.key}`,
