@@ -280,5 +280,5 @@ export function renderRegionJobShelf(lang: Lang, data: RegionJobShelf | null | u
   const first = items[0]!;
   const listHref = first.href.slice(0, first.href.lastIndexOf("/jobs/") + "/jobs".length);
   const all = `<a class="jb-all" href="${esc(listHref)}">${tr(lang, "募集をすべて見る", "See all openings")}</a>`;
-  return `<section data-region-shelf="jobs" data-jobs-shelf><div class="rs-shelf-h"><h2>${tr(lang, "募集", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}${more}${all}<p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
+  return `<section data-region-shelf="jobs" id="rs-jobs" data-jobs-shelf><div class="rs-shelf-h"><h2>${tr(lang, "募集", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}${more}${all}<p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
 }

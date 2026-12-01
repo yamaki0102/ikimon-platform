@@ -321,5 +321,5 @@ export function renderRegionExternalShelf(lang: Lang, data: RegionExternalEvents
   const total = Math.max(data?.total ?? 0, cards.length);
   const all = rest > 0 && allHref ? `<a class="rs-all" data-region-ext-all="1" href="${esc(allHref)}">${tr(lang, `すべて見る（${total}件）`, `See all (${total})`)}</a>` : "";
   const more = rest > 0 && !allHref ? `<p class="rs-ext-more">${tr(lang, `もっと見る（あと ${rest}件）`, `See more (${rest} more)`)}</p>` : "";
-  return `<section data-region-shelf="ext-events"><div class="rs-shelf-h"><h2>${tr(lang, "まちの行事", "Events in town")}</h2>${all}</div><p class="rs-ext-sub">${tr(lang, "市や施設のページから集めた行事です", "Events collected from city and venue pages")}</p>${rows}${more}<p class="rs-ext-note">${tr(lang, "申し込みは、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
+  return `<section data-region-shelf="ext-events" id="rs-events"><div class="rs-shelf-h"><h2>${tr(lang, "まちの行事", "Events in town")}</h2>${all}</div><p class="rs-ext-sub">${tr(lang, "市や施設のページから集めた行事です", "Events collected from city and venue pages")}</p>${rows}${more}<p class="rs-ext-note">${tr(lang, "申し込みは、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
 }

@@ -284,3 +284,23 @@ test("render without ext data has no ext shelf", () => {
   assert.match(html, /記録や場所から集まったものだけ/);
   assert.equal(regionSurfaceHasContent(sample({ species: [], recordTotal: 0, extEvents: [{ event_id: "e", title: "t", starts_at: "2026-12-05T10:00:00+09:00", ends_at: null, all_day: false, venue_name: null, organizer_name: null, url: "https://x/e", source_name: "S", fetched_at: "2026-11-27" }] })), true);
 });
+
+test("region page quick nav links to the shelves that exist on the page", () => {
+  const html = renderRegionSurfacePage({
+    data: sample({
+      places: [{ id: "plc_1", name: "あい公園", kind: "park", locality: "静岡県浜松市" }],
+      placeTotal: 1,
+      jobShelf: { items: [{ job_id: "xj_1", title: "保育士", organizer_name: "浜松市", place_label: "中央区", employment_type: "正職員", pay_text: null, deadline_at: "2026-12-18", source_names: ["S1"], conflicts: [], href: "/ja/regions/jp/shizuoka/hamamatsu/jobs/xj_1" }], total: 1 },
+    }),
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.match(html, /data-region-quicknav="1"/);
+  assert.match(html, /<a class="rs-qchip" href="#rs-jobs">募集 <b>1件<\/b><\/a>/);
+  assert.match(html, /<a class="rs-qchip" href="#rs-places">場所 <b>1か所<\/b><\/a>/);
+  assert.match(html, /<a class="rs-qchip" href="#rs-bio">生物 <b>3種<\/b><\/a>/);
+  assert.match(html, /<section data-region-shelf="jobs" id="rs-jobs"/);
+  assert.match(html, /<section data-region-shelf="places" id="rs-places"/);
+  assert.match(html, /<section data-region-shelf="bio" id="rs-bio"/);
+  assert.doesNotMatch(html, /href="#rs-events"/);
+});
