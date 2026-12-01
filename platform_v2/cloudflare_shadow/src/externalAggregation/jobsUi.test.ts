@@ -253,3 +253,32 @@ test("job detail renders the save control and script when provided", async (t) =
   const bare = renderExtJobDetailPage({ detail, area: "浜松市", lang: "ja", authenticated: false });
   assert.doesNotMatch(bare, /data-zukan-save/);
 });
+
+test("region page shelf links to the jobs list and the list shows every active opening", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const region = await worker.fetch(new Request(REGION), envFor(db, "all"));
+  assert.equal(region.status, 200);
+  const regionHtml = await region.text();
+  assert.match(regionHtml, /<a class="jb-all" href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs">募集をすべて見る<\/a>/);
+  const res = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-region-jobs-list="1"/);
+  assert.match(html, /浜松市の募集/);
+  for (const seed of SEEDS.filter((s) => s.id !== "xj_past")) assert.ok(html.includes(`data-job-id="${seed.id}"`), seed.id);
+  assert.ok(!html.includes("xj_past"));
+  assert.match(html, /ZUKANは職業紹介の仲介はしません/);
+});
+
+test("jobs list is not served while the jobs switch is off", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const res = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "off"));
+  const html = await res.text();
+  assert.doesNotMatch(html, /data-region-jobs-list="1"/);
+});

@@ -237,7 +237,8 @@ import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPl
 import { isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
-import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobShelf } from "./externalAggregation/jobs";
+import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobList, loadRegionJobShelf } from "./externalAggregation/jobs";
+import { renderRegionJobsPage } from "./externalAggregation/regionJobsPage";
 import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
 import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
 import { EVENTS_SAVED_FILTERS_FLAG, buildSavedFilterView, handleEventFilterRequest, normalizeFilterParams } from "./eventSavedFilters";
@@ -4027,12 +4028,12 @@ export const worker = {
             }
           }
         }
-        const slugMatch = slugNative.match(/^\/regions\/([^/]+(?:\/[^/]+){0,4}?)(\/species|\/invasive|\/events|\/places|\/calendar\/(?:[1-9]|1[0-2]))?$/u);
+        const slugMatch = slugNative.match(/^\/regions\/([^/]+(?:\/[^/]+){0,4}?)(\/species|\/invasive|\/events|\/jobs|\/places|\/calendar\/(?:[1-9]|1[0-2]))?$/u);
         if (slugMatch?.[1]) {
           const slugLang = publicLangFromPath(url.pathname);
           const slugPrefix = slugLang ? `/${slugLang}` : "";
           const slugCalendar = /^\/calendar\/(\d{1,2})$/.exec(slugMatch[2] ?? "")?.[1];
-          const slugSuffix = (slugCalendar ? "" : slugMatch[2] ?? "") as "" | "/species" | "/invasive" | "/events" | "/places";
+          const slugSuffix = (slugCalendar ? "" : slugMatch[2] ?? "") as "" | "/species" | "/invasive" | "/events" | "/jobs" | "/places";
           const slugSegments = slugMatch[1].split("/");
           const redirectTo = (target: string) => new Response(null, { status: 301, headers: { location: `${slugPrefix}${target}${url.search}`, "cache-control": "public, max-age=300" } });
           if (slugSegments[0] === "jp") {
@@ -4051,6 +4052,10 @@ export const worker = {
                 } else if (slugSuffix === "/events") {
                   if (resolved.level === "city" && (externalShelvesOn(env, slugSession) || extEventsV2On(env, slugSession))) {
                     return handleRegionEventsRoute(request, url, env, slugSession, resolved.label);
+                  }
+                } else if (slugSuffix === "/jobs") {
+                  if (resolved.level === "city" && extJobsOn(env, slugSession)) {
+                    return handleRegionJobsRoute(request, url, env, slugSession, resolved.label);
                   }
                 } else if (slugSuffix === "/places") {
                   if (resolved.level === "city" && placeCategoriesOn(env, slugSession)) {
@@ -26088,6 +26093,29 @@ async function handleRegionEventsRoute(
       "cache-control": savedFilters ? "private, no-store" : "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-events-v1",
+    },
+  });
+}
+
+async function handleRegionJobsRoute(
+  request: Request,
+  url: URL,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  area: string,
+): Promise<Response> {
+  const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+  const list = await loadRegionJobList(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });
+  const cspNonce = createHtmlCspNonce();
+  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : page, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "region-jobs-v1",
     },
   });
 }
