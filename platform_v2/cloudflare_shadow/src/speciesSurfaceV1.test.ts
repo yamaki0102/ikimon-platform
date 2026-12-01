@@ -69,6 +69,8 @@ test("region species list puts coarse names in a quiet group and links species t
 test("species surface has the four parts, one hero and no duplicate photos", () => {
   const html = renderSpeciesSurfacePage({ data: species(), lang: "ja", authenticated: false, regionAvailable: true });
   for (const part of ["basic", "records", "tips", "sources"]) assert.match(html, new RegExp(`data-species-part="${part}"`));
+  assert.equal((html.match(/記録がない場所は、その種がいないことを示しません。/g) ?? []).length, 1);
+  assert.match(html, /data-species-part="records">[\s\S]*data-absence-note="1"[\s\S]*data-species-part="tips"/);
   assert.match(html, /data-species-area="テスト市"/);
   assert.match(html, /\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82/);
   assert.match(html, /data-region-map="1"/);

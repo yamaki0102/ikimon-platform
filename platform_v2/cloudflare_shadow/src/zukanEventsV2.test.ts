@@ -42,6 +42,7 @@ function fixture(t: test.TestContext, empty = false) {
     CREATE TABLE observation_event_live_events (live_event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'all', actor_user_id TEXT, actor_guest_token TEXT, team_id TEXT, payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, processing_state TEXT, uploaded_at TEXT, mime TEXT, public_derivative_key TEXT);
     INSERT INTO places VALUES ('pl1', 'みなと通り');
   `);

@@ -59,6 +59,7 @@ function setupOrgDb(t: test.TestContext): { sqlite: DatabaseSync; db: OrgPageDb 
       membership_state TEXT NOT NULL DEFAULT 'confirmed',
       removed_at TEXT
     );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (
       asset_id TEXT PRIMARY KEY,
       observation_id TEXT NOT NULL,
@@ -253,6 +254,7 @@ test("ORG_PAGE_V1_ENABLED gates /ja/orgs/renri to allowlisted viewers only and 4
     CREATE TABLE place_category_assignments (place_id TEXT PRIMARY KEY, primary_category TEXT, status TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, observed_at TEXT, taxon_label TEXT, visibility TEXT, emergency_hidden INTEGER, processing_state TEXT);
     CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, public_precision TEXT, membership_state TEXT, removed_at TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, processing_state TEXT, public_derivative_key TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, event_code TEXT, title TEXT, field_id TEXT, started_at TEXT, ended_at TEXT);
   `);

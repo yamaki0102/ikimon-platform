@@ -94,6 +94,7 @@ test("worker.fetch enforces preview_ident_count rules against real session and D
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,display_name TEXT,role_name TEXT,rank_label TEXT,banned INTEGER,expires_at TEXT,last_used_at TEXT)");
   sqlite.exec("CREATE TABLE observations(observation_id TEXT PRIMARY KEY,owner_user_id TEXT,observed_at TEXT,taxon_label TEXT,public_area_label TEXT,public_cell TEXT,exact_lat REAL,exact_lng REAL,location_accuracy_m REAL,note TEXT,visibility TEXT,emergency_hidden INTEGER DEFAULT 0,ai_candidate_label TEXT,ai_assessment_status TEXT,ai_request_status TEXT)");
+  sqlite.exec("CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);");
   sqlite.exec("CREATE TABLE asset_ledger(asset_id TEXT PRIMARY KEY,observation_id TEXT,exif_scrub_state TEXT,public_derivative_key TEXT,uploaded_at TEXT)");
   sqlite.exec("CREATE TABLE observation_ai_review_targets(occurrence_id TEXT PRIMARY KEY,vernacular_name TEXT,scientific_name TEXT,ai_recommended_taxon_name TEXT,source_payload_json TEXT)");
   sqlite.exec("CREATE TABLE observation_identifications(identification_id TEXT PRIMARY KEY,occurrence_id TEXT,actor_user_id TEXT,proposed_name TEXT,is_current INTEGER DEFAULT 1,updated_at TEXT)");

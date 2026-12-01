@@ -1,5 +1,5 @@
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicReadmodelGateSql, publicMediaNotWithheldSql } from "./publicSafetyGate";
 
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
@@ -55,6 +55,7 @@ export async function loadPlaceFixedPointFrames(
        JOIN asset_ledger a
          ON a.observation_id = o.observation_id
         AND a.exif_scrub_state = 'scrubbed'
+        AND ${publicMediaNotWithheldSql("a.observation_id")}
 WHERE m.place_id = ?
          AND m.membership_state = 'confirmed'
          AND m.public_precision = 'place'

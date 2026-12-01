@@ -3,7 +3,7 @@ import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
 import { loadPlaceBoundaries, placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
 import { SAFE_PUBLIC_FROM } from "./regionSeason";
 import { pointHasPosition, type MonitoringShotType, type MonitoringSite } from "./monitoringSites";
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicReadmodelGateSql, publicMediaNotWithheldSql } from "./publicSafetyGate";
 
 type Stmt = { bind(...values: unknown[]): { all<T = Record<string, unknown>>(): Promise<{ results?: T[] }> } };
 export type MonitoringDb = { prepare(sql: string): Stmt };
@@ -32,6 +32,7 @@ export type ConfirmedRecord = { name: string; observationId: string; observedAt:
 type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; lat?: number | null; lng?: number | null; derivative_key: string | null };
 
 const CHUNK = 80;
+const PUBLIC_DERIVATIVE = `(SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} ORDER BY a.uploaded_at DESC LIMIT 1)`;
 const DERIVATIVE = `(SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' ORDER BY a.uploaded_at DESC LIMIT 1)`;
 
 const rows = async <T>(db: MonitoringDb, sql: string, ...binds: unknown[]): Promise<T[]> => {
@@ -65,7 +66,7 @@ export async function loadConfirmedRecords(db: MonitoringDb, geometry: PlaceBoun
   if (!box) return [];
   const candidates = (await rows<RecordRow>(
     db,
-    `SELECT o.observation_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng, o.public_area_label, ${DERIVATIVE} AS derivative_key ${SAFE_PUBLIC_FROM}
+    `SELECT o.observation_id, o.observed_at, o.taxon_label, o.exact_lat, o.exact_lng, o.public_area_label, ${PUBLIC_DERIVATIVE} AS derivative_key ${SAFE_PUBLIC_FROM}
        AND o.exact_lat BETWEEN ?1 AND ?2 AND o.exact_lng BETWEEN ?3 AND ?4
      ORDER BY o.observed_at ASC LIMIT 600`,
     box.south, box.north, box.west, box.east,
