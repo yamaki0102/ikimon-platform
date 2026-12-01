@@ -498,6 +498,7 @@ import {
 } from "./zukanRecordLinkAndDone";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { ZUKAN_RECORD_MEMO_ONLY_STYLES, renderRecordMemoOnlyHtml } from "./zukanRecordMemoOnly";
+import { ZUKAN_PREV_LOCATION_STYLES, handlePrevLocation, renderPrevLocationSlotHtml } from "./zukanPrevLocation";
 import { ZUKAN_RECORD_EFFORT_STYLES, renderRecordEffortHtml } from "./zukanRecordEffort";
 import { ZUKAN_RECORD_ENTRY_STYLES, recordCaptureCopy, renderRecordEntryStageHtml } from "./zukanRecordEntry";
 import { observationFirstRecordDetailCopy, type ObservationRecordLang } from "./observationFirstRecordDetailI18n";
@@ -5517,6 +5518,14 @@ export const worker = {
       const audioUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/audio\/upload$/);
       if (request.method === "POST" && audioUploadMatch?.[1]) {
         return uploadStagingCompatibleAudio(decodeURIComponent(audioUploadMatch[1]), request, env);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/record/prev-location") {
+        const session = await readCompatibleSession(request, env);
+        if (!session || session.banned) {
+          return json({ ok: false, error: "unauthorized" }, 401);
+        }
+        return handlePrevLocation(session.userId, env.OBS_DB);
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/record/places/nearby") {
@@ -23710,6 +23719,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     ${ZUKAN_RECORD_LINK_DONE_STYLES}
     ${ZUKAN_RECORD_ENTRY_STYLES}
     ${ZUKAN_RECORD_MEMO_ONLY_STYLES}
+    ${ZUKAN_PREV_LOCATION_STYLES}
     ${ZUKAN_RECORD_EFFORT_STYLES}
   </style>
 </head>
@@ -23734,7 +23744,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         initialPlaceName: (url.searchParams.get("placeName") ?? "").replace(/[<>\x00-\x1f\x7f]/g, "").trim().slice(0, 80),
         defaultObservedAtLocal: "",
       })}
-      <p><button type="button" id="record-use-location">${lang === "ja" ? "現在地を使う" : "Use current location"}</button> <a href="${prefix}/record?draft=1">${lang === "ja" ? "前の下書きを開く" : "Open saved draft"}</a></p>
+      <p><button type="button" id="record-use-location">${lang === "ja" ? "現在地を使う" : "Use current location"}</button> ${lang === "ja" ? renderPrevLocationSlotHtml({ surface: "record", latSelector: '#record-form input[name="latitude"]', lngSelector: '#record-form input[name="longitude"]' }) : ""} <a href="${prefix}/record?draft=1">${lang === "ja" ? "前の下書きを開く" : "Open saved draft"}</a></p>
       <details class="cf-record-coordinates" open>
         <summary>${escapeHtml(mediaCopy.coord)}</summary>
         <div class="cf-record-coordinate-grid">

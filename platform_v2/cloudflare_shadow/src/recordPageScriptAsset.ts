@@ -7,6 +7,7 @@ import { ZUKAN_RECORD_INPUT_SCRIPT } from "./zukanRecordInput";
 import { ZUKAN_RECORD_MEMO_ONLY_SCRIPT } from "./zukanRecordMemoOnly";
 import { ZUKAN_RECORD_CAPTURE_SCRIPT } from "./zukanRecordEntry";
 import { ZUKAN_RECORD_EFFORT_SCRIPT } from "./zukanRecordEffort";
+import { ZUKAN_PREV_LOCATION_SCRIPT } from "./zukanPrevLocation";
 
 const RECORD_PAGE_SCRIPT_BODY = `window.ikimonFacePrivacyAssetBase = "/assets/face-privacy";
 ${FACE_PRIVACY_CLIENT_SCRIPT}
@@ -14,6 +15,7 @@ ${ZUKAN_RECORD_PLACE_TIME_SCRIPT}
 ${ZUKAN_RECORD_INPUT_SCRIPT}
 ${ZUKAN_RECORD_MEMO_ONLY_SCRIPT}
 ${ZUKAN_RECORD_EFFORT_SCRIPT}
+${ZUKAN_PREV_LOCATION_SCRIPT}
   (() => {
     const __rc = JSON.parse(document.getElementById("record-page-config").textContent || "{}");
     const copy = __rc.copy;
@@ -282,6 +284,19 @@ ${ZUKAN_RECORD_EFFORT_SCRIPT}
         form.elements.longitude.value = String(position.coords.longitude);
         queueDraftSave();
       }, () => setStatus(copy.positionRequired, true), { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    });
+    document.addEventListener("zt-prevloc-apply", (event) => {
+      const slot = event.target && event.target.closest ? event.target.closest('[data-zt-prev-loc="record"]') : null;
+      const prev = event.detail;
+      if (!slot || !prev) return;
+      form.elements.latitude.value = String(prev.lat);
+      form.elements.longitude.value = String(prev.lng);
+      const placeInput = document.getElementById("record-place-id");
+      const placeLabel = document.getElementById("record-selected-place-label");
+      if (placeInput) placeInput.value = prev.placeId || "";
+      if (placeLabel) placeLabel.textContent = prev.placeId ? "選んだ場所: " + prev.name : "まだ場所を選んでいません。";
+      form.elements.latitude.dispatchEvent(new Event("input", { bubbles: true }));
+      setStatus("前回の場所を設定しました：" + prev.name, false);
     });
     const ztCopyData = __rc.capture;
     ${ZUKAN_RECORD_CAPTURE_SCRIPT}
