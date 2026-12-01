@@ -32,6 +32,8 @@ function setupDb(t: test.TestContext) {
       observed_at TEXT NOT NULL,
       visibility TEXT NOT NULL DEFAULT 'public'
     );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
   `);
   sqlite.prepare("INSERT INTO observations (observation_id, taxon_label, observed_at, visibility) VALUES (?, ?, ?, 'public')").run("obs-spring", "ヤマザクラ", "2026-04-05T10:00:00Z");
   sqlite.prepare("INSERT INTO observations (observation_id, taxon_label, observed_at, visibility) VALUES (?, ?, ?, 'public')").run("obs-winter", "ツグミ", "2026-01-15T10:00:00Z");
@@ -69,7 +71,7 @@ test("H7-H8 page renders H7 empty guidance when empty and H8 season tabs in zuka
 test("H7 shows 未同定 instead of the raw English 'unidentified' label", async (t) => {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
-  sqlite.exec("CREATE TABLE observations (observation_id TEXT PRIMARY KEY, taxon_label TEXT NOT NULL, observed_at TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'public');");
+  sqlite.exec("CREATE TABLE observations (observation_id TEXT PRIMARY KEY, taxon_label TEXT NOT NULL, observed_at TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'public'); CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT); CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;");
   sqlite.prepare("INSERT INTO observations (observation_id, taxon_label, observed_at, visibility) VALUES (?, ?, ?, 'public')").run("obs-u", "unidentified", "2026-04-05T10:00:00Z");
   const res = await handleSearchSeasonsRoute(new URL("https://ikimon.life/ja/search/seasons?season=spring"), "ja", null, sqliteObsDb(sqlite));
   const html = await res.text();

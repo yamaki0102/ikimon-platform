@@ -3,6 +3,7 @@ import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
 import { loadPlaceBoundaries, placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
 import { SAFE_PUBLIC_FROM } from "./regionSeason";
 import { pointHasPosition, type MonitoringShotType, type MonitoringSite } from "./monitoringSites";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 type Stmt = { bind(...values: unknown[]): { all<T = Record<string, unknown>>(): Promise<{ results?: T[] }> } };
 export type MonitoringDb = { prepare(sql: string): Stmt };
@@ -131,7 +132,7 @@ async function loadShots(db: MonitoringDb, siteId: string): Promise<ShotRow[]> {
             o.exact_lat AS lat, o.exact_lng AS lng, ${DERIVATIVE} AS derivative_key
        FROM civic_observation_contexts c JOIN observations o ON o.observation_id = c.visit_id
       WHERE c.field_id = ?1 AND json_extract(c.source_payload_json, '$.monitoring.v') = 1
-        AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+        AND ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
         AND c.risk_lane = 'normal' AND c.audience_scope = 'public' AND c.public_precision IN ('municipality', 'mesh')
         AND NOT EXISTS (SELECT 1 FROM observation_data_rights rights WHERE rights.visit_id = o.observation_id AND rights.withdrawal_status IS NOT NULL AND rights.withdrawal_status <> 'active')
       ORDER BY o.observed_at DESC LIMIT 200`,

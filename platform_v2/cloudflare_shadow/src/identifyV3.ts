@@ -1207,6 +1207,7 @@ export async function handleIdentifyV3ApiRequest(
   env: Env,
   session: IdentifyV3Session | null,
   enabled: boolean,
+  onObservationChanged?: (observationId: string) => Promise<void>,
 ): Promise<Response | null> {
   if (!url.pathname.startsWith("/api/v1/identify-v3/")) return null;
   if (!enabled) return jsonRes({ ok: false, error: "not_found" }, 404);
@@ -1402,6 +1403,8 @@ export async function handleIdentifyV3ApiRequest(
         ).bind(`id_${crypto.randomUUID()}`, occurrenceId, session.userId, proposedName, proposedRank, evCheck.normalized.textNote ?? evCheck.normalized.traits.join("・"), sourceKey, JSON.stringify(payload), now, now),
       ]);
 
+      const visitId = occurrenceId.match(/^occ:(.+):[0-9]+$/u)?.[1] ?? occurrenceId;
+      if (onObservationChanged) await onObservationChanged(visitId);
       const state = await evaluateCurrentOccurrence(proposedName);
       return jsonRes({ ok: true, occurrenceId, decision, proposedName, ...state });
     }
@@ -1463,6 +1466,8 @@ export async function handleIdentifyV3ApiRequest(
       )
         .bind(id, occurrenceId, session.userId, proposedName, proposedRank, rawNote || null, sourceKey, JSON.stringify(payload), now, now)
         .run();
+      const visitId = occurrenceId.match(/^occ:(.+):[0-9]+$/u)?.[1] ?? occurrenceId;
+      if (onObservationChanged) await onObservationChanged(visitId);
       return jsonRes({ ok: true, occurrenceId, decision, proposedName });
     }
 

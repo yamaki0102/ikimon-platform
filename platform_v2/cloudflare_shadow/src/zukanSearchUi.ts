@@ -1,3 +1,5 @@
+import { publicReadmodelGateSql } from "./publicSafetyGate";
+
 const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
@@ -79,7 +81,7 @@ export function renderSearchEmptyIcon(): string {
   return `<span class="zs-empty-icon">${ICON_SEARCH}</span>`;
 }
 
-const PUBLIC_MEMBERSHIP = `m.membership_state = 'confirmed' AND m.public_precision = 'place' AND m.removed_at IS NULL AND o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0`;
+const PUBLIC_MEMBERSHIP = `m.membership_state = 'confirmed' AND m.public_precision = 'place' AND m.removed_at IS NULL AND ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0`;
 
 export const PLACE_SEARCH_SELECT = `SELECT p.place_id AS place_id, p.canonical_name AS name, p.locality_label AS locality_label,
   (SELECT COUNT(*) FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP}) AS record_count,

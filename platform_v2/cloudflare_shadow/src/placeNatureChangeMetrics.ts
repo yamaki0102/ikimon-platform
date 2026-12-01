@@ -2,6 +2,7 @@ import { classifyInvasive } from "./mapInvasive";
 import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
 import { loadPlaceBoundaries, placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
 import { isWeakTaxonLabel, resolveUnifiedTaxonName } from "./taxonNameResolver";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 export const DEFAULT_GREEN_TARGET_SIZE = 64;
 export const DEFAULT_EXG_THRESHOLD = 20;
@@ -240,7 +241,7 @@ export async function loadPlaceNatureChangeMetrics(
         WHERE c.field_id = ?1
           AND COALESCE(o.emergency_hidden, 0) = 0
           AND COALESCE(c.risk_lane, 'normal') = 'normal'
-          AND (o.owner_user_id = ?2 OR (o.visibility = 'public' AND COALESCE(c.audience_scope, 'public') = 'public'))
+          AND (o.owner_user_id = ?2 OR (${publicReadmodelGateSql("o")} AND COALESCE(c.audience_scope, 'public') = 'public'))
           AND NOT EXISTS (
             SELECT 1 FROM observation_data_rights rights
              WHERE rights.visit_id = o.observation_id
@@ -273,7 +274,7 @@ export async function loadPlaceNatureChangeMetrics(
           AND o.exact_lat BETWEEN ?1 AND ?2 AND o.exact_lng BETWEEN ?3 AND ?4
           AND (
             o.owner_user_id = ?5
-            OR (o.visibility = 'public' AND NOT EXISTS (
+            OR (${publicReadmodelGateSql("o")} AND NOT EXISTS (
               SELECT 1 FROM civic_observation_contexts c
                WHERE c.visit_id = o.observation_id
                  AND (c.risk_lane <> 'normal' OR c.audience_scope <> 'public')

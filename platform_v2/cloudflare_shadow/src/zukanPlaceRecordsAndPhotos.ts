@@ -1,4 +1,5 @@
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
@@ -48,7 +49,7 @@ WHERE m.place_id = ?
          AND m.membership_state = 'confirmed'
          AND m.public_precision = 'place'
          AND m.removed_at IS NULL
-         AND o.visibility = 'public'
+         AND ${publicReadmodelGateSql("o")}
          AND COALESCE(o.emergency_hidden, 0) = 0
        ORDER BY o.observed_at DESC
        LIMIT ?`

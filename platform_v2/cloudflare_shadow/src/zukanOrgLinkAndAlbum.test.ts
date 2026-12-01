@@ -41,6 +41,9 @@ function setup() {
   );
   obs.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, observed_at TEXT, taxon_label TEXT, public_area_label TEXT, note TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, exact_lat REAL, exact_lng REAL);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
+    CREATE TRIGGER trg_rm_upd AFTER UPDATE OF visibility ON observations BEGIN DELETE FROM readmodel_public_observations WHERE observation_id = NEW.observation_id AND NEW.visibility <> 'public'; INSERT OR IGNORE INTO readmodel_public_observations (observation_id) SELECT NEW.observation_id WHERE NEW.visibility = 'public'; END;
     CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, mime TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT);
   `);
   for (const id of ["o1", "o2", "o3"]) {

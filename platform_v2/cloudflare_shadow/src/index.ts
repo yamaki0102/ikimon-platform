@@ -288,6 +288,7 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
+import { applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, markPublicSafetyGateEvaluated, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization } from "./publicSafetyGate";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
 import {
@@ -4959,6 +4960,13 @@ export const worker = {
           env,
           session ? { userId: session.userId, displayName: session.displayName, roleName: session.roleName, banned: session.banned } : null,
           identifyV3On(env, session),
+          async (observationId) => {
+            try {
+              await refreshPublicReadmodel(observationId, env);
+            } catch (error) {
+              if (!(error instanceof Error) || !/no such (?:table|column):/i.test(error.message)) throw error;
+            }
+          },
         );
         if (handled) return handled;
       }
@@ -5822,6 +5830,7 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
+    ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
   },
 
@@ -7609,6 +7618,7 @@ async function submitCompatibleObservationIdentification(occurrenceId: string, r
     ...observationDualWriteStatements(env, ownerPlan),
     ...observationDualWriteStatements(env, identificationPlan),
   ]);
+  await refreshPublicReadmodel(recordId, env);
 
   const consensus = await getD1IdentificationConsensus(env, normalizedOccurrenceId);
 
@@ -7720,6 +7730,7 @@ async function openCompatibleObservationDispute(occurrenceId: string, request: R
     JSON.stringify({ observationId: normalizedOccurrenceId, reason: "identification.dispute" }),
     null
   ).run();
+  await refreshPublicReadmodel(detailIdToVisitId(normalizedOccurrenceId), env);
 
   const consensus = await getD1IdentificationConsensus(env, normalizedOccurrenceId);
 
@@ -7908,6 +7919,7 @@ async function submitCompatibleObservationRecordAiReview(occurrenceId: string, r
     JSON.stringify({ observationId: normalizedOccurrenceId, reason: "ai.review" }),
     null
   ).run();
+  await refreshPublicReadmodel(detailIdToVisitId(normalizedOccurrenceId), env);
 
   const [agreeRow, disagreeRow, consensus] = await Promise.all([
     env.OBS_DB.prepare(
@@ -8680,6 +8692,7 @@ async function resolveCompatibleIdentificationDispute(disputeId: string, request
     JSON.stringify({ observationId: dispute.occurrence_id, reason: "identification.dispute.resolve" }),
     null
   ).run();
+  await refreshPublicReadmodel(detailIdToVisitId(dispute.occurrence_id), env);
   const consensus = await getD1IdentificationConsensus(env, dispute.occurrence_id);
 
   return json({
@@ -8832,6 +8845,7 @@ async function recordCompatibleSpecialistOccurrenceReview(occurrenceId: string, 
     JSON.stringify({ observationId: normalizedOccurrenceId, reason: "specialist.review" }),
     null
   ).run();
+  await refreshPublicReadmodel(detailIdToVisitId(normalizedOccurrenceId), env);
 
   const consensus = await getD1IdentificationConsensus(env, normalizedOccurrenceId);
   return json({
@@ -26290,7 +26304,7 @@ async function handleInvasiveMapV1Route(
   });
 }
 
-async function queryPublicMapRows(env: Env): Promise<PublicMapRow[]> {
+export async function queryPublicMapRows(env: Env): Promise<PublicMapRow[]> {
   const snapshotRows = await queryPublicMapSnapshotRows(env);
   if (snapshotRows.length > 0) return coarsenSparsePublicCells(env, snapshotRows);
   try {
@@ -27724,6 +27738,7 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       captiveContext: captiveContext as "wild" | "captive" | "cultivated" | "pet" | "unknown",
       displayName,
     });
+    refreshVisibility = true;
   } else if (action === "set_visibility") {
     if (!owner) return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
     const visibility = String(form.get("visibility") ?? "");
@@ -27764,6 +27779,7 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       return json({ ok: false, error: "identification_acceptance_invalid" }, 400, { "cache-control": "no-store" });
     }
     plan = await buildIdentificationAcceptancePlan({ recordId, observationId: sourceObservationId, identificationId, actorUserId: session.userId, actorKind: "owner", acceptedName: candidate.proposed_name, acceptedRank: candidate.proposed_rank, operationId });
+    refreshVisibility = true;
   } else if (action === "identify") {
     if (!sourceObservationId || (!owner && (container.visibility !== "public" || Number(container.accepts_identification_proposals) !== 1))) {
       return json({ ok: false, error: "identification_proposal_not_allowed" }, 403, { "cache-control": "no-store" });
@@ -27780,6 +27796,7 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       body: { requestId: operationId.length <= 120 ? operationId : await sha256Hex(textToArrayBuffer(operationId)).then((digest) => digest.slice(0, 64)), op: "propose", observationId: sourceObservationId, name: proposedName },
     });
     if (proposal.status !== 200) return json(proposal.body, proposal.status, { "cache-control": "no-store", ...(proposal.headers ?? {}) });
+    await refreshPublicReadmodel(recordId, env);
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   } else if (action === "media_reassign") {
     if (!owner || !targetObservationId) return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
@@ -27828,6 +27845,7 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
         : undefined,
       displayName: action === "split" ? String(form.get("display_name") ?? "").trim().slice(0, 160) : undefined,
     });
+    refreshVisibility = true;
   } else {
     return json({ ok: false, error: "observation_action_invalid" }, 400, { "cache-control": "no-store" });
   }
@@ -33994,6 +34012,7 @@ async function finalizeGeminiObservationReassessment(
     }
   }
   await env.OBS_DB.batch(statements);
+  await refreshPublicReadmodel(observationId, env);
   if (!["person", "document", "object", "food"].includes(merged.recordClass)) {
     if (observationDualWriteEnabled(env)) {
       await refreshRecordAiNote(env, observationId, prepared.record.owner_user_id);
@@ -34009,7 +34028,7 @@ async function finalizeGeminiObservationReassessment(
   }
 }
 
-async function refreshPublicReadmodel(observationId: string, env: Env): Promise<void> {
+export async function refreshPublicReadmodel(observationId: string, env: Env): Promise<void> {
   const observation = await env.OBS_DB.prepare(
     `SELECT observation_id, public_cell, observed_at, taxon_label, partition_month, visibility, emergency_hidden, public_area_label
      FROM observations
@@ -34030,10 +34049,20 @@ async function refreshPublicReadmodel(observationId: string, env: Env): Promise<
   }
   const partitionMonth = observation.partition_month ?? partitionMonthFromDate(observation.observed_at);
 
-  const safetyGate = await publicSafetyGateForObservation(observationId, env);
-  if (safetyGate.blocked) {
+  const safetyGate = await resolvePublicSafetyGateForObservation(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    observationId,
+    { taxonLabel: observation.taxon_label, publicCell: observation.public_cell }
+  );
+  if (safetyGate.action === "withhold") {
     await clearObservationPublicAreaLabel(observationId, env);
     await deletePublicReadmodelRow(observationId, env);
+    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+    return;
+  }
+  if (safetyGate.action === "hold") {
+    await deletePublicReadmodelRow(observationId, env);
+    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
     return;
   }
 
@@ -34063,7 +34092,11 @@ async function refreshPublicReadmodel(observationId: string, env: Env): Promise<
        AND public_derivative_verified_at IS NOT NULL
        AND public_derivative_metadata_json IS NOT NULL`
   ).bind(observationId).first<{ count: number }>();
-  const publicAreaLabel = normalizeSafePublicAreaLabelCandidate(observation.public_area_label);
+  const publicCell = applyCoarsenedPublicCell(observation.public_cell, safetyGate.coarsen);
+  const publicAreaLabel = coarsenPublicAreaLabelForSafety(
+    normalizeSafePublicAreaLabelCandidate(observation.public_area_label),
+    safetyGate.coarsen
+  );
 
   await env.OBS_DB.prepare(
     `INSERT INTO readmodel_public_observations
@@ -34079,14 +34112,79 @@ async function refreshPublicReadmodel(observationId: string, env: Env): Promise<
        updated_at = CURRENT_TIMESTAMP`
   ).bind(
     observation.observation_id,
-    observation.public_cell,
+    publicCell,
     observation.observed_at,
     observation.taxon_label,
     publicReadyAssetCount?.count ?? 0,
     partitionMonth,
     publicAreaLabel
   ).run();
-  await upsertPublicMapSnapshotRow(observation, publicReadyAssetCount?.count ?? 0, env);
+  await upsertPublicMapSnapshotRow({ ...observation, public_cell: publicCell }, publicReadyAssetCount?.count ?? 0, env);
+  await syncPublicSafetyGeneralizationMetadata(observationId, safetyGate.generalization, env);
+  await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+}
+
+export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number }> {
+  return backfillPublicSafetyGateBatch(
+    env.OBS_DB as unknown as PublicSafetyGateDb,
+    (observationId) => refreshPublicReadmodel(observationId, env),
+    limit
+  );
+}
+
+async function syncPublicSafetyGeneralizationMetadata(
+  observationId: string,
+  generalization: PublicSafetyGeneralization | null,
+  env: Env
+): Promise<void> {
+  try {
+    const existing = await env.OBS_DB.prepare(
+      "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ? LIMIT 1"
+    ).bind(observationId).first<{ source_payload_json: string | null }>();
+    if (!existing) {
+      if (!generalization) return;
+      await env.OBS_DB.prepare(
+        `INSERT INTO observation_data_rights (visit_id, occurrence_id, record_consent, source_payload_json, updated_at)
+         VALUES (?, ?, 'public', ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(visit_id) DO UPDATE SET
+           source_payload_json = excluded.source_payload_json,
+           updated_at = CURRENT_TIMESTAMP`
+      ).bind(
+        observationId,
+        `occ:${observationId}:0`,
+        JSON.stringify({
+          dataGeneralizations: generalization.dataGeneralizations,
+          coordinateUncertaintyInMeters: generalization.coordinateUncertaintyInMeters,
+        })
+      ).run();
+      return;
+    }
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(existing.source_payload_json ?? "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        payload = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      payload = {};
+    }
+    const hadKeys = "dataGeneralizations" in payload || "coordinateUncertaintyInMeters" in payload;
+    if (generalization) {
+      payload.dataGeneralizations = generalization.dataGeneralizations;
+      payload.coordinateUncertaintyInMeters = generalization.coordinateUncertaintyInMeters;
+    } else if (!hadKeys) {
+      return;
+    } else {
+      delete payload.dataGeneralizations;
+      delete payload.coordinateUncertaintyInMeters;
+    }
+    await env.OBS_DB.prepare(
+      "UPDATE observation_data_rights SET source_payload_json = ?, updated_at = CURRENT_TIMESTAMP WHERE visit_id = ?"
+    ).bind(JSON.stringify(payload), observationId).run();
+  } catch (error) {
+    if (error instanceof Error && /no such (?:table|column):/i.test(error.message)) return;
+    throw error;
+  }
 }
 
 async function clearObservationPublicAreaLabel(observationId: string, env: Env): Promise<void> {

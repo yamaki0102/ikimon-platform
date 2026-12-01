@@ -106,6 +106,8 @@ function createNatureApiTestEnv() {
     CREATE TABLE field_managers (user_id TEXT NOT NULL, field_id TEXT NOT NULL, role TEXT NOT NULL, expires_at TEXT);
     CREATE TABLE user_observation_fields (field_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, source TEXT, name TEXT, name_kana TEXT, summary TEXT, prefecture TEXT, city TEXT, public_cell TEXT, public_lat REAL, public_lng REAL, radius_m INTEGER, area_ha REAL, payload_json TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, exact_lat REAL, exact_lng REAL, visibility TEXT NOT NULL DEFAULT 'public', emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
     CREATE TABLE civic_observation_contexts (visit_id TEXT NOT NULL, field_id TEXT, audience_scope TEXT NOT NULL DEFAULT 'public', risk_lane TEXT NOT NULL DEFAULT 'normal', source_payload_json TEXT NOT NULL DEFAULT '{}');
     CREATE TABLE observation_identifications (occurrence_id TEXT NOT NULL, actor_user_id TEXT NOT NULL, proposed_name TEXT NOT NULL, is_current INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE observation_identification_disputes (occurrence_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open');

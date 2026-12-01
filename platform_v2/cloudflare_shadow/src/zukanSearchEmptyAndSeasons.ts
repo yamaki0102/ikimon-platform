@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { displayRecordName, RECORD_THUMB_SQL, SEARCH_ICON_CALENDAR, ZUKAN_SEARCH_CSS, formatShortDate, highlightMatch, renderSearchBar, renderSearchEmptyIcon, renderSearchHead, renderSearchRow, thumbUrlOf } from "./zukanSearchUi";
 
 export type SeasonKey = "spring" | "summer" | "autumn" | "winter";
@@ -39,9 +40,10 @@ async function querySeasonalRecords(season: SeasonKey, query: string, db: Env["O
   const rows = await db
     .prepare(
       `SELECT o.observation_id AS observation_id, COALESCE(o.taxon_label, '') AS taxon_display_name, o.observed_at AS observed_at,
-              o.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
+              r.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
          FROM observations o
-        WHERE o.visibility = 'public' AND COALESCE(o.emergency_hidden, 0) = 0
+         JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+        WHERE ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
         ORDER BY o.observed_at DESC
         LIMIT 200`
     )
@@ -52,7 +54,7 @@ async function querySeasonalRecords(season: SeasonKey, query: string, db: Env["O
         .prepare(
           `SELECT observation_id, COALESCE(taxon_label, '') AS taxon_display_name, observed_at
              FROM observations
-            WHERE visibility = 'public'
+            WHERE ${publicReadmodelGateSql("")}
             ORDER BY observed_at DESC
             LIMIT 200`
         )

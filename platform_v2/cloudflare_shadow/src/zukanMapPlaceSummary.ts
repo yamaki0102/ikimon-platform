@@ -1,5 +1,6 @@
 import type { Env } from "./core/env";
 import { json } from "./core/http";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
 import {
   BUFFER_BBOX_LAT_DEG,
   BUFFER_BBOX_LNG_DEG,
@@ -134,7 +135,7 @@ export async function loadNewCandidates(db: Env["OBS_DB"], placeId: string): Pro
                 AND b.is_primary = 1
                 AND b.valid_to IS NULL
                 AND b.superseded_by_boundary_id IS NULL
-                AND o.visibility = 'public'
+                AND ${publicReadmodelGateSql("o")}
                 AND COALESCE(o.emergency_hidden, 0) = 0
                 AND NOT EXISTS (SELECT 1 FROM production_import_visits pv WHERE pv.visit_id = o.observation_id)
                 AND EXISTS (
