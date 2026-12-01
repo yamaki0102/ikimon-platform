@@ -5,6 +5,7 @@ import { SRC_COND, jstDay } from "./eventFacts";
 export const EXT_JOBS_V1_FLAG = "EXT_JOBS_V1_ENABLED";
 export const JOB_SHELF_VISIBLE = 5;
 export const JOB_SHELF_LOAD = 30;
+export const JOB_LIST_LOAD = 500;
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results?: T[] }>; first<T>(): Promise<T | null> } } };
@@ -113,7 +114,7 @@ type ShelfRow = {
   organizer_name: string | null;
 };
 
-export async function loadRegionJobShelf(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; limit?: number }): Promise<RegionJobShelf> {
+async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: number): Promise<RegionJobShelf> {
   const empty: RegionJobShelf = { items: [], total: 0 };
   try {
     const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
@@ -123,7 +124,7 @@ export async function loadRegionJobShelf(db: Db, area: string, now: Date = new D
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j WHERE ${where}`).bind(city.code, day).first<{ n: number }>();
     const total = Number(totalRow?.n ?? 0);
     if (total <= 0) return empty;
-    const limit = Math.max(1, Math.min(JOB_SHELF_LOAD, Math.trunc(options.limit ?? JOB_SHELF_LOAD)));
+    const limit = Math.max(1, cap);
     const rows = (await db.prepare(
       `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
          FROM ext_jobs j
@@ -146,13 +147,22 @@ export async function loadRegionJobShelf(db: Db, area: string, now: Date = new D
         deadline_at: r.deadline_at?.trim() || null,
         source_names: [...new Set(list.map((x) => x.source_name))],
         conflicts: jobConflicts(list),
-        href: `${options.hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
+        href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
     }).filter((c) => c.source_names.length > 0);
     return { items, total: Math.max(total, items.length) };
   } catch {
     return empty;
   }
+}
+
+export async function loadRegionJobShelf(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; limit?: number }): Promise<RegionJobShelf> {
+  const limit = Math.max(1, Math.min(JOB_SHELF_LOAD, Math.trunc(options.limit ?? JOB_SHELF_LOAD)));
+  return loadJobs(db, area, now, options.hrefBase, limit);
+}
+
+export async function loadRegionJobList(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string }): Promise<RegionJobShelf> {
+  return loadJobs(db, area, now, options.hrefBase, JOB_LIST_LOAD);
 }
 
 export type ExtJobDetail = {
@@ -237,6 +247,7 @@ export const JOB_CSS = `
 .jb-srcs{margin:8px 0 0;padding-top:8px;font-size:13px;font-weight:600;color:#55615A;border-top:1px solid #55615A}
 .jb-more{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:0 16px;font:inherit;font-size:15.5px;font-weight:800;color:#143F2E;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:14px;cursor:pointer}
 .jb-more[hidden]{display:none}
+.jb-all{display:inline-block;margin-top:14px;font-size:15px;font-weight:700;color:#143F2E}
 .jb-foot{margin:16px 0 0;font-size:13.5px;color:#55615A}
 `;
 
@@ -246,23 +257,28 @@ var b=root.querySelector('[data-jobs-more]');if(!b)return;
 b.addEventListener('click',function(){[].forEach.call(root.querySelectorAll('[data-job-id][hidden]'),function(c){c.hidden=false});b.hidden=true});
 })();`;
 
+export function renderJobCard(lang: Lang, c: JobCard, hidden = false): string {
+  const facts = [
+    c.employment_type,
+    c.pay_text,
+    c.deadline_at ? tr(lang, `締切 ${dayLabel(lang, c.deadline_at)}`, `Apply by ${dayLabel(lang, c.deadline_at)}`) : null,
+  ].filter((v): v is string => Boolean(v)).map((v) => `<span class="jb-f ev2-nw">${esc(v)}</span>`).join("");
+  const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
+  const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
+  const n = c.source_names.length;
+  const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}</p>`;
+  return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${hidden ? " hidden" : ""}><h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
+}
+
 export function renderRegionJobShelf(lang: Lang, data: RegionJobShelf | null | undefined): string {
   const items = data?.items ?? [];
   if (items.length === 0) return "";
   const total = Math.max(data?.total ?? 0, items.length);
-  const cards = items.map((c, i) => {
-    const facts = [
-      c.employment_type,
-      c.pay_text,
-      c.deadline_at ? tr(lang, `締切 ${dayLabel(lang, c.deadline_at)}`, `Apply by ${dayLabel(lang, c.deadline_at)}`) : null,
-    ].filter((v): v is string => Boolean(v)).map((v) => `<span class="jb-f ev2-nw">${esc(v)}</span>`).join("");
-    const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
-    const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
-    const n = c.source_names.length;
-    const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}</p>`;
-    return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${i >= JOB_SHELF_VISIBLE ? " hidden" : ""}><h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
-  }).join("");
+  const cards = items.map((c, i) => renderJobCard(lang, c, i >= JOB_SHELF_VISIBLE)).join("");
   const rest = items.length - JOB_SHELF_VISIBLE;
   const more = rest > 0 ? `<button type="button" class="jb-more" data-jobs-more>${tr(lang, `もっと見る（あと ${rest}件）`, `See more (${rest} more)`)}</button>` : "";
-  return `<section data-region-shelf="jobs" data-jobs-shelf><div class="rs-shelf-h"><h2>${tr(lang, "募集", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}${more}<p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
+  const first = items[0]!;
+  const listHref = first.href.slice(0, first.href.lastIndexOf("/jobs/") + "/jobs".length);
+  const all = `<a class="jb-all" href="${esc(listHref)}">${tr(lang, "募集をすべて見る", "See all openings")}</a>`;
+  return `<section data-region-shelf="jobs" data-jobs-shelf><div class="rs-shelf-h"><h2>${tr(lang, "募集", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2></div><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}${more}${all}<p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
 }
