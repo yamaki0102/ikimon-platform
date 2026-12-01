@@ -446,3 +446,11 @@ test("map v2 links to the region index from the panel and the mobile topbar", ()
   assert.match(html, /<a class="zv2-regions" href="\/ja\/regions">地域から探す ›<\/a>/);
   assert.match(html, /<a class="zv2-regions-m" href="\/ja\/regions">地域から探す ›<\/a>/);
 });
+
+test("map v2 tabbar offers regions instead of profile; profile stays on the header name link", () => {
+  const html = renderMapExplorerV2Document({ basePath: "", lang: "ja", authenticated: true, displayName: "ゆい" });
+  assert.match(html, /<a class="zv2-tab" href="\/ja\/regions">/);
+  assert.match(html, /<span>地域<\/span>/);
+  assert.doesNotMatch(html, /<a class="zv2-tab" href="\/ja\/profile">/);
+  assert.match(html, /<a class="zv2-login" href="\/ja\/profile">ゆい<\/a>/);
+});

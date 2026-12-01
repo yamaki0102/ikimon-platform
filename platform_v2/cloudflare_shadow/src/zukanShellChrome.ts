@@ -1,5 +1,5 @@
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
-export type ZukanShellNavKey = "library" | "events" | "places" | "profile" | "none";
+export type ZukanShellNavKey = "library" | "events" | "places" | "regions" | "profile" | "none";
 type Lang = "ja" | "en" | "es" | "pt-br";
 
 const esc = (value: string): string =>
@@ -14,6 +14,7 @@ export const ZUKAN_SHELL_ICONS = {
   camera: svg('<path d="M14.5 5h-5L8 7H5.5A2.5 2.5 0 0 0 3 9.5v8A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-8A2.5 2.5 0 0 0 18.5 7H16z"/><circle cx="12" cy="13" r="3.4"/>'),
   places: svg('<path d="M19 10.2c0 5-7 10.8-7 10.8S5 15.2 5 10.2a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/>'),
   profile: svg('<circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c.6-3.7 3.4-5.6 7-5.6s6.4 1.9 7 5.6"/>'),
+  regions: svg('<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z"/><path d="M9 4v14M15 6v14"/>'),
   book: svg('<path d="M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14.5H7.500A1.5 1.5 0 0 1 6 18z"/><path d="M6 18a1.5 1.5 0 0 1 1.5-1.5H19"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
 };
@@ -132,7 +133,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     ["library", homeHref, homeLabel, ZUKAN_SHELL_ICONS.library],
     ["events", `${prefix}/community/events`, isEn ? "Events" : "イベント", ZUKAN_SHELL_ICONS.events],
     ["places", `${prefix}/map`, isEn ? "Places" : "場所", ZUKAN_SHELL_ICONS.places],
-    ["profile", `${prefix}/profile`, isEn ? "Me" : "自分", ZUKAN_SHELL_ICONS.profile],
+    ["regions", `${prefix}/regions`, isEn ? "Regions" : "地域", ZUKAN_SHELL_ICONS.regions],
   ];
   const sideItem = (it: (typeof items)[number]) => `<a class="zt-nav-item" href="${esc(it[1])}"${cur(it[0])}>${it[3]}<span>${esc(it[2])}</span></a>`;
   const sidebarHtml = `<aside class="zt-sidebar" aria-label="${isEn ? "Navigation" : "ナビ"}">
@@ -159,7 +160,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     <a class="zt-nav-item" href="${esc(items[1]![1])}"${cur("events")}>${items[1]![3]}<span>${esc(items[1]![2])}</span></a>
     <a class="zt-nav-item zt-nav-capture" href="${esc(`${prefix}/record`)}"><span class="zt-nav-cap">${ZUKAN_SHELL_ICONS.camera}</span><span>${captureLabel}</span></a>
     <a class="zt-nav-item" href="${esc(items[2]![1])}"${cur("places")}>${items[2]![3]}<span>${esc(items[2]![2])}</span></a>
-    <a class="zt-nav-item" href="${esc(items[3]![1])}"${cur("profile")}>${items[3]![3]}<span>${esc(items[3]![2])}</span></a>
+    <a class="zt-nav-item" href="${esc(items[3]![1])}"${cur("regions")}>${items[3]![3]}<span>${esc(items[3]![2])}</span></a>
   </nav>`;
   const avatarScriptHtml = options.authenticated
     ? `<script src="/api/v1/profile/avatar/loader.js" defer></script>`

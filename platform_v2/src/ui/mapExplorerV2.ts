@@ -121,6 +121,7 @@ const TAB_ICONS = {
   camera: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5h-5L8 7H5.5A2.5 2.5 0 0 0 3 9.5v8A2.5 2.5 0 0 0 5.5 20h13a2.5 2.5 0 0 0 2.5-2.5v-8A2.5 2.5 0 0 0 18.5 7H16z"/><circle cx="12" cy="13" r="3.4"/></svg>',
   places: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10.2c0 5-7 10.8-7 10.8S5 15.2 5 10.2a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/></svg>',
   profile: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.2" r="3.6"/><path d="M5 20c.6-3.7 3.4-5.6 7-5.6s6.4 1.9 7 5.6"/></svg>',
+  regions: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z"/><path d="M9 4v14M15 6v14"/></svg>',
 };
 
 const MAP_V2_CSS = `
@@ -387,7 +388,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       <a href="${escapeHtml(homeHref)}">${escapeHtml(homeLabel)}</a>
       <a href="${escapeHtml(eventsHref)}">${escapeHtml(eventsLabel)}</a>
       <a href="${escapeHtml(mapHref)}" aria-current="page">${escapeHtml(placesLabel)}</a>
-      <a href="${escapeHtml(meHref)}">${escapeHtml(meLabel)}</a>
+      <a href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Regions" : "地域から探す"}</a>
     </nav>
     <div class="zv2-grow"></div>
     ${authControl}
@@ -457,7 +458,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     <a class="zv2-tab" href="${escapeHtml(eventsHref)}">${TAB_ICONS.events}<span>${escapeHtml(eventsLabel)}</span></a>
     <a class="zv2-tab zv2-tab-cap" href="${escapeHtml(recordHref)}"><span class="zv2-shutter">${TAB_ICONS.camera}</span><span>${escapeHtml(recordLabel)}</span></a>
     <a class="zv2-tab" href="${escapeHtml(mapHref)}" aria-current="page">${TAB_ICONS.places}<span>${escapeHtml(placesLabel)}</span></a>
-    <a class="zv2-tab" href="${escapeHtml(meHref)}">${TAB_ICONS.profile}<span>${escapeHtml(meLabel)}</span></a>
+    <a class="zv2-tab" href="${escapeHtml(`${prefix}/regions`)}">${TAB_ICONS.regions}<span>${isEn ? "Regions" : "地域"}</span></a>
   </nav>
 </div>
 

@@ -36,6 +36,7 @@ export function renderRegionJobsPage(options: {
     <p class="rj-note">${tr(L, "応募は、それぞれの元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not act as a job placement intermediary.")}</p>
   </div>`;
   return shell({
+    activeNav: "regions",
     seo: {
       title: tr(L, `${area}の募集 | ZUKAN`, `Openings in ${area} | ZUKAN`),
       description: tr(L, `${area}の募集の一覧。市や会社・団体が公開している情報から集めています。`, `Openings in ${area}, gathered from information published by the city and organizations.`),
