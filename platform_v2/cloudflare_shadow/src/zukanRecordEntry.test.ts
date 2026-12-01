@@ -53,7 +53,7 @@ test("capture stage has the stack bundle, review overlay, saved overlay and memo
   for (const hook of ["data-zt-bundle", "data-zt-stack", "data-zt-save", "data-zt-review", "data-zt-review-thumbs", "data-zt-saved", "data-zt-again", "data-zt-view", "data-zt-back-to", "data-zt-memo"]) {
     assert.match(html, new RegExp(hook), hook);
   }
-  assert.match(html, /自分だけに保存しました/);
+  assert.match(html, /場所のページに載りました/);
   assert.match(html, /続けて撮る/);
   assert.match(html, /記録を見る/);
   assert.match(html, /元の場所に戻る/);

@@ -42,6 +42,9 @@ export type RecordCaptureCopy = {
   reviewMore: string;
   reviewPrivate: string;
   savedTitle: string;
+  savedPrivate: string;
+  savedHeld: string;
+  savedHoldNote: string;
   savedSub: string;
   savedCardPhotos: string;
   savedCardVideo: string;
@@ -104,8 +107,11 @@ export function recordCaptureCopy(lang: RecordCaptureLang): RecordCaptureCopy {
       reviewSave: "{n}枚を記録する",
       reviewSaveVideo: "動画を記録する",
       reviewMore: "撮り足す",
-      reviewPrivate: "保存すると、自分だけの記録になります。名前や場所は、あとから付けられます。",
-      savedTitle: "自分だけに保存しました",
+      reviewPrivate: "保存すると、安全の確認を通った記録は場所のページに載ります。名前や場所は、あとから付けられます。",
+      savedTitle: "場所のページに載りました",
+      savedPrivate: "自分のみで保存しました",
+      savedHeld: "確認が終わるまで公開されません",
+      savedHoldNote: "確認が必要な写真は、確認が終わるまで公開されません",
       savedSub: "公開先は、記録の設定でいつでも選べます。",
       savedCardPhotos: "写真 {n}枚の記録",
       savedCardVideo: "動画の記録",
@@ -166,8 +172,11 @@ export function recordCaptureCopy(lang: RecordCaptureLang): RecordCaptureCopy {
     reviewSave: "Save {n} photos",
     reviewSaveVideo: "Save the video",
     reviewMore: "Take more",
-    reviewPrivate: "Saving makes it a private record. You can add a name and place later.",
-    savedTitle: "Saved privately",
+    reviewPrivate: "Saving publishes records that pass safety checks to the place page. You can add a name and place later.",
+    savedTitle: "Published to the place page",
+    savedPrivate: "Saved privately",
+    savedHeld: "Won't be published until review is complete",
+    savedHoldNote: "Photos needing review won't be published until review is complete.",
     savedSub: "You can choose who sees it in the record settings.",
     savedCardPhotos: "Record of {n} photos",
     savedCardVideo: "Video record",
@@ -494,7 +503,7 @@ export function renderRecordEntryStageHtml(options: {
       <div class="zt-sv">
         <svg class="zt-sv-check" viewBox="0 0 144 144" aria-hidden="true" focusable="false"><circle cx="72" cy="72" r="70"/><path d="M46 74l19 19 35-38"/></svg>
         <h2 data-zt-saved-title tabindex="-1">${e(c.savedTitle)}</h2>
-        <p class="zt-sv-sub">${e(c.savedSub)}</p>
+        <p class="zt-sv-sub" data-zt-saved-sub>${e(c.savedSub)}</p>
         <div class="zt-sv-card"><span data-zt-saved-thumb></span><div><strong data-zt-saved-card-title></strong><span data-zt-saved-card-meta></span></div></div>
         <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${options.lang === "ja" ? renderPrevLocationSlotHtml({ surface: "saved" }) : ""}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
         <div class="zt-sv-actions">
@@ -1165,7 +1174,7 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         if (progress) for (const button of ztQA("[data-zt-save],[data-zt-review-save]")) button.textContent = ztCopy.saving + " " + progress[1];
       }
     }
-    function stageSaved(visitId, resolvedPlaceId) {
+    function stageSaved(visitId, resolvedPlaceId, publicOutcome) {
       if (!ztStage) return;
       ztSetPhase("saved");
       const engine = ztEngine();
@@ -1204,7 +1213,12 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         void saved.offsetWidth;
         if (!ztReduced()) saved.classList.add("is-anim");
         const heading = ztQ("[data-zt-saved-title]");
-        if (heading) heading.focus();
+        if (heading) {
+          heading.textContent = publicOutcome === "private" ? ztCopy.savedPrivate : publicOutcome === "held" ? ztCopy.savedHeld : ztCopy.savedTitle;
+          heading.focus();
+        }
+        const sub = ztQ("[data-zt-saved-sub]");
+        if (sub) sub.textContent = publicOutcome === "held" ? ztCopy.savedHoldNote : ztCopy.savedSub;
       }
     }
     function ztAgain() {
