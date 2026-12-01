@@ -3,7 +3,7 @@ import { publicSafetyDecisionForContext, type PublicSafetyContextRow } from "./p
 import { facePrivacyStatusFromMetadata } from "./publicMediaRepair";
 import { disclosePublicLocation, type LocationProtection } from "./recordPublicLocation";
 
-export const PUBLIC_SAFETY_GATE_VERSION = 2;
+export const PUBLIC_SAFETY_GATE_VERSION = 3;
 
 export function publicReadmodelGateSql(obsAlias = "o", rmAlias = "psg_r"): string {
   const col = obsAlias ? `${obsAlias}.observation_id` : "observation_id";

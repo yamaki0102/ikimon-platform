@@ -53,3 +53,27 @@ test("seed is additive and yields to an existing active version", () => {
   db.exec(migration("0095_sensitive_redlist_moe2020.sql"));
   assert.equal(Number((db.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_list_versions").get() as { n: number }).n), 2);
 });
+
+test("0099 adds missing Shift_JIS groups (molluscs, other invertebrates, algae) without altering 0095 rows", async () => {
+  const db = seeded();
+  const countBefore = Number((db.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }).n);
+  assert.equal(countBefore, 6334);
+
+  db.exec(migration("0099_sensitive_redlist_missing_groups.sql"));
+  const count = (tier?: string) =>
+    tier
+      ? Number((db.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE tier = ?").get(tier) as { n: number }).n)
+      : Number((db.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }).n);
+  assert.equal(count(), 8120);
+  assert.equal(count("withhold"), 4660);
+  assert.equal(count("coarse"), 3460);
+
+  const list = await loadActiveSensitiveList(dbOf(db));
+  assert.ok(list);
+  for (const name of ["カワシンジュガイ", "Margaritifera laevis", "クロウサギチマダニ", "アサクサノリ", "Pyropia tenera"]) {
+    assert.equal(list.tierOf(nameKeyOf(name)), "withhold", name);
+  }
+  for (const name of ["セムシマドアキガイ", "Rimula cumingii", "ソウヤイドウズムシ", "Phagocata albata", "ホソバワカメ", "Alaria angusta"]) {
+    assert.equal(list.tierOf(nameKeyOf(name)), "coarse", name);
+  }
+});
