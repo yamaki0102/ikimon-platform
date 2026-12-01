@@ -69,6 +69,7 @@ export type InvasiveCellSummary = {
   lng: number;
   halfStep: number;
   count: number;
+  area: string | null;
   species: InvasiveSpeciesSummary[];
 };
 
@@ -180,6 +181,7 @@ export function summarizeCells(records: readonly InvasiveRecord[]): InvasiveCell
       lng: list[0]!.lng,
       halfStep: list[0]!.halfStep,
       count: list.length,
+      area: list.every((r) => r.area !== null && r.area === list[0]!.area) ? list[0]!.area : null,
       species: summarizeSpecies(list),
     }))
     .sort((a, b) => b.count - a.count || a.cellId.localeCompare(b.cellId))
@@ -244,13 +246,18 @@ function plotHtml(records: readonly InvasiveRecord[], lang: SiteLang = "ja"): st
   const offX = (W - spanX * scale) / 2;
   const offY = (H - spanY * scale) / 2;
   const rects = cells.map((c) => {
-    const w = Math.max(c.halfStep * 2 * kx * scale, 44);
-    const h = Math.max(c.halfStep * 2 * scale, 30);
+    const labeled = c.area !== null;
+    const w = Math.max(c.halfStep * 2 * kx * scale, labeled ? 88 : 44);
+    const h = Math.max(c.halfStep * 2 * scale, labeled ? 48 : 30);
     const cx = offX + (c.lng - minLng) * kx * scale;
     const cy = offY + (maxLat - c.lat) * scale;
     const x = Math.min(Math.max(cx - w / 2, 4), W - w - 4);
     const y = Math.min(Math.max(cy - h / 2, 4), H - h - 4);
-    return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="8" fill="#F3E3CF" fill-opacity=".82" stroke="#8A4B00" stroke-width="2"/><text x="${(x + w / 2).toFixed(1)}" y="${(y + h / 2 + 5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="800" fill="#6B3A00">${lang === "ja" ? `${c.count}件` : c.count}</text></g>`;
+    const tx = (x + w / 2).toFixed(1);
+    const texts = labeled
+      ? `<text x="${tx}" y="${(y + h / 2 - 3).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="800" fill="#6B3A00">${esc(c.area!)}</text><text x="${tx}" y="${(y + h / 2 + 14).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#6B3A00">${lang === "ja" ? `${c.count}件` : c.count}</text>`
+      : `<text x="${tx}" y="${(y + h / 2 + 5).toFixed(1)}" text-anchor="middle" font-size="14" font-weight="800" fill="#6B3A00">${lang === "ja" ? `${c.count}件` : c.count}</text>`;
+    return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="8" fill="#F3E3CF" fill-opacity=".82" stroke="#8A4B00" stroke-width="2"/>${texts}</g>`;
   }).join("");
   return `<figure class="iv-plot" data-invasive-plot="1"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr(lang, "外来種が確認されている範囲（大まかな位置）", "Area where invasive species have been confirmed (approximate location)")}" preserveAspectRatio="xMidYMid meet"><rect width="${W}" height="${H}" rx="14" fill="#EEF2EC"/>${rects}</svg><figcaption class="iv-note">${tr(lang, "場所は大まかに表示しています。新しい記録は、名前の確認が済んでから出ます。", "Locations are shown roughly. New records appear after the name has been confirmed.")}</figcaption></figure>`;
 }
