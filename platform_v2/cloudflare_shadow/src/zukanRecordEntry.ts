@@ -1,3 +1,4 @@
+import { renderPrevLocationSlotHtml } from "./zukanPrevLocation";
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
@@ -495,6 +496,7 @@ export function renderRecordEntryStageHtml(options: {
         <h2 data-zt-saved-title tabindex="-1">${e(c.savedTitle)}</h2>
         <p class="zt-sv-sub">${e(c.savedSub)}</p>
         <div class="zt-sv-card"><span data-zt-saved-thumb></span><div><strong data-zt-saved-card-title></strong><span data-zt-saved-card-meta></span></div></div>
+        <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${options.lang === "ja" ? renderPrevLocationSlotHtml({ surface: "saved" }) : ""}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
         <div class="zt-sv-actions">
           <button type="button" class="zt-btn" data-zt-again>${e(c.again)}</button>
           <a class="zt-btn is-ghost" data-zt-view href="${e(options.prefix)}/records?view=mine">${e(c.view)}</a>
@@ -534,6 +536,25 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
     let ztLastShutterAt = 0;
     let ztObjectUrl = new Map();
     let ztSavedInfo = null;
+    let ztSavedVisitId = "";
+    document.addEventListener("zt-prevloc-apply", async (event) => {
+      const slot = event.target && event.target.closest ? event.target.closest('[data-zt-prev-loc="saved"]') : null;
+      const prev = event.detail;
+      const st = ztQ("[data-zt-sv-prevloc-status]");
+      if (!slot || !prev || !ztSavedVisitId) return;
+      const json = (u, b) => fetch(u, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      try {
+        const r = await json("/api/v1/occurrences/" + encodeURIComponent(ztSavedVisitId) + "/location", { latitude: prev.lat, longitude: prev.lng });
+        if (!r.ok) throw new Error("location_failed");
+        if (prev.placeId) await json("/api/v1/record/links", { observationId: ztSavedVisitId, targets: ["mine_only"], placeId: prev.placeId }).catch(() => null);
+        const meta = ztQ("[data-zt-saved-card-meta]");
+        if (meta) meta.textContent = ztDateLabel(ztSavedInfo ? ztSavedInfo.observedAt : Date.now()) + " ・ " + prev.name;
+        slot.hidden = true;
+        if (st) st.textContent = "場所を設定しました：" + prev.name;
+      } catch (e) {
+        if (st) st.textContent = "場所を設定できませんでした。記録のページからもう一度お試しください。";
+      }
+    });
     let ztBooted = false;
     let ztDisposed = false;
     let ztWaitTimer = 0;
@@ -1163,6 +1184,9 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       const meta = ztQ("[data-zt-saved-card-meta]");
       const placed = Boolean(form && form.elements && form.elements.latitude && form.elements.longitude && String(form.elements.latitude.value || "").trim() && String(form.elements.longitude.value || "").trim());
       if (meta) meta.textContent = ztDateLabel(info.observedAt) + (placed ? "" : " ・ " + ztCopy.savedPlaceUnset);
+      ztSavedVisitId = visitId;
+      const pl = ztQ("[data-zt-sv-prevloc]");
+      if (pl) pl.hidden = placed;
       const view = ztQ("[data-zt-view]");
       if (view) view.setAttribute("href", recordPrefix + "/observations/" + encodeURIComponent(visitId));
       const back = ztQ("[data-zt-back-to]");
