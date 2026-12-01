@@ -41,8 +41,8 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       participantRole: document.body.dataset.eventParticipantRole || ""
     };
     let mediaKind = document.body.dataset.recordStart === "video" ? "video" : "photo";
-    function showSavedRecordLinks(visitId, resolvedPlaceId) {
-      if (typeof stageSaved === "function") stageSaved(visitId, resolvedPlaceId);
+    function showSavedRecordLinks(visitId, resolvedPlaceId, publicOutcome) {
+      if (typeof stageSaved === "function") stageSaved(visitId, resolvedPlaceId, publicOutcome);
       if (!savedLinks) return;
       savedLinks.textContent = "";
       const isEn = recordPrefix === "/en";
@@ -66,6 +66,12 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         savedLinks.appendChild(anchor);
       }
       savedLinks.hidden = false;
+    }
+    function savedOutcomeMessage(outcome) {
+      const isEn = recordPrefix === "/en";
+      if (outcome === "private") return isEn ? "Saved privately" : "自分のみで保存しました";
+      if (outcome === "held") return isEn ? "Won't be published until review is complete" : "確認が終わるまで公開されません";
+      return isEn ? "Published to the place page" : "場所のページに載りました";
     }
     function setStatus(message, error) {
       if (typeof stageStatus === "function") stageStatus(message, error);
@@ -446,7 +452,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           observedAt: recoveryObservedAt,
           latitude,
           longitude,
-          visibility: "private",
+          visibility: "public",
           note: String(formData.get("note") || ""),
           taxon: { vernacularName: "未同定", rank: "unknown" },
           eventCode: eventContext.eventCode || null,
@@ -466,6 +472,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         });
         observationStored = true;
         visitId = String(observation.visitId || observation.observationId || observationId);
+        let publicOutcome = (observation && observation.publicOutcome) || "public";
         try {
           await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId });
         } catch (draftError) {
@@ -479,12 +486,14 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
             preparedPhotoUploads[index] = upload;
             await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId });
             setStatus(copy.uploading + " " + (index + 1) + "/" + files.length, false);
-            await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
+            const photoRes = await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
               ...upload,
               mediaRole: index === 0 ? "primary" : "context",
             position: index,
               facePrivacy: photoFacePrivacyStatus(upload)
             });
+            if (photoRes && photoRes.publicOutcome === "held") publicOutcome = "held";
+            else if (photoRes && photoRes.publicOutcome === "private" && publicOutcome !== "held") publicOutcome = "private";
             preparedPhotoUploads[index] = null;
             completedPhotoIndexes.add(index);
             await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId, completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b) });
@@ -493,8 +502,8 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           serverSaved = true;
           submitting = false;
           volatileDraft = false;
-          showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId);
-          setStatus(copy.saved + " " + files.length + copy.photoSaved, false);
+          showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId, publicOutcome);
+          setStatus(savedOutcomeMessage(publicOutcome), false);
           return;
         }
       const file = files[0];
@@ -547,8 +556,8 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           serverSaved = true;
           submitting = false;
           volatileDraft = false;
-        showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId);
-        setStatus(copy.saved + " " + copy.videoSaved, false);
+        showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId, publicOutcome);
+        setStatus(savedOutcomeMessage(publicOutcome), false);
       } catch (error) {
         submitting = false;
         document.querySelectorAll(".cf-record-picker input, #record-form input, #record-form textarea, #record-use-location").forEach(el => el.disabled = false);

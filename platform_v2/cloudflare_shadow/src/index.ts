@@ -1410,6 +1410,8 @@ interface PublicDetailRow extends PublicMapRow {
   ai_candidate_label: string | null;
   ai_candidate_rank: string | null;
   ai_source_payload_json: string | null;
+  dataset_license?: string | null;
+  media_license?: string | null;
 }
 
 interface PublicObservationDetailAssetRow extends PublicDetailAssetRow {
@@ -27850,6 +27852,36 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
     return json({ ok: false, error: "observation_action_invalid" }, 400, { "cache-control": "no-store" });
   }
   await env.OBS_DB.batch(plan.mutations.map((mutation) => env.OBS_DB.prepare(mutation.sql).bind(...mutation.values)));
+  if (action === "set_visibility" && form.get("visibility") === "public") {
+    await env.OBS_DB.prepare(
+      `UPDATE observation_data_rights
+          SET dataset_license = COALESCE(dataset_license, 'CC0-1.0'),
+              media_license = COALESCE(media_license, 'CC-BY-4.0'),
+              updated_at = CURRENT_TIMESTAMP
+        WHERE visit_id = ?`
+    ).bind(recordId).run();
+  }
+  if (action === "set_visibility" && form.get("visibility") === "private" && env.CORE_DB) {
+    const now = Date.now();
+    await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
+    const pubGroups = await env.CORE_DB.prepare(
+      "SELECT DISTINCT legacy_group_key FROM zukan_observation_publications WHERE user_id = ?1 AND observation_id = ?2 AND published = 1 AND legacy_group_key IS NOT NULL"
+    ).bind(session.userId, recordId).all<{ legacy_group_key: string }>().catch(() => ({ results: [] }));
+    await env.CORE_DB.prepare(
+      "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND observation_id = ?2"
+    ).bind(session.userId, recordId, now).run();
+    for (const group of pubGroups.results ?? []) {
+      const remaining = await env.CORE_DB.prepare(
+        "SELECT COUNT(*) AS count FROM zukan_observation_publications WHERE user_id = ?1 AND legacy_group_key = ?2 AND published = 1"
+      ).bind(session.userId, group.legacy_group_key).first<{ count: number }>().catch(() => ({ count: 0 }));
+      if ((remaining?.count ?? 0) === 0) {
+        await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
+        await env.CORE_DB.prepare(
+          "UPDATE zukan_book_publications SET published = 0, updated_at = ?2 WHERE group_key = ?1 AND user_id = ?3"
+        ).bind(group.legacy_group_key, now, session.userId).run();
+      }
+    }
+  }
   if (refreshVisibility) await refreshPublicReadmodel(recordId, env);
   if (publicVisibilityRequested) {
     await enqueueD1AreaWatchNotificationsForStoredObservation(recordId, env).catch((error) => {
@@ -27916,10 +27948,13 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
                   ORDER BY rr.updated_at DESC LIMIT 1) AS ai_request_status,
                 COALESCE(art.candidate_vernacular_name, art.candidate_scientific_name, art.ai_recommended_taxon_name) AS ai_candidate_label,
                 COALESCE(art.candidate_taxon_rank, art.ai_recommended_rank) AS ai_candidate_rank,
-                art.source_payload_json AS ai_source_payload_json
+                art.source_payload_json AS ai_source_payload_json,
+                rights.dataset_license,
+                rights.media_license
            FROM observations o
            LEFT JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
            LEFT JOIN observation_ai_review_targets art ON art.occurrence_id = 'occ:' || o.observation_id || ':0'
+           LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
           WHERE o.observation_id = ?
             AND o.owner_user_id = ?
             AND o.emergency_hidden = 0`
@@ -27933,10 +27968,13 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
                   ORDER BY rr.updated_at DESC LIMIT 1) AS ai_request_status,
                 COALESCE(art.candidate_vernacular_name, art.candidate_scientific_name, art.ai_recommended_taxon_name) AS ai_candidate_label,
                 COALESCE(art.candidate_taxon_rank, art.ai_recommended_rank) AS ai_candidate_rank,
-                art.source_payload_json AS ai_source_payload_json
+                art.source_payload_json AS ai_source_payload_json,
+                rights.dataset_license,
+                rights.media_license
            FROM readmodel_public_observations r
            JOIN observations o ON o.observation_id = r.observation_id
            LEFT JOIN observation_ai_review_targets art ON art.occurrence_id = 'occ:' || o.observation_id || ':0'
+           LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
           WHERE r.observation_id = ?
             AND o.visibility = 'public'
             AND o.emergency_hidden = 0
@@ -28140,11 +28178,30 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
       related,
       relatedPhotoUrls.get(related.observation_id) ?? null
     )),
+    datasetLicense: row.dataset_license ?? null,
+    mediaLicense: row.media_license ?? null,
+    licenseText: formatPublicObservationLicenseText(row.dataset_license ?? null, row.media_license ?? null),
     privacy: {
       exactLocationExposed: false,
       source: "public_observation_location_policy/v1"
     }
   };
+}
+
+function formatPublicObservationLicenseText(datasetLicense: string | null, mediaLicense: string | null): string | null {
+  const shortLicense = (code: string | null): string | null => {
+    if (!code) return null;
+    if (code === "CC0-1.0") return "CC0";
+    if (code === "CC-BY-4.0") return "CC BY";
+    if (code === "CC-BY-NC-4.0") return "CC BY-NC";
+    return code;
+  };
+  const dataPart = shortLicense(datasetLicense);
+  const mediaPart = shortLicense(mediaLicense);
+  if (dataPart && mediaPart) return `data ${dataPart} / photo ${mediaPart}`;
+  if (dataPart) return `data ${dataPart}`;
+  if (mediaPart) return `photo ${mediaPart}`;
+  return null;
 }
 
 function parsePublicDetailRegionRect(value: unknown): PublicDetailRegionRect | null {
@@ -30514,6 +30571,18 @@ async function legacyObservationRequestFingerprint(input: LegacyObservationUpser
 }
 
 
+async function resolvePublicOutcomeForObservation(
+  env: Env,
+  observationId: string,
+  visibility: string
+): Promise<"public" | "private" | "held"> {
+  if (visibility !== "public") return "private";
+  const row = await env.OBS_DB.prepare(
+    "SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ? LIMIT 1"
+  ).bind(observationId).first<{ observation_id: string }>();
+  return row ? "public" : "held";
+}
+
 function buildLegacyCompatibleObservationResponse(input: {
   visitId: string;
   occurrenceId: string;
@@ -30523,6 +30592,7 @@ function buildLegacyCompatibleObservationResponse(input: {
   taxonLabel: string | null;
   clientSubmissionId: string | null;
   idempotencyReused: boolean;
+  publicOutcome?: "public" | "private" | "held";
   placeMemory?: unknown;
   placeMemorySample?: unknown;
 }, source: LegacyObservationUpsertInput) {
@@ -30532,6 +30602,7 @@ function buildLegacyCompatibleObservationResponse(input: {
     occurrenceId: input.occurrenceId,
     occurrenceIds: input.occurrenceIds,
     placeId: input.placeId,
+    publicOutcome: input.publicOutcome ?? "private",
     impact: {
       placeName: input.placeName,
       visitCount: 1,
@@ -30704,6 +30775,10 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
       await enqueueD1AreaWatchNotificationsForStoredObservation(visitId, env).catch((error) => {
         console.error("[area-watch] idempotent replay notification retry failed", error);
       });
+      const existingObs = await env.OBS_DB.prepare(
+        "SELECT visibility FROM observations WHERE observation_id = ? LIMIT 1"
+      ).bind(visitId).first<{ visibility: string }>().catch(() => null);
+      const replayPublicOutcome = await resolvePublicOutcomeForObservation(env, visitId, existingObs?.visibility ?? (input.visibility === "private" || locationUnset ? "private" : "public"));
       return json(buildLegacyCompatibleObservationResponse({
         visitId,
         occurrenceId,
@@ -30712,7 +30787,8 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
         placeName,
         taxonLabel: resolveLegacyTaxonLabel(input),
         clientSubmissionId,
-        idempotencyReused: true
+        idempotencyReused: true,
+        publicOutcome: replayPublicOutcome
       }, input), 200, await observationEventRegistrationBridgeResponseHeaders(registrationBridge));
     };
     const replayOrRejectExisting = async (initial: LegacyObservationIdempotencyRow): Promise<Response> => {
@@ -30941,8 +31017,8 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
       dataRights.recordConsent,
       dataRights.researchUseConsent,
       dataRights.enterpriseReportConsent,
-      dataRights.datasetLicense,
-      dataRights.mediaLicense,
+      dataRights.datasetLicense ?? (visibility === "public" ? "CC0-1.0" : null),
+      dataRights.mediaLicense ?? (visibility === "public" ? "CC-BY-4.0" : null),
       dataRights.externalExportAllowed ? 1 : 0,
       dataRights.withdrawalStatus,
       JSON.stringify(dataRights.sourcePayload)
@@ -31058,12 +31134,17 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     taxonLabel
   });
 
-  const publicSafety = visibility === "public"
-    ? await publicSafetyGateForObservation(visitId, env)
-    : { blocked: false, reason: null };
-  if (visibility !== "public" || publicSafety.blocked) {
+  if (visibility === "public") {
+    await refreshPublicReadmodel(visitId, env);
+  } else {
     await clearObservationPublicAreaLabel(visitId, env);
     await deletePublicReadmodelRow(visitId, env);
+  }
+  const publicOutcome = await resolvePublicOutcomeForObservation(env, visitId, visibility);
+  if (publicOutcome !== "public") {
+    if (publicOutcome === "private") {
+      await clearObservationPublicAreaLabel(visitId, env);
+    }
   } else {
     await enqueueD1AreaWatchNotifications({
       visitId,
@@ -31104,6 +31185,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     taxonLabel,
     clientSubmissionId,
     idempotencyReused: false,
+    publicOutcome,
     placeMemory: placeMemory.result,
     placeMemorySample: placeMemory.sample,
   }, input), 201, await observationEventRegistrationBridgeResponseHeaders(registrationBridge));
@@ -31532,10 +31614,10 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   }
 
   const observation = await env.OBS_DB.prepare(
-    `SELECT draft_id, owner_user_id, partition_month
+    `SELECT draft_id, owner_user_id, partition_month, visibility
      FROM observations
      WHERE observation_id = ?`
-  ).bind(observationId).first<{ draft_id: string; owner_user_id: string; partition_month: string | null }>();
+  ).bind(observationId).first<{ draft_id: string; owner_user_id: string; partition_month: string | null; visibility: string }>();
   if (!observation) {
     return json({ ok: false, error: `observation not found: ${observationId}` }, 404);
   }
@@ -31735,6 +31817,16 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   }
 
   await writeRecordMediaOrder(env.OBS_DB, observationId, assetId, input.position);
+  let publicOutcome: "public" | "private" | "held" = "private";
+  if (observation.visibility === "public") {
+    if (facePrivacy === "pending") {
+      await deletePublicReadmodelRow(observationId, env);
+      publicOutcome = "held";
+    } else {
+      const safety = await publicSafetyGateForObservation(observationId, env).catch(() => ({ blocked: true }));
+      publicOutcome = safety.blocked ? "held" : "public";
+    }
+  }
   const dispatch = await dispatchOutboxBestEffort(env, [
     { outboxId: outboxMediaId, topic: "media.process", targetId: observationId },
     { outboxId: outboxReadModelId, topic: "readmodel.refresh", targetId: observationId },
@@ -31747,6 +31839,7 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
     occurrenceId,
     relativePath,
     publicUrl: `/${relativePath}`,
+    publicOutcome,
     compatibility: {
       attempted: false,
       succeeded: false
@@ -31819,10 +31912,10 @@ async function uploadStagingCompatibleAudio(observationId: string, request: Requ
     return json({ ok: false, error: "not_available" }, 404, { "cache-control": "no-store" });
   }
   const observation = await env.OBS_DB.prepare(
-    `SELECT draft_id, owner_user_id, partition_month
+    `SELECT draft_id, owner_user_id, partition_month, visibility
      FROM observations
      WHERE observation_id = ?`
-  ).bind(observationId).first<{ draft_id: string; owner_user_id: string; partition_month: string | null }>();
+  ).bind(observationId).first<{ draft_id: string; owner_user_id: string; partition_month: string | null; visibility: string }>();
   if (!observation) return json({ ok: false, error: `observation not found: ${observationId}` }, 404);
 
   const authHeaders = [

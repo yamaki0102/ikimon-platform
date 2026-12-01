@@ -79,6 +79,9 @@ const COPY = {
     invalidCoordinates: "保存には場所が必要です。現在地を使うか、座標を入力してください。",
     saving: `${getZukanSyncStatusLabel("saving", "ja")}です...`,
     saved: `記録を保存しました（${getZukanSyncStatusLabel("delivered", "ja")}）。端末内の下書きも削除しました。`,
+    savedPublic: "場所のページに載りました",
+    savedPrivate: "自分のみで保存しました",
+    savedHeld: "確認が終わるまで公開されません",
     retried: `メディアを同じ記録へ戻しました（${getZukanSyncStatusLabel("delivered", "ja")}）。端末内の下書きも削除しました。`,
     failed: `まだ保存できていません（${getZukanSyncStatusLabel("failed", "ja")}）。下書きは端末に残っているので（${getZukanSyncStatusLabel("queued", "ja")}）、通信状態を確認してもう一度保存してください。`,
     offlineSaved: `圏外のためこの端末に保存しました（${getZukanSyncStatusLabel("queued", "ja")}）。電波が戻ったら同じ1件として送れます。`,
@@ -128,6 +131,9 @@ const COPY = {
     invalidCoordinates: "A place is required. Use current location or enter coordinates.",
     saving: "Saving...",
     saved: "Record saved. The device draft was removed.",
+    savedPublic: "Published to the place page",
+    savedPrivate: "Saved privately",
+    savedHeld: "Won't be published until review is complete",
     retried: "Media returned to the same record. The device draft was removed.",
     failed: "Not saved yet. The draft remains on this device, so check the connection and try again.",
     discarded: "Draft discarded.",
@@ -925,6 +931,7 @@ export function renderCloudflareRecordRecoverySignedHtml(
       }
       const observationId = recoverySubmissionId || ("record-" + Date.now() + "-" + Math.random().toString(16).slice(2, 8));
         let visitId = visitIdFromTarget(pendingRetryTarget);
+        let publicOutcome = "public";
         if (!isRetry) {
           const observation = await postJson("/api/v1/observations/upsert", {
             observationId,
@@ -933,7 +940,7 @@ export function renderCloudflareRecordRecoverySignedHtml(
             observedAt: recoveryObservedAt,
             latitude,
             longitude,
-            visibility: "private",
+            visibility: "public",
             note: String(data.get("note") || ""),
             taxon: { vernacularName: "未同定", rank: "unknown" },
             eventCode: eventContext.eventCode || null,
@@ -951,6 +958,7 @@ export function renderCloudflareRecordRecoverySignedHtml(
           });
           observationStored = true;
           visitId = String(observation.visitId || observation.observationId || observationId);
+          publicOutcome = (observation && observation.publicOutcome) || "public";
         pendingRetryTarget = visitId;
         await persistDraftProgress({ recoverySubmissionId, pendingMediaRetryVisitId: visitId });
       }
@@ -966,12 +974,14 @@ export function renderCloudflareRecordRecoverySignedHtml(
             : await preparePhotoUpload(file));
           prepared[index] = upload;
           await persistDraftProgress({ preparedPhotoUploads: prepared, photoPreparationVersion: legacyPhotoRetry ? "original" : "webp2560-v1" });
-          await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
+          const photoRes = await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
             ...upload,
             mediaRole: index === 0 ? "primary" : "context",
             position: index,
             facePrivacy: photoFacePrivacyStatus(upload),
           });
+          if (photoRes && photoRes.publicOutcome === "held") publicOutcome = "held";
+          else if (photoRes && photoRes.publicOutcome === "private" && publicOutcome !== "held") publicOutcome = "private";
           prepared[index] = null;
           completedPhotoIndexes.add(index);
           await persistDraftProgress({
@@ -1047,8 +1057,13 @@ export function renderCloudflareRecordRecoverySignedHtml(
         pendingRetryTarget = "";
         recoverySubmissionId = "";
         recoveryObservedAt = "";
-        setPanelState("saved", isRetry ? copy.retry : copy.ready, isRetry ? copy.retried : copy.saved);
-        setStatus(isRetry ? copy.retried : copy.saved, false);
+        const outcomeMsg = publicOutcome === "private"
+          ? (copy.savedPrivate || "自分のみで保存しました")
+          : publicOutcome === "held"
+          ? (copy.savedHeld || "確認が終わるまで公開されません")
+          : (copy.savedPublic || "場所のページに載りました");
+        setPanelState("saved", isRetry ? copy.retry : copy.ready, outcomeMsg);
+        setStatus(outcomeMsg, false);
         if (isRetry) void eventMetric("event_retry_succeeded", { retry_kind: "upload" });
       } catch (error) {
         console.error(error);

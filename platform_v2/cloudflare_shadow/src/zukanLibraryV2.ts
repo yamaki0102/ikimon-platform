@@ -859,7 +859,7 @@ export function renderLibraryV2VisitDetailPage(
           <div class="zv2l-sect">この訪問の見せ方</div>
           <div class="zv2l-card">
             <div class="zv2l-sl">見せ方</div>
-            <div class="zv2l-sd">${visit.isPublic ? "いまは公開しています。自分のみに戻すこともできます。" : "いまは自分のみです。公開すると、あなたの記録として他の人にも見えるようになります。"}</div>
+            <div class="zv2l-sd">${visit.isPublic ? "いまは公開しています。自分のみに戻すこともできます。" : "いまは自分のみです。公開すると、この場所の記録として載ります。"}</div>
             <div class="zv2l-seg">
               <button type="button" class="${visit.isPublic ? "" : "on"}" data-zv2l-vis="private">自分のみ</button>
               <button type="button" class="${visit.isPublic ? "on" : ""}" data-zv2l-vis="public">公開する</button>

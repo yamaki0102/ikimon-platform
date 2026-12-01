@@ -110,8 +110,8 @@ test("native capture has no fabricated coordinates and its browser script parses
   assert.match(html, /submitRequested = true;[\s\S]*await flushDraftSave/);
   assert.match(html, /form\?\.addEventListener\("input", queueDraftSave\)/);
   assert.match(html, /await draftWrites/);
-  assert.match(html, /visibility: "private"/);
-  assert.match(html, /setStatus\(copy\.saved \+ " " \+ files\.length \+ copy\.photoSaved/);
+  assert.match(html, /visibility: "public"/);
+  assert.match(html, /setStatus\(savedOutcomeMessage\(publicOutcome\), false\)/);
   assert.doesNotMatch(html, /lang === "ja" \? copy\.saved/);
   assert.doesNotMatch(html, /value="34\.710800"|value="137\.726100"/);
   for (const match of pageHtml.matchAll(/<script\b(?![^>]*application\/json)[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]!);

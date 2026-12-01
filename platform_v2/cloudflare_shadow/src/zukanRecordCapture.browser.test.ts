@@ -72,7 +72,7 @@ browserTest("saving the stack sends one private record with every photo in order
     await waitPhase(page, "saved");
     assert.equal(api.upsert.length, 1);
     const record = api.upsert[0]!;
-    assert.equal(record.visibility, "private");
+    assert.equal(record.visibility, "public");
     assert.equal(record.latitude, null);
     assert.equal(record.longitude, null);
     assert.ok(Date.parse(String(record.observedAt)) <= Date.now());
@@ -88,7 +88,7 @@ browserTest("saving the stack sends one private record with every photo in order
       view: (document.querySelector("[data-zt-view]") as HTMLAnchorElement).getAttribute("href"),
       backHidden: (document.querySelector("[data-zt-back-to]") as HTMLElement).hidden,
     }));
-    assert.equal(saved.heading, "自分だけに保存しました");
+    assert.equal(saved.heading, "場所のページに載りました");
     assert.equal(saved.card, "写真 3枚の記録");
     assert.match(String(saved.meta), /場所は未設定/);
     assert.equal(saved.again, "続けて撮る");

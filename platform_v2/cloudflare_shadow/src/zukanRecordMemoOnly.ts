@@ -117,7 +117,7 @@ export const ZUKAN_RECORD_MEMO_ONLY_SCRIPT = `
             latitude: c ? c.lat : null,
             longitude: c ? c.lng : null,
             locationAccuracyM: c ? c.acc : null,
-            visibility: "private",
+            visibility: "public",
             note,
             taxon: { vernacularName: "未同定", rank: "unknown" },
             sourcePayload: { source: "cloudflare_record_memo_only", place_id_hint: placeId || null, mediaKind: "none" }
@@ -128,7 +128,8 @@ export const ZUKAN_RECORD_MEMO_ONLY_SCRIPT = `
         saved = true;
         saveBtn.hidden = true;
         $("zt-mo-done").hidden = false;
-        setStatus("メモを記録しました。今は自分だけに見えています。", false);
+        const outcome = payload.publicOutcome || "public";
+        setStatus(outcome === "private" ? "自分のみで保存しました" : outcome === "held" ? "確認が終わるまで公開されません" : "場所のページに載りました", false);
       } catch (e) {
         setStatus("保存できませんでした。もう一度お試しください。", true);
       } finally {
