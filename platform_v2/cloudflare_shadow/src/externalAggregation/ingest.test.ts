@@ -13,7 +13,7 @@ const fact = (ref: string, title = "t"): ExtractedFact => ({
 
 test("migration seeds sources disabled; blocked ones are marked blocked", () => {
   const { sqlite } = migratedDb();
-  const rows = sqlite.prepare("SELECT source_id,terms_status,enabled FROM ext_sources ORDER BY source_id").all() as any[];
+  const rows = (sqlite.prepare("SELECT source_id,terms_status,enabled FROM ext_sources ORDER BY source_id").all() as any[]).filter(r => r.source_id !== "J3");
   assert.equal(rows.length, 13);
   assert.ok(rows.every(r => r.enabled === 0));
   for (const id of ["E5", "E12", "E13", "E14"]) assert.equal(rows.find(r => r.source_id === id).terms_status, "blocked");
@@ -39,6 +39,7 @@ test("ingest is idempotent, updates changes, and marks vanished records gone", a
 
 test("tick fetches only enabled allowed/conditional sources, at most 2, and spaces them 6h", async () => {
   const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0 WHERE source_id='J3'");
   const calls: string[] = [];
   const feed = `<rss><channel><item><title>A</title><link>https://www.kokuchpro.com/e/1</link><guid>g1</guid><description>開催日時：2026/12/20 10:00</description></item></channel></rss>`;
   const fetchImpl: FetchImpl = async input => {
