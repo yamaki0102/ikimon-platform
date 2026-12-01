@@ -1185,3 +1185,52 @@ test("saving a record without a rights row marks it at write time, and without t
   assert.equal(rightsRowCount(legacy.sqlite, "obs-nr-save"), 0);
   assert.deepEqual(await runScheduledPublicSafetyGateBackfill(legacy.env, 200), { processed: 0, remaining: 0 });
 });
+
+test("publishing a sensitive record without a rights row generalizes the public row and never creates a rights row", async () => {
+  for (const createEnv of [createMarksTestEnv, createStep2TestEnv]) {
+    const { sqlite, env } = createEnv();
+    sqlite.exec("INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier) VALUES ('v1', 'ギフチョウ', 'fine')");
+    seedObservation(sqlite, { id: "obs-nr-coarse", taxonLabel: "タンチョウ", publicCell: "43.06,144.35", publicAreaLabel: "釧路市" });
+    seedObservation(sqlite, { id: "obs-nr-fine", taxonLabel: "ギフチョウ", publicCell: "35.681249,139.767891", publicAreaLabel: "渋谷区" });
+    for (const id of ["obs-nr-coarse", "obs-nr-fine"]) {
+      sqlite.prepare("DELETE FROM observation_data_rights WHERE visit_id = ?").run(id);
+      seedStaleReadmodelRow(sqlite, id);
+    }
+
+    await refreshPublicReadmodel("obs-nr-coarse", env);
+    await refreshPublicReadmodel("obs-nr-fine", env);
+    await runScheduledPublicSafetyGateBackfill(env, 200);
+
+    assert.equal(readmodelRow(sqlite, "obs-nr-coarse")?.public_cell, "43.1,144.4");
+    assert.equal(readmodelRow(sqlite, "obs-nr-coarse")?.public_area_label, null);
+    assert.equal(readmodelRow(sqlite, "obs-nr-fine")?.public_cell, "35.681,139.768");
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM observation_data_rights").get() as { n: number }).n, 0);
+
+    const coarse = await resolvePublicSafetyGateForObservation(env.OBS_DB as unknown as PublicSafetyGateDb, "obs-nr-coarse", { taxonLabel: "タンチョウ", publicCell: "43.06,144.35" });
+    assert.match(generalizationForPublishedCell(coarse, "43.1,144.4")?.dataGeneralizations ?? "", /10 km/);
+    assert.ok((generalizationForPublishedCell(coarse, "43.1,144.4")?.coordinateUncertaintyInMeters ?? 0) >= 5000);
+  }
+});
+
+test("a sensitive record with a rights row keeps its generalization statement in the rights payload and drops it when no longer generalized", async () => {
+  const { sqlite, env } = createMarksTestEnv();
+  seedObservation(sqlite, { id: "obs-r-coarse", taxonLabel: "タンチョウ", publicCell: "43.06,144.35", publicAreaLabel: "釧路市" });
+  sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = '{\"keep\":\"me\"}' WHERE visit_id = 'obs-r-coarse'").run();
+
+  await refreshPublicReadmodel("obs-r-coarse", env);
+  const payload = rightsPayload(sqlite, "obs-r-coarse") as ReturnType<typeof rightsPayload> & { keep?: string };
+  assert.match(payload.dataGeneralizations ?? "", /10 km/);
+  assert.ok((payload.coordinateUncertaintyInMeters ?? 0) >= 5000);
+  assert.equal(payload.keep, "me");
+  assert.equal(payload.publicSafetyGateVersion, PUBLIC_SAFETY_GATE_VERSION);
+  assert.equal(readmodelRow(sqlite, "obs-r-coarse")?.public_cell, "43.1,144.4");
+  assert.equal(rightsRowCount(sqlite, "obs-r-coarse"), 1);
+  assert.equal(gateMark(sqlite, "obs-r-coarse"), undefined);
+
+  sqlite.prepare("UPDATE observations SET taxon_label = 'スズメ' WHERE observation_id = 'obs-r-coarse'").run();
+  await refreshPublicReadmodel("obs-r-coarse", env);
+  const cleared = rightsPayload(sqlite, "obs-r-coarse") as ReturnType<typeof rightsPayload> & { keep?: string };
+  assert.equal(cleared.dataGeneralizations, undefined);
+  assert.equal(cleared.coordinateUncertaintyInMeters, undefined);
+  assert.equal(cleared.keep, "me");
+});
