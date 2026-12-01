@@ -288,7 +288,7 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
-import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
+import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, reevaluatePublicSafetyOverrideTarget, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
 import {
@@ -3363,6 +3363,21 @@ export const worker = {
           decodeURIComponent(municipalWalkMapReviewActionMatch[1]),
           env
         );
+      }
+
+      if (request.method === "POST" && nativePathname === "/api/v1/admin/public-safety-overrides") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        return await addPublicSafetyOverrideAdmin(request, env);
+      }
+
+      const publicSafetyOverrideActionMatch = nativePathname.match(/^\/api\/v1\/admin\/public-safety-overrides\/([^/]+)\/(lift|reevaluate)$/);
+      if (request.method === "POST" && publicSafetyOverrideActionMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        return publicSafetyOverrideActionMatch[2] === "lift"
+          ? await liftPublicSafetyOverrideAdmin(request, publicSafetyOverrideActionMatch[1], env)
+          : await reevaluatePublicSafetyOverrideAdmin(request, publicSafetyOverrideActionMatch[1], env);
       }
 
       if (request.method === "POST" && nativePathname === "/api/v1/admin/municipal-walk-maps") {
@@ -34265,6 +34280,165 @@ export async function liftPublicSafetyOverrideAndReevaluate(
     (observationId) => refreshPublicReadmodel(observationId, env),
     options
   );
+}
+
+type PublicSafetyOverrideAdminRow = {
+  id: string;
+  target_type: string;
+  target_key: string;
+  lifted_at: number | null;
+};
+
+const PUBLIC_SAFETY_OVERRIDE_INPUT_ERRORS = new Set([
+  "public_safety_override_target_type_invalid",
+  "public_safety_override_target_key_required",
+  "public_safety_override_reason_required",
+]);
+
+async function runPublicSafetyOverrideAdminAction<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    const message = error instanceof Error ? error.message : "";
+    if (PUBLIC_SAFETY_OVERRIDE_INPUT_ERRORS.has(message)) {
+      throw new HttpError(400, message.replace(/^public_safety_override_/, ""));
+    }
+    if (/no such table: public_safety_overrides/i.test(message)) {
+      throw new HttpError(503, "public_safety_overrides_unavailable");
+    }
+    throw error;
+  }
+}
+
+async function readPublicSafetyOverrideAdminBody(request: Request, required: boolean): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (!text.trim()) {
+    if (required) throw new HttpError(400, "invalid_json");
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "invalid_json");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HttpError(400, "invalid_json");
+  return parsed as Record<string, unknown>;
+}
+
+function publicSafetyOverrideBatchOptionsFromBody(body: Record<string, unknown>): PublicSafetyOverrideBatchOptions {
+  const options: PublicSafetyOverrideBatchOptions = {};
+  const limit = body.limit;
+  if (limit !== undefined && limit !== null) {
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new HttpError(400, "limit_invalid");
+    }
+    options.limit = limit;
+  }
+  const cursor = body.cursor ?? body.next_cursor ?? body.nextCursor;
+  if (cursor !== undefined && cursor !== null) {
+    if (typeof cursor !== "string" || cursor.length > 200) throw new HttpError(400, "cursor_invalid");
+    if (cursor) options.cursor = cursor;
+  }
+  return options;
+}
+
+async function loadPublicSafetyOverrideAdminRow(env: Env, overrideId: string): Promise<PublicSafetyOverrideAdminRow> {
+  const id = overrideId.trim();
+  const row = id && id.length <= 200
+    ? await env.OBS_DB.prepare(
+      "SELECT id, target_type, target_key, lifted_at FROM public_safety_overrides WHERE id = ?"
+    ).bind(id).first<PublicSafetyOverrideAdminRow>()
+    : null;
+  if (!row || (row.target_type !== "name_key" && row.target_type !== "place")) {
+    throw new HttpError(404, "public_safety_override_not_found");
+  }
+  return row;
+}
+
+function decodePublicSafetyOverrideIdParam(rawOverrideId: string): string {
+  try {
+    return decodeURIComponent(rawOverrideId);
+  } catch {
+    return "";
+  }
+}
+
+function publicSafetyOverrideAdminResponse(
+  row: PublicSafetyOverrideAdminRow,
+  extra: Record<string, unknown>,
+  batch: { processed: number; remaining: number; nextCursor: string | null }
+): Response {
+  return json({
+    ok: true,
+    source: "d1_observations",
+    override: {
+      id: row.id,
+      targetType: row.target_type,
+      targetKey: row.target_key,
+      active: row.lifted_at === null,
+      ...extra
+    },
+    reevaluation: {
+      processed: batch.processed,
+      remaining: batch.remaining,
+      nextCursor: batch.nextCursor
+    }
+  }, 200, { "cache-control": "no-store" });
+}
+
+async function addPublicSafetyOverrideAdmin(request: Request, env: Env): Promise<Response> {
+  const session = await requireMunicipalWalkMapAdminSession(request, env);
+  const body = await readPublicSafetyOverrideAdminBody(request, true);
+  const targetType = body.target_type ?? body.targetType;
+  const targetKey = body.target_key ?? body.targetKey;
+  const reason = body.reason;
+  if (targetType !== "name_key" && targetType !== "place") throw new HttpError(400, "target_type_invalid");
+  if (typeof targetKey !== "string" || !targetKey.trim()) throw new HttpError(400, "target_key_required");
+  if (targetKey.length > 200) throw new HttpError(400, "target_key_invalid");
+  if (typeof reason !== "string" || !reason.trim()) throw new HttpError(400, "reason_required");
+  if (reason.length > 1000) throw new HttpError(400, "reason_invalid");
+  const options = publicSafetyOverrideBatchOptionsFromBody(body);
+  return runPublicSafetyOverrideAdminAction(async () => {
+    const result = await addPublicSafetyOverrideAndReevaluate(
+      env,
+      { targetType, targetKey, reason, createdBy: session.userId },
+      options
+    );
+    const row = await loadPublicSafetyOverrideAdminRow(env, result.overrideId);
+    return publicSafetyOverrideAdminResponse(row, { created: result.created }, result);
+  });
+}
+
+async function liftPublicSafetyOverrideAdmin(request: Request, rawOverrideId: string, env: Env): Promise<Response> {
+  const session = await requireMunicipalWalkMapAdminSession(request, env);
+  const options = publicSafetyOverrideBatchOptionsFromBody(await readPublicSafetyOverrideAdminBody(request, false));
+  return runPublicSafetyOverrideAdminAction(async () => {
+    const before = await loadPublicSafetyOverrideAdminRow(env, decodePublicSafetyOverrideIdParam(rawOverrideId));
+    const result = await liftPublicSafetyOverrideAndReevaluate(
+      env,
+      { targetType: before.target_type as PublicSafetyOverrideTarget["targetType"], targetKey: before.target_key, liftedBy: session.userId },
+      options
+    );
+    const after = await loadPublicSafetyOverrideAdminRow(env, before.id);
+    return publicSafetyOverrideAdminResponse(after, { lifted: result.lifted }, result);
+  });
+}
+
+async function reevaluatePublicSafetyOverrideAdmin(request: Request, rawOverrideId: string, env: Env): Promise<Response> {
+  await requireMunicipalWalkMapAdminSession(request, env);
+  const options = publicSafetyOverrideBatchOptionsFromBody(await readPublicSafetyOverrideAdminBody(request, false));
+  return runPublicSafetyOverrideAdminAction(async () => {
+    const row = await loadPublicSafetyOverrideAdminRow(env, decodePublicSafetyOverrideIdParam(rawOverrideId));
+    const result = await reevaluatePublicSafetyOverrideTarget(
+      env.OBS_DB as unknown as PublicSafetyGateDb,
+      { targetType: row.target_type as PublicSafetyOverrideTarget["targetType"], targetKey: row.target_key },
+      (observationId) => refreshPublicReadmodel(observationId, env),
+      options
+    );
+    return publicSafetyOverrideAdminResponse(row, {}, result);
+  });
 }
 
 async function syncPublicSafetyGeneralizationMetadata(
