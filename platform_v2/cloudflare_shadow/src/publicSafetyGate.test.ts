@@ -1056,7 +1056,7 @@ test("a place override re-evaluates only that place in bounded batches and repor
 });
 
 test("raising the gate version makes every published record with a rights row due for backfill again", async () => {
-  assert.equal(PUBLIC_SAFETY_GATE_VERSION, 2);
+  assert.equal(PUBLIC_SAFETY_GATE_VERSION, 3);
   const { sqlite, env } = createStep2TestEnv();
   const ids = ["obs-v1-a", "obs-v1-b", "obs-v1-c"];
   seedObservation(sqlite, { id: "obs-v1-a", taxonLabel: "スズメ" });
@@ -1066,7 +1066,7 @@ test("raising the gate version makes every published record with a rights row du
     sqlite.prepare(
       "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count, partition_month, public_area_label) VALUES (?, '35.68,139.77', '2026-06-01T10:00:00Z', 'x', 1, '2026-06', '渋谷区')"
     ).run(id);
-    sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = '{\"publicSafetyGateVersion\":1}' WHERE visit_id = ?").run(id);
+    sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = ? WHERE visit_id = ?").run(JSON.stringify({ publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION - 1 }), id);
   }
   insertOverride(sqlite, { id: "ovr-v2", targetType: "name_key", targetKey: "ヒヨドリ" });
   seedObservation(sqlite, { id: "obs-current", taxonLabel: "ツバメ" });
@@ -1081,7 +1081,7 @@ test("raising the gate version makes every published record with a rights row du
   const tick3 = await runScheduledPublicSafetyGateBackfill(env, 2);
   assert.deepEqual(tick3, { processed: 0, remaining: 0 });
 
-  for (const id of ids) assert.equal(rightsPayload(sqlite, id).publicSafetyGateVersion, 2);
+  for (const id of ids) assert.equal(rightsPayload(sqlite, id).publicSafetyGateVersion, PUBLIC_SAFETY_GATE_VERSION);
   assert.ok(readmodelRow(sqlite, "obs-v1-a"));
   assert.equal(readmodelRow(sqlite, "obs-v1-b"), undefined);
   assert.ok(readmodelRow(sqlite, "obs-v1-c"));
@@ -1291,4 +1291,25 @@ test("a location edit keeps the readmodel cell at the gate's 10km rounding befor
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-coarse")?.public_cell, "43.1,141.4");
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-ident")?.public_cell, "43.1,141.4");
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-plain")?.public_cell, "43.06,141.36");
+});
+
+test("version 3 backfill re-evaluates records marked at version 2 after 0099 adds missing redlist groups", async () => {
+  const { sqlite, env } = createMarksTestEnv();
+  sqlite.exec("UPDATE gbif_sensitive_list_versions SET status = 'retired' WHERE list_version = 'v1';");
+  sqlite.exec("INSERT INTO gbif_sensitive_list_versions (list_version, status) VALUES ('moe-redlist-2020-v1', 'active');");
+  sqlite.exec(observationsMigration("0099_sensitive_redlist_missing_groups.sql"));
+  seedObservation(sqlite, { id: "obs-kawa-rights", taxonLabel: "カワシンジュガイ" });
+  seedStaleReadmodelRow(sqlite, "obs-kawa-rights");
+  sqlite.prepare("UPDATE observation_data_rights SET source_payload_json = '{\"publicSafetyGateVersion\":2}' WHERE visit_id = 'obs-kawa-rights'").run();
+
+  seedObservationWithoutRights(sqlite, "obs-kawa-mark", "ホソバワカメ");
+  seedStaleReadmodelRow(sqlite, "obs-kawa-mark");
+  sqlite.prepare("INSERT INTO public_safety_gate_marks (observation_id, gate_version, evaluated_at) VALUES ('obs-kawa-mark', 2, '2026-01-01 00:00:00')").run();
+
+  const tick = await runScheduledPublicSafetyGateBackfill(env, 200);
+  assert.deepEqual(tick, { processed: 2, remaining: 0 });
+  assert.equal(readmodelRow(sqlite, "obs-kawa-rights"), undefined);
+  assert.equal(rightsPayload(sqlite, "obs-kawa-rights").publicSafetyGateVersion, 3);
+  assert.equal((readmodelRow(sqlite, "obs-kawa-mark") as { public_cell: string }).public_cell, "35.7,139.8");
+  assert.equal(gateMark(sqlite, "obs-kawa-mark")?.gate_version, 3);
 });
