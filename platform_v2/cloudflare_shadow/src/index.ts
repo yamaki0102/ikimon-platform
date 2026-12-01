@@ -34450,24 +34450,7 @@ async function syncPublicSafetyGeneralizationMetadata(
     const existing = await env.OBS_DB.prepare(
       "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ? LIMIT 1"
     ).bind(observationId).first<{ source_payload_json: string | null }>();
-    if (!existing) {
-      if (!generalization) return;
-      await env.OBS_DB.prepare(
-        `INSERT INTO observation_data_rights (visit_id, occurrence_id, record_consent, source_payload_json, updated_at)
-         VALUES (?, ?, 'public', ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(visit_id) DO UPDATE SET
-           source_payload_json = excluded.source_payload_json,
-           updated_at = CURRENT_TIMESTAMP`
-      ).bind(
-        observationId,
-        `occ:${observationId}:0`,
-        JSON.stringify({
-          dataGeneralizations: generalization.dataGeneralizations,
-          coordinateUncertaintyInMeters: generalization.coordinateUncertaintyInMeters,
-        })
-      ).run();
-      return;
-    }
+    if (!existing) return;
     let payload: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(existing.source_payload_json ?? "{}");
