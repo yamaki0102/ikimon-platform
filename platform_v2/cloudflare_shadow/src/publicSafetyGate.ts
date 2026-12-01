@@ -309,17 +309,7 @@ export async function markPublicSafetyGateEvaluated(
     const existing = await db.prepare(
       "SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ? LIMIT 1"
     ).bind(observationId).first<{ source_payload_json: string | null }>();
-    if (!existing) {
-      const stmt = db.prepare(
-        `INSERT INTO observation_data_rights (visit_id, occurrence_id, record_consent, source_payload_json, updated_at)
-         VALUES (?, ?, 'public', ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(visit_id) DO UPDATE SET
-           source_payload_json = excluded.source_payload_json,
-           updated_at = CURRENT_TIMESTAMP`
-      ).bind(observationId, `occ:${observationId}:0`, JSON.stringify({ publicSafetyGateVersion: version }));
-      if (stmt.run) await stmt.run();
-      return;
-    }
+    if (!existing) return;
     let payload: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(existing.source_payload_json ?? "{}");
@@ -352,7 +342,7 @@ export async function backfillPublicSafetyGateBatch(
     const res = await db.prepare(
       `SELECT o.observation_id
          FROM observations o
-         LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
+         JOIN observation_data_rights rights ON rights.visit_id = o.observation_id
         WHERE (o.visibility = 'public' OR EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = o.observation_id))
           AND (
             rights.visit_id IS NULL
