@@ -16,6 +16,22 @@ interface RecordRow {
 
 const OFFICIAL_PATTERN = /市|県|財団|公社|協会|役所/;
 const day = (iso: string): string => iso.slice(0, 10);
+const GENERIC_ROLE = /正規職員|会計年度任用職員|任期付職員|臨時職員|嘱託職員|職員|募集|採用|試験|案内|令和\d*年度?|\d+年度?|第\d+回|追加|再募集|随時|について|のお知らせ|お知らせ/gu;
+
+const stripBrackets = (t: string): string => t.replace(/[（(【\[][^）)】\]]*[）)】\]]/gu, "");
+export const jobTitleCore = (title: string): string => stripBrackets(title.normalize("NFKC")).replace(GENERIC_ROLE, "").replace(/[\s\p{P}\p{S}]/gu, "");
+const bracketKeys = (title: string): string[] => [...title.normalize("NFKC").matchAll(/[（(【\[]([^）)】\]]*)[）)】\]]/gu)]
+  .flatMap(m => m[1]!.split(/[・、,\/／\s]+/u)).map(k => k.replace(GENERIC_ROLE, "").replace(/[\p{P}\p{S}]/gu, "")).filter(k => k.length >= 2);
+
+export function jobTitlesMatch(a: string, b: string): boolean {
+  if (normalizeName(a) === normalizeName(b)) return true;
+  const ca = jobTitleCore(a);
+  const cb = jobTitleCore(b);
+  if (ca.length >= 3 && cb.length >= 3 && (ca.includes(cb) || cb.includes(ca))) return true;
+  const ka = new Set([...bracketKeys(a), ...(ca.length >= 3 ? [ca] : [])]);
+  const kb = [...bracketKeys(b), ...(cb.length >= 3 ? [cb] : [])];
+  return kb.some(k => ka.has(k));
+}
 
 export const jobDedupeKey = (fact: Pick<ExtractedFact, "title" | "organizer_name" | "venue_name">): Promise<string> =>
   sha256Hex(`${normalizeName(fact.title)}|${normalizeName(fact.organizer_name)}|${normalizeName(fact.venue_name)}`);
@@ -29,6 +45,9 @@ const PENDING_SQL = `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at,s.name,
       WHERE i.item_kind='job' AND i.record_id=r.record_id AND j.status!='hidden'
         AND NOT EXISTS (SELECT 1 FROM ext_item_sources i2 JOIN ext_source_records r2 ON r2.record_id=i2.record_id
           WHERE i2.item_kind='job' AND i2.item_id=i.item_id AND r2.gone_at IS NULL)))
+    OR (r.gone_at IS NULL AND json_valid(r.raw_json) AND json_extract(r.raw_json,'$.venue_address') IS NOT NULL AND EXISTS (
+      SELECT 1 FROM ext_item_sources i JOIN ext_jobs j ON j.job_id=i.item_id
+      WHERE i.item_kind='job' AND i.record_id=r.record_id AND j.status!='hidden' AND j.city_unit_id IS NULL))
     OR (r.gone_at IS NULL AND EXISTS (
       SELECT 1 FROM ext_item_sources i JOIN ext_jobs j ON j.job_id=i.item_id
       WHERE i.item_kind='job' AND i.record_id=r.record_id AND j.status='hidden'))
@@ -40,12 +59,25 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
   const pending = (await db.prepare(PENDING_SQL).bind(limit).all<RecordRow>()).results;
   const touched = new Set<string>();
   let parsedCount = 0;
+  const batch: { jobId: string; city: string; day: string; title: string }[] = [];
   for (const row of pending) {
     let fact: ExtractedFact;
     try { fact = JSON.parse(row.raw_json) as ExtractedFact; } catch { continue; }
     parsedCount++;
-    const jobId = `xj_${(await jobDedupeKey(fact)).slice(0, 32)}`;
+    let jobId = `xj_${(await jobDedupeKey(fact)).slice(0, 32)}`;
     const prior = (await db.prepare("SELECT item_id FROM ext_item_sources WHERE item_kind='job' AND record_id=?").bind(row.record_id).all<{ item_id: string }>()).results;
+    const dl = fact.apply_deadline?.trim() ? day(fact.apply_deadline.trim()) : null;
+    const city = dl ? (await resolveVenue(db, fact, null)).city_unit_id : null;
+    if (dl && city) {
+      const cands = [
+        ...(await db.prepare("SELECT job_id,title FROM ext_jobs WHERE city_unit_id=? AND substr(deadline_at,1,10)=? AND status!='hidden' ORDER BY job_id").bind(city, dl).all<{ job_id: string; title: string }>()).results
+          .map(c => ({ jobId: c.job_id, title: c.title })),
+        ...batch.filter(b => b.city === city && b.day === dl),
+      ].filter(c => c.jobId === jobId || jobTitlesMatch(fact.title, c.title));
+      const hit = cands.find(c => prior.some(p => p.item_id === c.jobId)) ?? cands[0];
+      if (hit) jobId = hit.jobId;
+      else batch.push({ jobId, city, day: dl, title: fact.title });
+    }
     for (const p of prior) {
       if (p.item_id === jobId) continue;
       await db.prepare("DELETE FROM ext_item_sources WHERE item_kind='job' AND item_id=? AND record_id=?").bind(p.item_id, row.record_id).run();
@@ -72,7 +104,7 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
     if (!facts[0]) continue;
     loaded.push({ jobId, linked, facts });
   }
-  const coords = loaded.map(l => l.facts[0]!).filter(f => typeof f.lat === "number" && typeof f.lng === "number");
+  const coords = loaded.flatMap(l => l.facts.filter((f): f is ExtractedFact => f !== null)).filter(f => typeof f.lat === "number" && typeof f.lng === "number");
   const index = coords.length
     ? await loadAdminIndexForBbox(db, [
       Math.min(...coords.map(f => f.lng!)), Math.min(...coords.map(f => f.lat!)),
@@ -82,9 +114,9 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
 
   let jobs = 0;
   for (const { jobId, linked, facts } of loaded) {
-    const fact = facts[0]!;
     const rep = linked[0]!;
     const live = facts.filter((f, i): f is ExtractedFact => f !== null && linked[i]!.gone_at === null);
+    const fact = live.find(f => typeof f.lat === "number" && typeof f.lng === "number") ?? facts[0]!;
     const firstOf = (pick: (f: ExtractedFact) => string | null | undefined): string | null => {
       for (const f of live.length ? live : [fact]) { const v = pick(f)?.trim(); if (v) return v; }
       return null;

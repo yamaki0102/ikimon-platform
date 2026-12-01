@@ -94,7 +94,7 @@ export async function extractHamamatsuCityJobsPage(body: string, sourceId: strin
     if (deadline !== null && deadline < today) continue;
     facts.push({
       kind: "job", source_id: sourceId, external_ref: new URL(item.url).pathname, url: item.url, title: item.title,
-      starts_at: updated ?? today, ends_at: null, all_day: true, venue_name: null, venue_address: null, lat: null, lng: null,
+      starts_at: updated ?? today, ends_at: null, all_day: true, venue_name: null, venue_address: "静岡県浜松市", lat: null, lng: null,
       organizer_name: ORG, category: HAMAMATSU_JOB_CATEGORY, apply_required: true, apply_deadline: deadline,
       employment_type: EMPLOYMENT_PATTERN.exec(item.title)?.[0] ?? null, fetched_at: fetchedAt,
     });
