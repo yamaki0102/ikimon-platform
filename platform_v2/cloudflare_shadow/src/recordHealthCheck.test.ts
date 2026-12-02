@@ -75,6 +75,9 @@ test("recordHealthCheck counts missing area, missing taxon, and mismatch awaitin
       candidate_scientific_name TEXT,
       ai_recommended_taxon_name TEXT
     );
+    CREATE TABLE gbif_sensitive_list_versions (list_version TEXT PRIMARY KEY, status TEXT NOT NULL);
+    CREATE TABLE gbif_sensitive_taxa (list_version TEXT NOT NULL, name_key TEXT NOT NULL, tier TEXT NOT NULL);
+    INSERT INTO gbif_sensitive_list_versions VALUES ('v1', 'active');
   `);
 
   // 1) Mismatch: readmodel is '同定待ち', observations has 'リュウキュウメジロ', missing area

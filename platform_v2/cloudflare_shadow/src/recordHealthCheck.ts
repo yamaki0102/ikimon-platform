@@ -267,15 +267,15 @@ export async function backfillRecordHealthGaps(
         ? await options.resolveMunicipality(row.public_cell).catch(() => null)
         : await resolveInternalMunicipalityFromCell(env, row.public_cell);
       const resolvedCity = normalizeMunicipalityLabel(rawCity);
-      const city = resolvedCity
-        ? coarsenPublicAreaLabelForSafety(
-          resolvedCity,
-          (await resolvePublicSafetyGateForObservation(
-            env.OBS_DB as unknown as PublicSafetyGateDb,
-            row.observation_id,
-            { taxonLabel: row.obs_taxon_label, publicCell: row.public_cell }
-          )).coarsen
+      const safetyGate = resolvedCity
+        ? await resolvePublicSafetyGateForObservation(
+          env.OBS_DB as unknown as PublicSafetyGateDb,
+          row.observation_id,
+          { taxonLabel: row.obs_taxon_label, publicCell: row.public_cell }
         )
+        : null;
+      const city = resolvedCity && safetyGate?.action === "publish"
+        ? coarsenPublicAreaLabelForSafety(resolvedCity, safetyGate.coarsen)
         : null;
       if (city) {
         await env.OBS_DB.prepare(
