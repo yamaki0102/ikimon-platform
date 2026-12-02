@@ -10691,7 +10691,21 @@ test("public observation detail route exposes a safe read page and JSON without 
     assert.doesNotMatch(JSON.stringify(payload), /090-5550-0142|canary-leak@example\.invalid/);
   }
   obs.observations.get("visit-detail-contract")!.note = "public detail note";
-  assert.deepEqual(jsonPayload.observation.publicLocation, { label: "位置をぼかしています" });
+  assert.deepEqual(jsonPayload.observation.publicLocation, {
+    label: "位置をぼかしています",
+    status: "point",
+    cell: "cell:34.7,137.8",
+    gridDeg: 0.1,
+    gridMeters: 10000,
+    centerLat: 34.7,
+    centerLng: 137.8,
+    radiusM: 8000,
+    radiusLabelJa: "およそ半径8km",
+    coarsenedByProtection: false,
+    dateJst: "2026-06-15",
+    placeName: null,
+    policyVersion: "gate-v3/v1",
+  });
   assert.equal(jsonResponse.headers.get("cache-control"), "no-store");
   assert.equal(jsonPayload.observation.privacy.exactLocationExposed, false);
   assert.equal(jsonPayload.observation.relatedObservations.length, 1);

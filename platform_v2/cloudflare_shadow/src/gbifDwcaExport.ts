@@ -4,8 +4,8 @@ import { evaluateHumanConfirmation, type ConfirmationClaim, type ClaimActorKind,
 import { chunkOf, isMissingSchema, marks, randomUuid, sha256Text, type GbifDb, type GbifStatement } from "./gbifDb.js";
 import { loadLatestMatches, matchLookupKey, nameKeyOf, type AcceptedTaxonMatch } from "./gbifTaxonMatch.js";
 import { metadataProvesPublicFaceSafety, safeDerivedKey } from "./publicationFeedNative.js";
-import { resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGateDecision, type PublicSafetySpeciesTier } from "./publicSafetyGate.js";
-import { disclosePublicLocation, publicDateJst, type LocationProtection } from "./recordPublicLocation.js";
+import { publicLocationPolicyVersion, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGateDecision, type PublicSafetySpeciesTier } from "./publicSafetyGate.js";
+import { disclosePublicLocation, type LocationProtection, type PublicLocationDisclosure } from "./recordPublicLocation.js";
 
 export const GBIF_EXPORT_RULE_VERSION = "gbif-dwca/1";
 export const GBIF_STABLE_DAYS = 14;
@@ -41,6 +41,7 @@ export type ExportRow = {
   digest: string;
   mediaCount: number;
   stableSinceMs: number;
+  publicLocation: Extract<PublicLocationDisclosure, { status: "point" }>;
 };
 export type ExportMediaRow = { occurrenceId: string; assetId: string; values: Record<string, string> };
 
@@ -338,9 +339,16 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
       if (gate.action !== "publish") { holdRow(gateHeldReason(gate)); continue; }
       const protection: LocationProtection = tier === "withhold" ? "withhold" : tier === "coarse" || gate.coarsen === "10km" ? "coarse" : "none";
 
-      const location = disclosePublicLocation({ publicCell: candidate.publicCell, observedAt: candidate.observedAt, nowMs: input.nowMs, protection });
+      const location = disclosePublicLocation({
+        publicCell: candidate.publicCell,
+        observedAt: candidate.observedAt,
+        nowMs: input.nowMs,
+        protection,
+        placeName: null,
+        policyVersion: publicLocationPolicyVersion(input.sensitive.listVersion),
+      });
       if (location.status === "withheld") { holdRow(`location_${location.reason}` as HeldReason); continue; }
-      const eventDate = publicDateJst(candidate.observedAt);
+      const eventDate = location.dateJst;
       if (!eventDate) { holdRow("date_unparseable"); continue; }
 
       const occurrenceId = `urn:uuid:${candidate.observationId}`;
@@ -371,7 +379,7 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
         },
       }));
       const line = OCCURRENCE_COLUMNS.map(([name]) => tabSafe(values[name])).join("\t");
-      rows.push({ occurrenceId, observationId: candidate.observationId, recordId: candidate.recordId, values, digest: await sha256Text(line), mediaCount: media.length, stableSinceMs: stableSince });
+      rows.push({ occurrenceId, observationId: candidate.observationId, recordId: candidate.recordId, values, digest: await sha256Text(line), mediaCount: media.length, stableSinceMs: stableSince, publicLocation: location });
       mediaRows.push(...media);
     }
     if (page.length < 200) break;

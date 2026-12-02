@@ -333,8 +333,23 @@ test("location: page radius and exported uncertainty come from one function; pro
     assert.equal(cellGridDeg(view.publicCell!), disclosed.gridDeg);
     assert.equal(radiusLabelJa(publicRadiusM(disclosed.centerLat, disclosed.centerLng, disclosed.gridDeg)), label);
   }
-  assert.equal(disclosePublicLocation({ publicCell: "hidden", observedAt: "2026-01-01T00:00:00Z", nowMs: NOW }).status, "withheld");
-  assert.deepEqual(disclosePublicLocation({ publicCell: CELL, observedAt: "2026-12-19T23:00:00Z", nowMs: NOW }), { status: "withheld", reason: "delayed" });
+  assert.equal(disclosePublicLocation({ publicCell: "hidden", observedAt: "2026-01-01T00:00:00Z", nowMs: NOW, placeName: "渋谷区", policyVersion: "gate-v3/v1" }).status, "withheld");
+  assert.deepEqual(
+    disclosePublicLocation({ publicCell: CELL, observedAt: "2026-12-19T23:00:00Z", nowMs: NOW, placeName: "渋谷区", policyVersion: "gate-v3/v1" }),
+    { status: "withheld", reason: "delayed", dateJst: "2026-12-20", placeName: null, policyVersion: "gate-v3/v1" }
+  );
+  const coarsePlace = disclosePublicLocation({ publicCell: CELL, observedAt: "2026-11-09T15:30:00Z", nowMs: NOW, protection: "coarse", placeName: "渋谷区", policyVersion: "gate-v3/v1" });
+  assert.equal(coarsePlace.status, "point");
+  if (coarsePlace.status === "point") {
+    assert.equal(coarsePlace.dateJst, "2026-11-10");
+    assert.equal(coarsePlace.placeName, null);
+    assert.equal(coarsePlace.policyVersion, "gate-v3/v1");
+  }
+  const coarsePref = disclosePublicLocation({ publicCell: CELL, observedAt: "2026-11-09T15:30:00Z", nowMs: NOW, protection: "coarse", placeName: "東京都", policyVersion: "gate-v3/v1" });
+  assert.equal(coarsePref.status, "point");
+  if (coarsePref.status === "point") {
+    assert.equal(coarsePref.placeName, "東京都");
+  }
   assert.equal(publicDateJst("2026-11-09T15:30:00Z"), "2026-11-10");
   assert.equal(publicDateJst("2026-11-10"), "2026-11-10");
 

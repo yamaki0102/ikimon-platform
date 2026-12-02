@@ -1,9 +1,30 @@
 import { nameKeyOf } from "./gbifTaxonMatch";
 import { publicSafetyDecisionForContext, type PublicSafetyContextRow } from "./publicAreaLabel";
 import { facePrivacyStatusFromMetadata } from "./publicMediaRepair";
-import { disclosePublicLocation, type LocationProtection } from "./recordPublicLocation";
+import { disclosePublicLocation, formatPublicLocationPolicyVersion, type LocationProtection } from "./recordPublicLocation";
 
 export const PUBLIC_SAFETY_GATE_VERSION = 3;
+
+export function publicLocationPolicyVersion(sensitiveListVersion?: string | null): string {
+  return formatPublicLocationPolicyVersion(PUBLIC_SAFETY_GATE_VERSION, sensitiveListVersion);
+}
+
+export async function loadActiveSensitiveListVersion(db: PublicSafetyGateDb): Promise<string | null> {
+  try {
+    const version = await db.prepare(
+      "SELECT list_version FROM gbif_sensitive_list_versions WHERE status = 'active' LIMIT 1"
+    ).bind().first<{ list_version: string }>();
+    const value = version?.list_version?.trim() ?? "";
+    return value || null;
+  } catch (error) {
+    if (isMissingSchemaError(error)) return null;
+    throw error;
+  }
+}
+
+export async function resolvePublicLocationPolicyVersion(db: PublicSafetyGateDb): Promise<string> {
+  return publicLocationPolicyVersion(await loadActiveSensitiveListVersion(db));
+}
 
 export function publicReadmodelGateSql(obsAlias = "o", rmAlias = "psg_r"): string {
   const col = obsAlias ? `${obsAlias}.observation_id` : "observation_id";
