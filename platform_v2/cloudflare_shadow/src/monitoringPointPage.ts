@@ -55,13 +55,20 @@ export function resolveBaselineFromShots(
     .filter((s) => s.pointId === point.id)
     .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt) || (a.observationId < b.observationId ? -1 : a.observationId > b.observationId ? 1 : 0));
   const posShot = sorted.find((s) => s.lat != null && s.lng != null && Number.isFinite(s.lat) && Number.isFinite(s.lng)) ?? sorted[0];
-  const photoShot = sorted.find((s) => photos.has(s.observationId));
+  const headingShot =
+    posShot && typeof posShot.headingDeg === "number" && Number.isFinite(posShot.headingDeg)
+      ? posShot
+      : sorted.find((s) => typeof s.headingDeg === "number" && Number.isFinite(s.headingDeg));
+  const primaryType = point.shotTypes[0];
+  const photoShot =
+    sorted.find((s) => (!primaryType || s.shotType === primaryType) && photos.has(s.observationId)) ??
+    sorted.find((s) => photos.has(s.observationId));
   const effectivePoint: MonitoringPoint = posShot
     ? {
         ...point,
         lat: typeof posShot.lat === "number" && Number.isFinite(posShot.lat) ? posShot.lat : null,
         lng: typeof posShot.lng === "number" && Number.isFinite(posShot.lng) ? posShot.lng : null,
-        headingDeg: typeof posShot.headingDeg === "number" && Number.isFinite(posShot.headingDeg) ? posShot.headingDeg : null,
+        headingDeg: headingShot && typeof headingShot.headingDeg === "number" && Number.isFinite(headingShot.headingDeg) ? headingShot.headingDeg : null,
       }
     : point;
   const reference = photoShot ? { observationId: photoShot.observationId, url: photos.get(photoShot.observationId)!, observedAt: photoShot.observedAt } : null;
@@ -81,7 +88,13 @@ export async function loadPointPageData(db: MonitoringDb | null | undefined, pho
       ORDER BY o.observed_at DESC LIMIT 20`).bind(userId, point.lat! - dLat, point.lat! + dLat, point.lng! - dLng, point.lng! + dLng).all<{ id: string; lat: number; lng: number; at: string }>().catch(() => ({ results: [] }))).results ?? [];
     candidates = rows.map((r) => ({ observationId: r.id, lat: Number(r.lat), lng: Number(r.lng), observedAt: r.at }));
   }
-  const ids = [...new Set([...(configId ? [configId] : []), ...candidates.map((c) => c.observationId), ...shots.slice(0, 16).map((s) => s.observationId)])];
+  const baselineIds = !pointHasPosition(point) && site.allowBaselineFromFirstShot
+    ? [...shots]
+        .sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt) || (a.observationId < b.observationId ? -1 : a.observationId > b.observationId ? 1 : 0))
+        .slice(0, 8)
+        .map((s) => s.observationId)
+    : [];
+  const ids = [...new Set([...(configId ? [configId] : []), ...candidates.map((c) => c.observationId), ...shots.slice(0, 16).map((s) => s.observationId), ...baselineIds])];
   const photos = ids.length && photoLoader ? await photoLoader(ids).catch(() => new Map<string, string>()) : new Map<string, string>();
   const baseline = resolveBaselineFromShots(site, point, shots, photos);
   const effectivePoint = baseline.point;
@@ -96,7 +109,7 @@ export async function loadPointPageData(db: MonitoringDb | null | undefined, pho
 }
 
 export function renderMiniMap(site: MonitoringSite, selected: MonitoringPoint, polygons: number[][][][]): string {
-  const pts = site.points.filter(pointHasPosition);
+  const pts = site.points.map((p) => (p.id === selected.id ? selected : p)).filter(pointHasPosition);
   const xs: number[] = pts.map((p) => p.lng!), ys: number[] = pts.map((p) => p.lat!);
   for (const poly of polygons) for (const ring of poly) for (const [x, y] of ring) { xs.push(x!); ys.push(y!); }
   if (!xs.length) return "";
