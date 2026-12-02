@@ -10708,7 +10708,7 @@ test("public observation detail route exposes a safe read page and JSON without 
     radiusLabelJa: "およそ半径8km",
     coarsenedByProtection: false,
     dateJst: "2026-06-15",
-    placeName: null,
+    placeName: "赤池",
     policyVersion: "gate-v3/v1",
   });
   assert.equal(jsonResponse.headers.get("cache-control"), "no-store");
