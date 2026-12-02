@@ -42,6 +42,7 @@ function seedPortal(sqlite: any, opts: { neighbor?: boolean; zukan?: boolean; on
   if (opts.zukan !== false) {
     run("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,ended_at,field_id,config_json) VALUES (?,?,?,?,?,?,?,?)", "zk-1", "ZK-100", "佐鳴湖の冬鳥をみる会", "u-org", at(4, "09:00"), at(4, "12:00"), "zp-1", JSON.stringify({ organizerName: "佐鳴湖の自然を守る会" }));
     run("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES ('obs-safe','d-safe','u2','2026-11-25T10:00:00+09:00','34.70,137.73','メジロ','public',0)");
+    run("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES ('obs-safe','34.70,137.73','2026-11-25T10:00:00+09:00','メジロ',1)");
     run("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES ('a-safe','d-safe','obs-safe','u2','k2','image/jpeg',100,'scrubbed','pub/k2.webp')");
     run("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES ('m-2','obs-safe','zp-1','manual','confirmed','user','place','v1')");
   }
