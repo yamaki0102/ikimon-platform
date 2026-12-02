@@ -194,8 +194,6 @@ import {
 import { resolveDeterministicObservationPlaceIds } from "./zukanObservationPublicationPlaceBackfill";
 import { GUEST_TOP_V2_FLAG } from "./zukanGuestTopV2";
 const OBSERVATION_CORRECTION_FLAG = "OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
-const RECORD_PAGE_PER_MEDIA_FLAG = "RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
-const recordPagePerMediaOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_PAGE_PER_MEDIA_FLAG, v.principalId, v.role); };
 const PLACE_E_V2_FLAG = "PLACE_E_V2_ENABLED";
 const placeEV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_E_V2_FLAG, v.principalId, v.role); };
 const PLACE_PAGE_V4_FLAG = "PLACE_PAGE_V4_ENABLED";
@@ -393,8 +391,9 @@ import { buildObservationAiDualWritePlan, guardObservationAiMutation } from "./c
 import { recordReadingInputs } from "./recordReadingInputs";
 import { READING_BACKFILL_MAX_PER_TICK, READING_BACKFILL_MAX_SCAN_PER_TICK, READING_BACKFILL_SELECT_SQL, buildReadingBackfillPayload, buildReadingOnlyMutations, isPublicOnlyReassessmentPayload, isReadingOnlyPayload, READING_BACKFILL_REVALIDATE_SQL, readingBackfillEnabled, type ReadingBackfillTargetRow } from "./readingBackfill";
 import { VIDEO_READ_MODEL, VIDEO_READ_PROMPT_VERSION, candidateWithVideoSubjects, mergedFromVideoReadings, readVideos, videoReadingInputs, type VideoAssetSource, type VideoReadResult } from "./recordVideoReading";
-import { d1ReadingQuery, readRecordReading, writeRecordMediaOrder } from "./recordReading";
-import { buildRecordPageSections, recordPageSectionsJson } from "./recordPageSections";
+import { PLACE_SLOTS, d1ReadingQuery, readRecordReading, writeRecordMediaOrder, type RecordReading } from "./recordReading";
+import { RECORD_PAGE_AI_PLACE_DISCLOSURE_JA, buildRecordPageAiNote, buildRecordPageSections, recordPageSectionsJson, type RecordPageFoundItem, type RecordPageMediaSection, type RecordPagePlaceField } from "./recordPageSections";
+import type { VisibleAiNoteSlot } from "./recordAiNote";
 import { generateAndStoreAiNote, loadVisibleAiNote } from "./recordAiNoteService";
 import { generateAndStoreObservationGuide, loadObservationGuide, parseGuideBackfillOwnerIds, runObservationGuideOwnerBackfill } from "./recordObservationGuide";
 import {
@@ -27405,32 +27404,62 @@ export async function resolveLiveSignboardTitle(
   }
 }
 
+function publicDetailAllowsAiNote(
+  recordClass: string | null | undefined,
+  aiCandidateInsights: ReadonlyArray<{ name?: string | null; scientificName?: string | null }> | null | undefined,
+  aiPersonPrimaryNames: readonly string[] | null | undefined,
+  hasFeatureFound: boolean,
+): boolean {
+  if (recordClass === "food" || recordClass === "person") return false;
+  if (recordClass === "object" && !hasFeatureFound) return false;
+  const subjects = (aiCandidateInsights ?? []).map((candidate) => [candidate.name ?? null, candidate.scientificName ?? null] as const);
+  const eligible = (names: readonly [string | null, string | null]) => isPublicObservationAiSubjectEligible(names[0], aiPersonPrimaryNames, names[1]);
+  const humanOnly = subjects.some((names) => !eligible(names))
+    && !subjects.some((names) => eligible(names) && names.some((name) => Boolean(name?.trim())));
+  return !humanOnly;
+}
+
 async function getPublicObservationDetailJson(rawId: string, env: Env): Promise<Response> {
-  const built = await buildPublicObservationDetail(rawId, env);
+  const metaOut = { recordClass: null as string | null, aiPersonPrimaryNames: [] as string[] };
+  const built = await buildPublicObservationDetail(rawId, env, metaOut);
   if (!built) {
     return json({ ok: false, error: "observation_not_found" }, 404, { "cache-control": "no-store" });
   }
   const detail = { ...built, environmentRecord: publicCompatibleEnvironmentRecord(built.environmentRecord) };
-  if (!prototypeEnabledForViewer(env, RECORD_PAGE_PER_MEDIA_FLAG, null)) {
-    return json({ ok: true, observation: detail }, 200, { "cache-control": "no-store" });
-  }
   const mediaRefs = [
     ...detail.photoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "photo" as const })),
     ...detail.videoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "video" as const })),
     ...(detail.audioAssets as Array<{ assetId: string }>).map((item) => ({ mediaId: item.assetId, mediaKind: "audio" as const })),
   ];
-  const recordPageSource = await Promise.race([
-    (async () => {
-      const [reading, gate] = await Promise.all([
-        readRecordReading(d1ReadingQuery(env.OBS_DB), detail.visitId),
-        publicSafetyGateForObservation(detail.visitId, env),
-      ]);
-      return { reading, protectedRecord: gate.blocked };
-    })().catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+  const [recordPageSource, aiNoteSlots, customTitleObj] = await Promise.all([
+    Promise.race([
+      (async () => {
+        const [reading, gate] = await Promise.all([
+          readRecordReading(d1ReadingQuery(env.OBS_DB), detail.visitId),
+          publicSafetyGateForObservation(detail.visitId, env),
+        ]);
+        return { reading, protectedRecord: gate.blocked };
+      })().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]),
+    Promise.race([
+      loadRecordAiNoteForPage(env, detail.visitId, false),
+      new Promise<VisibleAiNoteSlot[]>((resolve) => setTimeout(() => resolve([]), 2500)),
+    ]),
+    env.ASSET_BUCKET?.get(`record-title/${detail.visitId}.json`).catch(() => null) ?? Promise.resolve(null),
   ]);
-  const recordPage = recordPageSectionsJson(buildRecordPageSections({ reading: recordPageSource?.reading ?? null, media: mediaRefs, protectedRecord: recordPageSource?.protectedRecord ?? true }));
-  return json({ ok: true, observation: { ...detail, recordPage } }, 200, { "cache-control": "no-store" });
+  const customTitleParsed = customTitleObj
+    ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+    : null;
+  const hasCustomTitle = typeof customTitleParsed?.title === "string" && customTitleParsed.title.trim().length > 0;
+  const protectedRecord = recordPageSource?.protectedRecord ?? true;
+  const sections = buildRecordPageSections({ reading: recordPageSource?.reading ?? null, media: mediaRefs, protectedRecord });
+  const hasFeatureFound = sections.media.some((section) => section.found.some((item) => item.kind === "feature"));
+  const aiNote = !protectedRecord && publicDetailAllowsAiNote(metaOut.recordClass, detail.aiCandidateInsights, metaOut.aiPersonPrimaryNames, hasFeatureFound)
+    ? buildRecordPageAiNote(aiNoteSlots, { owner: false, hasCustomTitle })
+    : null;
+  const recordPage = recordPageSectionsJson(sections, aiNote);
+  return json({ ok: true, observation: { ...detail, aiNote, recordPage } }, 200, { "cache-control": "no-store" });
 }
 
 function renderObservationSavedContinuity(
@@ -27575,7 +27604,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
               new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
             ])
           : Promise.resolve(null),
-        recordLang === "ja" && recordPagePerMediaOn(env, session)
+        recordLang === "ja"
           ? Promise.race([
               (async () => {
                 const [reading, gate] = await Promise.all([
@@ -27722,8 +27751,39 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
     }
   }
   if (canonicalRedirect) return canonicalRedirect;
+  const [legacyRecordPageSource, legacyAiNoteSlots, legacyCustomTitleObj] = await Promise.all([
+    Promise.race([
+      (async () => {
+        const [reading, gate] = await Promise.all([
+          readRecordReading(d1ReadingQuery(env.OBS_DB), detail.visitId),
+          publicSafetyGateForObservation(detail.visitId, env),
+        ]);
+        return { reading, protectedRecord: gate.blocked };
+      })().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]),
+    detailLang === "ja"
+      ? Promise.race([
+          loadRecordAiNoteForPage(env, detail.visitId, Boolean(ownerStatus), ctx, null),
+          new Promise<VisibleAiNoteSlot[]>((resolve) => setTimeout(() => resolve([]), 2500)),
+        ])
+      : Promise.resolve([] as VisibleAiNoteSlot[]),
+    env.ASSET_BUCKET?.get(`record-title/${detail.visitId}.json`).catch(() => null) ?? Promise.resolve(null),
+  ]);
+  const legacyCustomTitleParsed = legacyCustomTitleObj
+    ? (await new Response(legacyCustomTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+    : null;
+  const legacyHasCustomTitle = typeof legacyCustomTitleParsed?.title === "string" && legacyCustomTitleParsed.title.trim().length > 0;
+  const legacyStage1: LegacyRecordPageStage1 = {
+    reading: legacyRecordPageSource?.reading ?? null,
+    protectedRecord: legacyRecordPageSource?.protectedRecord ?? true,
+    aiNote: legacyAiNoteSlots,
+    hasCustomTitle: legacyHasCustomTitle,
+    recordClass: recordClassOut.value,
+    owner: Boolean(ownerStatus),
+  };
   const legacyDetailHtml = appendSharedArrivalContextToLocalHrefs(injectLegacyObservationSavedContinuity(
-    renderPublicObservationDetailHtml(detail, ownerStatus, cspNonce, recordsDiscoveryContext ? recordsDiscoveryListHref(detailLang, recordsDiscoveryContext) : null),
+    renderPublicObservationDetailHtml(detail, ownerStatus, cspNonce, recordsDiscoveryContext ? recordsDiscoveryListHref(detailLang, recordsDiscoveryContext) : null, legacyStage1),
     savedContinuity,
   ), sharedArrivalContext);
   return html(applyCspNonceToHtmlScripts(legacyDetailHtml, cspNonce), 200, {
@@ -28255,10 +28315,14 @@ async function getOwnerObservationProcessingStatusJson(rawId: string, request: R
   });
 }
 
-async function buildPublicObservationDetail(rawId: string, env: Env) {
-  const detail = await buildObservationDetail(rawId, env, null);
+async function buildPublicObservationDetail(rawId: string, env: Env, metaOut?: { recordClass: string | null; aiPersonPrimaryNames: string[] }) {
+  const recordClassOut = { value: null as string | null };
+  const detail = await buildObservationDetail(rawId, env, null, recordClassOut);
   if (!detail) return null;
-  // Primary person identities guide server rendering only, never the public API.
+  if (metaOut) {
+    metaOut.recordClass = recordClassOut.value;
+    metaOut.aiPersonPrimaryNames = detail.aiPersonPrimaryNames;
+  }
   const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ...publicDetail } = detail;
   return publicDetail;
 }
@@ -38107,11 +38171,133 @@ loadMap().catch((error) => {
 
 type PublicObservationDetail = NonNullable<Awaited<ReturnType<typeof buildPublicObservationDetail>>>;
 
+type LegacyRecordPageStage1 = {
+  reading?: RecordReading | null;
+  protectedRecord?: boolean;
+  aiNote?: readonly VisibleAiNoteSlot[];
+  hasCustomTitle?: boolean;
+  recordClass?: string | null;
+  owner?: boolean;
+};
+
+const LEGACY_PLACE_SLOT_LABELS: Record<(typeof PLACE_SLOTS)[number], string> = {
+  place_type: "場所の種類",
+  contact_surface: "足もと",
+  surrounding_cover: "周囲",
+  environment_condition: "明るさ・湿り気",
+  human_change: "人の手",
+};
+
+const legacyReadingTone = (state: RecordPageFoundItem["state"]): "confirmed" | "proposed" | "ai" =>
+  state === "confirmed" ? "confirmed" : state === "proposed" ? "proposed" : "ai";
+
+const legacyReadingStateLabel = (state: RecordPageFoundItem["state"]): string =>
+  state === "confirmed" ? "確認済み" : state === "proposed" ? "提案あり" : "AIの読み取り";
+
+const legacyClock = (ms: number): string =>
+  `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
+
+const legacyPanelAttrs = (index: number): string =>
+  `data-of-media-panel="${index}"${index === 0 ? "" : " hidden"}`;
+
+function renderLegacyFoundPanels(
+  sections: readonly RecordPageMediaSection[],
+  detail: PublicObservationDetail,
+  displayName: string,
+): string {
+  const fallbackRow = !detail.isAwaitingId && displayName.trim() !== ""
+    ? `<ul class="obs-found-list"><li><span class="obs-found-name">${escapeHtml(displayName)}</span><span class="obs-found-status is-${detail.displayNameStatus === "proposed" ? "proposed" : "confirmed"}">${detail.displayNameStatus === "proposed" ? "提案あり" : "確認済み"}</span></li></ul>`
+    : detail.aiCandidateLabel
+      ? `<ul class="obs-found-list"><li data-ai-candidate="true"><span class="obs-found-name">${escapeHtml(detail.aiCandidateLabel)}</span><span class="obs-found-status is-ai">AIの読み取り</span></li></ul>`
+      : "";
+  if (sections.length === 0) {
+    return fallbackRow
+      ? `<section class="obs-record-found" data-record-page-section="found"><h2>見つかったもの</h2>${fallbackRow}</section>`
+      : "";
+  }
+  return sections.map((section, index) => {
+    const heading = section.kind === "video"
+      ? "この動画から見つかったもの"
+      : section.kind === "photo"
+        ? "この写真から見つかったもの"
+        : "見つかったもの";
+    if (!section.fromReading || section.found.length === 0) {
+      return fallbackRow
+        ? `<section class="obs-record-found" data-record-page-section="found" ${legacyPanelAttrs(index)}><h2>${escapeHtml(heading)}</h2>${fallbackRow}</section>`
+        : "";
+    }
+    const items = section.found.slice(0, 8).map((item) => {
+      const time = item.timeRange
+        ? `<span class="obs-found-time">${escapeHtml(`${legacyClock(item.timeRange.startMs)}–${legacyClock(item.timeRange.endMs)}`)}</span>`
+        : "";
+      return `<li data-found-kind="${item.kind}"${item.state === "ai_read" ? ' data-ai-candidate="true"' : ""}><span class="obs-found-name">${escapeHtml(item.label)}</span>${time}<span class="obs-found-status is-${legacyReadingTone(item.state)}">${escapeHtml(legacyReadingStateLabel(item.state))}</span></li>`;
+    }).join("");
+    return `<section class="obs-record-found" data-record-page-section="found" ${legacyPanelAttrs(index)}><h2>${escapeHtml(heading)}</h2><ul class="obs-found-list">${items}</ul></section>`;
+  }).join("");
+}
+
+function renderLegacyPlaceFields(fields: readonly RecordPagePlaceField[]): string {
+  const inferred = fields.some((field) => field.state === "ai_read");
+  const rows = fields.map((field) =>
+    `<div data-place-slot="${field.slot}"><dt>${escapeHtml(LEGACY_PLACE_SLOT_LABELS[field.slot])}</dt><dd><span class="obs-place-value">${escapeHtml(field.label)}</span><span class="obs-found-status is-${legacyReadingTone(field.state)}">${escapeHtml(legacyReadingStateLabel(field.state))}</span></dd></div>`
+  ).join("");
+  return `<h2>この場所のようす</h2><dl class="obs-place-fields">${rows}</dl>${inferred ? `<p class="obs-ai-note-disclosure">${escapeHtml(RECORD_PAGE_AI_PLACE_DISCLOSURE_JA)}</p>` : ""}`;
+}
+
+function renderLegacyPlacePanels(
+  sections: readonly RecordPageMediaSection[],
+  environmentRecord: Record<string, string> | null | undefined,
+): string {
+  const fallbackFields: RecordPagePlaceField[] = environmentRecord
+    ? PLACE_SLOTS.flatMap((slot) => {
+        const raw = compatibleEnvironmentRecordCurrentValue(environmentRecord, slot);
+        if (raw === "unknown") return [];
+        const label = compatibleEnvironmentRecordOptionLabel(slot, raw);
+        const state = environmentRecord[`${slot}_source`] === "user" ? "confirmed" as const : "ai_read" as const;
+        return [{ slot, code: raw, label, state }];
+      })
+    : [];
+  if (sections.length === 0) {
+    return fallbackFields.length > 0
+      ? `<section class="obs-record-place" data-record-page-section="place">${renderLegacyPlaceFields(fallbackFields)}</section>`
+      : "";
+  }
+  return sections.map((section, index) => {
+    const fields = section.place ?? (fallbackFields.length > 0 ? fallbackFields : null);
+    if (!fields || fields.length === 0) return "";
+    return `<section class="obs-record-place" data-record-page-section="place" ${legacyPanelAttrs(index)}>${renderLegacyPlaceFields(fields)}</section>`;
+  }).join("");
+}
+
+function renderLegacyMediaPanelScript(): string {
+  return `<script data-obs-media-panel-script>
+(function () {
+  var tabs = document.querySelectorAll('[data-obs-media-tab]');
+  if (!tabs.length) return;
+  function select(index) {
+    for (var i = 0; i < tabs.length; i++) {
+      var active = i === index;
+      tabs[i].classList.toggle('is-active', active);
+      tabs[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    var pn = document.querySelectorAll('[data-of-media-panel]');
+    for (var q = 0; q < pn.length; q++) {
+      pn[q].hidden = Number(pn[q].getAttribute('data-of-media-panel')) !== index;
+    }
+  }
+  tabs.forEach(function (button, index) {
+    button.addEventListener('click', function () { select(index); });
+  });
+}());
+</script>`;
+}
+
 function renderPublicObservationDetailHtml(
   detail: PublicObservationDetail,
   ownerStatus: ObservationProcessingStatus | null = null,
   cspNonce = "",
-  recordsHref: string | null = null
+  recordsHref: string | null = null,
+  stage1: LegacyRecordPageStage1 | null = null
 ): string {
   const isPrivateRecord = detail.visibility === "private";
   const polish = isPrivateRecord ? null : publicObservationDetailPolish(detail, recordsHref ?? undefined);
@@ -38119,12 +38305,40 @@ function renderPublicObservationDetailHtml(
   const lead = polish?.lead ?? (isPrivateRecord
     ? (detail.isAwaitingId ? "名前はまだ確認待ちの、本人だけに表示している記録です。" : "本人だけに表示している観察記録です。")
     : (detail.isAwaitingId ? "名前はまだ確認待ちの公開記録です。" : "公開範囲をぼかした観察記録です。"));
-  const photos = detail.photoAssets.length > 0
-    ? detail.photoAssets.map((asset, index) => `<figure class="obs-photo ${index === 0 ? "obs-photo--main" : ""}" data-obs-media-item="${escapeHtml(asset.assetId)}">
+  const mediaRefs = [
+    ...detail.photoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "photo" as const })),
+    ...detail.videoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "video" as const })),
+    ...(detail.audioAssets as Array<{ assetId: string }>).map((item) => ({ mediaId: item.assetId, mediaKind: "audio" as const })),
+  ];
+  const readingSections = mediaRefs.length > 0
+    ? buildRecordPageSections({
+        reading: stage1?.reading ?? null,
+        media: mediaRefs,
+        protectedRecord: stage1?.protectedRecord ?? true,
+      }).media
+    : stage1?.reading
+      ? buildRecordPageSections({
+          reading: stage1.reading,
+          media: [{ mediaId: "__record__", mediaKind: "photo" }],
+          protectedRecord: stage1.protectedRecord ?? true,
+        }).media
+      : [];
+  const photosHtml = detail.photoAssets.map((asset, index) => `<figure class="obs-photo ${index === 0 ? "obs-photo--main" : ""}" data-obs-media-item="${escapeHtml(asset.assetId)}">
         <img src="${escapeHtml(asset.url)}" alt="${escapeHtml(displayName)}" loading="${index === 0 ? "eager" : "lazy"}">
-      </figure>`).join("")
-    : `<div class="obs-empty">${isPrivateRecord ? "表示できる写真はまだありません。" : "公開できる写真はまだありません。"}</div>`;
-  const mediaBlock = polish?.mediaBlock ?? `<div class="obs-photo-grid">${photos}</div>`;
+      </figure>`).join("");
+  const videoFiguresHtml = detail.videoAssets.map((asset) => `<figure class="obs-video-card" data-obs-media-item="${escapeHtml(asset.assetId)}">
+        <video controls playsinline preload="metadata" src="${escapeHtml(asset.watchUrl)}"></video>
+      </figure>`).join("");
+  const fallbackMediaItems = photosHtml + videoFiguresHtml;
+  const fallbackMediaTabs = !polish?.mediaBlock && mediaRefs.length > 1
+    ? `<nav class="obs-media-switch" aria-label="メディアを切り替える">${mediaRefs.map((ref, index) => {
+        const label = ref.mediaKind === "video" ? `動画 ${index + 1}` : ref.mediaKind === "audio" ? `音 ${index + 1}` : `写真 ${index + 1}`;
+        return `<button type="button" class="obs-media-tab${index === 0 ? " is-active" : ""}" data-obs-media-tab="${index}" aria-pressed="${index === 0 ? "true" : "false"}">${escapeHtml(label)}</button>`;
+      }).join("")}</nav>`
+    : "";
+  const mediaBlock = polish?.mediaBlock ?? (fallbackMediaItems
+    ? `<div class="obs-photo-grid">${fallbackMediaItems}</div>${fallbackMediaTabs}`
+    : `<div class="obs-empty">${isPrivateRecord ? "表示できる写真はまだありません。" : "公開できる写真はまだありません。"}</div>`);
   const videos = !polish?.mediaBlock && detail.videoAssets.length > 0
     ? detail.videoAssets.map((asset) => `<a class="obs-media-link" href="${escapeHtml(asset.watchUrl)}">動画を開く</a>`).join("")
     : "";
@@ -38269,6 +38483,24 @@ function renderPublicObservationDetailHtml(
             <span class="obs-hero-avatar" aria-hidden="true">i</span>
             <span>${isPrivateRecord ? "非公開記録" : "公開記録"}</span>
           </span>`;
+  const legacyFoundBlock = renderLegacyFoundPanels(readingSections, detail, displayName);
+  const hasFeatureFound = readingSections.some((section) => section.found.some((item) => item.kind === "feature"));
+  const legacyAiNote = !(stage1?.protectedRecord ?? true)
+    && publicDetailAllowsAiNote(stage1?.recordClass, detail.aiCandidateInsights, (detail as { aiPersonPrimaryNames?: string[] }).aiPersonPrimaryNames, hasFeatureFound)
+    ? buildRecordPageAiNote(stage1?.aiNote, { owner: Boolean(stage1?.owner || ownerStatus), hasCustomTitle: stage1?.hasCustomTitle })
+    : null;
+  const legacyAiNoteBlock = legacyAiNote
+    ? `<section class="obs-ai-note-card" data-record-page-section="ai-note" data-ai-note aria-label="AIのコメント"><p class="obs-ai-note-text">${legacyAiNote.slots.map((slot) => `<span data-ai-note-slot="${slot.slot}">${escapeHtml(slot.text)}</span>`).join("")}</p><p class="obs-ai-note-disclosure">${escapeHtml(legacyAiNote.disclosure)}</p></section>`
+    : "";
+  const legacyPlaceBlock = renderLegacyPlacePanels(readingSections, detail.environmentRecord as Record<string, string> | null | undefined);
+  const captureCounts = [
+    photoCount > 0 ? `写真 ${photoCount}` : null,
+    videoCount > 0 ? `動画 ${videoCount}` : null,
+    audioCount > 0 ? `音 ${audioCount}` : null,
+  ].filter((entry): entry is string => Boolean(entry)).join(" · ");
+  const captureVisibilityText = isPrivateRecord ? "非公開" : detail.visibility === "limited" ? "限定公開" : "公開";
+  const legacyCaptureBlock = `<details class="obs-capture" data-record-page-section="capture" open><summary>撮影情報</summary><dl><div><dt>撮影日時</dt><dd>${escapeHtml(observedLabel)}</dd></div><div><dt>場所</dt><dd>${escapeHtml(placeLabel)}</dd></div><div><dt>公開状態</dt><dd>${escapeHtml(captureVisibilityText)}</dd></div>${captureCounts ? `<div><dt>メディア</dt><dd>${escapeHtml(captureCounts)}</dd></div>` : ""}</dl></details>`;
+  const legacyPanelScript = !polish?.mediaBlock && mediaRefs.length > 1 ? renderLegacyMediaPanelScript() : "";
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -38574,26 +38806,59 @@ function renderPublicObservationDetailHtml(
     .obs-vps-image-detail .obs-nearby-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .obs-vps-image-detail .obs-nearby-card { min-height: 108px; border-radius: 12px; }
     .obs-vps-image-detail .obs-area-thumb { width: 96px; flex-basis: 96px; aspect-ratio: 1 / 1; }
+    .obs-video-card { grid-column: 1 / -1; margin: 0; overflow: hidden; border-radius: 18px; background: #0f172a; }
+    .obs-video-card video { display: block; width: 100%; max-height: 540px; object-fit: contain; }
+    .obs-media-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+    .obs-media-tab { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(15,23,42,.14); background: #fff; color: #0f172a; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+    .obs-media-tab.is-active { border-color: #0f766e; background: #ecfdf5; color: #0f766e; }
+    .obs-record-found, .obs-ai-note-card, .obs-record-place, .obs-capture { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: #fff; border: 1px solid rgba(15,23,42,.08); }
+    .obs-record-found[hidden], .obs-record-place[hidden] { display: none; }
+    .obs-record-found h2, .obs-record-place h2 { margin: 0; font-size: 15px; line-height: 1.35; font-weight: 900; color: #0f172a; }
+    .obs-found-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+    .obs-found-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(15,23,42,.07); }
+    .obs-found-list li:last-child { border-bottom: 0; }
+    .obs-found-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; color: #0f172a; }
+    .obs-found-time { font-size: 12px; color: #64748b; }
+    .obs-found-status { flex: none; font-size: 12px; font-weight: 700; color: #475569; }
+    .obs-found-status.is-confirmed { color: #146C43; }
+    .obs-found-status.is-proposed { color: #8A4B00; }
+    .obs-ai-note-card { background: #f7f7f3; border-color: rgba(15,118,110,.2); }
+    .obs-ai-note-text { margin: 0; font-size: 14px; line-height: 1.8; color: #0f172a; }
+    .obs-ai-note-disclosure { margin: 0; font-size: 12px; line-height: 1.5; color: #64748b; }
+    .obs-place-fields { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 14px; margin: 0; }
+    .obs-place-fields > div { display: contents; }
+    .obs-place-fields dt { font-size: 12.5px; color: #64748b; white-space: nowrap; align-self: center; }
+    .obs-place-fields dd { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .obs-place-value { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; color: #0f172a; }
+    .obs-capture summary { cursor: pointer; font-size: 14px; font-weight: 900; color: #0f172a; min-height: 44px; display: flex; align-items: center; }
+    .obs-capture dl { display: grid; gap: 6px; margin: 4px 0 0; }
+    .obs-capture dl div { display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 8px; }
+    .obs-capture dt { font-size: 12.5px; color: #64748b; }
+    .obs-capture dd { margin: 0; font-size: 13px; font-weight: 700; color: #0f172a; }
     @media (max-width: 860px) {
       main { width: min(100% - 20px, 680px); padding-top: 14px; }
       .obs-read-progress { width: min(100% - 20px, 680px); }
       .obs-reading-hero { grid-template-columns: 1fr; gap: 12px; }
       .obs-reading-panel { display: contents; }
-      .obs-record-brief-compact { order: 1; display: grid; gap: 7px; padding: 9px 10px; }
-      .obs-reading-kicker { order: 2; }
-      .obs-reading-title { order: 3; }
-      .obs-reading-lead { order: 4; }
-      .obs-reading-media { order: 5; }
-      .obs-reading-panel > .obs-media-ledger { order: 6; }
-      .obs-record-insight-desktop { order: 7; display: grid; }
-      .obs-record-use-status { order: 8; }
-      .obs-first-read { order: 9; }
-      .obs-ai-readout { order: 10; }
-      .obs-action-rail, .obs-action-strip { order: 11; }
-      .obs-facts { order: 12; }
-      .obs-privacy { order: 13; }
-      .obs-note, .obs-media-links { order: 14; }
-      .obs-local-quality-inline, .obs-local-quality-inline.is-full-width { order: 15; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
+      .obs-reading-media { order: 1; }
+      .obs-record-brief-compact { order: 2; display: grid; gap: 7px; padding: 9px 10px; }
+      .obs-reading-kicker { order: 3; }
+      .obs-reading-title { order: 4; }
+      .obs-reading-lead { order: 5; }
+      .obs-record-found { order: 6; }
+      .obs-ai-note-card { order: 7; }
+      .obs-record-place { order: 8; }
+      .obs-capture { order: 9; }
+      .obs-reading-panel > .obs-media-ledger { order: 10; }
+      .obs-record-insight-desktop { order: 11; display: grid; }
+      .obs-record-use-status { order: 12; }
+      .obs-first-read { order: 13; }
+      .obs-ai-readout { order: 14; }
+      .obs-action-rail, .obs-action-strip { order: 15; }
+      .obs-facts { order: 16; }
+      .obs-privacy { order: 17; }
+      .obs-note, .obs-media-links { order: 18; }
+      .obs-local-quality-inline, .obs-local-quality-inline.is-full-width { order: 19; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
       .obs-reading-title { font-size: 25px; }
       .obs-video-evidence-grid { display: flex; overflow-x: auto; gap: 8px; padding-bottom: 2px; }
       .obs-video-evidence-frame { flex: 0 0 150px; }
@@ -38624,14 +38889,18 @@ function renderPublicObservationDetailHtml(
       body.obs-vps-image-detail-body .obs-read-progress { width: min(100% - 12px, 680px); top: 51px; }
       main.obs-vps-image-detail { width: min(100% - 12px, 680px); padding-top: 6px; }
       .obs-vps-image-detail .obs-reading-hero { grid-template-columns: 1fr; gap: 10px; margin-top: 0; }
-      .obs-vps-image-detail .obs-record-brief-compact { order: 1; }
-      .obs-vps-image-detail .obs-reading-panel > .obs-media-ledger { order: 2; }
-      .obs-vps-image-detail .obs-reading-media { order: 3; }
-      .obs-vps-image-detail .obs-record-insight-desktop { order: 4; }
-      .obs-vps-image-detail .obs-record-use-status { order: 8; }
-      .obs-vps-image-detail .obs-first-read { order: 9; }
-      .obs-vps-image-detail .obs-ai-readout { order: 10; }
-      .obs-vps-image-detail .obs-local-quality-inline, .obs-vps-image-detail .obs-local-quality-inline.is-full-width { order: 11; }
+      .obs-vps-image-detail .obs-reading-media { order: 1; }
+      .obs-vps-image-detail .obs-record-brief-compact { order: 2; }
+      .obs-vps-image-detail .obs-record-found { order: 3; }
+      .obs-vps-image-detail .obs-ai-note-card { order: 4; }
+      .obs-vps-image-detail .obs-record-place { order: 5; }
+      .obs-vps-image-detail .obs-capture { order: 6; }
+      .obs-vps-image-detail .obs-reading-panel > .obs-media-ledger { order: 7; }
+      .obs-vps-image-detail .obs-record-insight-desktop { order: 8; }
+      .obs-vps-image-detail .obs-record-use-status { order: 9; }
+      .obs-vps-image-detail .obs-first-read { order: 10; }
+      .obs-vps-image-detail .obs-ai-readout { order: 11; }
+      .obs-vps-image-detail .obs-local-quality-inline, .obs-vps-image-detail .obs-local-quality-inline.is-full-width { order: 12; }
       .obs-vps-image-detail .obs-hero-gallery { gap: 6px; padding: 6px; border-radius: 16px; }
       .obs-vps-image-detail .obs-hero-preview { min-height: 0; aspect-ratio: 1 / 1; border-radius: 13px; }
       .obs-vps-image-detail .obs-hero-image-frame, .obs-vps-image-detail .obs-hero-image-frame img { max-height: 100%; min-height: 0; }
@@ -38654,13 +38923,13 @@ ${headerBlock}
 </nav>
 <main class="${escapeHtml(polish?.pageClass ?? "")}" data-cloudflare-observation-detail="1" data-observation-visibility="${isPrivateRecord ? "private" : "public"}" data-visit-id="${escapeHtml(detail.visitId)}" data-occurrence-id="${escapeHtml(detail.occurrenceId)}">
   <article id="photos" class="obs-reading-hero">
-    <section class="obs-reading-media obs-media-evidence-shell" aria-label="${isPrivateRecord ? "本人用メディア" : "公開メディア"}">
+    <section class="obs-reading-media obs-media-evidence-shell" data-record-page-section="media" aria-label="${isPrivateRecord ? "本人用メディア" : "公開メディア"}">
       ${mediaBlock}
     </section>
     <aside class="obs-reading-panel" aria-label="観察記録">
       <h1 class="sr-only">${escapeHtml(displayName)}</h1>
       ${ownerStatus ? renderObservationProcessingStatusPanel(ownerStatus, cspNonce) : ""}
-      <div id="summary" class="obs-record-brief obs-record-brief-compact" data-obs-section="summary" aria-label="この記録">
+      <div id="summary" class="obs-record-brief obs-record-brief-compact" data-obs-section="summary" data-record-page-section="title-datetime" aria-label="この記録">
         <div class="obs-record-compact-main">
           <div class="obs-record-compact-meta">
             <span>${escapeHtml(observedLabel)}</span>
@@ -38672,6 +38941,10 @@ ${headerBlock}
       <div class="obs-reading-kicker">観察記録</div>
       <h1 class="obs-reading-title">${escapeHtml(displayName)}</h1>
       <p class="obs-reading-lead">${escapeHtml(lead)}</p>
+      ${legacyFoundBlock}
+      ${legacyAiNoteBlock}
+      ${legacyPlaceBlock}
+      ${legacyCaptureBlock}
       ${mediaLedger}
       <section id="trust" class="obs-record-insight obs-record-insight-desktop">
         <span class="obs-feedback-eyebrow">この記録から読めそうなこと</span>
@@ -38701,7 +38974,7 @@ ${headerBlock}
   <section class="obs-reading-flow" aria-label="記録の情報">
     ${storyBlock}
     ${genericInfoSections}
-    <section id="place" class="section obs-layer obs-layer-3 obs-area-records" data-obs-section="place">
+    <section id="place" class="section obs-layer obs-layer-3 obs-area-records" data-obs-section="place" data-record-page-section="nearby">
       <div class="obs-area-records-head">
         <div>
           <div class="obs-area-records-eye">${escapeHtml(relatedEye)}</div>
@@ -38717,6 +38990,7 @@ ${headerBlock}
 </main>
 ${polish?.previewDialog ?? ""}
   ${polish?.previewScript ?? ""}
+  ${legacyPanelScript}
 </body>
 </html>`;
 }
@@ -39425,7 +39699,7 @@ function publicImageObservationDetailPolish(detail: PublicObservationDetail, rec
     { title: "同定の余地", body: "候補は人の確認で更新できます。" },
     { title: "周囲", body: "地面や植生の状態を同じ記録で残します。" }
   ]).map((item) => `<li><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.body)}</span></li>`).join("");
-  const thumbButtons = photos.map((photo, index) => `<button type="button" class="obs-hero-thumb${index === 0 ? " is-active" : ""}" data-obs-thumb-src="${escapeHtml(photo.lg)}" data-obs-thumb-full="${escapeHtml(publicFullSrc(photo))}" data-obs-thumb-asset="${escapeHtml(photo.assetId ?? "")}" data-obs-thumb-regions="${escapeHtml(JSON.stringify(imageObservationRegionPayload(photo.regions)))}" aria-label="${escapeHtml(`写真${index + 1}を表示`)}" aria-pressed="${index === 0 ? "true" : "false"}">
+  const thumbButtons = photos.map((photo, index) => `<button type="button" class="obs-hero-thumb${index === 0 ? " is-active" : ""}" data-obs-thumb-index="${index}" data-obs-thumb-src="${escapeHtml(photo.lg)}" data-obs-thumb-full="${escapeHtml(publicFullSrc(photo))}" data-obs-thumb-asset="${escapeHtml(photo.assetId ?? "")}" data-obs-thumb-regions="${escapeHtml(JSON.stringify(imageObservationRegionPayload(photo.regions)))}" aria-label="${escapeHtml(`写真${index + 1}を表示`)}" aria-pressed="${index === 0 ? "true" : "false"}">
       <img src="${escapeHtml(photo.sm)}" alt="" loading="${index === 0 ? "eager" : "lazy"}">
     </button>`).join("");
   const mediaBlock = `<div class="obs-hero-media-stack is-photo-only">
@@ -39687,7 +39961,7 @@ function renderImageGalleryScript(): string {
     });
     regionLayer.setAttribute('data-region-count', String(regionLayer.children.length));
   }
-  thumbs.forEach(function (button) {
+  thumbs.forEach(function (button, thumbIndex) {
     button.addEventListener('click', function () {
       var src = button.getAttribute('data-obs-thumb-src') || '';
       var full = button.getAttribute('data-obs-thumb-full') || src;
@@ -39702,6 +39976,12 @@ function renderImageGalleryScript(): string {
       });
       button.classList.add('is-active');
       button.setAttribute('aria-pressed', 'true');
+      var rawIndex = button.getAttribute('data-obs-thumb-index');
+      var activeIndex = rawIndex !== null ? Number(rawIndex) : thumbIndex;
+      var pn = document.querySelectorAll('[data-of-media-panel]');
+      for (var q = 0; q < pn.length; q++) {
+        pn[q].hidden = Number(pn[q].getAttribute('data-of-media-panel')) !== activeIndex;
+      }
     });
   });
 }());

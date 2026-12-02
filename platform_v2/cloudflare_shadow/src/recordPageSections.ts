@@ -1,4 +1,25 @@
+import { finalizeVisibleAiNoteSlots, type VisibleAiNoteSlot } from "./recordAiNote";
 import { PLACE_SLOTS, type PlaceSlot, type ReadingFoundItem, type ReadingPlaceFields, type ReadingState, type RecordReading } from "./recordReading";
+
+export const RECORD_PAGE_SECTION_ORDER = [
+  "media",
+  "title_datetime",
+  "found",
+  "ai_note",
+  "place",
+  "capture",
+  "nearby",
+] as const;
+
+export const RECORD_PAGE_AI_TITLE_AND_NOTE_DISCLOSURE_JA = "題名とこの文章はAIが作成しました";
+export const RECORD_PAGE_AI_NOTE_DISCLOSURE_JA = "この文章はAIが作成しました";
+export const RECORD_PAGE_AI_PLACE_DISCLOSURE_JA = "この場所のようすはAIが読み取りました";
+
+export type RecordPageAiNote = {
+  text: string;
+  slots: VisibleAiNoteSlot[];
+  disclosure: string;
+};
 
 export type RecordPageMediaRef = { mediaId: string; mediaKind: "photo" | "video" | "audio" };
 export type RecordPageTimeRange = { startMs: number; endMs: number };
@@ -75,6 +96,37 @@ export function buildRecordPageSections(input: RecordPageInput): RecordPageSecti
   return { media };
 }
 
-export function recordPageSectionsJson(sections: RecordPageSections): { media: Array<{ assetId: string; kind: string; found: Array<Omit<RecordPageFoundItem, "observationId" | "rank">>; place: RecordPagePlaceField[] | null; placeState: "read" | "pending" }> } {
-  return { media: sections.media.map(({ assetId, kind, found, place, placeState }) => ({ assetId, kind, found: found.map(({ observationId: _o, rank: _r, ...rest }) => rest), place, placeState })) };
+export function buildRecordPageAiNote(
+  slots: readonly VisibleAiNoteSlot[] | null | undefined,
+  options: { owner?: boolean; hasCustomTitle?: boolean } = {},
+): RecordPageAiNote | null {
+  const visible = finalizeVisibleAiNoteSlots(slots ?? [], Boolean(options.owner));
+  if (visible.length === 0) return null;
+  return {
+    text: visible.map((slot) => slot.text).join(""),
+    slots: visible,
+    disclosure: options.hasCustomTitle ? RECORD_PAGE_AI_NOTE_DISCLOSURE_JA : RECORD_PAGE_AI_TITLE_AND_NOTE_DISCLOSURE_JA,
+  };
+}
+
+export function recordPageSectionsJson(
+  sections: RecordPageSections,
+  aiNote: RecordPageAiNote | null = null,
+): {
+  sectionOrder: readonly (typeof RECORD_PAGE_SECTION_ORDER)[number][];
+  media: Array<{ assetId: string; kind: string; found: Array<Omit<RecordPageFoundItem, "observationId" | "rank">>; place: RecordPagePlaceField[] | null; placeState: "read" | "pending"; placeDisclosure: string | null }>;
+  aiNote: RecordPageAiNote | null;
+} {
+  return {
+    sectionOrder: [...RECORD_PAGE_SECTION_ORDER],
+    media: sections.media.map(({ assetId, kind, found, place, placeState }) => ({
+      assetId,
+      kind,
+      found: found.map(({ observationId: _o, rank: _r, ...rest }) => rest),
+      place,
+      placeState,
+      placeDisclosure: place?.some((field) => field.state === "ai_read") ? RECORD_PAGE_AI_PLACE_DISCLOSURE_JA : null,
+    })),
+    aiNote,
+  };
 }

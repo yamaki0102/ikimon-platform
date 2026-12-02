@@ -1580,7 +1580,7 @@ const mockPresentation = {
 };
 const mainOf = (html: string): string => html.match(/<main\b[\s\S]*<\/main>/)?.[0] ?? "";
 const renderMain = (...args: Parameters<typeof renderObservationFirstRecordDetailHtml>): string => mainOf(renderObservationFirstRecordDetailHtml(...args));
-const orderMarks = ['class="of-media-stage"', 'class="of-record-info"', 'id="of-summary-title"', "data-ai-feedback", "data-count-band", 'id="of-environment-title"', 'id="of-related-title"', 'class="of-bottom-actions"'];
+const orderMarks = ['class="of-media-stage"', 'class="of-record-info"', 'id="of-summary-title"', "data-ai-feedback", "data-count-band", 'id="of-environment-title"', 'class="of-capture"', 'id="of-related-title"', 'class="of-bottom-actions"'];
 
 test("record page follows the mock order and the owner variant shows fix-name, settings and the visibility chip", () => {
   const html = renderMain({ ...detail, owner: true }, { ...mockPresentation, viewerAuthenticated: true });
@@ -1670,7 +1670,7 @@ test("own multi-photo record has no bookmark, pencil, status card or duplicate b
   assert.doesNotMatch(html, /savedFixture/);
   assert.match(main, /class="of-title-edit"/);
   assert.doesNotMatch(main, /この記録の状態|obs-processing-status|AIの候補を見る|data-observation-processing-status/);
-  assert.doesNotMatch(main.split('<details class="of-reading')[0]!, /位置をぼかしています/);
+  assert.doesNotMatch(main.split('<details class="of-capture')[0]!, /位置をぼかしています/);
   assert.doesNotMatch(main, /of-meta-place/);
   assert.match(main, /<p class="of-meta-date">2026年9月18日（金）15:20 ・ 写真 3枚<\/p>/);
   assert.match(main, /<h1>アオサギの記録<\/h1>/);
@@ -1721,9 +1721,9 @@ test("photo switcher uses thumbnails with explicit colors and never the visited-
   assert.doesNotMatch(single, /<nav class="of-media-switch"|写真 \d+枚/);
 });
 
-test("own record order: photo, title, date, thumbnails, found, note, band, place, nearby, button, settings", () => {
+test("own record order: photo, title, date, thumbnails, found, note, band, place, capture, nearby, button, settings", () => {
   const html = renderMain({ ...detail, owner: true }, { ...mockPresentation, viewerAuthenticated: true, media: threePhotos });
-  const marks = ['class="of-media-stage"', "<h1>", 'class="of-meta-date"', 'class="of-media-switch"', 'id="of-summary-title"', "data-ai-feedback", "data-count-band", 'id="of-environment-title"', 'id="of-related-title"', 'class="of-bottom-actions"', 'id="manage"'];
+  const marks = ['class="of-media-stage"', "<h1>", 'class="of-meta-date"', 'class="of-media-switch"', 'id="of-summary-title"', "data-ai-feedback", "data-count-band", 'id="of-environment-title"', 'class="of-capture"', 'id="of-related-title"', 'class="of-bottom-actions"', 'id="manage"'];
   const at = marks.map((mark) => html.indexOf(mark));
   assert.ok(at.every((index) => index >= 0), JSON.stringify(at));
   assert.deepEqual([...at].sort((a, b) => a - b), at);
@@ -1824,23 +1824,45 @@ test("record page per-media: two photos render panels in place and the script to
   assert.match(html, /pn\[q\]\.hidden=Number\(pn\[q\]\.getAttribute\('data-of-media-panel'\)\)!==i/u);
 });
 
-test("record page per-media: feature-only video shows both features, place, and the AI sentence for the object class", () => {
+test("record page per-media: feature-only video shows both features, place, and the AI sentence for the object class in fixed order", () => {
   const media = [{ mediaId: "v1", mediaKind: "video" as const, url: "https://example.test/v1.mp4" }];
   const reading = readingOf([readingMedia("v1", {
     mediaKind: "video", durationMs: 9000,
     found: [readingFeature("revetment", "護岸", { locator: { kind: "time_range", startMs: 0, endMs: 5000 } }), readingFeature("grass_patch", "草むら", { locator: { kind: "time_range", startMs: 5000, endMs: 9000 } })],
-    place: { ...emptyReadingPlace(), place_type: readingPlace("place_type", "water_edge", "水辺") },
+    place: {
+      place_type: readingPlace("place_type", "water_edge", "水辺"),
+      contact_surface: readingPlace("contact_surface", "artificial", "人工の面"),
+      surrounding_cover: readingPlace("surrounding_cover", "low_grass", "低い草"),
+      environment_condition: readingPlace("environment_condition", "sunny", "日が当たっている"),
+      human_change: readingPlace("human_change", "mowing", "草刈りの跡"),
+    },
     placeRead: true,
   })]);
-  const presentation = { ...perMediaBase, media, recordClass: "object", recordPage: { reading, protectedRecord: false } };
+  const presentation = {
+    ...perMediaBase,
+    media,
+    recordClass: "object",
+    related: [{ recordId: "near-v1", title: "近くの水辺", observedLabel: "2026年11月25日", photoUrl: null }],
+    recordPage: { reading, protectedRecord: false },
+  };
   const html = renderObservationFirstRecordDetailHtml(perMediaOwnerless, presentation);
   assert.match(html, /この動画から見つかったもの/u);
   assert.equal([...html.matchAll(/<li data-found-kind="feature"/gu)].length, 2);
   assert.match(html, /0:00–0:05/u);
   assert.match(html, /<dt>場所の種類<\/dt><dd><span class="of-place-value">水辺<\/span>/u);
+  assert.equal([...html.matchAll(/data-place-slot="/gu)].length, 5);
   assert.match(html, /data-ai-note/u);
+  assert.match(html, /題名とこの文章はAIが作成しました/u);
+  assert.match(html, /この場所のようすはAIが読み取りました/u);
   assert.doesNotMatch(html, /建物・人工物/u);
   assert.doesNotMatch(renderObservationFirstRecordDetailHtml(perMediaOwnerless, { ...presentation, recordPage: null }), /data-ai-note/u);
+  const main = mainOf(html);
+  const fixedMarks = ['class="of-media-stage"', 'class="of-record-info"', 'id="of-summary-title"', "data-ai-note", 'id="of-environment-title"', 'class="of-capture"', 'id="of-related-title"'];
+  const positions = fixedMarks.map((mark) => main.indexOf(mark));
+  assert.ok(positions.every((index) => index >= 0), JSON.stringify(positions));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  const readingBlock = main.match(/<details class="of-reading[\s\S]*?<\/details>/u)?.[0] ?? "";
+  assert.doesNotMatch(readingBlock, /class="of-capture"/u);
 });
 
 test("record page per-media: protected record hides organism time detail", () => {
