@@ -123,7 +123,7 @@ export async function handleGuestEntryPageRoute(
           <h2>${isEn ? "Recover with handoff code" : "引き継ぎコードで復旧する"}</h2>
           <form class="zg-form" id="guest-recover-form">
             <label for="zg-recover-code">${isEn ? "Handoff code" : "引き継ぎコード"}</label>
-            <input id="zg-recover-code" name="handoffCode" type="text" placeholder="ZKN-XXXX-XXXX-XXXX" required>
+            <input id="zg-recover-code" name="handoffCode" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" required>
             <button type="submit" class="zg-btn-outline">${isEn ? "Recover pass" : "参加証を復旧する"}</button>
             <p class="zg-status" id="guest-recover-status" aria-live="polite"></p>
           </form>

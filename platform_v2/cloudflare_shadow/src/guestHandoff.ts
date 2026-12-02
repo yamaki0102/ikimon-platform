@@ -19,10 +19,10 @@ export type HandoffSession = {
 } | null;
 
 function generateHandoffCode(): string {
-  const bytes = new Uint8Array(12);
+  const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   const chars = Array.from(bytes, (b) => HANDOFF_CODE_ALPHABET[b % HANDOFF_CODE_ALPHABET.length]!);
-  return `ZKN-${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}`;
+  return `${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}-${chars.slice(12, 16).join("")}`;
 }
 
 function normalizeHandoffCode(raw: unknown): string | null {
@@ -88,16 +88,21 @@ export async function handleClaimGuestHandoff(
     return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
   }
 
+  const now = Date.now();
+  const activePass = await findActiveGuestPass(env.OBS_DB, request, now);
+  if (!activePass) {
+    return json({ ok: false, error: "guest_pass_mismatch" }, 403, { "cache-control": "no-store" });
+  }
+
   const body = await readJson<{ handoffCode?: unknown }>(request);
   const normalized = normalizeHandoffCode(body.handoffCode);
   if (!normalized) {
     return json({ ok: false, error: "handoff_code_required" }, 400, { "cache-control": "no-store" });
   }
 
-  const now = Date.now();
   const codeHash = await sha256HexString(normalized);
   const codeRow = await env.OBS_DB.prepare(
-    `SELECT code_id, pass_id, claimed_by_user_id, expires_at
+    `SELECT code_id, pass_id, claimed_by_user_id, claimed_at, consumed_reason, expires_at
        FROM guest_handoff_codes
       WHERE code_hash = ?
       LIMIT 1`
@@ -105,13 +110,18 @@ export async function handleClaimGuestHandoff(
     code_id: string;
     pass_id: string;
     claimed_by_user_id: string | null;
+    claimed_at: number | null;
+    consumed_reason: string | null;
     expires_at: number;
   }>();
 
   if (!codeRow || codeRow.expires_at <= now) {
     return json({ ok: false, error: "invalid_or_expired_handoff_code" }, 404, { "cache-control": "no-store" });
   }
-  if (codeRow.claimed_by_user_id) {
+  if (codeRow.pass_id !== activePass.pass_id) {
+    return json({ ok: false, error: "guest_pass_mismatch" }, 403, { "cache-control": "no-store" });
+  }
+  if (codeRow.claimed_by_user_id || codeRow.claimed_at !== null || codeRow.consumed_reason !== null) {
     return json({ ok: false, error: "handoff_already_claimed" }, 409, { "cache-control": "no-store" });
   }
 
@@ -124,9 +134,11 @@ export async function handleClaimGuestHandoff(
 
   const claimRes = await env.OBS_DB.prepare(
     `UPDATE guest_handoff_codes
-        SET claimed_by_user_id = ?, claimed_at = ?
+        SET claimed_by_user_id = ?, claimed_at = ?, consumed_reason = 'claimed'
       WHERE code_id = ?
         AND claimed_by_user_id IS NULL
+        AND claimed_at IS NULL
+        AND consumed_reason IS NULL
         AND expires_at > ?`
   ).bind(session.userId, now, codeRow.code_id, now).run();
   const changes = Number((claimRes as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
@@ -178,7 +190,7 @@ export async function handleRecoverGuestPass(request: Request, env: Env): Promis
   const now = Date.now();
   const codeHash = await sha256HexString(normalized);
   const codeRow = await env.OBS_DB.prepare(
-    `SELECT code_id, pass_id, claimed_by_user_id, expires_at
+    `SELECT code_id, pass_id, claimed_by_user_id, claimed_at, consumed_reason, expires_at
        FROM guest_handoff_codes
       WHERE code_hash = ?
       LIMIT 1`
@@ -186,13 +198,36 @@ export async function handleRecoverGuestPass(request: Request, env: Env): Promis
     code_id: string;
     pass_id: string;
     claimed_by_user_id: string | null;
+    claimed_at: number | null;
+    consumed_reason: string | null;
     expires_at: number;
   }>();
 
   if (!codeRow || codeRow.expires_at <= now) {
     return json({ ok: false, error: "invalid_or_expired_handoff_code" }, 404, { "cache-control": "no-store" });
   }
-  if (codeRow.claimed_by_user_id) {
+  if (codeRow.claimed_by_user_id || codeRow.claimed_at !== null || codeRow.consumed_reason !== null) {
+    return json({ ok: false, error: "handoff_already_claimed" }, 409, { "cache-control": "no-store" });
+  }
+
+  const passRow = await env.OBS_DB.prepare(
+    "SELECT pass_id, status, expires_at FROM guest_passes WHERE pass_id = ? LIMIT 1"
+  ).bind(codeRow.pass_id).first<{ pass_id: string; status: string; expires_at: number }>();
+  if (!passRow || passRow.status !== "active" || passRow.expires_at <= now) {
+    return json({ ok: false, error: "handoff_unavailable" }, 409, { "cache-control": "no-store" });
+  }
+
+  const consumeRes = await env.OBS_DB.prepare(
+    `UPDATE guest_handoff_codes
+        SET claimed_at = ?, consumed_reason = 'recovered'
+      WHERE code_id = ?
+        AND claimed_by_user_id IS NULL
+        AND claimed_at IS NULL
+        AND consumed_reason IS NULL
+        AND expires_at > ?`
+  ).bind(now, codeRow.code_id, now).run();
+  const consumeChanges = Number((consumeRes as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
+  if (consumeChanges !== 1) {
     return json({ ok: false, error: "handoff_already_claimed" }, 409, { "cache-control": "no-store" });
   }
 
@@ -209,6 +244,13 @@ export async function handleRecoverGuestPass(request: Request, env: Env): Promis
   ).bind(newTokenHash, now, newExpiresAt, codeRow.pass_id, now).run();
   const changes = Number((rotateRes as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
   if (changes !== 1) {
+    await env.OBS_DB.prepare(
+      `UPDATE guest_handoff_codes
+          SET claimed_at = NULL, consumed_reason = NULL
+        WHERE code_id = ?
+          AND claimed_by_user_id IS NULL
+          AND consumed_reason = 'recovered'`
+    ).bind(codeRow.code_id).run().catch(() => undefined);
     return json({ ok: false, error: "handoff_unavailable" }, 409, { "cache-control": "no-store" });
   }
 
