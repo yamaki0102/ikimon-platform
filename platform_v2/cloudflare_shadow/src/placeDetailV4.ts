@@ -3,6 +3,7 @@ import { sizedImageUrl, sizedImgAttrs } from "./derivedImageUrl";
 import { renderPlaceMapV4Svg, type PlaceBoundaryGeometry } from "./placeBoundary";
 import type { PlaceEEvent } from "./placeDetailE";
 import type { PlaceV4Data, PlaceV4Facility } from "./placeDetailV4Data";
+import { placeV4ProposePath } from "./placeV4ProposePage";
 
 export type PlaceV4Photo = { href: string; url: string; alt: string; dateLabel: string | null };
 export type PlaceV4RecordCard = { href: string; mediaUrl: string | null; title: string; meta: string };
@@ -190,7 +191,8 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     ? `<a class="pv4-btn-line" href="${e(`${input.regionLink.href}/places?cat=${data.category.id}`)}">${e(`「${data.category.label}」の場所を見る`)}</a>`
     : "";
   const regionButton = input.regionLink ? `<a class="pv4-btn-line" href="${e(input.regionLink.href)}">${e(`${regionName}の地域ページを見る`)}</a>` : "";
-  const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}`);
+  const proposeButton = `<a class="pv4-btn-line" href="${e(placeV4ProposePath(input.placeId, input.prefix))}" data-pv4-propose-entry>情報の直しを提案する</a>`;
+  const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}`);
 
   const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${seasons}`;
   const rail = `${mapSection}${eventSection}${rules}`;

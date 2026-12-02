@@ -64,6 +64,9 @@ function createHarness() {
   const visitorCookie = mintUser("user_69bc926c2eca4");
   const recorderCookie = mintUser("user_recorder_1");
   const ownerCookie = mintUser("user_owner_1");
+  const stewardCookie = mintUser("user_steward_1");
+  const thirdPartyCookie = mintUser("user_third_1");
+  const expiredManagerCookie = mintUser("user_expired_mgr_1");
   const otherCookie = mintUser("user_other_1");
   const bannedCookie = mintUser("user_banned_1", "Observer", 1);
 
@@ -124,6 +127,12 @@ function createHarness() {
     .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role) VALUES ('mgr_1', 'plc_owned', 'user_owner_1', 'owner')")
     .run();
   obs
+    .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role) VALUES ('mgr_2', 'plc_owned', 'user_steward_1', 'steward')")
+    .run();
+  obs
+    .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role, expires_at) VALUES ('mgr_3', 'plc_owned', 'user_expired_mgr_1', 'owner', '2020-01-01T00:00:00.000Z')")
+    .run();
+  obs
     .prepare("INSERT INTO place_category_assignments (place_id, primary_category, status, source, decided_at) VALUES ('plc_owned', 'nature', 'confirmed', 'human', '2026-11-30T00:00:00Z')")
     .run();
 
@@ -132,7 +141,7 @@ function createHarness() {
   const allowRollout = JSON.stringify({
     PLACE_PAGE_V4_ENABLED: {
       state: "allowlist",
-      allowlist: ["user_69bc926c2eca4", "user_recorder_1", "user_owner_1", "user_journey_synthetic"],
+      allowlist: ["user_69bc926c2eca4", "user_recorder_1", "user_owner_1", "user_steward_1", "user_third_1", "user_expired_mgr_1", "user_journey_synthetic"],
       expiresOn: future,
       removeBy,
     },
@@ -156,6 +165,9 @@ function createHarness() {
     visitorCookie,
     recorderCookie,
     ownerCookie,
+    stewardCookie,
+    thirdPartyCookie,
+    expiredManagerCookie,
     otherCookie,
     bannedCookie,
     envWithV4,
@@ -383,4 +395,260 @@ test("classification: immediate on ownerless place; review-required (pending) wh
   const ownedCatAfterOwner = h.obs.prepare("SELECT primary_category, source FROM place_category_assignments WHERE place_id = 'plc_owned'").get() as any;
   assert.equal(ownedCatAfterOwner.primary_category, "play");
   assert.equal(ownedCatAfterOwner.source, "owner");
+});
+
+function getListReq(placeId: string, query = "", cookie?: string) {
+  const headers: Record<string, string> = {};
+  if (cookie) headers.cookie = cookie;
+  const qs = query ? `?${query}` : "";
+  return new Request(`https://zukan.earth/api/v1/places/${placeId}/correction-proposals${qs}`, {
+    method: "GET",
+    headers,
+  });
+}
+
+function postDecisionReq(placeId: string, proposalId: string, body: unknown, cookie?: string, origin = "https://zukan.earth") {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    origin,
+  };
+  if (cookie) headers.cookie = cookie;
+  return new Request(`https://zukan.earth/api/v1/places/${placeId}/correction-proposals/${proposalId}/decision`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
+test("GET correction-proposals auth, feature flag, and place visibility boundary", async () => {
+  const h = createHarness();
+  assert.equal((await worker.fetch(getListReq("plc_owned"), h.envWithV4)).status, 401);
+  assert.equal((await worker.fetch(getListReq("plc_owned", "", h.bannedCookie), h.envWithV4)).status, 401);
+  assert.equal((await worker.fetch(getListReq("plc_owned", "", h.visitorCookie), h.envV4Off)).status, 404);
+  assert.equal((await worker.fetch(getListReq("plc_owned", "", h.otherCookie), h.envWithV4)).status, 404);
+  assert.equal((await worker.fetch(getListReq("plc_private", "", h.ownerCookie), h.envWithV4)).status, 404);
+  assert.equal((await worker.fetch(getListReq("plc_missing", "", h.ownerCookie), h.envWithV4)).status, 404);
+});
+
+test("GET correction-proposals scopes visibility (self / owner / steward / third-party), orders newest first, and filters by proposal_status", async () => {
+  const h = createHarness();
+  const insert = h.obs.prepare(
+    `INSERT INTO place_correction_proposals (
+       proposal_id, place_id, proposer_user_id, proposal_type, proposed_payload_json,
+       proposal_status, review_note, reviewed_by_user_id, reviewed_at, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  insert.run(
+    "prop_v_old",
+    "plc_owned",
+    "user_69bc926c2eca4",
+    "typo",
+    JSON.stringify({ proposedValue: "連理公園" }),
+    "pending",
+    null,
+    null,
+    null,
+    "2026-11-30T01:00:00.000Z",
+    "2026-11-30T01:00:00.000Z",
+  );
+  insert.run(
+    "prop_r_mid",
+    "plc_owned",
+    "user_recorder_1",
+    "hours",
+    JSON.stringify({ proposedValue: "9:00-17:00" }),
+    "applied",
+    "確認して反映しました",
+    "user_owner_1",
+    "2026-11-30T02:30:00.000Z",
+    "2026-11-30T02:00:00.000Z",
+    "2026-11-30T02:30:00.000Z",
+  );
+  insert.run(
+    "prop_v_new",
+    "plc_owned",
+    "user_69bc926c2eca4",
+    "classification",
+    JSON.stringify({ primaryCategory: "play" }),
+    "dismissed",
+    "自然観察エリアのため見送りました",
+    "user_steward_1",
+    "2026-11-30T03:30:00.000Z",
+    "2026-11-30T03:00:00.000Z",
+    "2026-11-30T03:30:00.000Z",
+  );
+  insert.run(
+    "prop_other_place",
+    "plc_ownerless",
+    "user_69bc926c2eca4",
+    "typo",
+    JSON.stringify({ proposedValue: "青空公園" }),
+    "pending",
+    null,
+    null,
+    null,
+    "2026-11-30T04:00:00.000Z",
+    "2026-11-30T04:00:00.000Z",
+  );
+
+  const resSelf = await worker.fetch(getListReq("plc_owned", "", h.visitorCookie), h.envWithV4);
+  assert.equal(resSelf.status, 200);
+  const selfBody = await resSelf.json() as any;
+  assert.equal(selfBody.ok, true);
+  assert.deepEqual(selfBody.proposals.map((p: any) => p.proposal_id), ["prop_v_new", "prop_v_old"]);
+  assert.deepEqual(Object.keys(selfBody.proposals[0]).sort(), [
+    "created_at",
+    "proposal_id",
+    "proposal_status",
+    "proposal_type",
+    "proposed_payload_json",
+    "review_note",
+    "reviewed_at",
+  ]);
+  assert.equal(selfBody.proposals[0].proposal_status, "dismissed");
+  assert.equal(selfBody.proposals[0].review_note, "自然観察エリアのため見送りました");
+  assert.equal(selfBody.proposals[0].reviewed_at, "2026-11-30T03:30:00.000Z");
+  assert.equal(selfBody.proposals[1].proposal_status, "pending");
+  assert.equal(selfBody.proposals[1].review_note, null);
+  assert.equal(selfBody.proposals[1].reviewed_at, null);
+
+  const resOwner = await worker.fetch(getListReq("plc_owned", "", h.ownerCookie), h.envWithV4);
+  assert.equal(resOwner.status, 200);
+  const ownerBody = await resOwner.json() as any;
+  assert.deepEqual(ownerBody.proposals.map((p: any) => p.proposal_id), ["prop_v_new", "prop_r_mid", "prop_v_old"]);
+
+  const resSteward = await worker.fetch(getListReq("plc_owned", "", h.stewardCookie), h.envWithV4);
+  assert.equal(resSteward.status, 200);
+  const stewardBody = await resSteward.json() as any;
+  assert.deepEqual(stewardBody.proposals.map((p: any) => p.proposal_id), ["prop_v_new", "prop_r_mid", "prop_v_old"]);
+
+  const resThirdParty = await worker.fetch(getListReq("plc_owned", "", h.thirdPartyCookie), h.envWithV4);
+  assert.equal(resThirdParty.status, 200);
+  const thirdBody = await resThirdParty.json() as any;
+  assert.deepEqual(thirdBody.proposals, []);
+
+  const resExpiredMgr = await worker.fetch(getListReq("plc_owned", "", h.expiredManagerCookie), h.envWithV4);
+  assert.equal(resExpiredMgr.status, 200);
+  const expiredBody = await resExpiredMgr.json() as any;
+  assert.deepEqual(expiredBody.proposals, []);
+
+  const resFilterPending = await worker.fetch(getListReq("plc_owned", "proposal_status=pending", h.ownerCookie), h.envWithV4);
+  assert.equal(resFilterPending.status, 200);
+  assert.deepEqual(((await resFilterPending.json()) as any).proposals.map((p: any) => p.proposal_id), ["prop_v_old"]);
+
+  const resFilterApplied = await worker.fetch(getListReq("plc_owned", "proposal_status=applied", h.ownerCookie), h.envWithV4);
+  assert.equal(resFilterApplied.status, 200);
+  assert.deepEqual(((await resFilterApplied.json()) as any).proposals.map((p: any) => p.proposal_id), ["prop_r_mid"]);
+
+  const resFilterDismissed = await worker.fetch(getListReq("plc_owned", "status=dismissed", h.visitorCookie), h.envWithV4);
+  assert.equal(resFilterDismissed.status, 200);
+  assert.deepEqual(((await resFilterDismissed.json()) as any).proposals.map((p: any) => p.proposal_id), ["prop_v_new"]);
+
+  const resBadFilter = await worker.fetch(getListReq("plc_owned", "proposal_status=invalid", h.ownerCookie), h.envWithV4);
+  assert.equal(resBadFilter.status, 400);
+});
+
+test("POST correction-proposals decision enforces permissions, note requirement, updates without mutating place, rejects re-decision (409) and wrong place (404)", async () => {
+  const h = createHarness();
+  const insert = h.obs.prepare(
+    `INSERT INTO place_correction_proposals (
+       proposal_id, place_id, proposer_user_id, proposal_type, proposed_payload_json,
+       proposal_status, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 'pending', '2026-11-30T01:00:00.000Z', '2026-11-30T01:00:00.000Z')`,
+  );
+  insert.run("prop_owned_1", "plc_owned", "user_69bc926c2eca4", "typo", JSON.stringify({ proposedValue: "連理（新）" }));
+  insert.run("prop_owned_2", "plc_owned", "user_69bc926c2eca4", "classification", JSON.stringify({ primaryCategory: "play" }));
+  insert.run("prop_owned_3", "plc_owned", "user_recorder_1", "hours", JSON.stringify({ proposedValue: "10:00-18:00" }));
+  insert.run("prop_other_1", "plc_ownerless", "user_69bc926c2eca4", "typo", JSON.stringify({ proposedValue: "青空公園" }));
+
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }), h.envWithV4)).status, 401);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.bannedCookie), h.envWithV4)).status, 401);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.ownerCookie, "https://evil.example"), h.envWithV4)).status, 403);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.ownerCookie), h.envV4Off)).status, 404);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.otherCookie), h.envWithV4)).status, 404);
+
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.visitorCookie), h.envWithV4)).status, 403);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.recorderCookie), h.envWithV4)).status, 403);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.thirdPartyCookie), h.envWithV4)).status, 403);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.expiredManagerCookie), h.envWithV4)).status, 403);
+  assert.equal((await worker.fetch(postDecisionReq("plc_ownerless", "prop_other_1", { decision: "applied" }, h.ownerCookie), h.envWithV4)).status, 403);
+
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "approved" }, h.ownerCookie), h.envWithV4)).status, 400);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "dismissed" }, h.ownerCookie), h.envWithV4)).status, 400);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_owned_1", { decision: "dismissed", note: "   " }, h.ownerCookie), h.envWithV4)).status, 400);
+
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_other_1", { decision: "applied" }, h.ownerCookie), h.envWithV4)).status, 404);
+  assert.equal((await worker.fetch(postDecisionReq("plc_owned", "prop_nonexistent", { decision: "applied" }, h.ownerCookie), h.envWithV4)).status, 404);
+
+  const placeBefore = h.obs.prepare("SELECT canonical_name, updated_at FROM places WHERE place_id = 'plc_owned'").get() as any;
+  const catBefore = h.obs.prepare("SELECT primary_category, source FROM place_category_assignments WHERE place_id = 'plc_owned'").get() as any;
+
+  const resApplyNoNote = await worker.fetch(
+    postDecisionReq("plc_owned", "prop_owned_2", { decision: "applied" }, h.ownerCookie),
+    h.envWithV4,
+  );
+  assert.equal(resApplyNoNote.status, 200);
+  const applyBody = await resApplyNoNote.json() as any;
+  assert.equal(applyBody.ok, true);
+  assert.equal(applyBody.proposal.proposal_status, "applied");
+  assert.equal(applyBody.proposal.review_note, null);
+  assert.equal(applyBody.proposal.reviewed_by_user_id, "user_owner_1");
+  assert.ok(applyBody.proposal.reviewed_at);
+
+  const rowApplied = h.obs.prepare("SELECT * FROM place_correction_proposals WHERE proposal_id = 'prop_owned_2'").get() as any;
+  assert.equal(rowApplied.proposal_status, "applied");
+  assert.equal(rowApplied.review_note, null);
+  assert.equal(rowApplied.reviewed_by_user_id, "user_owner_1");
+  assert.ok(rowApplied.reviewed_at);
+  assert.notEqual(rowApplied.updated_at, "2026-11-30T01:00:00.000Z");
+
+  const placeAfter = h.obs.prepare("SELECT canonical_name, updated_at FROM places WHERE place_id = 'plc_owned'").get() as any;
+  const catAfter = h.obs.prepare("SELECT primary_category, source FROM place_category_assignments WHERE place_id = 'plc_owned'").get() as any;
+  assert.deepEqual(placeAfter, placeBefore);
+  assert.deepEqual(catAfter, catBefore);
+
+  const resApplyWithNote = await worker.fetch(
+    postDecisionReq("plc_owned", "prop_owned_3", { decision: "applied", note: "営業時間を確認済み" }, h.stewardCookie),
+    h.envWithV4,
+  );
+  assert.equal(resApplyWithNote.status, 200);
+  const rowAppliedNote = h.obs.prepare("SELECT * FROM place_correction_proposals WHERE proposal_id = 'prop_owned_3'").get() as any;
+  assert.equal(rowAppliedNote.proposal_status, "applied");
+  assert.equal(rowAppliedNote.review_note, "営業時間を確認済み");
+  assert.equal(rowAppliedNote.reviewed_by_user_id, "user_steward_1");
+
+  const resDismiss = await worker.fetch(
+    postDecisionReq("plc_owned", "prop_owned_1", { decision: "dismissed", note: "正式名称は連理のままです" }, h.stewardCookie),
+    h.envWithV4,
+  );
+  assert.equal(resDismiss.status, 200);
+  const rowDismissed = h.obs.prepare("SELECT * FROM place_correction_proposals WHERE proposal_id = 'prop_owned_1'").get() as any;
+  assert.equal(rowDismissed.proposal_status, "dismissed");
+  assert.equal(rowDismissed.review_note, "正式名称は連理のままです");
+  assert.equal(rowDismissed.reviewed_by_user_id, "user_steward_1");
+  assert.ok(rowDismissed.reviewed_at);
+
+  const resProposerList = await worker.fetch(getListReq("plc_owned", "", h.visitorCookie), h.envWithV4);
+  assert.equal(resProposerList.status, 200);
+  const proposerListBody = await resProposerList.json() as any;
+  const dismissedItem = proposerListBody.proposals.find((p: any) => p.proposal_id === "prop_owned_1");
+  assert.equal(dismissedItem.proposal_status, "dismissed");
+  assert.equal(dismissedItem.review_note, "正式名称は連理のままです");
+
+  const resRedecideApplied = await worker.fetch(
+    postDecisionReq("plc_owned", "prop_owned_2", { decision: "dismissed", note: "取り消し" }, h.ownerCookie),
+    h.envWithV4,
+  );
+  assert.equal(resRedecideApplied.status, 409);
+
+  const resRedecideDismissed = await worker.fetch(
+    postDecisionReq("plc_owned", "prop_owned_1", { decision: "applied" }, h.ownerCookie),
+    h.envWithV4,
+  );
+  assert.equal(resRedecideDismissed.status, 409);
+
+  const rowStillDismissed = h.obs.prepare("SELECT proposal_status, review_note, reviewed_by_user_id FROM place_correction_proposals WHERE proposal_id = 'prop_owned_1'").get() as any;
+  assert.equal(rowStillDismissed.proposal_status, "dismissed");
+  assert.equal(rowStillDismissed.review_note, "正式名称は連理のままです");
+  assert.equal(rowStillDismissed.reviewed_by_user_id, "user_steward_1");
 });

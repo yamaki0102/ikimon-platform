@@ -32099,6 +32099,7 @@ test("GET /api/v1/areas/observations filters by area, media_kind (including phot
     await post("/api/v1/observations/upsert", env, {
       observationId: id,
       userId: "user-area-test",
+      visibility: id === "obs-private" ? "private" : "public",
       observedAt,
       ...baseCoord,
       note,
@@ -32106,7 +32107,7 @@ test("GET /api/v1/areas/observations filters by area, media_kind (including phot
     });
     const obsRow = env.OBS_DB.observations.get(id);
     assert.ok(obsRow);
-    obsRow.visibility = id === "obs-private" ? "private" : "public";
+    assert.equal(obsRow.visibility, id === "obs-private" ? "private" : "public");
     obsRow.emergency_hidden = 0;
     if (id !== "obs-private") {
       env.OBS_DB.readmodel.set(id, {

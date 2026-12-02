@@ -13,7 +13,9 @@ export async function generateFlags({ root = process.cwd(), check = false } = {}
   const files = (await readdir(directory)).filter(file => file.endsWith('.ts') && file !== 'index.generated.ts').sort(compare);
   const definitions = [];
   for (const file of files) {
-    const entry = await import(pathToFileURL(join(directory, file)).href);
+    const source = await readFile(join(directory, file), "utf8");
+    const transpiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const entry = await import(`data:text/javascript;base64,${Buffer.from(transpiled, "utf8").toString("base64")}`);
     for (const key of ['flag', 'feature', 'lane', 'path']) {
       if (typeof entry[key] !== 'string' || !entry[key] || /[|\r\n]/u.test(entry[key])) throw new Error(`${file}: invalid ${key}`);
     }

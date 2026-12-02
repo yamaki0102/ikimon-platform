@@ -119,6 +119,10 @@ import {
   type OtayoriLetterRow,
 } from "./otayori";
 import {
+  handleOtayoriInboxRoute,
+  runScheduledOtayoriPurge,
+} from "./otayoriInbox";
+import {
   handleNocosilOutcomeUsageApi,
   listNocosilOutcomeUsagesForPlace,
   listNocosilOutcomeUsagesForRecord,
@@ -305,6 +309,7 @@ import { eventTiming } from "./zukanEventUi";
 import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
+import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
 import { handlePlaceFixedPointTimelineApi, handlePlaceTimelinePageRoute } from "./zukanPlaceShareAndTimeline";
 import { handlePlaceAboutOrSeasonsRoute, handlePlaceSeasonsApi } from "./zukanPlaceAboutAndSeasons";
 import {
@@ -332,7 +337,11 @@ import {
   loadNearbyPlacesForPlace,
   handlePlaceProposeOrNearbyRoute,
 } from "./zukanPlaceProposalsAndNearby";
-import { handleCreatePlaceV4CorrectionProposal } from "./placeV4CorrectionProposals";
+import {
+  handleCreatePlaceV4CorrectionProposal,
+  handleDecidePlaceV4CorrectionProposal,
+  handleListPlaceV4CorrectionProposals,
+} from "./placeV4CorrectionProposals";
 import {
   createFixedPointStationRecord,
   listFixedPointsAndRecordsForPlace,
@@ -2816,6 +2825,49 @@ async function getGlobalPlaceDetailPage(
   return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }
 
+async function getPlaceV4EditProposePage(
+  request: Request,
+  url: URL,
+  env: Env,
+  rawPlaceId: string,
+): Promise<Response> {
+  let placeId: string;
+  try {
+    placeId = decodeURIComponent(rawPlaceId);
+  } catch {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const lang = publicLangFromPath(url.pathname) ?? "ja";
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (lang !== "ja" || !placePageV4On(env, session)) {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const authenticated = Boolean(session && !session.banned);
+  const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
+  const viewerAuthenticated = authenticated && !v4GuestPreview;
+  const data = await loadPlaceV4ProposePageData({
+    db: env.OBS_DB,
+    placeId,
+    viewerUserId: viewerAuthenticated && session ? session.userId : null,
+  });
+  if (!data) {
+    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const rendered = renderPlaceV4ProposePage({
+    data,
+    viewerAuthenticated,
+    prefix: "/ja",
+  });
+  const nonce = createHtmlCspNonce();
+  const body = applyCspNonceToHtmlScripts(rendered, nonce);
+  const response = html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "private, no-store",
+    "x-ikimon-cloudflare-native": "place-v4-edit-propose",
+  });
+  return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+}
+
 type EventLiveMapSessionRow = {
   session_id: string;
   title: string;
@@ -3073,6 +3125,11 @@ export const worker = {
       const globalPlaceDetailMatch = nativePathname.match(/^\/places\/(plc_[A-Za-z0-9_-]{1,156})$/u);
       if ((request.method === "GET" || request.method === "HEAD") && globalPlaceDetailMatch?.[1]) {
         return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
+      }
+
+      const placeV4EditProposeMatch = nativePathname.match(/^\/places\/([^/]+)\/edit-propose$/u);
+      if ((request.method === "GET" || request.method === "HEAD") && placeV4EditProposeMatch?.[1]) {
+        return getPlaceV4EditProposePage(request, url, env, placeV4EditProposeMatch[1]);
       }
 
       const nativePlacePageMatch = nativePathname.match(/^\/places\/([^/]+)$/);
@@ -4485,6 +4542,10 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/otayori") {
         return handleOtayoriPageRequest(request, url, env);
       }
+      if (url.pathname.startsWith("/api/v1/otayori/threads") || url.pathname.startsWith("/api/v1/admin/otayori/threads")) {
+        const otayoriInboxResponse = await handleOtayoriInboxRoute(request, url, env);
+        if (otayoriInboxResponse) return otayoriInboxResponse;
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/otayori") {
         return handleCreateOtayoriRequest(request, env);
       }
@@ -5628,13 +5689,35 @@ export const worker = {
       }
 
       const placeV4CorrectionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals$/);
-      if (request.method === "POST" && placeV4CorrectionMatch?.[1]) {
+      if (placeV4CorrectionMatch?.[1] && (request.method === "POST" || request.method === "GET")) {
+        if (request.method === "POST") {
+          const sameOriginError = assertSameOriginRequest(request);
+          if (sameOriginError) return sameOriginError;
+        }
+        const session = await readCompatibleSession(request, env);
+        if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
+        if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        const placeId = decodeURIComponent(placeV4CorrectionMatch[1]);
+        if (request.method === "GET") {
+          return handleListPlaceV4CorrectionProposals(placeId, url, session, env);
+        }
+        return handleCreatePlaceV4CorrectionProposal(placeId, request, session, env);
+      }
+
+      const placeV4CorrectionDecisionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals\/([^/]+)\/decision$/);
+      if (request.method === "POST" && placeV4CorrectionDecisionMatch?.[1] && placeV4CorrectionDecisionMatch?.[2]) {
         const sameOriginError = assertSameOriginRequest(request);
         if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env);
         if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
         if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
-        return handleCreatePlaceV4CorrectionProposal(decodeURIComponent(placeV4CorrectionMatch[1]), request, session, env);
+        return handleDecidePlaceV4CorrectionProposal(
+          decodeURIComponent(placeV4CorrectionDecisionMatch[1]),
+          decodeURIComponent(placeV4CorrectionDecisionMatch[2]),
+          request,
+          session,
+          env,
+        );
       }
 
       const placeProposalApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/proposals$/);
@@ -5862,6 +5945,7 @@ export const worker = {
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
+    ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },
 
   async queue(batch: { messages: Array<{ body: MediaJob | AlertDeliveryJob }> }, env: Env): Promise<void> {
