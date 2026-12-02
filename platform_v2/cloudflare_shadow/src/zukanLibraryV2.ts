@@ -577,7 +577,7 @@ export function renderLibraryV2Page(options: {
       <div class="zv2l-zicon">${ZUKAN_SHELL_ICONS.search}</div>
       <h2>${t("条件に合う記録がありません", "No matching records")}</h2>
       <div class="zv2l-zbody">
-        <p>${isEn ? `No records of yours match "${esc(trimmedSearch)}". Try a species name, place, field report, or season (like "last autumn").` : `「${esc(trimmedSearch)}」に一致する自分の記録が見つかりませんでした。生きものの名前・場所・フィールドレポート・季節（「去年の秋」など）でお試しください。`}</p>
+        <p>${isEn ? `No records of yours match "${esc(trimmedSearch)}". Try a name, place, field report, or season (like "last autumn").` : `「${esc(trimmedSearch)}」に一致する自分の記録が見つかりませんでした。名前・場所・フィールドレポート・季節（「去年の秋」など）でお試しください。`}</p>
       </div>
       <a class="zv2l-btn-main" href="${esc(`${prefix}/library`)}">${t("検索をリセット", "Reset search")}</a>
     </section>`;
@@ -587,7 +587,7 @@ export function renderLibraryV2Page(options: {
       <h2>${t("まだ記録がありません", "No records yet")}</h2>
       <div class="zv2l-zbody">
         <p>${t("出かけた先で残した記録が、ここに日付ごとに並びます。写真や動画、音、フィールドレポート、どれからでも始められます。", "Records you save while out will line up here by date. You can start with a photo, video, sound, or field report.")}</p>
-        <p>${t("公開しなくても、自分だけの記録として残せます。場所の図鑑に載せるかどうかは、後から決められます。", "You can keep records just for yourself. You can decide later whether to add them to a place's field guide.")}</p>
+        <p>${t("公開しなくても、自分だけの記録として残せます。公開するかどうかは、後から決められます。", "You can keep records just for yourself. You can decide later whether to make them public.")}</p>
       </div>
       <a class="zv2l-btn-main" href="${esc(`${prefix}/record`)}">${t("記録をはじめる", "Start a record")}</a>
       <a class="zv2l-zlink" href="${esc(`${prefix}/map`)}"><span>${t("近くの場所を見てみる", "See places nearby")}</span>${ICONS.chev}</a>
@@ -632,8 +632,8 @@ export function renderLibraryV2Page(options: {
     <div class="zv2l-grab" aria-hidden="true"></div>
     <h2 id="zv2l-sheet-title" style="margin:0;font-size:18px;font-weight:800;">${t("記録を足す", "Add a record")}</h2>
     <p style="margin:4px 0 8px;font-size:14.5px;color:#55615A;">${t("最初に出る場所は自分だけです。後から公開や図鑑への掲載を選べます。", "New records are visible only to you at first. You can share them or add them to the field guide later.")}</p>
-    <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=photo`)}"><span class="zv2l-iic">${ZUKAN_SHELL_ICONS.camera}</span><span><span class="zv2l-it">${t("写真を撮る", "Take a photo")}</span><br><span class="zv2l-id">${t("その場の生きものや風景を残します", "Save the wildlife and scenery in front of you")}</span></span></a>
-    <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=audio`)}"><span class="zv2l-iic">${ICONS.audio}</span><span><span class="zv2l-it">${t("音を録る", "Record a sound")}</span><br><span class="zv2l-id">${t("鳥の声や水辺の音を記録します", "Capture bird song or sounds by the water")}</span></span></a>
+    <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=photo`)}"><span class="zv2l-iic">${ZUKAN_SHELL_ICONS.camera}</span><span><span class="zv2l-it">${t("写真を撮る", "Take a photo")}</span><br><span class="zv2l-id">${t("その場の様子を残します", "Save what is in front of you")}</span></span></a>
+    <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=audio`)}"><span class="zv2l-iic">${ICONS.audio}</span><span><span class="zv2l-it">${t("音を録る", "Record a sound")}</span><br><span class="zv2l-id">${t("まわりの音を記録します", "Record the sounds around you")}</span></span></a>
     <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=report`)}"><span class="zv2l-iic">${ICONS.report}</span><span><span class="zv2l-it">${t("フィールドレポートを書く", "Write a field report")}</span><br><span class="zv2l-id">${t("気づいたことを文章で残します", "Write down what you noticed")}</span></span></a>
     <a class="zv2l-irow" href="${esc(`${prefix}/record?mode=upload`)}"><span class="zv2l-iic">${ICONS.upload}</span><span><span class="zv2l-it">${t("端末から選ぶ", "Choose from device")}</span><br><span class="zv2l-id">${t("保存済みの写真や動画を追加します", "Add saved photos or videos")}</span></span></a>
     <button type="button" class="zv2l-add-btn" id="zv2l-sheet-close" style="width:100%;justify-content:center;margin-top:12px;">${t("閉じる", "Close")}</button>
