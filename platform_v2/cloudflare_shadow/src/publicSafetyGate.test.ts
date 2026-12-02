@@ -1313,3 +1313,161 @@ test("version 3 backfill re-evaluates records marked at version 2 after 0099 add
   assert.equal((readmodelRow(sqlite, "obs-kawa-mark") as { public_cell: string }).public_cell, "35.7,139.8");
   assert.equal(gateMark(sqlite, "obs-kawa-mark")?.gate_version, 3);
 });
+
+test("migration 0100 sets collection_risk=1 and sources for the 102 accepted taxa on the real seed", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of [
+    "0085_gbif_export.sql",
+    "0095_sensitive_redlist_moe2020.sql",
+    "0097_public_safety_collection_risk_overrides.sql",
+    "0099_sensitive_redlist_missing_groups.sql",
+    "0100_public_safety_collection_risk_values.sql",
+  ]) {
+    sqlite.exec(observationsMigration(file));
+  }
+
+  const j1Keys = [
+    "キキョウ", "platycodon grandiflorus",
+    "クマガイソウ", "cypripedium japonicum",
+    "ガンゼキラン", "phaius flavus",
+    "サルメンエビネ", "calanthe tricarinata",
+    "キンラン", "cephalanthera falcata",
+    "ナツエビネ", "calanthe puberula var. puberula",
+    "キンセイラン", "calanthe nipponica",
+    "ベニバナヤマシャクヤク", "paeonia obovata",
+    "ウチョウラン", "orchis graminifolia var. graminifolia",
+    "ムラサキツリガネツツジ", "menziesia lasiophylla",
+    "フウラン", "neofinetia falcata",
+    "フガクスズムシソウ", "liparis fujisanensis",
+    "ユウシュンラン", "cephalanthera erecta var. subaphylla",
+    "ナギラン", "cymbidium nagifolium",
+    "ヒメウラジロ", "cheilanthes argentea",
+    "ヒナチドリ", "orchis chidori",
+    "キバナノアツモリソウ", "cypripedium yatabeanum",
+    "ヤクシマアカシュスラン", "hetaeria yakusimensis",
+    "クゲヌマラン", "cephalanthera longifolia",
+    "モミラン", "gastrochilus toramanus",
+    "アツモリソウ", "cypripedium macranthos var. speciosum",
+    "クモイコザクラ", "primula reinii var. kitadakensis",
+    "シシンラン", "lysionotus pauciflorus",
+    "ムカデラン", "cleisostoma scolopendrifolium",
+    "フジノカンアオイ", "asarum fudsinoi",
+    "トケンラン", "cremastra unguiculata",
+    "エヒメアヤメ", "iris rossii",
+    "オオタニワタリ", "asplenium antiquum",
+    "ツルラン", "calanthe triplicata",
+    "イワギリソウ", "opithandra primuloides",
+    "オキナワチドリ", "amitostigma lepidum",
+    "カクチョウラン", "phaius tankervilleae",
+    "ダルマエビネ", "calanthe alismifolia",
+    "ヒメトケンラン", "tainia laxiflora",
+    "ヒュウガトウキ", "angelica tenuisecta var. furcijuga",
+    "エゾムラサキツツジ", "rhododendron dauricum",
+    "キイジョウロウホトトギス", "tricyrtis macranthopsis",
+    "キバナノホトトギス", "tricyrtis flava subsp. flava",
+    "キビヒトリシズカ", "chloranthus fortunei",
+    "コアニチドリ", "amitostigma kinoshitae",
+    "アサヒエビネ", "calanthe hattorii",
+    "アツイタ", "elaphoglossum yoshinagae",
+    "オナガエビネ", "calanthe masuca",
+    "カワリバアマクサシダ", "pteris cadieri",
+    "シナヤブコウジ", "ardisia chinensis",
+    "ナベクラザゼンソウ", "symplocarpus nabekuraensis",
+    "ナンカイアオイ", "asarum nipponicum var. nankaiense",
+    "ヒメキセワタ", "lamium tuberiferum",
+    "ヒメノボタン", "osbeckia chinensis",
+    "ユキモチソウ", "arisaema sikokianum",
+    "アカバシュスラン", "cheirostylis liukiuensis",
+    "エッチュウミセバヤ", "hylotelephium sieboldii var. ettyuense",
+    "オサラン", "eria japonica",
+    "ケラマツツジ", "rhododendron scabrum",
+    "シマシュスラン", "goodyera viridiflora",
+    "タジマタムラソウ", "salvia omerocalyx",
+    "ハマカキラン", "epipactis papillosa var. sayekiana",
+    "レンギョウエビネ", "calanthe lyroglossa",
+    "イシガキキヌラン", "zeuxine gracilis var. sakagutii",
+    "イワギク", "chrysanthemum zawadskii var. zawadskii",
+    "オキナワソケイ", "jasminum sinense",
+    "キイイトラッキョウ", "allium kiiense",
+    "キクシノブ", "humata repens",
+    "キタノコギリソウ", "achillea alpina subsp. japonica",
+    "キバナサバノオ", "dichocarpum pterigionocaudatum",
+    "タカネトンボ", "platanthera chorisiana",
+    "チケイラン", "liparis bootanensis",
+    "ヒモヅル", "lycopodium casuarinoides",
+    "ヤマコンニャク", "amorphophallus kiusianus",
+    "アサカミキリ", "thyestilla gebleri",
+    "ギフチョウ", "luehdorfia japonica",
+    "ゲンゴロウ", "cybister chinensis",
+    "コガタノゲンゴロウ", "cybister tripunctatus lateralis",
+    "マルガタゲンゴロウ", "graphoderus adamsii",
+    "アカムネハナカミキリ", "macropidonia ruficollis",
+    "アサヒナキマダラセセリ", "ochlodes subhyalinus asahinai",
+    "アマミマルバネクワガタ", "neolucanus protogenetivus protogenetivus",
+    "オオクワガタ", "dorcus hopei binodulosus",
+    "オキナワスジゲンゴロウ", "prodaticus vittatus",
+    "オキナワマルバネクワガタ", "neolucanus okinawanus",
+    "ダイトウヒラタクワガタ", "dorcus titanus daitoensis",
+    "チョウセンアカシジミ", "coreana raphaelis yamamotoi",
+    "トダセスジゲンゴロウ", "copelatus nakamurai",
+    "ドウキョウオサムシ", "carabus uenoi",
+    "ハチジョウヒラタクワガタ", "dorcus titanus hachijoensis",
+    "ハラビロハンミョウ", "lophyridia sumatrensis niponensis",
+    "ヒメフチトリゲンゴロウ", "cybister rugosus",
+    "マルダイコクコガネ", "copris brachypterus",
+    "ミチノクケマダラカミキリ", "agapanthia sakaii",
+    "ヤクシマエンマコガネ", "onthophagus yakuinsulanus",
+    "ヨドシロヘリハンミョウ", "callytron inspecularis",
+    "カスミサンショウウオ", "hynobius nebulosus",
+    "トウキョウサンショウウオ", "hynobius tokyoensis",
+    "クロイワトカゲモドキ", "goniurosaurus kuroiwae kuroiwae",
+    "ヤエヤマセマルハコガメ", "cuora flavomarginata evelynae",
+    "ヨナグニキノボリトカゲ", "diploderma polygonatum donan",
+    "リュウキュウヤマガメ", "geoemyda japonica",
+    "ゴギ", "salvelinus leucomaenis imbrius",
+    "チュウガタスジシマドジョウ", "cobitis striata striata",
+    "ヤマトシマドジョウ", "cobitis matsubarae",
+  ];
+  const j2Keys = [
+    "タガメ", "kirkaldyia deyrolli",
+    "ヒガシヒダサンショウウオ", "hynobius fossigenus",
+  ];
+
+  const lookup = sqlite.prepare(
+    "SELECT collection_risk, collection_risk_source FROM gbif_sensitive_taxa WHERE name_key = ?"
+  );
+
+  for (const key of j1Keys) {
+    const row = lookup.get(key) as { collection_risk: number; collection_risk_source: string | null } | undefined;
+    assert.ok(row, `missing J1 row for ${key}`);
+    assert.equal(row.collection_risk, 1, `expected collection_risk=1 for ${key}`);
+    assert.equal(row.collection_risk_source, "moe-rdb-2014", `expected moe-rdb-2014 for ${key}`);
+  }
+
+  for (const key of j2Keys) {
+    const row = lookup.get(key) as { collection_risk: number; collection_risk_source: string | null } | undefined;
+    assert.ok(row, `missing J2 row for ${key}`);
+    assert.equal(row.collection_risk, 1, `expected collection_risk=1 for ${key}`);
+    assert.equal(row.collection_risk_source, "種の保存法 特定第二種", `expected 種の保存法 特定第二種 for ${key}`);
+  }
+
+  for (const excludedKey of ["オオアジサシ", "sterna bergii cristata"]) {
+    const row = lookup.get(excludedKey) as { collection_risk: number; collection_risk_source: string | null } | undefined;
+    assert.ok(row, `missing excluded row for ${excludedKey}`);
+    assert.equal(row.collection_risk, 0, `expected collection_risk=0 for excluded ${excludedKey}`);
+    assert.equal(row.collection_risk_source, null);
+  }
+
+  for (const untouchedCoarseKey of ["タンチョウ", "grus japonensis"]) {
+    const row = lookup.get(untouchedCoarseKey) as { collection_risk: number; collection_risk_source: string | null } | undefined;
+    assert.ok(row, `missing untouched coarse row for ${untouchedCoarseKey}`);
+    assert.equal(row.collection_risk, 0, `expected collection_risk=0 for untouched ${untouchedCoarseKey}`);
+    assert.equal(row.collection_risk_source, null);
+  }
+
+  const totalRiskRows = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }
+  ).n;
+  assert.equal(totalRiskRows, j1Keys.length + j2Keys.length);
+  assert.equal(totalRiskRows, 204);
+});
