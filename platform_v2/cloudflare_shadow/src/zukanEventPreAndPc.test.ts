@@ -39,7 +39,7 @@ test("F1-F2 event pre-start and PC 2-column layout renders in zukanShell with co
     "春の干潟観察会",
     "org-1",
     "place-sanaru",
-    "2026-12-01T09:00:00Z"
+    new Date(Date.now() + 30 * 86_400_000).toISOString()
   );
 
   const db = sqliteObsDb(sqlite);
