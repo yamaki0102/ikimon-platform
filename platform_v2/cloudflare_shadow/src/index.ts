@@ -301,7 +301,8 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
-import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, reevaluatePublicSafetyOverrideTarget, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
+import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, reevaluatePublicSafetyOverrideTarget, resolvePublicLocationPolicyVersion, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
+import { disclosePublicLocation, publicDateJst, type PublicLocationDisclosure } from "./recordPublicLocation";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
 import {
@@ -11881,7 +11882,11 @@ function researchCsvCell(value: unknown): string {
 }
 
 async function getPublicMapCells(url: URL, env: Env, invasive = false): Promise<Response> {
-  const rows = await queryPublicMapRows(env);
+  const nowMs = Date.now();
+  const [rows, policyVersion] = await Promise.all([
+    queryPublicMapRows(env),
+    resolvePublicLocationPolicyVersion(env.OBS_DB as unknown as PublicSafetyGateDb),
+  ]);
   const bbox = parseBboxParam(url.searchParams.get("bbox"));
   const bboxRows = bbox ? rows.filter((row) => publicCellInBbox(row.public_cell, bbox)) : rows;
   const taxonGroupFilter = invasive ? null : parseMapTaxonGroupFilter(url.searchParams.get("taxon_group"));
@@ -11890,21 +11895,40 @@ async function getPublicMapCells(url: URL, env: Env, invasive = false): Promise<
     : (taxonGroupFilter
       ? bboxRows.filter((row) => inferTaxonGroupForLabel(row.taxon_label, row.taxon_group) === taxonGroupFilter)
       : bboxRows);
-  const groups = new Map<string, PublicMapRow[]>();
+  const groups = new Map<string, { rows: PublicMapRow[]; disclosure: Extract<PublicLocationDisclosure, { status: "point" }> }>();
   for (const row of scopedRows) {
-    if (row.public_cell === "hidden" || isLocationDelayed24Hours(row.observed_at, Date.now())) continue;
-    if (!parsePublicCell(row.public_cell)) continue;
-    const existing = groups.get(row.public_cell) ?? [];
-    existing.push(row);
-    groups.set(row.public_cell, existing);
+    const disclosure = disclosePublicLocation({
+      publicCell: row.public_cell,
+      observedAt: row.observed_at,
+      nowMs,
+      placeName: normalizeSafePublicAreaLabelCandidate(row.public_area_label),
+      policyVersion,
+    });
+    if (disclosure.status !== "point") continue;
+    const existing = groups.get(disclosure.cell);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      groups.set(disclosure.cell, { rows: [row], disclosure });
+    }
   }
 
-  const features = [...groups.entries()]
-    .sort((a, b) => b[1].length - a[1].length || latestObservedAt(b[1]).localeCompare(latestObservedAt(a[1])))
+  const features = [...groups.values()]
+    .sort((a, b) => b.rows.length - a.rows.length || latestObservedAt(b.rows).localeCompare(latestObservedAt(a.rows)))
     .slice(0, 1200)
-    .map(([publicCell, group]) => {
-      const parsed = parsePublicCell(publicCell);
-      if (!parsed) return null;
+    .map(({ rows: group, disclosure: firstDisclosure }) => {
+      const latestRow = group.reduce((latest, candidate) => (candidate.observed_at > latest.observed_at ? candidate : latest), group[0]!);
+      const areaCandidate = normalizeSafePublicAreaLabelCandidate(latestRow.public_area_label)
+        ?? group.map((item) => normalizeSafePublicAreaLabelCandidate(item.public_area_label)).find((label): label is string => Boolean(label))
+        ?? null;
+      const latestDisclosure = disclosePublicLocation({
+        publicCell: latestRow.public_cell,
+        observedAt: latestRow.observed_at,
+        nowMs,
+        placeName: areaCandidate,
+        policyVersion,
+      });
+      const disclosure = latestDisclosure.status === "point" ? latestDisclosure : firstDisclosure;
       const taxonMix = group.reduce<Record<string, number>>((mix, row) => {
         const key = inferTaxonGroupForLabel(row.taxon_label, row.taxon_group);
         mix[key] = (mix[key] ?? 0) + 1;
@@ -11912,30 +11936,34 @@ async function getPublicMapCells(url: URL, env: Env, invasive = false): Promise<
       }, {});
       return {
         type: "Feature",
-        geometry: { type: "Polygon", coordinates: [publicCellPolygon(parsed.lat, parsed.lng, publicCellHalfStep(publicCell))] },
+        geometry: { type: "Polygon", coordinates: [publicCellPolygon(disclosure.centerLat, disclosure.centerLng, disclosure.gridDeg / 2)] },
         properties: {
-          cellId: publicCellToCellId(publicCell),
+          cellId: disclosure.cell,
           label: "位置をぼかしています",
           albumName: "このあたりの記録",
           localityLabel: "位置をぼかしています",
           themeLabel: "最近の発見",
-          scaleLabel: `${publicCellHalfStep(publicCell) > 0.01 ? 10000 : MAP_DEFAULT_GRID_M}m`,
+          scaleLabel: disclosure.radiusLabelJa,
           nearbyAreaName: null,
           nameEraLabel: null,
           scope: "blurred",
-          gridM: publicCellHalfStep(publicCell) > 0.01 ? 10000 : MAP_DEFAULT_GRID_M,
-          radiusM: publicCellHalfStep(publicCell) > 0.01 ? 10000 : MAP_DEFAULT_GRID_M,
+          gridM: disclosure.gridMeters,
+          radiusM: disclosure.radiusM,
+          radiusLabelJa: disclosure.radiusLabelJa,
+          dateJst: disclosure.dateJst,
+          placeName: disclosure.placeName,
+          policyVersion: disclosure.policyVersion,
           count: group.length,
-          firstObservedAt: formatPublicDateOnly(earliestObservedAt(group) ?? ""),
-          latestObservedAt: formatPublicDateOnly(latestObservedAt(group)),
+          firstObservedAt: publicDateJst(earliestObservedAt(group) ?? "") ?? formatPublicDateOnly(earliestObservedAt(group) ?? ""),
+          latestObservedAt: disclosure.dateJst ?? formatPublicDateOnly(latestObservedAt(group)),
           taxonMix,
-          centroidLat: parsed.lat,
-          centroidLng: parsed.lng,
+          centroidLat: disclosure.centerLat,
+          centroidLng: disclosure.centerLng,
+          publicLocation: disclosure,
           ...invasiveCellExtras(group, invasive)
         }
       };
-    })
-    .filter((feature): feature is NonNullable<typeof feature> => Boolean(feature));
+    });
 
   return json({
     type: "FeatureCollection",
@@ -12291,16 +12319,17 @@ async function getPublicMapObservations(url: URL, env: Env, invasive = false): P
     })
     .slice(0, limit);
   const scopedIds = scopedRows.map((row) => row.observation_id);
-  const [photoUrls, cardMeta] = await Promise.all([
+  const nowMs = Date.now();
+  const [photoUrls, cardMeta, policyVersion] = await Promise.all([
     queryPublicMapPhotoUrls(env, scopedIds),
     queryPublicMapCardMeta(env, scopedIds).catch(() => new Map<string, PublicMapCardMeta>()),
+    resolvePublicLocationPolicyVersion(env.OBS_DB as unknown as PublicSafetyGateDb),
   ]);
   const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
 
   return json({
     items: scopedRows.map((row) => {
       const kind = mediaKinds.get(row.observation_id) ?? (photoUrls.has(row.observation_id) ? "photo" : "record");
-      const hiddenOrDelayed = row.public_cell === "hidden" || isLocationDelayed24Hours(row.observed_at, Date.now());
       const meta = cardMeta.get(row.observation_id);
       const enrichedRow: PublicMapRow = {
         ...row,
@@ -12311,13 +12340,23 @@ async function getPublicMapObservations(url: URL, env: Env, invasive = false): P
         scene_place_type: row.scene_place_type ?? meta?.scenePlaceType ?? null,
         scene_surrounding_cover: row.scene_surrounding_cover ?? meta?.sceneSurroundingCover ?? null,
       };
+      const disclosure = disclosePublicLocation({
+        publicCell: enrichedRow.public_cell,
+        observedAt: enrichedRow.observed_at,
+        nowMs,
+        placeName: enrichedRow.public_area_label,
+        policyVersion,
+      });
       const item = publicMapObservationItem(enrichedRow, photoUrls.get(row.observation_id) ?? null, kind);
       const mapItem = {
         ...item,
+        observedAt: disclosure.dateJst ?? item.observedAt,
+        publicAreaLabel: disclosure.placeName,
         localityLabel: row.public_cell === "hidden"
           ? "位置は非公開です"
-          : (hiddenOrDelayed ? "位置は24時間後に公開されます" : item.localityLabel),
-        publicCellId: hiddenOrDelayed ? null : publicCellToCellId(row.public_cell),
+          : (disclosure.status === "withheld" && disclosure.reason === "delayed" ? "位置は24時間後に公開されます" : item.localityLabel),
+        publicCellId: disclosure.status === "point" ? disclosure.cell : null,
+        publicLocation: disclosure,
       };
       return invasive ? decorateInvasiveItem(mapItem, row.taxon_label) : mapItem;
     }),
@@ -26675,23 +26714,24 @@ async function coarsenSparsePublicCells(env: Env, sourceRows: PublicMapRow[]): P
 
 async function queryPublicMapSnapshotRows(env: Env): Promise<PublicMapRow[]> {
   try {
-    let results: PublicMapSnapshotRow[];
+    let results: Array<PublicMapSnapshotRow & { public_area_label?: string | null }>;
     try {
       results = (await env.OBS_DB.prepare(
-        `SELECT visit_id, cell_1000, observed_at, display_name, taxon_group, asset_count
-           FROM public_map_snapshot_records_v1
-          WHERE snapshot_key = 'public-map:v1:global'
+        `SELECT s.visit_id, s.cell_1000, s.observed_at, s.display_name, s.taxon_group, s.asset_count, r.public_area_label
+           FROM public_map_snapshot_records_v1 s
+           LEFT JOIN readmodel_public_observations r ON r.observation_id = s.visit_id
+          WHERE s.snapshot_key = 'public-map:v1:global'
             AND NOT EXISTS (
               SELECT 1 FROM observation_data_rights rights
-               WHERE rights.visit_id = public_map_snapshot_records_v1.visit_id
+               WHERE rights.visit_id = s.visit_id
                  AND rights.withdrawal_status IS NOT NULL
                  AND rights.withdrawal_status <> 'active'
             )
-          ORDER BY observed_at DESC
+          ORDER BY s.observed_at DESC
           LIMIT 5000`
-      ).all<PublicMapSnapshotRow>()).results;
+      ).all<PublicMapSnapshotRow & { public_area_label?: string | null }>()).results;
     } catch (colError) {
-      if (!(colError instanceof Error) || !/no such column: taxon_group/i.test(colError.message)) throw colError;
+      if (!(colError instanceof Error) || !/no such column: (?:taxon_group|public_area_label)/i.test(colError.message)) throw colError;
       results = (await env.OBS_DB.prepare(
         `SELECT visit_id, cell_1000, observed_at, display_name, asset_count
            FROM public_map_snapshot_records_v1
@@ -26713,7 +26753,7 @@ async function queryPublicMapSnapshotRows(env: Env): Promise<PublicMapRow[]> {
       taxon_label: row.display_name,
       taxon_group: row.taxon_group ?? null,
       asset_count: row.asset_count,
-      public_area_label: null
+      public_area_label: row.public_area_label ?? null
     }));
   } catch (error) {
     if (error instanceof Error && /no such table: public_map_snapshot_records_v1/i.test(error.message)) return [];
@@ -26868,7 +26908,11 @@ function publicMapObservationItem(row: PublicMapRow, photoUrl: string | null, me
   };
 }
 
-function publicObservationDetailRelatedItem(row: PublicMapRow, photoUrl: string | null) {
+function publicObservationDetailRelatedItem(
+  row: PublicMapRow,
+  photoUrl: string | null,
+  disclosure: PublicLocationDisclosure
+) {
   const item = publicMapObservationItem(row, photoUrl);
   return {
     occurrenceId: item.occurrenceId,
@@ -26877,11 +26921,12 @@ function publicObservationDetailRelatedItem(row: PublicMapRow, photoUrl: string 
     isAiCandidate: item.isAiCandidate,
     isAwaitingId: item.isAwaitingId,
     localityLabel: item.localityLabel,
-    publicAreaLabel: item.publicAreaLabel,
-    observedAt: item.observedAt,
+    publicAreaLabel: disclosure.placeName,
+    observedAt: disclosure.dateJst ?? item.observedAt,
     photoUrl: item.photoUrl,
     mediaKind: item.mediaKind,
-    taxonGroup: item.taxonGroup
+    taxonGroup: item.taxonGroup,
+    publicLocation: disclosure,
   };
 }
 
@@ -28354,12 +28399,39 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
       mediaRole: "observation_audio",
     }));
   const environmentRecord = await readLatestPublicObservationEnvironmentRecord(env, visitId);
-  const publicRows = await queryPublicMapRows(env);
+  const nowMs = Date.now();
+  const [publicRows, policyVersion] = await Promise.all([
+    queryPublicMapRows(env),
+    resolvePublicLocationPolicyVersion(env.OBS_DB as unknown as PublicSafetyGateDb),
+  ]);
   const ownPublicRow = publicRows.find((candidate) => candidate.observation_id === visitId);
   const ownPublicCell = ownPublicRow?.public_cell ?? row.public_cell;
-  const relatedRows = publicRows
-    .filter((related) => row.public_cell !== "hidden" && !isLocationDelayed24Hours(row.observed_at, Date.now()) && related.public_cell === ownPublicCell && related.observation_id !== visitId && !isLocationDelayed24Hours(related.observed_at, Date.now()))
-    .slice(0, 6);
+  const linkableAreaLabel = row.visibility === "public" && ownPublicRow && row.public_cell !== "hidden" && row.public_cell !== "unknown" && !isLocationDelayed24Hours(row.observed_at, nowMs)
+    ? normalizeSafePublicAreaLabelCandidate(ownPublicRow.public_area_label)
+    : null;
+  const disclosure = disclosePublicLocation({
+    publicCell: ownPublicCell,
+    observedAt: row.observed_at,
+    nowMs,
+    placeName: linkableAreaLabel,
+    policyVersion,
+  });
+  const relatedEntries = disclosure.status === "point"
+    ? publicRows
+      .filter((related) => related.observation_id !== visitId)
+      .map((related) => ({
+        row: related,
+        disclosure: disclosePublicLocation({
+          publicCell: related.public_cell,
+          observedAt: related.observed_at,
+          nowMs,
+          placeName: normalizeSafePublicAreaLabelCandidate(related.public_area_label),
+          policyVersion,
+        }),
+      }))
+      .filter((entry) => entry.disclosure.status === "point" && entry.disclosure.cell === disclosure.cell)
+      .slice(0, 6)
+    : [];
   const relatedPhotoUrls = await queryPublicMapPhotoUrls(env);
   let effectiveTaxonLabel: string | null = !isWeakTaxonLabel(row.taxon_label) ? row.taxon_label : null;
   let displayNameStatus: "confirmed" | "proposed" = "confirmed";
@@ -28417,7 +28489,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     ? "場所未設定"
     : row.public_cell === "hidden"
     ? "位置は非公開です"
-    : (isLocationDelayed24Hours(row.observed_at, Date.now()) ? "位置は24時間後に公開されます" : "位置をぼかしています");
+    : (isLocationDelayed24Hours(row.observed_at, nowMs) ? "位置は24時間後に公開されます" : "位置をぼかしています");
 
   if (recordClassOut) {
     recordClassOut.value = publicObservationAiRecordClass(row.ai_source_payload_json);
@@ -28441,16 +28513,15 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     aiAssessmentStatus: row.ai_assessment_status,
     aiRequestStatus: row.ai_request_status,
     visibility: row.visibility,
-    observedAt: formatPublicDateOnly(row.observed_at),
+    observedAt: disclosure.dateJst ?? formatPublicDateOnly(row.observed_at),
     observedAtExact: typeof row.observed_at === "string" ? row.observed_at : null,
     note: row.note && containsDiscoveryPersonalInformation(row.note) ? null : row.note,
     placeName: detailLocationLabel,
-    linkableAreaLabel: row.visibility === "public" && ownPublicRow && row.public_cell !== "hidden" && row.public_cell !== "unknown" && !isLocationDelayed24Hours(row.observed_at, Date.now())
-      ? normalizeSafePublicAreaLabelCandidate(ownPublicRow.public_area_label)
-      : null,
+    linkableAreaLabel: disclosure.placeName,
     municipality: null,
     publicLocation: {
-      label: detailLocationLabel
+      label: detailLocationLabel,
+      ...disclosure,
     },
     photoAssets,
     photoUrls: photoAssets.map((asset) => asset.url),
@@ -28469,9 +28540,10 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     },
     environmentRecord,
     mediaRegions,
-    relatedObservations: relatedRows.map((related) => publicObservationDetailRelatedItem(
-      related,
-      relatedPhotoUrls.get(related.observation_id) ?? null
+    relatedObservations: relatedEntries.map((entry) => publicObservationDetailRelatedItem(
+      entry.row,
+      relatedPhotoUrls.get(entry.row.observation_id) ?? null,
+      entry.disclosure
     )),
     datasetLicense: row.dataset_license ?? null,
     mediaLicense: row.media_license ?? null,
@@ -30281,6 +30353,13 @@ export async function updateCompatibleOccurrenceLocation(
     { taxonLabel: current?.taxon_label, publicCell }
   );
   const readmodelPublicCell = applyCoarsenedPublicCell(publicCell, safetyGate.coarsen);
+  const readmodelLocationStatement = safetyGate.action === "publish"
+    ? env.OBS_DB.prepare(
+        "UPDATE readmodel_public_observations SET public_cell = ?, public_area_label = NULL, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?"
+      ).bind(readmodelPublicCell, occurrenceId)
+    : env.OBS_DB.prepare(
+        "DELETE FROM readmodel_public_observations WHERE observation_id = ?"
+      ).bind(occurrenceId);
   const ownerPlan = await existingOwnerObservationDualWritePlan(occurrenceId, session.userId, env);
   const editPlan = observationDualWriteEnabled(env)
     ? await buildHumanObservationEditPlan({
@@ -30294,9 +30373,7 @@ export async function updateCompatibleOccurrenceLocation(
     env.OBS_DB.prepare(
       "UPDATE observations SET exact_lat = ?, exact_lng = ?, public_cell = ?, public_area_label = NULL WHERE observation_id = ?"
     ).bind(latitude, longitude, publicCell, occurrenceId),
-    env.OBS_DB.prepare(
-      "UPDATE readmodel_public_observations SET public_cell = ?, public_area_label = NULL, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?"
-    ).bind(readmodelPublicCell, occurrenceId),
+    readmodelLocationStatement,
     compatibleOccurrenceDetailEditEvent(env, occurrenceId, session.userId, "location", { latitude, longitude, publicCell }),
     compatibleReadmodelRefreshOutbox(env, occurrenceId, null),
     ...observationDualWriteStatements(env, ownerPlan),
@@ -34519,7 +34596,9 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   }
   if (safetyGate.action === "hold") {
     await deletePublicReadmodelRow(observationId, env);
-    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+    if (safetyGate.reason !== "sensitive_list_unavailable") {
+      await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+    }
     return;
   }
 

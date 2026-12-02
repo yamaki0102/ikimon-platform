@@ -1728,3 +1728,99 @@ test("migration 0102 sets collection_risk=1 for the 76 accepted coarse taxa, pre
     sourceCounts
   );
 });
+
+test("resolveSensitiveSpecies fails closed when active sensitive list is absent or tables are missing", async () => {
+  const { sqlite, env } = createTestEnv();
+  const db = env.OBS_DB as unknown as PublicSafetyGateDb;
+  seedObservation(sqlite, { id: "obs-ordinary", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  seedObservation(sqlite, { id: "obs-unnamed", taxonLabel: null, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+
+  await refreshPublicReadmodel("obs-ordinary", env);
+  assert.ok(readmodelRow(sqlite, "obs-ordinary"));
+
+  sqlite.exec("UPDATE gbif_sensitive_list_versions SET status = 'retired' WHERE list_version = 'v1';");
+  const noActiveDecision = await resolvePublicSafetyGateForObservation(db, "obs-ordinary", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(noActiveDecision.action, "hold");
+  assert.equal(noActiveDecision.reason, "sensitive_list_unavailable");
+
+  const unnamedDecision = await resolvePublicSafetyGateForObservation(db, "obs-unnamed", { taxonLabel: null, publicCell: "35.68,139.77" });
+  assert.equal(unnamedDecision.action, "hold");
+  assert.equal(unnamedDecision.reason, "sensitive_list_unavailable");
+
+  await refreshPublicReadmodel("obs-ordinary", env);
+  assert.equal(readmodelRow(sqlite, "obs-ordinary"), undefined);
+  assert.equal((await queryPublicMapRows(env)).some((r) => r.observation_id === "obs-ordinary"), false);
+
+  sqlite.exec("UPDATE gbif_sensitive_list_versions SET status = 'active' WHERE list_version = 'v1';");
+  await refreshPublicReadmodel("obs-ordinary", env);
+  assert.equal(readmodelRow(sqlite, "obs-ordinary")?.public_cell, "35.68,139.77");
+
+  sqlite.exec("DROP TABLE gbif_sensitive_taxa;");
+  const missingTaxa = await resolvePublicSafetyGateForObservation(db, "obs-ordinary", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(missingTaxa.action, "hold");
+  assert.equal(missingTaxa.reason, "sensitive_list_unavailable");
+  await refreshPublicReadmodel("obs-ordinary", env);
+  assert.equal(readmodelRow(sqlite, "obs-ordinary"), undefined);
+
+  sqlite.exec("DROP TABLE gbif_sensitive_list_versions;");
+  const missingVersions = await resolvePublicSafetyGateForObservation(db, "obs-ordinary", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(missingVersions.action, "hold");
+  assert.equal(missingVersions.reason, "sensitive_list_unavailable");
+});
+
+test("public safety gate aggregates claims and AI suggestions across all active sibling record_observations", async () => {
+  const { sqlite, env } = createTestEnv();
+  const db = env.OBS_DB as unknown as PublicSafetyGateDb;
+  sqlite.exec(`
+    CREATE TABLE record_observations (
+      observation_id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL,
+      lifecycle_status TEXT NOT NULL DEFAULT 'active'
+    );
+    CREATE TABLE observation_identification_claims (
+      identification_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      proposed_name TEXT,
+      proposed_scientific_name TEXT,
+      accepted_name TEXT
+    );
+    CREATE TABLE observation_ai_suggestions (
+      suggestion_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      proposed_name TEXT,
+      proposed_scientific_name TEXT,
+      suggestion_status TEXT NOT NULL DEFAULT 'active'
+    );
+  `);
+
+  seedObservation(sqlite, { id: "rec-sib-claim", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare("INSERT INTO record_observations (observation_id, record_id, lifecycle_status) VALUES (?, ?, 'active')").run("child-1", "rec-sib-claim");
+  sqlite.prepare("INSERT INTO record_observations (observation_id, record_id, lifecycle_status) VALUES (?, ?, 'active')").run("child-2", "rec-sib-claim");
+  sqlite.prepare("INSERT INTO observation_identification_claims (identification_id, observation_id, proposed_name, proposed_scientific_name, accepted_name) VALUES ('cl-1', 'child-1', 'スズメ', 'Passer montanus', NULL)").run();
+  sqlite.prepare("INSERT INTO observation_identification_claims (identification_id, observation_id, proposed_name, proposed_scientific_name, accepted_name) VALUES ('cl-2', 'child-2', 'タンチョウ', 'Grus japonensis', NULL)").run();
+
+  const coarseViaSiblingClaim = await resolvePublicSafetyGateForObservation(db, "rec-sib-claim", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(coarseViaSiblingClaim.action, "publish");
+  assert.equal(coarseViaSiblingClaim.coarsen, "10km");
+  await refreshPublicReadmodel("rec-sib-claim", env);
+  assert.equal(readmodelRow(sqlite, "rec-sib-claim")?.public_cell, "35.7,139.8");
+  assert.equal(readmodelRow(sqlite, "rec-sib-claim")?.public_area_label, null);
+
+  seedObservation(sqlite, { id: "rec-sib-ai", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare("INSERT INTO record_observations (observation_id, record_id, lifecycle_status) VALUES (?, ?, 'active')").run("child-3", "rec-sib-ai");
+  sqlite.prepare("INSERT INTO record_observations (observation_id, record_id, lifecycle_status) VALUES (?, ?, 'active')").run("child-4", "rec-sib-ai");
+  sqlite.prepare("INSERT INTO observation_ai_suggestions (suggestion_id, observation_id, proposed_name, proposed_scientific_name, suggestion_status) VALUES ('ai-1', 'child-4', 'ミゾゴイ', 'Gorsachius goisagi', 'active')").run();
+
+  const withholdViaSiblingAi = await resolvePublicSafetyGateForObservation(db, "rec-sib-ai", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(withholdViaSiblingAi.action, "withhold");
+  assert.equal(withholdViaSiblingAi.reason, "sensitive_species:withhold");
+  await refreshPublicReadmodel("rec-sib-ai", env);
+  assert.equal(readmodelRow(sqlite, "rec-sib-ai"), undefined);
+
+  seedObservation(sqlite, { id: "rec-sib-excluded", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
+  sqlite.prepare("INSERT INTO record_observations (observation_id, record_id, lifecycle_status) VALUES (?, ?, 'excluded')").run("child-5", "rec-sib-excluded");
+  sqlite.prepare("INSERT INTO observation_ai_suggestions (suggestion_id, observation_id, proposed_name, proposed_scientific_name, suggestion_status) VALUES ('ai-2', 'child-5', 'ミゾゴイ', 'Gorsachius goisagi', 'active')").run();
+  const excludedIgnored = await resolvePublicSafetyGateForObservation(db, "rec-sib-excluded", { taxonLabel: "スズメ", publicCell: "35.68,139.77" });
+  assert.equal(excludedIgnored.action, "publish");
+  assert.equal(excludedIgnored.coarsen, "none");
+});
