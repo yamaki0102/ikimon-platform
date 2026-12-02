@@ -314,6 +314,13 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
+import {
+  loadPlaceV4MyProposalsPageData,
+  loadPlaceV4ProposalEntrySummary,
+  loadPlaceV4ReviewPageData,
+  renderPlaceV4MyProposalsPage,
+  renderPlaceV4ReviewPage,
+} from "./placeV4ProposalListPages";
 import { handlePlaceFixedPointTimelineApi, handlePlaceTimelinePageRoute } from "./zukanPlaceShareAndTimeline";
 import { handlePlaceAboutOrSeasonsRoute, handlePlaceSeasonsApi } from "./zukanPlaceAboutAndSeasons";
 import {
@@ -2799,6 +2806,9 @@ async function getGlobalPlaceDetailPage(
         return buildPlaceEDiscovery(profiles.filter((item): item is PublicPlaceProfile => !(item instanceof Response)), new Date());
       }).catch(() => undefined)
     : undefined;
+  const v4ProposalEntry = v4Data && authenticated && !v4GuestPreview && session
+    ? await loadPlaceV4ProposalEntrySummary({ db: env.OBS_DB, placeId: canonicalPlaceId, viewerUserId: session.userId })
+    : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
@@ -2813,7 +2823,7 @@ async function getGlobalPlaceDetailPage(
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
-    ...(v4Data ? { v4: { data: v4Data, events: e2Events } } : {}),
+    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}) } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
     ...(e2On ? { e2: true, e2Events, e2Discovery } : {}),
     ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
@@ -2868,6 +2878,94 @@ async function getPlaceV4EditProposePage(
     ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
     "cache-control": "private, no-store",
     "x-ikimon-cloudflare-native": "place-v4-edit-propose",
+  });
+  return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+}
+
+async function getPlaceV4EditReviewPage(
+  request: Request,
+  url: URL,
+  env: Env,
+  rawPlaceId: string,
+): Promise<Response> {
+  let placeId: string;
+  try {
+    placeId = decodeURIComponent(rawPlaceId);
+  } catch {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const lang = publicLangFromPath(url.pathname) ?? "ja";
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (lang !== "ja" || !placePageV4On(env, session)) {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const authenticated = Boolean(session && !session.banned);
+  const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
+  const viewerAuthenticated = authenticated && !v4GuestPreview;
+  const data = await loadPlaceV4ReviewPageData({
+    obsDb: env.OBS_DB,
+    coreDb: env.CORE_DB,
+    placeId,
+    viewerUserId: viewerAuthenticated && session ? session.userId : null,
+  });
+  if (!data) {
+    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const status = viewerAuthenticated && !data.isManager ? 403 : 200;
+  const rendered = renderPlaceV4ReviewPage({
+    data,
+    viewerAuthenticated,
+    prefix: "/ja",
+  });
+  const nonce = createHtmlCspNonce();
+  const body = applyCspNonceToHtmlScripts(rendered, nonce);
+  const response = html(body, status, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "private, no-store",
+    "x-ikimon-cloudflare-native": "place-v4-edit-review",
+  });
+  return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+}
+
+async function getPlaceV4MyProposalsPage(
+  request: Request,
+  url: URL,
+  env: Env,
+  rawPlaceId: string,
+): Promise<Response> {
+  let placeId: string;
+  try {
+    placeId = decodeURIComponent(rawPlaceId);
+  } catch {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const lang = publicLangFromPath(url.pathname) ?? "ja";
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (lang !== "ja" || !placePageV4On(env, session)) {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const authenticated = Boolean(session && !session.banned);
+  const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
+  const viewerAuthenticated = authenticated && !v4GuestPreview;
+  const data = await loadPlaceV4MyProposalsPageData({
+    obsDb: env.OBS_DB,
+    placeId,
+    viewerUserId: viewerAuthenticated && session ? session.userId : null,
+  });
+  if (!data) {
+    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const rendered = renderPlaceV4MyProposalsPage({
+    data,
+    viewerAuthenticated,
+    prefix: "/ja",
+  });
+  const nonce = createHtmlCspNonce();
+  const body = applyCspNonceToHtmlScripts(rendered, nonce);
+  const response = html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "private, no-store",
+    "x-ikimon-cloudflare-native": "place-v4-proposals",
   });
   return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }
@@ -3134,6 +3232,16 @@ export const worker = {
       const placeV4EditProposeMatch = nativePathname.match(/^\/places\/([^/]+)\/edit-propose$/u);
       if ((request.method === "GET" || request.method === "HEAD") && placeV4EditProposeMatch?.[1]) {
         return getPlaceV4EditProposePage(request, url, env, placeV4EditProposeMatch[1]);
+      }
+
+      const placeV4EditReviewMatch = nativePathname.match(/^\/places\/([^/]+)\/edit-review$/u);
+      if ((request.method === "GET" || request.method === "HEAD") && placeV4EditReviewMatch?.[1]) {
+        return getPlaceV4EditReviewPage(request, url, env, placeV4EditReviewMatch[1]);
+      }
+
+      const placeV4MyProposalsMatch = nativePathname.match(/^\/places\/([^/]+)\/proposals$/u);
+      if ((request.method === "GET" || request.method === "HEAD") && placeV4MyProposalsMatch?.[1]) {
+        return getPlaceV4MyProposalsPage(request, url, env, placeV4MyProposalsMatch[1]);
       }
 
       const nativePlacePageMatch = nativePathname.match(/^\/places\/([^/]+)$/);
