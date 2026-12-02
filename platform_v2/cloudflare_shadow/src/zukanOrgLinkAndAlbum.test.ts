@@ -181,7 +181,31 @@ test("J8: 共有アルバムはログインなしで見られ、期限切れ・�
   assert.equal(unknown.status, 404);
 
   const lib = await worker.fetch(new Request(`${base}/ja/library`, { headers: { cookie } }), env);
-  assert.match(await lib.text(), /library\/link\/album\?group=/);
+  assert.match(await lib.text(), /library\/link\/album\?obs=o1/);
+});
+
+test("J6/J8: obsとplaceパラメータで団体リクエスト・共有アルバムを作成できる", async () => {
+  const { env, obs, store, cookie } = setup();
+  obs.exec(`
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, public_profile_status TEXT NOT NULL);
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, field_id TEXT NOT NULL);
+  `);
+  obs.prepare("INSERT INTO places VALUES (?,?,?)").run("plc_minato", "みなと通り", "published");
+  for (const id of ["o1", "o2", "o3"]) {
+    obs.prepare("INSERT INTO civic_observation_contexts VALUES (?,?)").run(id, "plc_minato");
+  }
+
+  const reqRes = await worker.fetch(post(cookie, "org-request", { obs: "o1", place: "plc_minato", org: "みなと保存会" }), env);
+  assert.equal(reqRes.status, 303);
+  const reqId = /id=(req_[a-f0-9]{32})/.exec(reqRes.headers.get("location") ?? "")![1]!;
+  const savedReq = JSON.parse(store.get(`zukan-org-link-requests/u1/${reqId}.json`)!);
+  assert.equal(savedReq.placeId, "plc_minato");
+  assert.equal(savedReq.dateLabel, "11月22日");
+
+  const albumRes = await worker.fetch(post(cookie, "album", { obs: "o1", place: "plc_minato", expires: "30d" }), env);
+  assert.equal(albumRes.status, 303);
+  const location = albumRes.headers.get("location") ?? "";
+  assert.match(location, /\/ja\/library\/link\/album\?obs=o1&place=plc_minato&token=share_[a-f0-9]{32}$/);
 });
 
 test("J8: 非公開の記録は共有アルバムに入らず、あとで非公開にすると消え、取り消すと見られない", async () => {
