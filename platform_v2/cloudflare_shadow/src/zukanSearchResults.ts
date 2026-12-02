@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import { displayRecordName, PLACE_SEARCH_SELECT, RECORD_THUMB_SQL, SEARCH_ICON_CALENDAR, ZUKAN_SEARCH_CSS, formatShortDate, highlightMatch, mapPlaceSearchRow, renderSearchBar, renderSearchEmptyIcon, renderSearchHead, renderSearchRow, thumbUrlOf, type PlaceSearchInfo } from "./zukanSearchUi";
 
 export type SearchResultType = "all" | "places" | "events" | "records";
@@ -110,18 +111,29 @@ async function querySearchResults(query: string, type: SearchResultType, db: Env
       : Promise.resolve([] as RecordSearchRow[]),
   ]);
 
+  const resolvedNames = await resolveTaxonNamesForObservations(
+    db,
+    records.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
+  );
+
   return {
     query: trimmed,
     type,
     places: places.map((p) => mapPlaceSearchRow(p)),
     events: events.map((e) => ({ sessionId: e.session_id, title: e.title, startedAt: e.started_at })),
-    records: records.map((r) => ({
-      observationId: r.observation_id,
-      taxonDisplayName: (r.taxon_label ?? "").trim(),
-      observedAt: r.observed_at,
-      areaLabel: r.public_area_label ?? null,
-      assetId: r.asset_id ?? null,
-    })),
+    records: records.map((r) => {
+      const resolved = resolvedNames.get(r.observation_id);
+      const taxonDisplayName = resolved && (resolved.effectiveTaxonLabel || resolved.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
+        ? resolved.displayName
+        : "";
+      return {
+        observationId: r.observation_id,
+        taxonDisplayName,
+        observedAt: r.observed_at,
+        areaLabel: r.public_area_label ?? null,
+        assetId: r.asset_id ?? null,
+      };
+    }),
   };
 }
 

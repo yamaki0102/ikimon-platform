@@ -20,9 +20,10 @@ import {
   isWeakTaxonLabel,
   NEUTRAL_TAXON_FALLBACK_JA,
   publicTaxonDisplayName,
+  resolveTaxonNamesForObservations,
   resolveUnifiedTaxonName,
 } from "./taxonNameResolver";
-import { legacyImportDisplayName, loadLegacyImportNames, resolveWeakLabels, type LegacyImportName } from "./legacyImportNames";
+import { legacyImportDisplayName, loadLegacyImportNames, type LegacyImportName } from "./legacyImportNames";
 import {
   buildClearedGuestPassCookieHeader,
   buildGuestPassCookieHeader,
@@ -10373,7 +10374,7 @@ async function enqueueD1AreaWatchNotificationsForStoredObservation(
     prefecture: normalizeOptionalText(sourcePayload.prefecture ?? sourcePayload.observed_prefecture),
     municipality: normalizeOptionalText(sourcePayload.municipality ?? sourcePayload.observed_municipality),
     observedAt: observation.observed_at,
-    displayName: normalizeOptionalText(observation.taxon_label) ?? "新しい観察",
+    displayName: publicTaxonDisplayName(observation.taxon_label, null, "新しい観察"),
     visibility: observation.visibility,
     recordConsent: rights.record_consent,
     withdrawalStatus: rights.withdrawal_status,
@@ -25262,19 +25263,34 @@ export async function ownerHomeRecordPage(ownerUserId: string, env: Env, limit =
   const nextCursor = Array.isArray(rows?.results) && rows.results.length > limit && lastPageRow ? encodePageCursor(lastPageRow.observed_at, lastPageRow.observation_id) : null;
   const ownerIds = Array.isArray(pageRows) ? [...new Set(pageRows.map((row) => row.observation_id))] : [];
   const mediaKinds = await queryPublicMapMediaKinds(env, ownerIds, { ownerView: true }).catch(() => new Map<string, HomeRecordMediaKind>());
-  const legacyNames = await resolveWeakLabels(env.OBS_DB, Array.isArray(pageRows) ? pageRows.map((row) => ({ id: row.observation_id, label: row.taxon_label })) : []);
-  const items = pageRows.map((row) => ({
-    ...publicMapObservationItem({
-      observation_id: row.observation_id,
-      public_cell: "",
-      observed_at: row.observed_at,
-      taxon_label: legacyNames.get(row.observation_id) ?? row.taxon_label ?? row.note,
-      asset_count: row.public_derivative_key ? 1 : 0
-    }, row.public_derivative_key ? publicMediaUrl(row.public_derivative_key) : null, mediaKinds.get(row.observation_id) ?? (row.public_derivative_key ? "photo" : "record")),
-    aiAssessmentStatus: row.ai_assessment_status ?? row.ai_request_status ?? null,
-    aiCandidateLabel: normalizeOptionalText(row.ai_candidate_label),
-    ownerVisibility: row.visibility ?? "private"
-  }));
+  const resolvedNames = await resolveTaxonNamesForObservations(
+    env.OBS_DB,
+    Array.isArray(pageRows)
+      ? pageRows.map((row) => ({
+          observationId: row.observation_id,
+          observationTaxonLabel: row.taxon_label,
+          aiCandidateLabel: row.ai_candidate_label ?? null,
+        }))
+      : [],
+    { includeAiCandidate: false }
+  );
+  const items = pageRows.map((row) => {
+    const resolved = resolvedNames.get(row.observation_id);
+    const effectiveLabel = resolved?.effectiveTaxonLabel ?? (isWeakTaxonLabel(row.note) ? null : row.note);
+    return {
+      ...publicMapObservationItem({
+        observation_id: row.observation_id,
+        public_cell: "",
+        observed_at: row.observed_at,
+        taxon_label: effectiveLabel,
+        ai_candidate_label: row.ai_candidate_label ?? null,
+        asset_count: row.public_derivative_key ? 1 : 0
+      }, row.public_derivative_key ? publicMediaUrl(row.public_derivative_key) : null, mediaKinds.get(row.observation_id) ?? (row.public_derivative_key ? "photo" : "record")),
+      aiAssessmentStatus: row.ai_assessment_status ?? row.ai_request_status ?? null,
+      aiCandidateLabel: normalizeOptionalText(row.ai_candidate_label),
+      ownerVisibility: row.visibility ?? "private"
+    };
+  });
   return { items, nextCursor };
 }
 
@@ -37793,7 +37809,7 @@ function renderPublicObservationDetailHtml(
     ? `AIの見立て：${detail.aiCandidateLabel}（ここまで）`
     : hasAiCandidate
       ? "AI候補 / 人の確認待ち"
-      : (polish?.stateLabel ?? (detail.isAwaitingId ? "名前待ち" : "名前あり"));
+      : (polish?.stateLabel ?? (detail.isAwaitingId ? "名前の確認前" : "名前あり"));
   const relatedForDisplay = typeof polish?.relatedLimit === "number" ? related.slice(0, polish.relatedLimit) : related;
   const relatedCards = polish?.relatedCards ?? (relatedForDisplay.length > 0
     ? relatedForDisplay.map((item) => `<a class="obs-nearby-card" href="/observations/${encodeURIComponent(item.visitId)}">
@@ -38499,13 +38515,13 @@ const IMAGE_OBSERVATION_DETAIL_TARGET_META: Record<string, ImageObservationTarge
         href: "/ja/observations/record-1779005636197?subject=occ%3Arecord-1779005636197%3A1"
       },
       {
-        title: "名前待ち",
-        badge: "名前待ち",
+        title: NEUTRAL_TAXON_FALLBACK_JA,
+        badge: "記録",
         reason: "この場所で、まだ名前が決まっていない写り込みです。",
         meta: "公開記録 · 5月17日",
         href: "/ja/observations/record-1779005636197?subject=occ%3Arecord-1779005636197%3A0",
         imageSrc: "/thumb/sm/v2-observations/record-1779005636197/ikimon-photo-1779005589177-a2b46533bedd.jpg",
-        imageAlt: "名前待ち"
+        imageAlt: NEUTRAL_TAXON_FALLBACK_JA
       }
     ],
     photos: [
@@ -38553,13 +38569,13 @@ const IMAGE_OBSERVATION_DETAIL_TARGET_META: Record<string, ImageObservationTarge
         href: "/ja/observations/record-1780970378665?subject=occ%3Arecord-1780970378665%3A1"
       },
       {
-        title: "名前待ち",
-        badge: "名前待ち",
+        title: NEUTRAL_TAXON_FALLBACK_JA,
+        badge: "記録",
         reason: "この場所で、まだ名前が決まっていない写り込みです。",
         meta: "公開記録 · 6月9日",
         href: "/ja/observations/record-1780970378665?subject=occ%3Arecord-1780970378665%3A0",
         imageSrc: "/thumb/sm/v2-observations/record-1780970378665/ikimon-photo-1780970363543-cbb7b0c7dabc.jpg",
-        imageAlt: "名前待ち"
+        imageAlt: NEUTRAL_TAXON_FALLBACK_JA
       }
     ],
     photos: [
@@ -38608,13 +38624,13 @@ const IMAGE_OBSERVATION_DETAIL_TARGET_META: Record<string, ImageObservationTarge
         href: "/ja/observations/record-1780982506049?subject=occ%3Arecord-1780982506049%3A2"
       },
       {
-        title: "名前待ち",
-        badge: "名前待ち",
+        title: NEUTRAL_TAXON_FALLBACK_JA,
+        badge: "記録",
         reason: "この場所で、まだ名前が決まっていない写り込みです。",
         meta: "公開記録 · 6月9日",
         href: "/ja/observations/record-1780982506049?subject=occ%3Arecord-1780982506049%3A0",
         imageSrc: "/thumb/sm/v2-observations/record-1780982506049/ikimon-photo-1780982481796-b8dd5185edb9.jpg",
-        imageAlt: "名前待ち"
+        imageAlt: NEUTRAL_TAXON_FALLBACK_JA
       }
     ],
     photos: [
@@ -38706,7 +38722,7 @@ function buildImageObservationFeedback(
 ): ImageObservationFeedback {
   const kind = imageObservationSubjectKind(subjectName, meta?.scientificName ?? "");
   const evidenceSummary = summarizeEvidence(meta?.evidence ?? []);
-  const awaitingLabel = detail.isAwaitingId || subjectName === "unidentified" || subjectName === "同定待ち" || subjectName === "名前待ち" ? "名前は確認待ち" : "名前あり";
+  const awaitingLabel = detail.isAwaitingId || isWeakTaxonLabel(subjectName) ? "名前は確認待ち" : "名前あり";
   const placeLabel = safeFeedbackPlaceLabel(detail.publicLocation.label);
   const hasEnvironment = hasPublicEnvironmentRecord(detail);
   const chips = [
@@ -39045,9 +39061,7 @@ function renderImageEnvironmentQualityBlock(
 
 function publicImageObservationDetailPolish(detail: PublicObservationDetail, recordsHref?: string): PublicObservationDetailPolish {
   const meta = IMAGE_OBSERVATION_DETAIL_TARGET_META[detail.visitId];
-  const fallbackDisplayName = detail.displayName && detail.displayName !== "同定待ち" && detail.displayName !== "名前待ち"
-    ? detail.displayName
-    : "名前待ちの写真記録";
+  const fallbackDisplayName = publicTaxonDisplayName(detail.displayName, detail.aiCandidateLabel, NEUTRAL_TAXON_FALLBACK_JA);
   const displayName = meta?.title ?? fallbackDisplayName;
   const subjectName = meta?.subjectName ?? fallbackDisplayName;
   const subjectRank = meta?.subjectRank ?? "候補";
@@ -39284,7 +39298,7 @@ function renderImageObservationRelatedCards(detail: PublicObservationDetail, met
   const place = meta?.placeLabel ?? "同じ周辺";
   return [
     ["草本群落", `${place} · 近い投稿`],
-    ["名前待ちの記録", `${place} · 写真あり`],
+    [NEUTRAL_TAXON_FALLBACK_JA, `${place} · 写真あり`],
     ["周囲の環境", `${place} · 比較候補`]
   ].map(([title, body]) => `<a class="obs-nearby-card" href="/map">
       <span class="obs-nearby-nophoto" aria-hidden="true">📷</span>

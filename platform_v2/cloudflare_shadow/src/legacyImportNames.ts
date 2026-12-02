@@ -17,7 +17,7 @@ type ImportRow = {
   created_at: string | null;
 };
 
-type Db = { prepare(query: string): { bind(...values: unknown[]): { all<T>(): Promise<{ results: T[] }> } } };
+type Db = { prepare(query: string): { bind(...values: unknown[]): { all<T>(): Promise<{ results?: T[] }> } } };
 
 const CHUNK = 90;
 
@@ -53,19 +53,22 @@ export async function loadLegacyImportNames(db: Db, ids: readonly string[]): Pro
   const chunks: string[][] = [];
   for (let i = 0; i < unique.length; i += CHUNK) chunks.push(unique.slice(i, i + CHUNK));
   const results = await Promise.all(
-    chunks.map((chunk) =>
-      db
-        .prepare(
-          `SELECT occurrence_id, visit_id, vernacular_name, scientific_name, taxon_rank, confidence_score, quality_grade, created_at
-             FROM production_import_occurrences
-            WHERE visit_id IN (${chunk.map(() => "?").join(",")})
-              AND (TRIM(COALESCE(vernacular_name, '')) <> '' OR TRIM(COALESCE(scientific_name, '')) <> '')`
-        )
-        .bind(...chunk)
-        .all<ImportRow>()
-        .then((r) => (Array.isArray(r?.results) ? r.results : []))
-        .catch(() => [] as ImportRow[])
-    )
+    chunks.map(async (chunk) => {
+      try {
+        const r = await db
+          .prepare(
+            `SELECT occurrence_id, visit_id, vernacular_name, scientific_name, taxon_rank, confidence_score, quality_grade, created_at
+               FROM production_import_occurrences
+              WHERE visit_id IN (${chunk.map(() => "?").join(",")})
+                AND (TRIM(COALESCE(vernacular_name, '')) <> '' OR TRIM(COALESCE(scientific_name, '')) <> '')`
+          )
+          .bind(...chunk)
+          .all<ImportRow>();
+        return Array.isArray(r?.results) ? r.results : [];
+      } catch {
+        return [] as ImportRow[];
+      }
+    })
   ).catch(() => [] as ImportRow[][]);
   const byVisit = new Map<string, ImportRow[]>();
   for (const row of results.flat()) {

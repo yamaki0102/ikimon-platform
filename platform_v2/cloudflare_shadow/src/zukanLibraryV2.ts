@@ -4,6 +4,7 @@ import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScrip
 import { sizedImgAttrs } from "./derivedImageUrl";
 import { ZUKAN_STATUS_BAND_CSS } from "./zukanShell";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
+import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 export type LibraryV2ObservationInput = {
   observationId: string;
@@ -1227,6 +1228,15 @@ export async function loadUserLibraryV2Data(
   );
   const titleMap = new Map(titleEntries);
 
+  const resolvedTaxonMap = await resolveTaxonNamesForObservations(
+    env.OBS_DB,
+    sliced.map((r) => ({
+      observationId: r.observation_id,
+      observationTaxonLabel: r.taxon_label,
+      aiCandidateLabel: aiLabelByObs.get(r.observation_id) ?? null,
+    }))
+  );
+
   const obsExtraTextById = new Map<string, string[]>();
   const obsExtraTextNoAiById = new Map<string, string[]>();
   const aiOnlyAudioIds = new Set<string>();
@@ -1244,12 +1254,16 @@ export async function loadUserLibraryV2Data(
     const dateDay = r.observed_at.slice(0, 10);
     const legacyKey = `${dateDay}__${pl?.placeId ?? (area || "身近な場所")}`;
     const eventSession = (pl?.placeId ? eventsByPlaceOrDay.get(`${dateDay}__${pl.placeId}`) : null) ?? eventsByPlaceOrDay.get(dateDay) ?? null;
-    const taxonLabel = (r.taxon_label ?? "").trim() || "";
+    const resolvedTaxon = resolvedTaxonMap.get(r.observation_id);
+    const confirmedTaxonLabel = resolvedTaxon?.effectiveTaxonLabel ?? "";
     const aiLabel = aiLabelByObs.get(r.observation_id) || "";
+    const resolvedDisplayLabel = resolvedTaxon && (resolvedTaxon.effectiveTaxonLabel || resolvedTaxon.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
+      ? resolvedTaxon.displayName
+      : "";
     const customTitle = titleMap.get(r.observation_id) ?? null;
-    obsExtraTextById.set(r.observation_id, [taxonLabel, aiLabel, customTitle ?? "", r.note ?? "", area, pl?.placeName ?? ""].filter(Boolean));
-    obsExtraTextNoAiById.set(r.observation_id, [taxonLabel, customTitle ?? "", r.note ?? "", area, pl?.placeName ?? ""].filter(Boolean));
-    if (!taxonLabel && aiLabel) aiOnlyAudioIds.add(r.observation_id);
+    obsExtraTextById.set(r.observation_id, [confirmedTaxonLabel, aiLabel, customTitle ?? "", r.note ?? "", area, pl?.placeName ?? ""].filter(Boolean));
+    obsExtraTextNoAiById.set(r.observation_id, [confirmedTaxonLabel, customTitle ?? "", r.note ?? "", area, pl?.placeName ?? ""].filter(Boolean));
+    if (!confirmedTaxonLabel && aiLabel) aiOnlyAudioIds.add(r.observation_id);
     return {
       observationId: r.observation_id,
       observedAt: r.observed_at,
@@ -1262,7 +1276,7 @@ export async function loadUserLibraryV2Data(
       reportBody: (r.note ?? "").trim() || null,
       mediaKind,
       photoUrl: r.derivative_key ? `/${String(r.derivative_key).replace(/^\/+/, "")}` : null,
-      audioTitle: taxonLabel || aiLabel || null,
+      audioTitle: resolvedDisplayLabel || null,
       extraMedia: extraByObs.get(r.observation_id) ?? [],
       durationMs: typeof r.duration_ms === "number" ? r.duration_ms : null,
       visibility: r.visibility === "public" ? "public" : "private",

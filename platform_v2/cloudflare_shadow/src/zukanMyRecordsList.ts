@@ -1,8 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { resolveWeakLabels } from "./legacyImportNames";
-import { isWeakTaxonLabel } from "./taxonNameResolver";
+import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
 
 type SessionLike = {
@@ -79,18 +78,24 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
   const page = rows.slice(0, PAGE_SIZE);
   const last = page[page.length - 1];
   const nextCursor = rows.length > PAGE_SIZE && last ? `${last.observed_at}|${last.observation_id}` : null;
-  const importNames = await resolveWeakLabels(
+  const resolvedNames = await resolveTaxonNamesForObservations(
     db,
-    page.map((r) => ({ id: r.observation_id, label: r.taxon_label }))
+    page.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
   );
-  const records = page.map((r) => ({
-    observationId: r.observation_id,
-    taxonDisplayName: isWeakTaxonLabel(r.taxon_label) ? importNames.get(r.observation_id) ?? "" : (r.taxon_label ?? "").trim(),
-    observedAt: r.observed_at,
-    visibility: r.visibility === "public" ? "public" : "private",
-    areaLabel: r.public_area_label ?? null,
-    assetId: r.asset_id ?? null,
-  }));
+  const records = page.map((r) => {
+    const resolved = resolvedNames.get(r.observation_id);
+    const taxonDisplayName = resolved && (resolved.effectiveTaxonLabel || resolved.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
+      ? resolved.displayName
+      : "";
+    return {
+      observationId: r.observation_id,
+      taxonDisplayName,
+      observedAt: r.observed_at,
+      visibility: r.visibility === "public" ? "public" : "private",
+      areaLabel: r.public_area_label ?? null,
+      assetId: r.asset_id ?? null,
+    };
+  });
   return { records, nextCursor };
 }
 
