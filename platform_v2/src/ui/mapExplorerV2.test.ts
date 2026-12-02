@@ -486,3 +486,223 @@ test("MAP_V2 design parity: no duplicate name in selected sheet, nowrap buttons,
   has("zv2-psec");
   assert.ok(!html.includes("if (!mobileLow) {\n        h += '<div class=\"zv2-zerobox\">"));
 });
+
+test("MAP_V2 place category chips: horizontal scroll CSS, omit zero-count categories, filter map & list on click, preserve taxon behavior", async () => {
+  const vm = await import("node:vm");
+  const html = renderMapExplorerV2Document({ lang: "ja", authenticated: false, basePath: "", cspNonce: "nonce-pcat-1" });
+
+  assert.match(html, /\.zv2-chips\{display:flex;flex-wrap:nowrap;align-items:center;gap:7px;margin-top:9px;overflow-x:auto;/);
+  assert.match(html, /class="zv2-pc-chips"[^>]*>[\s\S]*?<span class="zv2-pcat-chips"/);
+  assert.match(html, /id="zv2-chips-m"[^>]*>[\s\S]*?<span class="zv2-pcat-chips"/);
+
+  const cfgMatch = html.match(/id="zv2-config" type="application\/json">([\s\S]*?)<\/script>/);
+  assert.ok(cfgMatch?.[1]);
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+  const clientJs = scripts[scripts.length - 1]?.[1] ?? "";
+  assert.ok(clientJs.includes("renderPlaceCategoryChips"));
+
+  type MockEl = {
+    tagName: string;
+    id: string;
+    classList: { _set: Set<string>; add: (c: string) => void; remove: (c: string) => void; toggle: (c: string, force?: boolean) => void; contains: (c: string) => boolean };
+    attrs: Record<string, string>;
+    _innerHTML: string;
+    textContent: string;
+    hidden: boolean;
+    style: Record<string, string>;
+    scrollTop: number;
+    scrollHeight: number;
+    offsetHeight: number;
+    children: MockEl[];
+    setAttribute: (k: string, v: string) => void;
+    getAttribute: (k: string) => string | null;
+    hasAttribute: (k: string) => boolean;
+    removeAttribute: (k: string) => void;
+    addEventListener: (ev: string, fn: (e: unknown) => void) => void;
+    appendChild: (c: MockEl) => MockEl;
+    remove: () => void;
+    querySelectorAll: (sel: string) => MockEl[];
+    getBoundingClientRect: () => { left: number; top: number; right: number; bottom: number; width: number; height: number };
+    innerHTML: string;
+  };
+
+  const makeEl = (tag = "div", id = "", attrs: Record<string, string> = {}, classes: string[] = []): MockEl => {
+    const classSet = new Set(classes);
+    const listeners: Record<string, Array<(e: unknown) => void>> = {};
+    const el: MockEl = {
+      tagName: tag.toUpperCase(),
+      id,
+      classList: {
+        _set: classSet,
+        add: (c) => { classSet.add(c); },
+        remove: (c) => { classSet.delete(c); },
+        toggle: (c, f) => { if (f === undefined) { if (classSet.has(c)) classSet.delete(c); else classSet.add(c); } else if (f) classSet.add(c); else classSet.delete(c); },
+        contains: (c) => classSet.has(c),
+      },
+      attrs: { ...attrs },
+      _innerHTML: "",
+      textContent: "",
+      hidden: false,
+      style: {},
+      scrollTop: 0,
+      scrollHeight: 100,
+      offsetHeight: 44,
+      children: [],
+      setAttribute: (k, v) => { el.attrs[k] = String(v); },
+      getAttribute: (k) => (k in el.attrs ? el.attrs[k]! : null),
+      hasAttribute: (k) => k in el.attrs,
+      removeAttribute: (k) => { delete el.attrs[k]; },
+      addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+      appendChild: (c) => { el.children.push(c); return c; },
+      remove: () => {},
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 375, bottom: 812, width: 375, height: 812 }),
+      get innerHTML() { return el._innerHTML; },
+      set innerHTML(v: string) {
+        el._innerHTML = v;
+        if (el.classList.contains("zv2-pcat-chips")) {
+          el.children = [];
+          for (const m of v.matchAll(/<button[^>]*data-place-category="([^"]+)"[^>]*>([^<]*)<\/button>/g)) {
+            el.children.push(makeEl("button", "", { "data-place-category": m[1]! }, ["zv2-fchip"]));
+          }
+        }
+      },
+    };
+    return el;
+  };
+
+  const pcatM = makeEl("span", "", {}, ["zv2-pcat-chips"]);
+  const pcatPc = makeEl("span", "", {}, ["zv2-pcat-chips"]);
+  const taxonBtns = ["", "plant", "bird", "insect", "water", "invasive"].map((v) =>
+    makeEl("button", "", { "data-taxon": v, "aria-pressed": v === "" ? "true" : "false" }, v === "" ? ["zv2-fchip", "on"] : ["zv2-fchip"]),
+  );
+  const byId = new Map<string, MockEl>([
+    ["zv2-config", Object.assign(makeEl("script", "zv2-config"), { textContent: cfgMatch[1] })],
+    ["zv2-sheet", makeEl("section", "zv2-sheet")],
+    ["zv2-sheet-head", makeEl("button", "zv2-sheet-head")],
+    ["zv2-peek-ttl", makeEl("span", "zv2-peek-ttl")],
+    ["zv2-peek-sub", makeEl("span", "zv2-peek-sub")],
+    ["zv2-sheet-body", makeEl("div", "zv2-sheet-body")],
+    ["zv2-panel-content", makeEl("div", "zv2-panel-content")],
+    ["zv2-plist", makeEl("section", "zv2-plist")],
+    ["zv2-inv-legend", makeEl("div", "zv2-inv-legend")],
+    ["zv2-locating", makeEl("div", "zv2-locating")],
+    ["zv2-topbar", makeEl("div", "zv2-topbar")],
+    ["zv2-chips-m", makeEl("div", "zv2-chips-m")],
+    ["zv2-map-canvas", makeEl("div", "zv2-map-canvas")],
+  ]);
+  const appEl = makeEl("div", "", {}, ["zv2-app"]);
+  const docListeners: Record<string, Array<(e: unknown) => void>> = {};
+  const mockDoc = {
+    getElementById: (id: string) => byId.get(id) ?? null,
+    createElement: (tag: string) => makeEl(tag),
+    querySelector: (sel: string) => (sel === ".zv2-app" ? appEl : null),
+    querySelectorAll: (sel: string) => {
+      if (sel === ".zv2-pcat-chips") return [pcatM, pcatPc];
+      if (sel === "[data-taxon]") return taxonBtns;
+      if (sel === "[data-place-category]") return [...pcatM.children, ...pcatPc.children];
+      return [];
+    },
+    addEventListener: (ev: string, fn: (e: unknown) => void) => { (docListeners[ev] ||= []).push(fn); },
+    removeEventListener: () => {},
+  };
+
+  const sources: Record<string, { data: { features: Array<{ properties: { placeId: string } }> }; setData: (d: { features: Array<{ properties: { placeId: string } }> }) => void }> = {};
+  const mapHandlers: Record<string, Array<() => void>> = {};
+  class MockMap {
+    constructor() {
+      setTimeout(() => (mapHandlers.load ?? []).forEach((fn) => fn()), 0);
+    }
+    on(ev: string, fn: () => void) { (mapHandlers[ev] ||= []).push(fn); }
+    getCenter() { return { lat: 34.7038, lng: 137.7347 }; }
+    getBounds() { return { getSouth: () => 34.65, getNorth: () => 34.75, getWest: () => 137.65, getEast: () => 137.80 }; }
+    getZoom() { return 13; }
+    addSource(id: string, def: { data: { features: Array<{ properties: { placeId: string } }> } }) {
+      sources[id] = { data: def.data, setData(d) { this.data = d; } };
+    }
+    getSource(id: string) { return sources[id] ?? null; }
+    addLayer() {}
+    getLayer() { return null; }
+    setFilter() {}
+    hasImage() { return true; }
+    addImage() {}
+    resize() {}
+    remove() {}
+  }
+
+  const fetchedUrls: string[] = [];
+  const samplePlaces = [
+    { placeId: "p-nature", name: "佐鳴湖公園", lat: 34.7, lng: 137.7, placeKind: "park", placeCategories: ["nature"], recordCount: 3 },
+    { placeId: "p-eat-rec", name: "湖畔カフェ", lat: 34.71, lng: 137.71, placeKind: "other", placeCategories: ["eat"], recordCount: 1 },
+    { placeId: "p-eat-zero", name: "森のベーカリー", lat: 34.72, lng: 137.72, placeKind: "other", placeCategories: ["eat"], recordCount: 0 },
+  ];
+
+  const win: Record<string, unknown> = {
+    innerWidth: 375,
+    innerHeight: 812,
+    location: { search: "", pathname: "/ja/map" },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    matchMedia: () => ({ matches: true }),
+    maplibregl: { Map: MockMap, Marker: function () { return { setLngLat: () => ({ addTo: () => ({ remove: () => {} }) }) }; } },
+    history: { replaceState: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    document: mockDoc,
+    navigator: {},
+    URLSearchParams,
+    fetch: async (url: string) => {
+      fetchedUrls.push(url);
+      if (url.includes("/api/v1/map/places")) {
+        const u = new URL(url, "https://zukan.local");
+        const tg = u.searchParams.get("taxon_group");
+        const places = tg === "bird" ? [samplePlaces[0]] : samplePlaces;
+        return { ok: true, json: async () => ({ ok: true, places, nearestRecorded: null }) };
+      }
+      return { ok: true, json: async () => ({ type: "FeatureCollection", features: [] }) };
+    },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    encodeURIComponent,
+    Number,
+    String,
+    Array,
+    Boolean,
+  };
+  win.window = win;
+  vm.runInNewContext(clientJs, win);
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Only nature and eat have count > 0; the other 10 categories must not be rendered
+  assert.deepEqual(pcatM.children.map((c) => c.getAttribute("data-place-category")), ["nature", "eat"]);
+  assert.deepEqual(pcatPc.children.map((c) => c.getAttribute("data-place-category")), ["nature", "eat"]);
+  assert.deepEqual(sources["zv2-recorded"]?.data.features.map((f) => f.properties.placeId), ["p-nature", "p-eat-rec"]);
+  assert.deepEqual(sources["zv2-zero"]?.data.features.map((f) => f.properties.placeId), ["p-eat-zero"]);
+
+  const clickEl = (btn: MockEl) => {
+    (docListeners.click ?? []).forEach((fn) => fn({ target: { closest: (s: string) => (s === "button" ? btn : null) } }));
+  };
+
+  // Click 'eat' place category chip -> only eat places appear on map
+  const eatBtn = pcatM.children[1]!;
+  clickEl(eatBtn);
+  assert.deepEqual(sources["zv2-recorded"]?.data.features.map((f) => f.properties.placeId), ["p-eat-rec"]);
+  assert.deepEqual(sources["zv2-zero"]?.data.features.map((f) => f.properties.placeId), ["p-eat-zero"]);
+  assert.equal(eatBtn.classList.contains("on"), true);
+  assert.equal(taxonBtns[0]!.classList.contains("on"), false);
+
+  // Click 'eat' again -> toggles off, all places restored
+  clickEl(eatBtn);
+  assert.deepEqual(sources["zv2-recorded"]?.data.features.map((f) => f.properties.placeId), ["p-nature", "p-eat-rec"]);
+  assert.equal(eatBtn.classList.contains("on"), false);
+  assert.equal(taxonBtns[0]!.classList.contains("on"), true);
+
+  // Taxon chip behavior unchanged: clicking 'bird' fetches with taxon_group=bird
+  const birdBtn = taxonBtns[2]!;
+  clickEl(birdBtn);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fetchedUrls.some((u) => u.includes("taxon_group=bird")));
+});
