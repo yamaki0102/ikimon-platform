@@ -26714,23 +26714,24 @@ async function coarsenSparsePublicCells(env: Env, sourceRows: PublicMapRow[]): P
 
 async function queryPublicMapSnapshotRows(env: Env): Promise<PublicMapRow[]> {
   try {
-    let results: PublicMapSnapshotRow[];
+    let results: Array<PublicMapSnapshotRow & { public_area_label?: string | null }>;
     try {
       results = (await env.OBS_DB.prepare(
-        `SELECT visit_id, cell_1000, observed_at, display_name, taxon_group, asset_count
-           FROM public_map_snapshot_records_v1
-          WHERE snapshot_key = 'public-map:v1:global'
+        `SELECT s.visit_id, s.cell_1000, s.observed_at, s.display_name, s.taxon_group, s.asset_count, r.public_area_label
+           FROM public_map_snapshot_records_v1 s
+           LEFT JOIN readmodel_public_observations r ON r.observation_id = s.visit_id
+          WHERE s.snapshot_key = 'public-map:v1:global'
             AND NOT EXISTS (
               SELECT 1 FROM observation_data_rights rights
-               WHERE rights.visit_id = public_map_snapshot_records_v1.visit_id
+               WHERE rights.visit_id = s.visit_id
                  AND rights.withdrawal_status IS NOT NULL
                  AND rights.withdrawal_status <> 'active'
             )
-          ORDER BY observed_at DESC
+          ORDER BY s.observed_at DESC
           LIMIT 5000`
-      ).all<PublicMapSnapshotRow>()).results;
+      ).all<PublicMapSnapshotRow & { public_area_label?: string | null }>()).results;
     } catch (colError) {
-      if (!(colError instanceof Error) || !/no such column: taxon_group/i.test(colError.message)) throw colError;
+      if (!(colError instanceof Error) || !/no such column: (?:taxon_group|public_area_label)/i.test(colError.message)) throw colError;
       results = (await env.OBS_DB.prepare(
         `SELECT visit_id, cell_1000, observed_at, display_name, asset_count
            FROM public_map_snapshot_records_v1
@@ -26752,7 +26753,7 @@ async function queryPublicMapSnapshotRows(env: Env): Promise<PublicMapRow[]> {
       taxon_label: row.display_name,
       taxon_group: row.taxon_group ?? null,
       asset_count: row.asset_count,
-      public_area_label: null
+      public_area_label: row.public_area_label ?? null
     }));
   } catch (error) {
     if (error instanceof Error && /no such table: public_map_snapshot_records_v1/i.test(error.message)) return [];

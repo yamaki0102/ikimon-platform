@@ -7857,13 +7857,18 @@ class FakeStatement {
     }
     if (
       normalized.startsWith("SELECT visit_id, cell_1000, observed_at, display_name, asset_count FROM public_map_snapshot_records_v1") ||
-      normalized.startsWith("SELECT visit_id, cell_1000, observed_at, display_name, taxon_group, asset_count FROM public_map_snapshot_records_v1")
+      normalized.startsWith("SELECT visit_id, cell_1000, observed_at, display_name, taxon_group, asset_count FROM public_map_snapshot_records_v1") ||
+      normalized.startsWith("SELECT s.visit_id, s.cell_1000, s.observed_at, s.display_name, s.taxon_group, s.asset_count, r.public_area_label FROM public_map_snapshot_records_v1 s")
     ) {
       const rows = [...this.db.publicMapSnapshotRecords]
         .filter((row) => {
           const withdrawal = this.db.observationDataRights.get(row.visit_id)?.withdrawal_status;
           return withdrawal == null || withdrawal === "active";
         })
+        .map((row) => ({
+          ...row,
+          public_area_label: this.db.readmodel.get(row.visit_id)?.public_area_label ?? null,
+        }))
         .sort((a, b) => b.observed_at.localeCompare(a.observed_at))
         .slice(0, 5000);
       return { results: rows as T[] };
