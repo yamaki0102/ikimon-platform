@@ -43,7 +43,7 @@ test("zukanShell renders 5-item bottom nav order, PC left sidebar, topbar, sheet
   });
   const navOrder = doc.match(/<nav class="zt-bottom-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
   const labels = [...navOrder.matchAll(/<span>([^<]+)<\/span>/g)].map((m) => m[1]);
-  assert.deepEqual(labels, ["ライブラリ", "イベント", "撮る", "場所", "自分"]);
+  assert.deepEqual(labels, ["ライブラリ", "イベント", "撮る", "場所", "地域"]);
   assert.match(doc, /<aside class="zt-sidebar"/);
   assert.match(doc, /<header class="zt-topbar zt-topbar-member"/);
 
