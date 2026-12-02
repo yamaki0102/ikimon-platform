@@ -5,7 +5,7 @@ import {
   resolveSafePublicAreaLabel,
 } from "./publicAreaLabel";
 
-export type SensitiveTier = "none" | "coarse" | "withhold";
+export type SensitiveTier = "none" | "fine" | "coarse" | "withhold";
 
 export type AreaBackfillRow = {
   observation_id: string;
@@ -147,6 +147,7 @@ export function sensitiveTierFor(row: Pick<AreaBackfillRow, "taxon_label" | "nam
     const found = tiers.get(key);
     if (found === "withhold") return "withhold";
     if (found === "coarse") tier = "coarse";
+    else if (found === "fine" && tier === "none") tier = "fine";
   }
   return tier;
 }
