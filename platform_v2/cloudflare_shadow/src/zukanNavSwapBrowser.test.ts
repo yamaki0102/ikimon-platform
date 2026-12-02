@@ -58,7 +58,7 @@ function wrapDb(sqlite: DatabaseSync) {
 }
 
 test(
-  "nav router swaps library, events, profile, and owner record detail without full reload or zk-nav-fall",
+  "nav router swaps library, events, and owner record detail without full reload or zk-nav-fall; profile swaps via the topbar avatar",
   { skip: CHROME_CANDIDATES.length === 0 && "Chromium unavailable" },
   async (t) => {
     const core = new DatabaseSync(":memory:");
@@ -127,6 +127,7 @@ test(
       LIBRARY_V2_ENABLED: { state: "all" },
       EVENTS_V2_ENABLED: { state: "all" },
       MAP_V2_ENABLED: { state: "all" },
+      REGION_SURFACE_V1_ENABLED: { state: "all" },
     });
     const env = {
       ENVIRONMENT: "production",
@@ -209,8 +210,8 @@ test(
     const to = await page.evaluate(() => performance.timeOrigin);
     assert.equal(await page.locator("script[data-zk-nav-router]").count(), 1);
 
-    // 1. Bottom nav tabs swap without full reload (library -> events -> profile -> library)
-    for (const tabHref of ["/ja/community/events", "/ja/profile", "/ja/library"]) {
+    // 1. Bottom nav tabs swap without full reload (library -> events -> library)
+    for (const tabHref of ["/ja/community/events", "/ja/library"]) {
       await page.locator(`.zt-bottom-nav a[href="${tabHref}"]`).tap();
       await page.waitForURL(`**${tabHref}`);
       assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, tabHref);
@@ -229,11 +230,16 @@ test(
     assert.equal(await page.evaluate(() => performance.timeOrigin), to, "library->detail timeOrigin");
     assert.equal(await page.evaluate(() => Boolean((window as any).__zkNav)), true, "detail must keep router");
 
-    await page.locator('.zt-bottom-nav a[href="/ja/profile"], .zukan-app-nav.is-bottom a[href="/ja/profile"]').first().tap();
+    // Profile is not in the bottom nav: go back to the library, then swap to the profile via the topbar avatar.
+    await page.locator('.zt-bottom-nav a[href="/ja/library"], .zukan-app-nav.is-bottom a[href="/ja/library"]').first().tap();
+    await page.waitForURL("**/ja/library");
+    assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "detail->library before profile");
+    assert.equal(await page.evaluate(() => performance.timeOrigin), to, "detail->library before profile timeOrigin");
+    await page.locator('.zt-topbar a.zt-avatar[href="/ja/profile"]').first().tap();
     await page.waitForURL("**/ja/profile");
-    assert.deepEqual(falls, [], "detail->profile zk-nav-fall");
-    assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "detail->profile");
-    assert.equal(await page.evaluate(() => performance.timeOrigin), to, "detail->profile timeOrigin");
+    assert.deepEqual(falls, [], "library->profile zk-nav-fall");
+    assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "library->profile");
+    assert.equal(await page.evaluate(() => performance.timeOrigin), to, "library->profile timeOrigin");
 
     const profLink = page.locator('main a[href*="/observations/"]:visible').first();
     assert.ok((await profLink.count()) > 0, "profile must link to owner observation");

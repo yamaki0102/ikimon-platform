@@ -130,6 +130,7 @@ test(
       LIBRARY_V2_ENABLED: { state: "all" },
       EVENTS_V2_ENABLED: { state: "all" },
       MAP_V2_ENABLED: { state: "all" },
+      REGION_SURFACE_V1_ENABLED: { state: "all" },
     });
     const env = {
       ENVIRONMENT: "production",
@@ -318,8 +319,6 @@ test(
       const camAfterClose = await page.evaluate(() => (window as any).__zkCamSpy);
       assert.deepEqual(camAfterClose, { started: i, stopped: i, active: 0 }, `round ${i} cam after close (falls=${JSON.stringify(falls)}, errs=${JSON.stringify(errs)})`);
 
-      await tapTab("/ja/profile");
-      await page.waitForURL("**/ja/profile**");
       await tapTab("/ja/library");
       await page.waitForURL("**/ja/library**");
       assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, `round ${i} library marker`);
@@ -343,6 +342,19 @@ test(
     assert.equal(await page.evaluate(() => (window as any).__zkMarker), undefined, "map cleanup failure must full-reload");
     assert.ok((await page.evaluate(() => performance.timeOrigin)) > to);
     assert.ok(falls.some((f) => f.includes("cleanup_failed")), `expected cleanup_failed in ${JSON.stringify(falls)}`);
+
+    // Profile is not in the bottom nav: it swaps in-document via the topbar avatar.
+    await page.evaluate(() => { (window as any).__zkMarker = 42; });
+    const toProfileBase = await page.evaluate(() => performance.timeOrigin);
+    const fallsBeforeProfile = falls.length;
+    await page.locator('.zt-topbar a.zt-avatar[href="/ja/profile"]').first().tap();
+    await page.waitForURL("**/ja/profile**");
+    assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "profile swap keeps the marker");
+    assert.equal(await page.evaluate(() => performance.timeOrigin), toProfileBase, "profile swap keeps timeOrigin");
+    assert.equal(falls.length, fallsBeforeProfile, "profile swap must not emit zk-nav-fall");
+    await tapTab("/ja/library");
+    await page.waitForURL("**/ja/library**");
+    assert.equal(await page.evaluate(() => (window as any).__zkMarker), 42, "profile->library swap keeps the marker");
 
     // Safety fallback: cleanup throwing on /ja/record triggers full reload (zk-nav-fall cleanup_failed)
     await page.evaluate(() => { (window as any).__zkMarker = 99; });
