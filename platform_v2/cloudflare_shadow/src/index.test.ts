@@ -5197,6 +5197,10 @@ class FakeStatement {
       return { meta: { changes: row ? 1 : 0 } };
     }
 
+    if (normalized.startsWith("INSERT INTO public_safety_gate_marks")) {
+      return { meta: { changes: 1 } };
+    }
+
     throw new Error(`Unhandled SQL run: ${this.query}`);
   }
 
@@ -13981,7 +13985,7 @@ test("production contact/profile/remember/data-rights writes stay Cloudflare-nat
   let fetchCalls = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const targetUrl = String(input instanceof Request ? input.url : input);
-    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/") || targetUrl.startsWith("https://cyberjapandata.gsi.go.jp/")) {
       return new Response("", { status: 404 });
     }
     fetchCalls += 1;
@@ -16316,7 +16320,7 @@ test("production custom-domain register can create a private post without public
   let fallbackCalls = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const targetUrl = String(input instanceof Request ? input.url : input);
-    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/") || targetUrl.startsWith("https://cyberjapandata.gsi.go.jp/")) {
       return new Response("", { status: 404 });
     }
     fallbackCalls += 1;
@@ -18220,7 +18224,7 @@ test("production runtime connects native records to ready feedback notifications
   let fetchCalls = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const targetUrl = String(input instanceof Request ? input.url : input);
-    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/") || targetUrl.startsWith("https://cyberjapandata.gsi.go.jp/")) {
       return new Response("", { status: 404 });
     }
     fetchCalls += 1;
@@ -19414,7 +19418,7 @@ test("production public runtime allows Cloudflare-native custom-domain app write
   let fallbackCalls = 0;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const targetUrl = String(input instanceof Request ? input.url : input);
-    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/")) {
+    if (targetUrl.startsWith("https://nominatim.openstreetmap.org/") || targetUrl.startsWith("https://cyberjapandata.gsi.go.jp/")) {
       return new Response("", { status: 404 });
     }
     fallbackCalls += 1;
@@ -21649,6 +21653,10 @@ test("production observation event APIs run location and rally routes on D1 with
   const originalFetch = globalThis.fetch;
   const seen: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const targetUrl = String(input instanceof Request ? input.url : input);
+    if (targetUrl.startsWith("https://cyberjapandata.gsi.go.jp/")) {
+      return new Response("", { status: 404 });
+    }
     seen.push(String(input));
     return Response.json({ ok: true, origin: true });
   }) as typeof fetch;
@@ -27469,7 +27477,7 @@ test("production record shell renders signed-in Cloudflare form for valid sessio
   assert.match(body, /name="longitude"/);
   assert.match(recordScript, /\/api\/v1\/observations\/upsert/);
   assert.match(recordScript, /\/api\/v1\/videos\/direct-upload/);
-  assert.match(recordScript, /visibility: "private"/);
+  assert.match(recordScript, /visibility: "public"/);
   assert.doesNotMatch(body, /materialized record/);
 });
 

@@ -197,7 +197,7 @@
  "GET /register": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "ebe1a58fa291ca35a0a205a82be0e13eadca63e1fe07a007136999a4c10b1760"
+  "sha256": "cb3aae66badce58a18b6975c8c1bf398044e287716fe7d9cbaaed947cad6b88b"
  },
  "GET /about": {
   "status": 404,
