@@ -3,7 +3,7 @@ import test from "node:test";
 import { EVENT_TOPICS, classifyEventTopic, parseEventTopic, rankEventTopics, topicLabel, type EventTopicKey } from "./eventTopics";
 
 const FIXTURES: [string, string, EventTopicKey][] = [
-  ["星空観望会", "イベント", "nature"],
+  ["星空観望会", "イベント", "other"],
   ["郷土研究講座「遠江地方の野鳥」", "講座・教室", "nature"],
   ["ブルーベリー剪定教室", "講座・教室", "nature"],
   ["浜松城公園の桜を知って、桜を守る「桜守り体験会」", "イベント", "nature"],
@@ -61,7 +61,28 @@ test("topic list has 12 keys including nature and other; parse and labels", () =
   assert.equal(topicLabel("en", "kids"), "Kids & family");
 });
 
-test("rank puts nature first, other last, rest by count", () => {
+test("rank sorts by count descending, ties by EVENT_TOPICS order, other last", () => {
   const r = rankEventTopics(new Map<EventTopicKey, number>([["kids", 50], ["nature", 2], ["sports", 80], ["other", 90], ["food", 0]]));
-  assert.deepEqual(r.map((x) => x.key), ["nature", "sports", "kids", "other"]);
+  assert.deepEqual(r.map((x) => x.key), ["sports", "kids", "nature", "other"]);
+});
+
+test("narrowed nature rules exclude astronomy, fruit park, and bare flower words", () => {
+  assert.equal(classifyEventTopic({ title: "プラネタリウム イルミネーション", category: "イベント" }), "festival");
+  assert.equal(classifyEventTopic({ title: "フルーツパーク イルミネーション", category: "イベント" }), "festival");
+  assert.equal(classifyEventTopic({ title: "星空観察会", category: "イベント" }), "other");
+  assert.equal(classifyEventTopic({ title: "天文講座", category: "講座・教室" }), "learn");
+  assert.equal(classifyEventTopic({ title: "花まつり", category: "イベント" }), "festival");
+  assert.equal(classifyEventTopic({ title: "自然観察会", category: "イベント" }), "nature");
+  assert.equal(classifyEventTopic({ title: "野鳥観察会", category: "イベント" }), "nature");
+  assert.equal(classifyEventTopic({ title: "昆虫採集体験", category: "イベント" }), "nature");
+  assert.equal(classifyEventTopic({ title: "草花観察会", category: "イベント" }), "nature");
+  assert.equal(classifyEventTopic({ title: "身近な花と植物の観察会", category: "イベント" }), "nature");
+});
+
+test("rank orders ties by EVENT_TOPICS definition order and keeps other last even when largest", () => {
+  const tied = rankEventTopics(new Map<EventTopicKey, number>([["food", 10], ["nature", 10], ["festival", 10], ["kids", 10]]));
+  assert.deepEqual(tied.map((x) => x.key), ["nature", "kids", "festival", "food"]);
+
+  const otherMax = rankEventTopics(new Map<EventTopicKey, number>([["other", 999], ["learn", 1], ["nature", 5]]));
+  assert.deepEqual(otherMax.map((x) => x.key), ["nature", "learn", "other"]);
 });
