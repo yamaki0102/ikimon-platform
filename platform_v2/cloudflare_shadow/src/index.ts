@@ -23778,7 +23778,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         initialPlaceName: (url.searchParams.get("placeName") ?? "").replace(/[<>\x00-\x1f\x7f]/g, "").trim().slice(0, 80),
         defaultObservedAtLocal: "",
       })}
-      <div class="record-loc-actions"><button type="button" id="record-use-location">${lang === "ja" ? "現在地を使う" : "Use current location"}</button> ${lang === "ja" ? renderPrevLocationSlotHtml({ surface: "record", latSelector: '#record-form input[name="latitude"]', lngSelector: '#record-form input[name="longitude"]' }) : ""} <a href="${prefix}/record?draft=1">${lang === "ja" ? "前の下書きを開く" : "Open saved draft"}</a></div>
+      <div class="record-loc-actions"><button type="button" id="record-use-location">${lang === "ja" ? "現在地を使う" : "Use current location"}</button> ${renderPrevLocationSlotHtml({ surface: "record", lang, latSelector: '#record-form input[name="latitude"]', lngSelector: '#record-form input[name="longitude"]' })} <a href="${prefix}/record?draft=1">${lang === "ja" ? "前の下書きを開く" : "Open saved draft"}</a></div>
       <details class="cf-record-coordinates" open>
         <summary>${escapeHtml(mediaCopy.coord)}</summary>
         <div class="cf-record-coordinate-grid">
