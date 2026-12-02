@@ -36,6 +36,8 @@ function prodDb(t: test.TestContext) {
       exact_lat REAL, exact_lng REAL, location_accuracy_m REAL, public_cell TEXT, visibility TEXT NOT NULL, emergency_hidden INTEGER NOT NULL DEFAULT 0,
       processing_state TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, partition_month TEXT, organism_origin TEXT, public_area_label TEXT
     );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT, asset_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id, public_area_label) VALUES (NEW.observation_id, NEW.public_area_label); END;
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, exif_scrub_state TEXT);
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, locality_label TEXT, public_profile_status TEXT NOT NULL, superseded_by_place_id TEXT);
     CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);

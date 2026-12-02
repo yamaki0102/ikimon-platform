@@ -21,11 +21,11 @@ function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disp
               let results: unknown[] = [];
               if (sql.includes("FROM place_boundaries")) results = [];
               else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }];
+              else if (sql.includes("plot_id")) results = opts.shots ?? [];
               else if (sql.includes("readmodel_public_observations")) results = opts.records;
               else if (sql.includes("FROM observation_identifications")) results = Object.entries(opts.votes ?? {}).filter(([id]) => binds.includes(id)).flatMap(([id, names]) => names.map((n, i) => ({ occurrence_id: id, actor_user_id: `u${i}`, proposed_name: n })));
               else if (sql.includes("observation_identification_disputes")) results = (opts.disputes ?? []).filter((id) => binds.includes(id)).map((id) => ({ occurrence_id: id }));
               else if (sql.includes("gbif_sensitive_taxa")) results = (opts.sensitive ?? []).map((name_key) => ({ name_key }));
-              else if (sql.includes("civic_observation_contexts")) results = opts.shots ?? [];
               return { results: results as T[] };
             },
           };

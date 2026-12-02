@@ -18,7 +18,7 @@ test("speculationrules prerender moderate with eager prefetch fallback, excludes
   assert.equal(rules.prerender[0].eagerness, "moderate");
   assert.deepEqual(rules.prerender[0].urls, ["/ja/map"]);
   assert.equal(rules.prefetch[0].eagerness, "eager");
-  assert.deepEqual(rules.prefetch[0].urls, ["/ja/community/events", "/ja/map", "/ja/profile", "/ja/record"]);
+  assert.deepEqual(rules.prefetch[0].urls, ["/ja/community/events", "/ja/map", "/ja/regions", "/ja/record"]);
   const noNonce = renderZukanChrome({ lang: "ja", activeNav: "library", authenticated: true, pathname: "/ja/library" });
   assert.ok(rulesOf(noNonce.bottomNavHtml, null).prerender);
 });

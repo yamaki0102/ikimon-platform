@@ -10,6 +10,8 @@ function prodLikeDb() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, draft_id TEXT NOT NULL UNIQUE, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, note TEXT, exact_lat REAL, exact_lng REAL, location_accuracy_m REAL, public_cell TEXT NOT NULL, visibility TEXT NOT NULL, emergency_hidden INTEGER NOT NULL DEFAULT 0, processing_state TEXT NOT NULL DEFAULT 'accepted', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, partition_month TEXT, organism_origin TEXT, public_area_label TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT, asset_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id, public_area_label) VALUES (NEW.observation_id, NEW.public_area_label); END;
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, observation_id TEXT, owner_user_id TEXT NOT NULL, object_key TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', exif_scrub_state TEXT NOT NULL DEFAULT 'not_started');
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, public_profile_status TEXT NOT NULL DEFAULT 'draft');
     CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT NOT NULL, place_id TEXT NOT NULL, membership_type TEXT NOT NULL, membership_state TEXT NOT NULL DEFAULT 'candidate', public_precision TEXT NOT NULL DEFAULT 'place', removed_at TEXT, calculation_version TEXT NOT NULL);

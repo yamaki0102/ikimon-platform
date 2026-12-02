@@ -92,6 +92,8 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7
   // Photos at zp-public: newest is protected via civic_observation_contexts, older is safe scrubbed
   sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
     .run("obs-prot-ctx", "d-prot-ctx", "u1", "2026-11-27T10:00:00+09:00", "34.70,137.73", "スズメ", "public");
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES (?,?,?,?,1)")
+    .run("obs-prot-ctx", "34.70,137.73", "2026-11-27T10:00:00+09:00", "スズメ");
   sqlite.prepare("INSERT INTO civic_observation_contexts (context_id,visit_id,audience_scope,public_precision,risk_lane) VALUES (?,?,?,?,?)")
     .run("ctx-1", "obs-prot-ctx", "public", "municipality", "sensitive");
   sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -101,6 +103,8 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7
 
   sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
     .run("obs-safe", "d-safe", "u2", "2026-11-25T10:00:00+09:00", "34.70,137.73", "メジロ", "public");
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES (?,?,?,?,1)")
+    .run("obs-safe", "34.70,137.73", "2026-11-25T10:00:00+09:00", "メジロ");
   sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
     .run("a-safe", "d-safe", "obs-safe", "u2", "k2", "image/jpeg", 100, "scrubbed", "pub/k2.webp");
   sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")
@@ -109,6 +113,8 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7
   // Photo at zp-protected: ONLY a MOE-redlist protected species (no safe photo)
   sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
     .run("obs-redlist", "d-redlist", "u3", "2026-11-27T11:00:00+09:00", "34.70,137.73", "caretta caretta", "public");
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES (?,?,?,?,1)")
+    .run("obs-redlist", "34.70,137.73", "2026-11-27T11:00:00+09:00", "caretta caretta");
   sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")
     .run("a-redlist", "d-redlist", "obs-redlist", "u3", "k3", "image/jpeg", 100, "scrubbed", "pub/k3.webp");
   sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")

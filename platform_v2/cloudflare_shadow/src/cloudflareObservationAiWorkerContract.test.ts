@@ -99,7 +99,7 @@ test("photo upload, queue, cron, Gemini Batch, and review target form one durabl
 
 test("observation guide runs once after AI reading: dual write off calls it directly, on goes only via refreshRecordAiNote", async () => {
   const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
-  const start = source.search(/await env\.OBS_DB\.batch\(statements\);\s+if \(!\["person"/);
+  const start = source.search(/await env\.OBS_DB\.batch\(statements\);\s+(?:await refreshPublicReadmodel\([^)]+\);\s+)?if \(!\["person"/);
   assert.ok(start > 0);
   const tail = source.slice(start, start + 1200);
   assert.match(tail, /\["person", "document", "object", "food"\]\.includes\(merged\.recordClass\)/);

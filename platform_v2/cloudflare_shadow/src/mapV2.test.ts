@@ -412,6 +412,8 @@ test("map v2 place stats count records posted after the import using the place p
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, place_kind TEXT DEFAULT 'park', locality_label TEXT, public_profile_status TEXT NOT NULL DEFAULT 'published', superseded_by_place_id TEXT);
     CREATE TABLE place_boundaries (boundary_id TEXT PRIMARY KEY, place_id TEXT NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, boundary_version INTEGER NOT NULL DEFAULT 1, valid_to TEXT, superseded_by_boundary_id TEXT, boundary_geojson TEXT, bbox_west REAL, bbox_south REAL, bbox_east REAL, bbox_north REAL);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, taxon_label TEXT, exact_lat REAL, exact_lng REAL, visibility TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id) VALUES (NEW.observation_id); END;
     CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY);
     CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT, record_consent TEXT);
   `);

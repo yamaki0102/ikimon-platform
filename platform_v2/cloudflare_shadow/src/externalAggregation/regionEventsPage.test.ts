@@ -112,7 +112,7 @@ test("B2 loadRegionEventList supports ?f= purpose filters only when extEventsV2 
 
 function seedTopicEvents(sqlite: any) {
   const rows: [string, string, string][] = [
-    ["t1", "星空観望会", "イベント"], ["t2", "里山体験教室「森の不思議探検隊」", "イベント"], ["t3", "親子でクリスマスケーキを作ろう", "講座・教室"],
+    ["t1", "野鳥観察会", "イベント"], ["t2", "里山体験教室「森の不思議探検隊」", "イベント"], ["t3", "親子でクリスマスケーキを作ろう", "講座・教室"],
     ["t4", "リラックスヨガ", "スポーツ"], ["t5", "リラックスヨガ(木曜)", "スポーツ"], ["t6", "天竜二俣駅前マルシェ", "イベント"],
   ];
   rows.forEach(([id, title, cat], i) => {
