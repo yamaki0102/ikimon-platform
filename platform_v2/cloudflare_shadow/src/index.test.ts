@@ -5164,6 +5164,39 @@ class FakeStatement {
       return {};
     }
 
+    if (normalized.startsWith("UPDATE observation_data_rights SET source_payload_json = ?, updated_at = CURRENT_TIMESTAMP WHERE visit_id = ?")) {
+      const row = this.db.observationDataRights.get(string(v[1]));
+      if (row) {
+        row.source_payload_json = string(v[0]);
+      }
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
+    if (normalized.startsWith("UPDATE observation_data_rights SET dataset_license = COALESCE(dataset_license, 'CC0-1.0')")) {
+      const row = this.db.observationDataRights.get(string(v[0]));
+      if (row) {
+        row.dataset_license = row.dataset_license ?? "CC0-1.0";
+        row.media_license = row.media_license ?? "CC-BY-4.0";
+      }
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
+    if (normalized.startsWith("UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?")) {
+      const row = this.db.observationDataRights.get(string(v[0]));
+      if (row) {
+        row.withdrawal_status = "withdrawn";
+      }
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
+    if (normalized.startsWith("UPDATE observation_data_rights SET record_consent = CASE WHEN ? = 'public' THEN 'public_summary' ELSE 'private' END")) {
+      const row = this.db.observationDataRights.get(string(v[1]));
+      if (row) {
+        row.record_consent = string(v[0]) === "public" ? "public_summary" : "private";
+      }
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
     throw new Error(`Unhandled SQL run: ${this.query}`);
   }
 
@@ -6672,6 +6705,31 @@ class FakeStatement {
       || normalized.startsWith("SELECT 1 AS hit FROM public_safety_overrides")
     ) {
       return null;
+    }
+
+    if (normalized.startsWith("SELECT source_payload_json FROM observation_data_rights WHERE visit_id = ?")) {
+      const visitId = string(v[0]);
+      const row = this.db.observationDataRights.get(visitId)
+        ?? [...this.db.observationDataRights.values()].find((candidate) => candidate.visit_id === visitId);
+      return row ? ({ source_payload_json: row.source_payload_json } as T) : null;
+    }
+    if (normalized.startsWith("SELECT exact_lat, exact_lng, visibility, emergency_hidden FROM observations WHERE observation_id = ?")) {
+      const observation = this.db.observations.get(string(v[0]));
+      return observation ? ({
+        exact_lat: observation.exact_lat,
+        exact_lng: observation.exact_lng,
+        visibility: observation.visibility,
+        emergency_hidden: observation.emergency_hidden
+      } as T) : null;
+    }
+    if (normalized.startsWith("SELECT draft_id, owner_user_id, partition_month, visibility FROM observations WHERE observation_id = ?")) {
+      const observation = this.db.observations.get(string(v[0]));
+      return observation ? ({
+        draft_id: observation.draft_id,
+        owner_user_id: observation.owner_user_id,
+        partition_month: observation.partition_month,
+        visibility: observation.visibility
+      } as T) : null;
     }
 
     throw new Error(`Unhandled SQL first: ${this.query}`);
@@ -8320,6 +8378,86 @@ class FakeStatement {
       || normalized.startsWith("SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?")
     ) {
       return { results: [] as T[] };
+    }
+
+    if (normalized.startsWith("SELECT DISTINCT observation_id FROM asset_ledger WHERE observation_id IS NOT NULL AND mime LIKE 'image/%' AND processing_state = 'uploaded' AND exif_scrub_state = 'failed'")) {
+      const matching = [...this.db.assets.values()]
+        .filter((asset) => {
+          const meta = asset.public_derivative_metadata_json ?? "";
+          return asset.observation_id != null
+            && asset.mime.startsWith("image/")
+            && asset.processing_state === "uploaded"
+            && asset.exif_scrub_state === "failed"
+            && meta.includes('"reason":"derivative_privacy_check_failed"')
+            && !meta.includes('"inspectionVersion":"webp-chunk-v2"');
+        })
+        .sort((a, b) => ((a as { created_at?: string }).created_at ?? "").localeCompare((b as { created_at?: string }).created_at ?? ""));
+      const seen = new Set<string>();
+      const results: Array<{ observation_id: string }> = [];
+      for (const asset of matching) {
+        if (!asset.observation_id || seen.has(asset.observation_id)) continue;
+        seen.add(asset.observation_id);
+        results.push({ observation_id: asset.observation_id });
+        if (results.length >= 10) break;
+      }
+      return { results: results as T[] };
+    }
+
+    if (normalized.startsWith("SELECT a.observation_id FROM asset_ledger a JOIN observations o ON o.observation_id = a.observation_id LEFT JOIN observation_data_rights rights ON rights.visit_id = o.observation_id")) {
+      const grouped = new Map<string, { hasFeedKey: number; maxUploadedAt: string }>();
+      for (const asset of this.db.assets.values()) {
+        if (!asset.observation_id) continue;
+        const obs = this.db.observations.get(asset.observation_id);
+        if (!obs || obs.visibility !== "public" || obs.emergency_hidden !== 0) continue;
+        const meta = asset.public_derivative_metadata_json;
+        if (
+          !asset.mime.startsWith("image/")
+          || asset.processing_state !== "uploaded"
+          || asset.exif_scrub_state !== "scrubbed"
+          || meta == null
+          || meta.includes('"inspectionVersion":"webp-chunk-v2"')
+          || meta.includes('"legacyUpgradeFailedAt"')
+        ) {
+          continue;
+        }
+        const rights = this.db.observationDataRights.get(obs.observation_id);
+        const hasFeedKey = (rights?.source_payload_json ?? "").includes("destinationFeedKey") ? 1 : 0;
+        const uploadedAt = (asset as { uploaded_at?: string }).uploaded_at ?? "";
+        const prev = grouped.get(obs.observation_id);
+        if (!prev) {
+          grouped.set(obs.observation_id, { hasFeedKey, maxUploadedAt: uploadedAt });
+        } else {
+          if (hasFeedKey > prev.hasFeedKey) prev.hasFeedKey = hasFeedKey;
+          if (uploadedAt > prev.maxUploadedAt) prev.maxUploadedAt = uploadedAt;
+        }
+      }
+      const results = [...grouped.entries()]
+        .sort((a, b) => b[1].hasFeedKey - a[1].hasFeedKey || b[1].maxUploadedAt.localeCompare(a[1].maxUploadedAt))
+        .slice(0, 5)
+        .map(([observation_id]) => ({ observation_id }));
+      return { results: results as T[] };
+    }
+
+    if (normalized.startsWith("SELECT occurrence_id, visit_id, observed_at, taxon_group, display_name, is_ai_candidate, is_awaiting_id, photo_url, cell_1000, asset_count FROM public_map_snapshot_records_v1 WHERE snapshot_key = ?")) {
+      const cells = new Set(v.slice(1, -1).map((value) => string(value)));
+      const limit = number(v[v.length - 1]);
+      const rows = this.db.publicMapSnapshotRecords
+        .filter((row) => cells.has(row.cell_1000))
+        .sort((a, b) => b.observed_at.localeCompare(a.observed_at))
+        .slice(0, limit)
+        .map((row) => ({
+          occurrence_id: row.occurrence_id ?? `occ:${row.visit_id}:0`,
+          visit_id: row.visit_id,
+          observed_at: row.observed_at,
+          taxon_group: (row as { taxon_group?: string | null }).taxon_group ?? null,
+          display_name: row.display_name,
+          is_ai_candidate: (row as { is_ai_candidate?: number }).is_ai_candidate ?? 0,
+          is_awaiting_id: (row as { is_awaiting_id?: number }).is_awaiting_id ?? 0,
+          photo_url: (row as { photo_url?: string | null }).photo_url ?? null,
+          cell_1000: row.cell_1000,
+          asset_count: row.asset_count
+        }));
+      return { results: rows as T[] };
     }
 
     throw new Error(`Unhandled SQL all: ${this.query}`);
