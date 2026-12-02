@@ -189,7 +189,8 @@ test("the post pages send each photo's position and the server stores it before 
   const indexSource = readFileSync(path.join(process.cwd(), "src", "index.ts"), "utf8");
   const recordScriptSource = readFileSync(path.join(process.cwd(), "src", "recordPageScriptAsset.ts"), "utf8");
   const recoverySource = readFileSync(path.join(process.cwd(), "src", "recordRecoveryHtml.ts"), "utf8");
-  assert.match(recordScriptSource, /mediaRole: index === 0 \? "primary" : "context",\s*position: index,/u);
+  assert.match(recordScriptSource, /const uploadParams = new URLSearchParams\(\{\s*mediaRole: index === 0 \? "primary" : "context",\s*position: String\(index\)\s*\}\)/u);
+  assert.ok(recordScriptSource.includes('"/photos/upload?" + uploadParams.toString()'));
   assert.match(recoverySource, /mediaRole: index === 0 \? "primary" : "context",\s*position: index,/u);
   const uploadStart = indexSource.indexOf("async function uploadLegacyCompatiblePhoto");
   const body = indexSource.slice(uploadStart, indexSource.indexOf("const OBSERVATION_PHOTO_EXTENSIONS", uploadStart));
