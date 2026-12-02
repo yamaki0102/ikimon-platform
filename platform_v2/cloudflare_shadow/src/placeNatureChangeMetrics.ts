@@ -223,6 +223,21 @@ async function readRows<T>(db: NatureMetricsDb, sql: string, ...binds: unknown[]
   }
 }
 
+function resolveClaimTaxonName(claim: {
+  claim_status: string | null;
+  accepted_name: string | null;
+  proposed_name: string | null;
+  proposed_scientific_name: string | null;
+}): string | null {
+  const candidates = claim.claim_status === "accepted"
+    ? [claim.accepted_name, claim.proposed_name, claim.proposed_scientific_name]
+    : [claim.proposed_name, claim.proposed_scientific_name];
+  for (const name of candidates) {
+    if (!isWeakTaxonLabel(name)) return name!.trim();
+  }
+  return null;
+}
+
 /**
  * Loads monthly nature change metrics (species counts, native ratio, and green coverage) for an authorized place.
  */
@@ -303,25 +318,61 @@ export async function loadPlaceNatureChangeMetrics(
   const obsIds = [...byObs.keys()];
   const proposedByObs = new Map<string, string>();
   const disputedObs = new Set<string>();
-  for (let i = 0; i < obsIds.length; i += CHUNK_SIZE) {
-    const part = obsIds.slice(i, i + CHUNK_SIZE);
-    const marks = part.map(() => "?").join(",");
-    const [identRows, disputeRows] = await Promise.all([
+  const idChunkSize = Math.max(1, Math.floor(CHUNK_SIZE / 2));
+  for (let i = 0; i < obsIds.length; i += idChunkSize) {
+    const part = obsIds.slice(i, i + idChunkSize);
+    const keyToObsId = new Map<string, string>();
+    const occKeys: string[] = [];
+    for (const obsId of part) {
+      const occKey = `occ:${obsId}:0`;
+      keyToObsId.set(obsId, obsId);
+      keyToObsId.set(occKey, obsId);
+      occKeys.push(obsId, occKey);
+    }
+    const obsMarks = part.map(() => "?").join(",");
+    const occMarks = occKeys.map(() => "?").join(",");
+    const [identRows, disputeRows, claimRows] = await Promise.all([
       readRows<{ occurrence_id: string; proposed_name: string }>(
         db,
-        `SELECT occurrence_id, proposed_name FROM observation_identifications WHERE occurrence_id IN (${marks}) AND is_current = 1`,
-        ...part,
+        `SELECT occurrence_id, proposed_name FROM observation_identifications WHERE occurrence_id IN (${occMarks}) AND is_current = 1`,
+        ...occKeys,
       ),
       readRows<{ occurrence_id: string }>(
         db,
-        `SELECT occurrence_id FROM observation_identification_disputes WHERE occurrence_id IN (${marks}) AND status = 'open'`,
+        `SELECT occurrence_id FROM observation_identification_disputes WHERE occurrence_id IN (${occMarks}) AND status = 'open'`,
+        ...occKeys,
+      ),
+      readRows<{
+        observation_id: string;
+        claim_status: string | null;
+        accepted_name: string | null;
+        proposed_name: string | null;
+        proposed_scientific_name: string | null;
+      }>(
+        db,
+        `SELECT observation_id, claim_status, accepted_name, proposed_name, proposed_scientific_name
+           FROM observation_identification_claims
+          WHERE observation_id IN (${obsMarks})
+            AND claim_status IN ('accepted', 'candidate')
+            AND COALESCE(stance, 'support') IN ('support', 'alternative')
+          ORDER BY CASE WHEN claim_status = 'accepted' THEN 0 ELSE 1 END, updated_at DESC, created_at DESC`,
         ...part,
       ),
     ]);
-    for (const d of disputeRows) disputedObs.add(d.occurrence_id);
+    for (const d of disputeRows) {
+      disputedObs.add(keyToObsId.get(d.occurrence_id) ?? d.occurrence_id);
+    }
     for (const id of identRows) {
-      if (!proposedByObs.has(id.occurrence_id) && !isWeakTaxonLabel(id.proposed_name)) {
-        proposedByObs.set(id.occurrence_id, id.proposed_name);
+      const obsId = keyToObsId.get(id.occurrence_id) ?? id.occurrence_id;
+      if (!proposedByObs.has(obsId) && !isWeakTaxonLabel(id.proposed_name)) {
+        proposedByObs.set(obsId, id.proposed_name);
+      }
+    }
+    for (const claim of claimRows) {
+      if (proposedByObs.has(claim.observation_id)) continue;
+      const candidate = resolveClaimTaxonName(claim);
+      if (candidate) {
+        proposedByObs.set(claim.observation_id, candidate);
       }
     }
   }
