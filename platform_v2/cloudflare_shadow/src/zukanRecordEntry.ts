@@ -505,7 +505,7 @@ export function renderRecordEntryStageHtml(options: {
         <h2 data-zt-saved-title tabindex="-1">${e(c.savedTitle)}</h2>
         <p class="zt-sv-sub" data-zt-saved-sub>${e(c.savedSub)}</p>
         <div class="zt-sv-card"><span data-zt-saved-thumb></span><div><strong data-zt-saved-card-title></strong><span data-zt-saved-card-meta></span></div></div>
-        <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${options.lang === "ja" ? renderPrevLocationSlotHtml({ surface: "saved" }) : ""}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
+        <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${renderPrevLocationSlotHtml({ surface: "saved", lang: options.lang })}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
         <div class="zt-sv-actions">
           <button type="button" class="zt-btn" data-zt-again>${e(c.again)}</button>
           <a class="zt-btn is-ghost" data-zt-view href="${e(options.prefix)}/records?view=mine">${e(c.view)}</a>
@@ -551,6 +551,7 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       const prev = event.detail;
       const st = ztQ("[data-zt-sv-prevloc-status]");
       if (!slot || !prev || !ztSavedVisitId) return;
+      const isJa = (slot.dataset.lang || (recordPrefix === "/ja" ? "ja" : "en")) === "ja";
       const json = (u, b) => fetch(u, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
       try {
         const r = await json("/api/v1/occurrences/" + encodeURIComponent(ztSavedVisitId) + "/location", { latitude: prev.lat, longitude: prev.lng });
@@ -559,9 +560,9 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         const meta = ztQ("[data-zt-saved-card-meta]");
         if (meta) meta.textContent = ztDateLabel(ztSavedInfo ? ztSavedInfo.observedAt : Date.now()) + " ・ " + prev.name;
         slot.hidden = true;
-        if (st) st.textContent = "場所を設定しました：" + prev.name;
+        if (st) st.textContent = (isJa ? "場所を設定しました：" : "Location set: ") + prev.name;
       } catch (e) {
-        if (st) st.textContent = "場所を設定できませんでした。記録のページからもう一度お試しください。";
+        if (st) st.textContent = isJa ? "場所を設定できませんでした。記録のページからもう一度お試しください。" : "Could not set the location. Please try again on the record page.";
       }
     });
     let ztBooted = false;

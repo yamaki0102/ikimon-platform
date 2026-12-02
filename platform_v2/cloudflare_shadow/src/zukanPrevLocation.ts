@@ -110,16 +110,63 @@ export const ZUKAN_PREV_LOCATION_STYLES = `
   .zt-pl-row button.is-primary{background:var(--teal,#143F2E);color:#fff}
 `;
 
-export function renderPrevLocationSlotHtml(options: { surface: string; latSelector?: string; lngSelector?: string }): string {
+type PrevLocationCopy = {
+  lang: "ja" | "en";
+  openPrev: string;
+  openUsual: string;
+  cardAria: string;
+  apply: string;
+  cancel: string;
+  timePrefix: string;
+  timeUnknown: string;
+  distPrefix: string;
+  distSuffix: string;
+  farWarn: string;
+  fallbackName: string;
+};
+
+const PREV_LOCATION_COPY: Record<"ja" | "en", PrevLocationCopy> = {
+  ja: {
+    lang: "ja",
+    openPrev: "前回の場所を使う",
+    openUsual: "いつもの場所を使う",
+    cardAria: "前回の場所の確認",
+    apply: "この場所にする",
+    cancel: "やめる",
+    timePrefix: "前回の記録：",
+    timeUnknown: "日時不明",
+    distPrefix: "いまの位置から約",
+    distSuffix: "",
+    farWarn: "いまの位置から10km以上離れています。この場所で合っているか確かめてください。",
+    fallbackName: FALLBACK_NAME,
+  },
+  en: {
+    lang: "en",
+    openPrev: "Use previous location",
+    openUsual: "Use usual location",
+    cardAria: "Confirm previous location",
+    apply: "Use this location",
+    cancel: "Cancel",
+    timePrefix: "Previous record: ",
+    timeUnknown: "Unknown date/time",
+    distPrefix: "About ",
+    distSuffix: " from your current location",
+    farWarn: "This is more than 10km from your current location. Please check if this is the right place.",
+    fallbackName: "Previous record location",
+  },
+};
+
+export function renderPrevLocationSlotHtml(options: { surface: string; lang?: string; latSelector?: string; lngSelector?: string }): string {
+  const copy = options.lang && options.lang !== "ja" ? PREV_LOCATION_COPY.en : PREV_LOCATION_COPY.ja;
   const attr = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-  return `<span class="zt-pl" data-zt-prev-loc="${attr(options.surface)}" data-lat-selector="${attr(options.latSelector ?? "")}" data-lng-selector="${attr(options.lngSelector ?? "")}" hidden>
-    <button type="button" class="zt-pl-open" data-zt-pl-open aria-expanded="false">前回の場所を使う</button>
-    <div class="zt-pl-card" data-zt-pl-card role="group" aria-label="前回の場所の確認" hidden>
+  return `<span class="zt-pl" data-zt-prev-loc="${attr(options.surface)}" data-lang="${copy.lang}" data-lat-selector="${attr(options.latSelector ?? "")}" data-lng-selector="${attr(options.lngSelector ?? "")}" data-label-prev="${attr(copy.openPrev)}" data-label-usual="${attr(copy.openUsual)}" data-label-time-prefix="${attr(copy.timePrefix)}" data-label-time-unknown="${attr(copy.timeUnknown)}" data-label-dist-prefix="${attr(copy.distPrefix)}" data-label-dist-suffix="${attr(copy.distSuffix)}" data-label-far-warn="${attr(copy.farWarn)}" data-label-fallback-name="${attr(copy.fallbackName)}" hidden>
+    <button type="button" class="zt-pl-open" data-zt-pl-open aria-expanded="false">${attr(copy.openPrev)}</button>
+    <div class="zt-pl-card" data-zt-pl-card role="group" aria-label="${attr(copy.cardAria)}" hidden>
       <p class="zt-pl-name" data-zt-pl-name></p>
       <p class="zt-pl-meta" data-zt-pl-time></p>
       <p class="zt-pl-meta" data-zt-pl-dist hidden></p>
       <p class="zt-pl-warn" data-zt-pl-warn hidden></p>
-      <div class="zt-pl-row"><button type="button" class="is-primary" data-zt-pl-apply>この場所にする</button><button type="button" data-zt-pl-cancel>やめる</button></div>
+      <div class="zt-pl-row"><button type="button" class="is-primary" data-zt-pl-apply>${attr(copy.apply)}</button><button type="button" data-zt-pl-cancel>${attr(copy.cancel)}</button></div>
     </div>
   </span>`;
 }
@@ -135,10 +182,13 @@ export const ZUKAN_PREV_LOCATION_SCRIPT = `
       const a = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLng / 2) ** 2;
       return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     };
-    const fmtTime = (iso) => {
+    const EN_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const fmtTime = (iso, lang) => {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return "";
-      return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      const hh = String(d.getHours()).padStart(2, "0"), mm = String(d.getMinutes()).padStart(2, "0");
+      if (lang && lang !== "ja") return EN_MON[d.getMonth()] + " " + d.getDate() + ", " + d.getFullYear() + " " + hh + ":" + mm;
+      return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " + hh + ":" + mm;
     };
     const readCurrent = async (slot) => {
       const latEl = slot.dataset.latSelector ? document.querySelector(slot.dataset.latSelector) : null;
@@ -158,14 +208,17 @@ export const ZUKAN_PREV_LOCATION_SCRIPT = `
       slot.dataset.ztPlMounted = "1";
       const prev = await load();
       if (!prev) return;
+      const ds = slot.dataset;
+      const lang = ds.lang || "ja";
+      const displayName = (lang !== "ja" && prev.name === "前回の記録の場所" && ds.labelFallbackName) ? ds.labelFallbackName : prev.name;
       const open = slot.querySelector("[data-zt-pl-open]"), card = slot.querySelector("[data-zt-pl-card]");
-      open.textContent = prev.sameAsPrevCount >= 2 ? "いつもの場所を使う" : "前回の場所を使う";
+      open.textContent = prev.sameAsPrevCount >= 2 ? (ds.labelUsual || "いつもの場所を使う") : (ds.labelPrev || "前回の場所を使う");
       slot.hidden = false;
       slot.querySelector("[data-zt-pl-cancel]").addEventListener("click", () => { card.hidden = true; open.setAttribute("aria-expanded", "false"); open.focus(); });
       open.addEventListener("click", async () => {
-        slot.querySelector("[data-zt-pl-name]").textContent = prev.name;
-        const t = fmtTime(prev.recordedAt);
-        slot.querySelector("[data-zt-pl-time]").textContent = "前回の記録：" + (t || "日時不明");
+        slot.querySelector("[data-zt-pl-name]").textContent = displayName;
+        const t = fmtTime(prev.recordedAt, lang);
+        slot.querySelector("[data-zt-pl-time]").textContent = (ds.labelTimePrefix || "前回の記録：") + (t || ds.labelTimeUnknown || "日時不明");
         const distEl = slot.querySelector("[data-zt-pl-dist]"), warnEl = slot.querySelector("[data-zt-pl-warn]");
         distEl.hidden = true; warnEl.hidden = true;
         card.hidden = false;
@@ -173,15 +226,16 @@ export const ZUKAN_PREV_LOCATION_SCRIPT = `
         const cur = await readCurrent(slot);
         if (cur) {
           const d = km(cur.lat, cur.lng, prev.lat, prev.lng);
-          distEl.textContent = "いまの位置から約" + (d < 1 ? Math.max(1, Math.round(d * 1000)) + "m" : d.toFixed(1) + "km");
+          const distText = d < 1 ? Math.max(1, Math.round(d * 1000)) + "m" : d.toFixed(1) + "km";
+          distEl.textContent = (ds.labelDistPrefix || "いまの位置から約") + distText + (ds.labelDistSuffix || "");
           distEl.hidden = false;
-          if (d >= 10) { warnEl.textContent = "いまの位置から10km以上離れています。この場所で合っているか確かめてください。"; warnEl.hidden = false; }
+          if (d >= 10) { warnEl.textContent = ds.labelFarWarn || "いまの位置から10km以上離れています。この場所で合っているか確かめてください。"; warnEl.hidden = false; }
         }
       });
       slot.querySelector("[data-zt-pl-apply]").addEventListener("click", () => {
         card.hidden = true;
         open.setAttribute("aria-expanded", "false");
-        slot.dispatchEvent(new CustomEvent("zt-prevloc-apply", { bubbles: true, detail: prev }));
+        slot.dispatchEvent(new CustomEvent("zt-prevloc-apply", { bubbles: true, detail: displayName === prev.name ? prev : Object.assign({}, prev, { name: displayName }) }));
       });
     };
     const run = () => document.querySelectorAll("[data-zt-prev-loc]").forEach((s) => { void mount(s); });

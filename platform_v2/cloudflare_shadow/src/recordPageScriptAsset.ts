@@ -295,14 +295,17 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       const slot = event.target && event.target.closest ? event.target.closest('[data-zt-prev-loc="record"]') : null;
       const prev = event.detail;
       if (!slot || !prev) return;
+      const isJa = (slot.dataset.lang || (recordPrefix === "/ja" ? "ja" : "en")) === "ja";
       form.elements.latitude.value = String(prev.lat);
       form.elements.longitude.value = String(prev.lng);
       const placeInput = document.getElementById("record-place-id");
       const placeLabel = document.getElementById("record-selected-place-label");
       if (placeInput) placeInput.value = prev.placeId || "";
-      if (placeLabel) placeLabel.textContent = prev.placeId ? "選んだ場所: " + prev.name : "まだ場所を選んでいません。";
+      if (placeLabel) placeLabel.textContent = prev.placeId
+        ? (isJa ? "選んだ場所: " : "Selected place: ") + prev.name
+        : (isJa ? "まだ場所を選んでいません。" : "No place selected yet.");
       form.elements.latitude.dispatchEvent(new Event("input", { bubbles: true }));
-      setStatus("前回の場所を設定しました：" + prev.name, false);
+      setStatus((isJa ? "前回の場所を設定しました：" : "Previous location set: ") + prev.name, false);
     });
     const ztCopyData = __rc.capture;
     ${ZUKAN_RECORD_CAPTURE_SCRIPT}
