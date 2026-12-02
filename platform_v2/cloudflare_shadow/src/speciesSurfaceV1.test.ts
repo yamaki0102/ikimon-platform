@@ -62,8 +62,8 @@ test("region species list puts coarse names in a quiet group and links species t
   const en = renderRegionSpeciesListPage({ data: region(), group: null, lang: "en", authenticated: false, speciesSurface: true });
   assert.match(en, /Records with broad names/);
   const page = renderRegionSurfacePage({ data: region(), lang: "ja", authenticated: false, speciesSurface: true });
-  assert.match(page, /記録された種<\/span>/);
-  assert.match(page, /<b>1<\/b><span>記録された種/);
+  assert.doesNotMatch(page, /記録された種<\/span>/);
+  assert.match(page, /data-region-species-link="1"[^>]*><span>この地域で記録された生きもの（1種）<\/span>/);
 });
 
 test("species surface has the four parts, one hero and no duplicate photos", () => {

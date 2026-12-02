@@ -25939,7 +25939,7 @@ async function handleRegionSurfaceRoute(
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const data = await loadRegionSurfaceData(env.OBS_DB, area, (ids) => queryPublicMapPhotoUrls(env, ids));
   if (!speciesList && placeCategoriesOn(env, session)) data.categories = await loadRegionCategories(env.OBS_DB, area);
-  if (!speciesList && regionSeasonOn(env, session)) data.season = await loadRegionSeason(env.OBS_DB, area, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
+  if (speciesList && regionSeasonOn(env, session)) data.season = await loadRegionSeason(env.OBS_DB, area, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
   if (!speciesList && extEventsV2On(env, session)) data.eventShelfV2 = await loadRegionEventShelfV2(env.OBS_DB, area, new Date(), { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   else if (!speciesList && externalShelvesOn(env, session)) { const ext = await loadRegionExternalEvents(env.OBS_DB, area); data.extEvents = ext.items; data.extEventTotal = ext.total; }
   if (!speciesList && extJobsOn(env, session)) data.jobShelf = await loadRegionJobShelf(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });
