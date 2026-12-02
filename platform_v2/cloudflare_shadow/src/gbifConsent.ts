@@ -1,12 +1,12 @@
 import { isMissingSchema, randomUuid, type GbifDb } from "./gbifDb.js";
 
 export const GBIF_NOTICE_VERSION = "gbif-notice/1";
-export const GBIF_DATA_LICENSE_URI = "https://creativecommons.org/licenses/by/4.0/";
-export const GBIF_MEDIA_LICENSE_URI = "https://creativecommons.org/licenses/by-nc/4.0/";
+export const GBIF_DATA_LICENSE_URI = "https://creativecommons.org/publicdomain/zero/1.0/";
+export const GBIF_MEDIA_LICENSE_URI = "https://creativecommons.org/licenses/by/4.0/";
 
 export const GBIF_NOTICE_JA = {
-  data: "確認された生きものの記録を、世界の生物多様性データベース（GBIF）で共有します。共有するのは、名前・撮影日・ぼかした場所・フィールドネームです。場所は画面に出ているぼかしと同じ広さで、正確な位置は出しません。条件は CC BY 4.0（出典を示せば誰でも使える）です。人が確認した生きものだけが対象で、確認から14日たってから載ります。共有をやめると次の更新から外れますが、すでに取り込まれた分は取り戻せません。",
-  media: "選んだ写真・動画も共有します。条件は CC BY-NC 4.0（出典を示せば営利目的以外で使える）です。オフのままの写真は共有せず、記録ページへのリンクだけが載ります。",
+  data: "確認された生きものの記録を、世界の生物多様性データベース（GBIF）で共有します。共有するのは、名前・撮影日・ぼかした場所・フィールドネームです。場所は画面に出ているぼかしと同じ広さで、正確な位置は出しません。条件は CC0 1.0（著作権を放棄し、誰でも自由に使える）です。人が確認した生きものだけが対象で、確認から14日たってから載ります。共有をやめると次の更新から外れますが、すでに取り込まれた分は取り戻せません。",
+  media: "選んだ写真・動画も共有します。条件は CC BY 4.0（出典を示せば誰でも使える）です。オフのままの写真は共有せず、記録ページへのリンクだけが載ります。",
 } as const;
 
 export type GbifConsentScope = "data" | "media";

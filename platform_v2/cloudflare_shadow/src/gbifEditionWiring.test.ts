@@ -168,7 +168,7 @@ async function seedObsDb(): Promise<DatabaseSync> {
     ).run(e.obsId, e.recId, `src-${e.obsId}`, stableIso);
     obs.prepare(
       `INSERT INTO gbif_consent_events (consent_id, record_runtime, record_id, scope, asset_id, decision, license_uri, attribution_alias, notice_version, actor_id, request_id, decided_at)
-       VALUES (?, 'cloudflare_d1', ?, 'data', '', 'on', 'https://creativecommons.org/licenses/by/4.0/', 'ゆいテスト', ?, 'owner-1', ?, ?)`
+       VALUES (?, 'cloudflare_d1', ?, 'data', '', 'on', 'https://creativecommons.org/publicdomain/zero/1.0/', 'ゆいテスト', ?, 'owner-1', ?, ?)`
     ).run(`20000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`, e.recId, GBIF_NOTICE_VERSION, `req-${e.recId}`, stableIso);
     for (const actor of ["user-a", "user-b"]) {
       const cid = `30000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;

@@ -14,8 +14,8 @@ CREATE TABLE IF NOT EXISTS gbif_consent_events (
   decided_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (record_runtime, record_id, request_id),
   CHECK (
-    (scope = 'data' AND asset_id = '' AND license_uri = 'https://creativecommons.org/licenses/by/4.0/')
-    OR (scope = 'media' AND asset_id <> '' AND license_uri = 'https://creativecommons.org/licenses/by-nc/4.0/')
+    (scope = 'data' AND asset_id = '' AND license_uri = 'https://creativecommons.org/publicdomain/zero/1.0/')
+    OR (scope = 'media' AND asset_id <> '' AND license_uri = 'https://creativecommons.org/licenses/by/4.0/')
   ),
   CHECK (decision = 'off' OR scope = 'media' OR (attribution_alias IS NOT NULL AND length(attribution_alias) BETWEEN 1 AND 40))
 );

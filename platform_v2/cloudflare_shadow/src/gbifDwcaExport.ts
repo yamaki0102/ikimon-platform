@@ -428,7 +428,7 @@ function buildEmlXml(args: { rows: ExportRow[]; input: BuildInput; builtAtIso: s
     <pubDate>${args.builtAtIso.slice(0, 10)}</pubDate>
     <language>ja</language>
     <abstract><para>ZUKANに投稿された生きものの記録のうち、人が確認し、投稿者が共有を選び、確認から${GBIF_STABLE_DAYS}日間変更がなかったものだけを集めた、出現記録のデータです。場所は公開地図と同じぼかした格子の中心で、正確な位置は含みません。</para></abstract>
-    <intellectualRights><para>This work is licensed under a <ulink url="${GBIF_DATA_LICENSE_URI}"><citetitle>Creative Commons Attribution (CC BY) 4.0 License</citetitle></ulink>.</para></intellectualRights>
+    <intellectualRights><para>To the extent possible under law, the publisher has waived all rights to these data and has dedicated them to the <ulink url="${GBIF_DATA_LICENSE_URI}"><citetitle>Public Domain (CC0 1.0)</citetitle></ulink>. Users may copy, modify, distribute and use the work, including for commercial purposes, without restriction.</para></intellectualRights>
     <coverage>
       <geographicCoverage><geographicDescription>Japan</geographicDescription><boundingCoordinates><westBoundingCoordinate>122.9</westBoundingCoordinate><eastBoundingCoordinate>153.99</eastBoundingCoordinate><northBoundingCoordinate>45.6</northBoundingCoordinate><southBoundingCoordinate>20.4</southBoundingCoordinate></boundingCoordinates></geographicCoverage>
       ${temporal}
