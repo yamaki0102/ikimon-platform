@@ -23,7 +23,7 @@ test("record page loads its script as a hashed external asset with escaped confi
 function createRecordScriptHarness(options?: {
   decodeImpl?: (file: { name: string }) => Promise<{ width: number; height: number; close?: () => void }>;
   readDataUrlImpl?: (blob: { name?: string; _dataUrl?: string }) => Promise<string>;
-  fetchImpl?: (url: string, init?: { method?: string; body?: string }) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+  fetchImpl?: (url: string, init?: { method?: string; headers?: Record<string, string>; body?: unknown }) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
 }) {
   const asset = recordPageScriptAsset();
   const listeners = new Map<string, Array<(event?: unknown) => unknown>>();
@@ -199,6 +199,10 @@ function createRecordScriptHarness(options?: {
     JSON,
     URL,
     URLSearchParams,
+    Uint8Array,
+    ArrayBuffer,
+    Blob,
+    atob,
     Error,
     Event: class { type: string; constructor(t: string) { this.type = t; } },
     File: MockFile,
@@ -310,7 +314,14 @@ function createRecordScriptHarness(options?: {
 
 test("preparePhotoUpload starts on selection, skips re-prepare on submit, and omits base64/files from submitting drafts", async () => {
   let decodeCalls = 0;
-  const uploadCalls: Array<{ position: number; mediaRole: string; base64Data: string }> = [];
+  const uploadCalls: Array<{
+    url: string;
+    position: number;
+    mediaRole: string;
+    contentType: string;
+    facePrivacyHeader: string;
+    body: unknown;
+  }> = [];
   const harness = createRecordScriptHarness({
     decodeImpl: async () => {
       decodeCalls += 1;
@@ -320,10 +331,20 @@ test("preparePhotoUpload starts on selection, skips re-prepare on submit, and om
       if (url === "/api/v1/observations/upsert") {
         return { ok: true, json: async () => ({ ok: true, visitId: "visit-123", placeId: "place-1", publicOutcome: "public" }) };
       }
-      if (url.endsWith("/photos/upload")) {
-        const body = JSON.parse(String(init?.body || "{}"));
-        uploadCalls.push({ position: body.position, mediaRole: body.mediaRole, base64Data: body.base64Data });
-        return { ok: true, json: async () => ({ ok: true, publicOutcome: body.position === 1 ? "held" : "public" }) };
+      const parsed = new URL(url, "https://zukan.earth");
+      if (parsed.pathname.endsWith("/photos/upload")) {
+        const position = Number(parsed.searchParams.get("position"));
+        const mediaRole = parsed.searchParams.get("mediaRole") || "";
+        const headers = (init?.headers || {}) as Record<string, string>;
+        uploadCalls.push({
+          url,
+          position,
+          mediaRole,
+          contentType: headers["content-type"] || "",
+          facePrivacyHeader: headers["x-face-privacy"] || "",
+          body: init?.body,
+        });
+        return { ok: true, json: async () => ({ ok: true, publicOutcome: position === 1 ? "held" : "public" }) };
       }
       return { ok: true, json: async () => ({ ok: true }) };
     },
@@ -346,6 +367,14 @@ test("preparePhotoUpload starts on selection, skips re-prepare on submit, and om
     uploadCalls.map((u) => ({ position: u.position, mediaRole: u.mediaRole })).sort((a, b) => a.position - b.position),
     [{ position: 0, mediaRole: "primary" }, { position: 1, mediaRole: "context" }],
   );
+  for (const call of uploadCalls) {
+    assert.equal(call.contentType, "image/webp");
+    assert.ok(!call.url.includes("filename"));
+    const fp = JSON.parse(call.facePrivacyHeader) as { status?: string };
+    assert.equal(fp.status, "unavailable");
+    assert.ok(call.body instanceof Uint8Array);
+    assert.deepEqual(Array.from(call.body as Uint8Array), [65, 66, 67]);
+  }
 
   // Submitting drafts (with pendingMediaRetryVisitId) must not contain base64 or raw files
   const submittingDrafts = harness.dbPutRecords.filter((record) => {
@@ -376,9 +405,10 @@ test("shows saved display after index 0 completes, updates if later photo is pri
       if (url === "/api/v1/observations/upsert") {
         return { ok: true, json: async () => ({ ok: true, visitId: "visit-456", placeId: "place-2", publicOutcome: "public" }) };
       }
-      if (url.endsWith("/photos/upload")) {
-        const body = JSON.parse(String(init?.body || "{}"));
-        if (body.position === 0) {
+      const parsed = new URL(url, "https://zukan.earth");
+      if (parsed.pathname.endsWith("/photos/upload")) {
+        const position = Number(parsed.searchParams.get("position"));
+        if (position === 0) {
           return { ok: true, json: async () => ({ ok: true, publicOutcome: "public" }) };
         }
         return await photo1Promise;
@@ -414,9 +444,10 @@ test("aggregates private/held publicOutcome across parallel photos regardless of
       if (url === "/api/v1/observations/upsert") {
         return { ok: true, json: async () => ({ ok: true, visitId: "visit-789", placeId: "place-3", publicOutcome: "public" }) };
       }
-      if (url.endsWith("/photos/upload")) {
-        const body = JSON.parse(String(init?.body || "{}"));
-        if (body.position === 0) {
+      const parsed = new URL(url, "https://zukan.earth");
+      if (parsed.pathname.endsWith("/photos/upload")) {
+        const position = Number(parsed.searchParams.get("position"));
+        if (position === 0) {
           await new Promise((r) => setTimeout(r, 25));
           return { ok: true, json: async () => ({ ok: true, publicOutcome: "private" }) };
         }
@@ -461,9 +492,10 @@ test("updates early saved display from public to private when a later photo retu
       if (url === "/api/v1/observations/upsert") {
         return { ok: true, json: async () => ({ ok: true, visitId: "visit-999", placeId: "place-4", publicOutcome: "public" }) };
       }
-      if (url.endsWith("/photos/upload")) {
-        const body = JSON.parse(String(init?.body || "{}"));
-        if (body.position === 0) {
+      const parsed = new URL(url, "https://zukan.earth");
+      if (parsed.pathname.endsWith("/photos/upload")) {
+        const position = Number(parsed.searchParams.get("position"));
+        if (position === 0) {
           return { ok: true, json: async () => ({ ok: true, publicOutcome: "public" }) };
         }
         return await photo1Promise;
