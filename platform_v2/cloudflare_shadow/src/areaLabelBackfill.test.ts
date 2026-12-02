@@ -186,3 +186,73 @@ test("希少種リスト取得SQLが gbif_sensitive_list_versions と gbif_sensi
   const taxa = db.prepare(buildAreaBackfillSensitiveTaxaSql(ver!.list_version)).all() as Array<{ name_key: string; tier: string }>;
   assert.deepEqual(taxa.map((r) => ({ name_key: r.name_key, tier: r.tier })), [{ name_key: "yanbarukuina", tier: "coarse" }]);
 });
+
+test("fine 種の新規ラベル付与で市区町村ラベルが選ばれる", () => {
+  const map = cells({ "26.64,127.97": jp("沖縄県", "名護市") });
+  const tiers = new Map<string, SensitiveTier>([["ミズオオバコ", "fine"]]);
+  const d = decideAreaLabel(row({ taxon_label: "ミズオオバコ" }), map, tiers);
+  assert.equal(d.action, "fill");
+  assert.equal(d.reason, "filled");
+  assert.equal(d.tier, "fine");
+  assert.equal(d.label, "名護市");
+  assert.equal(d.fillObservation, true);
+  assert.equal(d.fillReadmodel, true);
+});
+
+test("fine 種で observations.public_area_label があり readmodel が空なら sync_readmodel になる", () => {
+  const tiers = new Map<string, SensitiveTier>([["ミズオオバコ", "fine"]]);
+  const d = decideAreaLabel(row({ taxon_label: "ミズオオバコ", obs_label: "名護市", rm_exists: 1, rm_label: null }), cells({}), tiers);
+  assert.equal(d.action, "sync_readmodel");
+  assert.equal(d.reason, "readmodel_empty_obs_has_label");
+  assert.equal(d.label, "名護市");
+  assert.equal(d.tier, "fine");
+  assert.equal(d.fillObservation, false);
+  assert.equal(d.fillReadmodel, true);
+  const { updates, statementCount } = buildAreaBackfillSql([d]);
+  assert.equal(statementCount, 1);
+  assert.match(updates, /UPDATE readmodel_public_observations SET public_area_label = '名護市'/u);
+  assert.doesNotMatch(updates, /UPDATE observations/u);
+});
+
+test("複数候補名が混在するときの優先順位は withhold > coarse > fine > none", () => {
+  const map = cells({ "26.64,127.97": jp("沖縄県", "名護市") });
+  const tiers = new Map<string, SensitiveTier>([
+    ["ミズオオバコ", "fine"],
+    ["ヤンバルクイナ", "coarse"],
+    ["ナゾノ種", "withhold"],
+  ]);
+  const fineAndCoarse = decideAreaLabel(
+    row({ taxon_label: "ミズオオバコ", names: "ヤンバルクイナ", obs_label: "名護市" }),
+    map,
+    tiers
+  );
+  assert.equal(fineAndCoarse.tier, "coarse");
+  assert.equal(fineAndCoarse.action, "skip");
+  assert.equal(fineAndCoarse.reason, "sensitive_coarse_readmodel_cleared");
+  const fineAndCoarseFill = decideAreaLabel(
+    row({ taxon_label: "ミズオオバコ", names: "ヤンバルクイナ" }),
+    map,
+    tiers
+  );
+  assert.equal(fineAndCoarseFill.tier, "coarse");
+  assert.equal(fineAndCoarseFill.label, "沖縄県");
+
+  const fineAndWithhold = decideAreaLabel(
+    row({ taxon_label: "ミズオオバコ", names: "ナゾノ種" }),
+    map,
+    tiers
+  );
+  assert.equal(fineAndWithhold.tier, "withhold");
+  assert.equal(fineAndWithhold.action, "skip");
+  assert.equal(fineAndWithhold.reason, "sensitive_withhold");
+});
+
+test("プレビュー CSV に sensitive_tier = fine が出力される", () => {
+  const map = cells({ "26.64,127.97": jp("沖縄県", "名護市") });
+  const tiers = new Map<string, SensitiveTier>([["ミズオオバコ", "fine"]]);
+  const d = decideAreaLabel(row({ taxon_label: "ミズオオバコ" }), map, tiers);
+  assert.match(
+    buildAreaPreviewCsv([d]),
+    /^observation_id,public_lat,public_lng,action,reason,sensitive_tier,new_label\nobs-1,26\.64,127\.97,fill,filled,fine,名護市\n/u
+  );
+});

@@ -1471,3 +1471,66 @@ test("migration 0100 sets collection_risk=1 and sources for the 102 accepted tax
   assert.equal(totalRiskRows, j1Keys.length + j2Keys.length);
   assert.equal(totalRiskRows, 204);
 });
+
+test("migration 0101 widens tier CHECK to include fine, updates the 8 target species, and preserves collection_risk and idempotency", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of [
+    "0085_gbif_export.sql",
+    "0095_sensitive_redlist_moe2020.sql",
+    "0097_public_safety_collection_risk_overrides.sql",
+    "0099_sensitive_redlist_missing_groups.sql",
+    "0100_public_safety_collection_risk_values.sql",
+  ]) {
+    sqlite.exec(observationsMigration(file));
+  }
+
+  const beforeCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }
+  ).n;
+  const beforeRiskCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }
+  ).n;
+  assert.equal(beforeRiskCount, 204);
+
+  const fineKeys = [
+    "ミズオオバコ", "ottelia alismoides",
+    "ミズマツバ", "rotala mexicana",
+    "イヌノフグリ", "veronica polita subsp. lilacina",
+    "イヌセンブリ", "swertia tosaensis",
+    "マルバノサワトウガラシ", "deinostema adenocaulum",
+    "コギシギシ", "rumex dentatus subsp. nipponicus",
+    "ホソバツルリンドウ", "pterygocalyx volubilis",
+    "スブタ", "blyxa echinosperma",
+  ];
+
+  const sql0101 = observationsMigration("0101_gbif_sensitive_taxa_fine_tier.sql");
+  sqlite.exec(sql0101);
+
+  const afterCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }
+  ).n;
+  const afterRiskCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }
+  ).n;
+  assert.equal(afterCount, beforeCount);
+  assert.equal(afterRiskCount, beforeRiskCount);
+
+  const fineRows = sqlite.prepare(
+    "SELECT name_key, tier FROM gbif_sensitive_taxa WHERE tier = 'fine' ORDER BY name_key"
+  ).all() as Array<{ name_key: string; tier: string }>;
+  assert.deepEqual(
+    fineRows.map((r) => r.name_key),
+    [...fineKeys].sort()
+  );
+
+  const leftovers = sqlite.prepare(
+    "SELECT name FROM sqlite_schema WHERE name LIKE '%fine_0101%'"
+  ).all();
+  assert.equal(leftovers.length, 0);
+
+  sqlite.exec(sql0101);
+  const afterSecondFineCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE tier = 'fine'").get() as { n: number }
+  ).n;
+  assert.equal(afterSecondFineCount, fineKeys.length);
+});

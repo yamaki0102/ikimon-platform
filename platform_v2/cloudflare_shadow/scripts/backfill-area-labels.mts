@@ -79,7 +79,9 @@ async function main(): Promise<void> {
       sensitiveRows = d1Select(args.d1, buildAreaBackfillSensitiveTaxaSql(String(activeVersion.list_version)));
     }
   }
-  const tiers = new Map<string, SensitiveTier>(sensitiveRows.map((r) => [String(r.name_key), r.tier === "withhold" ? "withhold" : "coarse"]));
+  const tiers = new Map<string, SensitiveTier>(
+    sensitiveRows.map((r) => [String(r.name_key), r.tier === "withhold" ? "withhold" : r.tier === "fine" ? "fine" : "coarse"])
+  );
 
   const cache = await readJson<Record<string, CellLocality | null>>(args.cache, {});
   const cells = new Set<string>();
