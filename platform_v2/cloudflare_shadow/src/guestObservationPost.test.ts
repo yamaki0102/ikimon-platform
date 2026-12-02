@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
-import { GUEST_PASS_COOKIE_NAME, issueGuestPass } from "./guestPosting";
+import { GUEST_PASS_COOKIE_NAME, GUEST_PHOTO_MAX_BYTES, issueGuestPass } from "./guestPosting";
 import {
   handleCreateGuestObservation,
   handleListGuestObservations,
@@ -65,9 +65,11 @@ async function setupDb(t: test.TestContext) {
   const sql0001 = await readFile(new URL("../migrations/observations/0001_observation_write_contract.sql", import.meta.url), "utf8");
   const sql0011 = await readFile(new URL("../migrations/observations/0011_logical_partition_month.sql", import.meta.url), "utf8");
   const sql0078 = await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8");
+  const sql0106 = await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8");
   sqlite.exec(sql0001);
   sqlite.exec(sql0011);
   sqlite.exec(sql0078);
+  sqlite.exec(sql0106);
   return { sqlite, db: sqliteObsDb(sqlite) };
 }
 
@@ -160,13 +162,18 @@ test("guest observation post enforces 401/403, forces guest:<passId> & private, 
   const pubCount = sqlite.prepare("SELECT COUNT(*) AS cnt FROM readmodel_public_observations").get() as { cnt: number };
   assert.equal(pubCount.cnt, 0);
 
-  // Reservation committed -> used_count = 1, reserved_count = 0
-  const quotaRow = sqlite.prepare("SELECT reserved_count, used_count FROM guest_destination_quotas WHERE destination_key = 'event:evt-1'").get() as {
-    reserved_count: number;
-    used_count: number;
+  const resvRow = sqlite.prepare("SELECT status FROM guest_slot_reservations WHERE pass_id = ?").get(passA.passId) as {
+    status: string;
   };
-  assert.equal(quotaRow.reserved_count, 0);
-  assert.equal(quotaRow.used_count, 1);
+  assert.equal(resvRow.status, "used");
+  const passCounter = sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'pass_day' AND scope_key = ?"
+  ).get(passA.passId) as { count: number };
+  assert.equal(passCounter.count, 1);
+  const destCounter = sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'destination_day' AND scope_key = 'event:evt-1'"
+  ).get() as { count: number };
+  assert.equal(destCounter.count, 1);
 
   // Minimal valid JPEG bytes (FF D8 FF E0)
   const jpegBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64");
@@ -236,4 +243,148 @@ test("guest observation post enforces 401/403, forces guest:<passId> & private, 
   assert.equal(listB.status, 200);
   const listBJson = await listB.json() as { observations: unknown[] };
   assert.equal(listBJson.observations.length, 0);
+});
+
+test("guest observation post enforces 6 photos per observation and 4MB per photo", async (t) => {
+  const { sqlite, db } = await setupDb(t);
+  const { bucket } = createMemoryBucket();
+  const env = { OBS_DB: db, ASSET_BUCKET: bucket, GUEST_POSTING_ENABLED: "true", ENVIRONMENT: "staging" } as unknown as Env;
+
+  const pass = await issueGuestPass(db, { destination: { kind: "event", id: "evt-1" } });
+
+  const tooManyDeclared = await handleCreateGuestObservation(
+    new Request("https://ikimon.life/api/v1/guest/observations", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({
+        destinationKind: "event",
+        destinationId: "evt-1",
+        taxonLabel: "カワセミ",
+        photoCount: 7,
+      }),
+    }),
+    env
+  );
+  assert.equal(tooManyDeclared.status, 400);
+
+  const tooManyPhotosArray = await handleCreateGuestObservation(
+    new Request("https://ikimon.life/api/v1/guest/observations", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({
+        destinationKind: "event",
+        destinationId: "evt-1",
+        taxonLabel: "カワセミ",
+        photos: [1, 2, 3, 4, 5, 6, 7],
+      }),
+    }),
+    env
+  );
+  assert.equal(tooManyPhotosArray.status, 400);
+
+  const preCounter = sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'pass_day' AND scope_key = ?"
+  ).get(pass.passId);
+  assert.equal(preCounter, undefined);
+
+  const createRes = await handleCreateGuestObservation(
+    new Request("https://ikimon.life/api/v1/guest/observations", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({
+        destinationKind: "event",
+        destinationId: "evt-1",
+        taxonLabel: "カワセミ",
+        photoCount: 6,
+      }),
+    }),
+    env
+  );
+  assert.equal(createRes.status, 201);
+  const { observationId } = await createRes.json() as { observationId: string };
+
+  const jpegHeader = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46];
+  const oversizeBytes = new Uint8Array(GUEST_PHOTO_MAX_BYTES + 1);
+  oversizeBytes.set(jpegHeader, 0);
+  const oversizeRes = await handleUploadGuestObservationPhoto(
+    observationId,
+    new Request(`https://ikimon.life/api/v1/guest/observations/${observationId}/photos`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({
+        mimeType: "image/jpeg",
+        filename: "too-big.jpg",
+        base64Data: Buffer.from(oversizeBytes).toString("base64"),
+      }),
+    }),
+    env
+  );
+  assert.equal(oversizeRes.status, 400);
+  const oversizeJson = await oversizeRes.json() as { error: string };
+  assert.equal(oversizeJson.error, "image_too_large");
+
+  const exactLimitBytes = new Uint8Array(GUEST_PHOTO_MAX_BYTES);
+  exactLimitBytes.set(jpegHeader, 0);
+  const exactRes = await handleUploadGuestObservationPhoto(
+    observationId,
+    new Request(`https://ikimon.life/api/v1/guest/observations/${observationId}/photos`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({
+        mimeType: "image/jpeg",
+        filename: "exact-4mb.jpg",
+        base64Data: Buffer.from(exactLimitBytes).toString("base64"),
+      }),
+    }),
+    env
+  );
+  assert.equal(exactRes.status, 201);
+
+  const smallJpeg = Buffer.from(jpegHeader).toString("base64");
+  for (let i = 2; i <= 6; i++) {
+    const res = await handleUploadGuestObservationPhoto(
+      observationId,
+      new Request(`https://ikimon.life/api/v1/guest/observations/${observationId}/photos`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+        },
+        body: JSON.stringify({ mimeType: "image/jpeg", filename: `p${i}.jpg`, base64Data: smallJpeg }),
+      }),
+      env
+    );
+    assert.equal(res.status, 201);
+  }
+
+  const seventhRes = await handleUploadGuestObservationPhoto(
+    observationId,
+    new Request(`https://ikimon.life/api/v1/guest/observations/${observationId}/photos`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}`,
+      },
+      body: JSON.stringify({ mimeType: "image/jpeg", filename: "p7.jpg", base64Data: smallJpeg }),
+    }),
+    env
+  );
+  assert.equal(seventhRes.status, 400);
+  const seventhJson = await seventhRes.json() as { error: string };
+  assert.equal(seventhJson.error, "photo_count_limit_exceeded");
 });

@@ -34,6 +34,7 @@ async function setupDb(t: test.TestContext) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS places (
       place_id TEXT PRIMARY KEY,

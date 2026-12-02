@@ -11,6 +11,8 @@ import {
   sha256Hex,
 } from "./core/http";
 import {
+  GUEST_OBSERVATION_MAX_PHOTOS,
+  GUEST_PHOTO_MAX_BYTES,
   commitGuestReservation,
   findActiveGuestPass,
   guestAdmit,
@@ -88,11 +90,24 @@ export async function handleCreateGuestObservation(request: Request, env: Env): 
     note?: unknown;
     latitude?: unknown;
     longitude?: unknown;
+    photoCount?: unknown;
+    photos?: unknown;
   }>(request);
 
   const dest = normalizeGuestDestination(body.destinationKind, body.destinationId);
   if (!dest) {
     return json({ ok: false, error: "invalid_destination" }, 400, { "cache-control": "no-store" });
+  }
+  if (body.photoCount !== undefined && body.photoCount !== null) {
+    if (typeof body.photoCount !== "number" || !Number.isInteger(body.photoCount) || body.photoCount < 0) {
+      return json({ ok: false, error: "invalid_photo_count" }, 400, { "cache-control": "no-store" });
+    }
+    if (body.photoCount > GUEST_OBSERVATION_MAX_PHOTOS) {
+      return json({ ok: false, error: "photo_count_limit_exceeded" }, 400, { "cache-control": "no-store" });
+    }
+  }
+  if (Array.isArray(body.photos) && body.photos.length > GUEST_OBSERVATION_MAX_PHOTOS) {
+    return json({ ok: false, error: "photo_count_limit_exceeded" }, 400, { "cache-control": "no-store" });
   }
 
   const admit = await guestAdmit(env.OBS_DB, request, dest);
@@ -183,6 +198,13 @@ export async function handleUploadGuestObservationPhoto(
     return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
   }
 
+  const countRow = await env.OBS_DB.prepare(
+    "SELECT COUNT(*) AS cnt FROM asset_ledger WHERE observation_id = ?"
+  ).bind(observationId).first<{ cnt: number }>();
+  if (Number(countRow?.cnt ?? 0) + 1 > GUEST_OBSERVATION_MAX_PHOTOS) {
+    return json({ ok: false, error: "photo_count_limit_exceeded" }, 400, { "cache-control": "no-store" });
+  }
+
   const input = await readJson<{ mimeType?: unknown; filename?: unknown; base64Data?: unknown }>(request);
   const mimeType = (normalizeOptionalText(input.mimeType) ?? "image/jpeg").split(";", 1)[0]!.trim().toLowerCase();
   const filename = sanitizeFileName(normalizeOptionalText(input.filename) ?? "upload.jpg");
@@ -190,7 +212,7 @@ export async function handleUploadGuestObservationPhoto(
   if (rawBuffer.byteLength === 0) {
     return json({ ok: false, error: "decoded_image_is_empty" }, 400, { "cache-control": "no-store" });
   }
-  if (rawBuffer.byteLength > 10 * 1024 * 1024) {
+  if (rawBuffer.byteLength > GUEST_PHOTO_MAX_BYTES) {
     return json({ ok: false, error: "image_too_large" }, 400, { "cache-control": "no-store" });
   }
   const validationError = validateGuestPhoto(new Uint8Array(rawBuffer), mimeType, filename);

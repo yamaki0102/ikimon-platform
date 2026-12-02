@@ -27,10 +27,14 @@ import { legacyImportDisplayName, loadLegacyImportNames, type LegacyImportName }
 import {
   buildClearedGuestPassCookieHeader,
   buildGuestPassCookieHeader,
+  consumeGuestIssueSourceSlot,
+  extractGuestIssueSourceHash,
   findActiveGuestPass,
   isGuestPostingEnabled,
   issueGuestPass,
   normalizeGuestDestination,
+  releaseGuestIssueSourceSlot,
+  removeGuestDestination,
   revokeGuestPass,
   setDestinationQrStopped,
 } from "./guestPosting";
@@ -4706,7 +4710,19 @@ export const worker = {
         if (body.destinationKind !== undefined && !destination) {
           return json({ ok: false, error: "invalid_destination" }, 400, { "cache-control": "no-store" });
         }
-        const issued = await issueGuestPass(env.OBS_DB, { destination });
+        const now = Date.now();
+        const sourceHash = await extractGuestIssueSourceHash(request);
+        const sourceAdmitted = await consumeGuestIssueSourceSlot(env.OBS_DB, sourceHash, { now });
+        if (!sourceAdmitted) {
+          return json({ ok: false, error: "source_daily_limit_exceeded" }, 429, { "cache-control": "no-store" });
+        }
+        let issued: { passId: string; rawToken: string; expiresAt: number };
+        try {
+          issued = await issueGuestPass(env.OBS_DB, { destination, sourceHash, now });
+        } catch (error) {
+          await releaseGuestIssueSourceSlot(env.OBS_DB, sourceHash, now).catch(() => undefined);
+          throw error;
+        }
         const secure = url.protocol === "https:";
         return json(
           { ok: true, passId: issued.passId, expiresAt: issued.expiresAt },
@@ -4769,6 +4785,32 @@ export const worker = {
         const stopped = body.stopped !== false;
         await setDestinationQrStopped(env.OBS_DB, dest, stopped);
         return json({ ok: true, destination: `${dest.kind}:${dest.id}`, qrStopped: stopped }, 200, { "cache-control": "no-store" });
+      }
+
+      const guestDestRemovePassMatch = url.pathname.match(/^\/api\/v1\/admin\/guest-destinations\/([^/]+)\/([^/]+)\/passes\/([^/]+)\/remove$/);
+      if (request.method === "POST" && guestDestRemovePassMatch?.[1] && guestDestRemovePassMatch?.[2] && guestDestRemovePassMatch?.[3]) {
+        if (!isGuestPostingEnabled(env)) {
+          return json({ ok: false, error: "guest_posting_disabled" }, 404, { "cache-control": "no-store" });
+        }
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session || session.banned) {
+          return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+        }
+        if (!isSpecialistAuthorityAdminRole(session)) {
+          return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+        }
+        const dest = normalizeGuestDestination(decodeURIComponent(guestDestRemovePassMatch[1]), decodeURIComponent(guestDestRemovePassMatch[2]));
+        if (!dest) {
+          return json({ ok: false, error: "invalid_destination" }, 400, { "cache-control": "no-store" });
+        }
+        const passId = decodeURIComponent(guestDestRemovePassMatch[3]).trim();
+        if (!passId || passId.length > 160) {
+          return json({ ok: false, error: "invalid_pass_id" }, 400, { "cache-control": "no-store" });
+        }
+        await removeGuestDestination(env.OBS_DB, passId, dest, session.userId);
+        return json({ ok: true, destination: `${dest.kind}:${dest.id}`, passId, removed: true }, 200, { "cache-control": "no-store" });
       }
 
       if (url.pathname === "/api/v1/guest/observations") {

@@ -4,13 +4,21 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import {
+  GUEST_DESTINATION_DAILY_LIMIT,
   GUEST_PASS_COOKIE_NAME,
+  GUEST_PASS_DAILY_LIMIT,
   GUEST_PASS_TTL_MS,
+  GUEST_SOURCE_ISSUE_DAILY_LIMIT,
+  commitGuestReservation,
+  consumeGuestIssueSourceSlot,
   guestAdmit,
   isGuestPostingEnabled,
   issueGuestPass,
+  releaseGuestReservation,
+  removeGuestDestination,
   revokeGuestPass,
   setDestinationQrStopped,
+  utcDayString,
 } from "./guestPosting";
 
 function sqliteObsDb(sqlite: DatabaseSync): Env["OBS_DB"] {
@@ -50,7 +58,12 @@ test("guest pass issuance, 90-day TTL, revocation, and guestAdmit quotas/QR stop
     new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url),
     "utf8"
   );
+  const migration0106 = await readFile(
+    new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url),
+    "utf8"
+  );
   sqlite.exec(migrationSql);
+  sqlite.exec(migration0106);
   const db = sqliteObsDb(sqlite);
 
   const t0 = 1_700_000_000_000;
@@ -77,18 +90,18 @@ test("guest pass issuance, 90-day TTL, revocation, and guestAdmit quotas/QR stop
   const reqWithCookie = new Request("https://ikimon.life/", {
     headers: { cookie: `${GUEST_PASS_COOKIE_NAME}=${issued.rawToken}` },
   });
-  const admit1 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 5000, defaultMaxCount: 2 });
+  const admit1 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 5000, destinationDailyLimit: 2 });
   assert.equal(admit1.admitted, true);
   if (admit1.admitted) {
     assert.equal(admit1.ownerKey, `guest:${issued.passId}`);
   }
 
-  const admit2 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 6000, defaultMaxCount: 2 });
+  const admit2 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 6000, destinationDailyLimit: 2 });
   assert.equal(admit2.admitted, true);
 
-  // 3rd attempt exceeds maxCount=2 -> 429
-  const admit3 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 7000, defaultMaxCount: 2 });
-  assert.deepEqual(admit3, { admitted: false, status: 429, error: "destination_quota_exceeded" });
+  // 3rd attempt exceeds destinationDailyLimit=2 -> 429
+  const admit3 = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 7000, destinationDailyLimit: 2 });
+  assert.deepEqual(admit3, { admitted: false, status: 429, error: "destination_daily_limit_exceeded" });
 
   // Same pass can still join another event destination
   const admitEvent = await guestAdmit(db, reqWithCookie, { kind: "event", id: "evt-1" }, { now: t0 + 8000 });
@@ -104,4 +117,74 @@ test("guest pass issuance, 90-day TTL, revocation, and guestAdmit quotas/QR stop
   assert.equal(revoked, true);
   const afterRevoke = await guestAdmit(db, reqWithCookie, { kind: "place", id: "place-sanaru" }, { now: t0 + 12_000 });
   assert.deepEqual(afterRevoke, { admitted: false, status: 401, error: "guest_pass_required" });
+});
+
+test("guestAdmit enforces 20/day pass limit, 300/day destination limit, 100/day source limit, release rollback, and destination removal", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
+  const db = sqliteObsDb(sqlite);
+
+  const t0 = Date.UTC(2026, 11, 3, 1, 0, 0);
+  const day0 = utcDayString(t0);
+  const passA = await issueGuestPass(db, { destination: { kind: "place", id: "place-a" }, sourceHash: "src-hash-1", now: t0 });
+  const reqA = new Request("https://ikimon.life/", {
+    headers: { cookie: `${GUEST_PASS_COOKIE_NAME}=${passA.rawToken}` },
+  });
+
+  const reservedIds: string[] = [];
+  for (let i = 0; i < GUEST_PASS_DAILY_LIMIT; i++) {
+    const res = await guestAdmit(db, reqA, { kind: "place", id: `place-${i % 3}` }, { now: t0 + i * 100 });
+    assert.equal(res.admitted, true);
+    if (res.admitted) reservedIds.push(res.reservationId);
+  }
+  const pass21 = await guestAdmit(db, reqA, { kind: "place", id: "place-0" }, { now: t0 + 5000 });
+  assert.deepEqual(pass21, { admitted: false, status: 429, error: "pass_daily_limit_exceeded" });
+
+  assert.equal(await commitGuestReservation(db, reservedIds[0]!), true);
+  const countBeforeRelease = sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'pass_day' AND scope_key = ? AND day = ?"
+  ).get(passA.passId, day0) as { count: number };
+  assert.equal(countBeforeRelease.count, GUEST_PASS_DAILY_LIMIT);
+
+  assert.equal(await releaseGuestReservation(db, reservedIds[1]!, "place:place-1", t0 + 6000), true);
+  const countAfterRelease = sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'pass_day' AND scope_key = ? AND day = ?"
+  ).get(passA.passId, day0) as { count: number };
+  assert.equal(countAfterRelease.count, GUEST_PASS_DAILY_LIMIT - 1);
+
+  const admittedAfterRelease = await guestAdmit(db, reqA, { kind: "place", id: "place-1" }, { now: t0 + 7000 });
+  assert.equal(admittedAfterRelease.admitted, true);
+
+  const nextDay = t0 + 24 * 60 * 60 * 1000;
+  const nextDayAdmit = await guestAdmit(db, reqA, { kind: "place", id: "place-0" }, { now: nextDay });
+  assert.equal(nextDayAdmit.admitted, true);
+
+  sqlite.prepare(
+    "INSERT INTO guest_admit_counters (scope_kind, scope_key, day, count) VALUES ('destination_day', 'event:evt-300', ?, ?)"
+  ).run(day0, GUEST_DESTINATION_DAILY_LIMIT - 1);
+  const passB = await issueGuestPass(db, { destination: { kind: "event", id: "evt-300" }, now: t0 });
+  const reqB = new Request("https://ikimon.life/", {
+    headers: { cookie: `${GUEST_PASS_COOKIE_NAME}=${passB.rawToken}` },
+  });
+  const dest300 = await guestAdmit(db, reqB, { kind: "event", id: "evt-300" }, { now: t0 + 8000 });
+  assert.equal(dest300.admitted, true);
+  const dest301 = await guestAdmit(db, reqB, { kind: "event", id: "evt-300" }, { now: t0 + 9000 });
+  assert.deepEqual(dest301, { admitted: false, status: 429, error: "destination_daily_limit_exceeded" });
+
+  sqlite.prepare(
+    "INSERT INTO guest_admit_counters (scope_kind, scope_key, day, count) VALUES ('source_day', 'src-100', ?, ?)"
+  ).run(day0, GUEST_SOURCE_ISSUE_DAILY_LIMIT - 1);
+  assert.equal(await consumeGuestIssueSourceSlot(db, "src-100", { now: t0 }), true);
+  assert.equal(await consumeGuestIssueSourceSlot(db, "src-100", { now: t0 }), false);
+
+  await removeGuestDestination(db, passB.passId, { kind: "place", id: "place-removed" }, "admin-1", t0 + 10_000);
+  const removedAdmit = await guestAdmit(db, reqB, { kind: "place", id: "place-removed" }, { now: t0 + 11_000 });
+  assert.deepEqual(removedAdmit, { admitted: false, status: 403, error: "destination_removed" });
+  const destRow = sqlite.prepare(
+    "SELECT removed_at, removed_by FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'place' AND destination_id = 'place-removed'"
+  ).get(passB.passId) as { removed_at: number | null; removed_by: string | null };
+  assert.equal(destRow.removed_at, t0 + 10_000);
+  assert.equal(destRow.removed_by, "admin-1");
 });

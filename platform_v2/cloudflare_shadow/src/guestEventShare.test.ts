@@ -81,6 +81,7 @@ async function setupDb(t: test.TestContext) {
     "../migrations/observations/0011_logical_partition_month.sql",
     "../migrations/observations/0078_guest_posting_core.sql",
     "../migrations/observations/0079_guest_event_share.sql",
+    "../migrations/observations/0106_guest_posting_spec_diff.sql",
   ]) {
     sqlite.exec(await readFile(new URL(rel, import.meta.url), "utf8"));
   }

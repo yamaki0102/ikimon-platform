@@ -34894,11 +34894,12 @@ test("guest pass issue, discard, and admin qr-stop endpoints respect feature fla
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
   const obsProxy = new Proxy(obs, {
     get(target, prop, receiver) {
       if (prop === "prepare") {
         return (query: string) => {
-          if (/\bguest_(?:passes|pass_destinations|destination_quotas|slot_reservations|handoff_codes|pass_audit_events)\b/u.test(query)) {
+          if (/\bguest_(?:passes|pass_destinations|destination_quotas|slot_reservations|handoff_codes|pass_audit_events|admit_counters)\b/u.test(query)) {
             let values: unknown[] = [];
             const stmt = {
               bind(...input: unknown[]) { values = input; return stmt; },
@@ -34967,6 +34968,55 @@ test("guest pass issue, discard, and admin qr-stop endpoints respect feature fla
     body: JSON.stringify({ stopped: true })
   }), env);
   assert.equal(adminStop.status, 200);
+
+  const issuedBody = await issueRes.json() as { passId: string };
+  const unauthRemove = await worker.fetch(new Request(`https://ikimon.life/api/v1/admin/guest-destinations/place/place-1/passes/${issuedBody.passId}/remove`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: "{}",
+  }), env);
+  assert.equal(unauthRemove.status, 401);
+
+  const memberRemove = await worker.fetch(new Request(`https://ikimon.life/api/v1/admin/guest-destinations/place/place-1/passes/${issuedBody.passId}/remove`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie: memberCookie },
+    body: "{}",
+  }), env);
+  assert.equal(memberRemove.status, 403);
+
+  const adminRemove = await worker.fetch(new Request(`https://ikimon.life/api/v1/admin/guest-destinations/place/place-1/passes/${issuedBody.passId}/remove`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie: adminCookie },
+    body: "{}",
+  }), env);
+  assert.equal(adminRemove.status, 200);
+  const removedRow = sqlite.prepare(
+    "SELECT removed_at, removed_by FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'place' AND destination_id = 'place-1'"
+  ).get(issuedBody.passId) as { removed_at: number | null; removed_by: string | null };
+  assert.ok(removedRow.removed_at !== null);
+  assert.equal(removedRow.removed_by, "gp-admin");
+
+  const { extractGuestIssueSourceHash, GUEST_SOURCE_ISSUE_DAILY_LIMIT, utcDayString } = await import("./guestPosting");
+  const limitReq = new Request("https://ikimon.life/api/v1/guest/pass/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", "cf-connecting-ip": "203.0.113.55" },
+    body: JSON.stringify({ destinationKind: "place", destinationId: "place-1" }),
+  });
+  const limitHash = await extractGuestIssueSourceHash(limitReq);
+  sqlite.prepare(
+    "INSERT OR REPLACE INTO guest_admit_counters (scope_kind, scope_key, day, count) VALUES ('source_day', ?, ?, ?)"
+  ).run(limitHash, utcDayString(), GUEST_SOURCE_ISSUE_DAILY_LIMIT - 1);
+
+  const issue100 = await worker.fetch(limitReq.clone(), env);
+  assert.equal(issue100.status, 201);
+  const issue101 = await worker.fetch(limitReq.clone(), env);
+  assert.equal(issue101.status, 429);
+  const issueOtherIp = await worker.fetch(new Request("https://ikimon.life/api/v1/guest/pass/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", "cf-connecting-ip": "203.0.113.56" },
+    body: JSON.stringify({ destinationKind: "place", destinationId: "place-1" }),
+  }), env);
+  assert.equal(issueOtherIp.status, 201);
 
   // Discard pass -> 200 + cleared cookie
   const discardRes = await worker.fetch(new Request("https://ikimon.life/api/v1/guest/pass/discard", {

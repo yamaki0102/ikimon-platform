@@ -5,6 +5,17 @@ type D1Db = Env["OBS_DB"];
 export const GUEST_PASS_COOKIE_NAME = "zukan_guest_pass";
 export const GUEST_PASS_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const DEFAULT_GUEST_DESTINATION_MAX_COUNT = 50;
+export const GUEST_PASS_DAILY_LIMIT = 20;
+export const GUEST_DESTINATION_DAILY_LIMIT = 300;
+export const GUEST_SOURCE_ISSUE_DAILY_LIMIT = 100;
+export const GUEST_OBSERVATION_MAX_PHOTOS = 6;
+export const GUEST_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
+
+export type GuestCounterScopeKind = "pass_day" | "destination_day" | "source_day";
+
+export function utcDayString(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
 
 export type GuestDestination = {
   kind: "place" | "event";
@@ -104,9 +115,70 @@ export async function findActiveGuestPass(db: D1Db, request: Request, now = Date
   return row;
 }
 
+export async function extractGuestIssueSourceHash(request: Request): Promise<string> {
+  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+  const xff = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const raw = cfIp || xff || "unknown";
+  return sha256HexString(`guest-issue-source:${raw}`);
+}
+
+async function incrementDailyCounter(
+  db: D1Db,
+  scopeKind: GuestCounterScopeKind,
+  scopeKey: string,
+  day: string,
+  limit: number
+): Promise<boolean> {
+  await db.prepare(
+    "INSERT OR IGNORE INTO guest_admit_counters (scope_kind, scope_key, day, count) VALUES (?, ?, ?, 0)"
+  ).bind(scopeKind, scopeKey, day).run();
+  const res = await db.prepare(
+    `UPDATE guest_admit_counters
+        SET count = count + 1
+      WHERE scope_kind = ?
+        AND scope_key = ?
+        AND day = ?
+        AND count < ?`
+  ).bind(scopeKind, scopeKey, day, limit).run();
+  return Number((res as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0) === 1;
+}
+
+async function decrementDailyCounter(
+  db: D1Db,
+  scopeKind: GuestCounterScopeKind,
+  scopeKey: string,
+  day: string
+): Promise<void> {
+  await db.prepare(
+    `UPDATE guest_admit_counters
+        SET count = MAX(0, count - 1)
+      WHERE scope_kind = ?
+        AND scope_key = ?
+        AND day = ?`
+  ).bind(scopeKind, scopeKey, day).run();
+}
+
+export async function consumeGuestIssueSourceSlot(
+  db: D1Db,
+  sourceHash: string,
+  options: { now?: number; dailyLimit?: number } = {}
+): Promise<boolean> {
+  const day = utcDayString(options.now ?? Date.now());
+  const limit = options.dailyLimit ?? GUEST_SOURCE_ISSUE_DAILY_LIMIT;
+  return incrementDailyCounter(db, "source_day", sourceHash, day, limit);
+}
+
+export async function releaseGuestIssueSourceSlot(
+  db: D1Db,
+  sourceHash: string,
+  now = Date.now()
+): Promise<void> {
+  await decrementDailyCounter(db, "source_day", sourceHash, utcDayString(now));
+}
+
 export async function issueGuestPass(
   db: D1Db,
-  options: { destination?: GuestDestination | null; now?: number } = {}
+  options: { destination?: GuestDestination | null; sourceHash?: string | null; now?: number } = {}
 ): Promise<{ passId: string; rawToken: string; expiresAt: number }> {
   const now = options.now ?? Date.now();
   const expiresAt = now + GUEST_PASS_TTL_MS;
@@ -114,9 +186,15 @@ export async function issueGuestPass(
   const rawToken = generate256BitToken();
   const tokenHash = await sha256HexString(rawToken);
 
-  await db.prepare(
-    "INSERT INTO guest_passes (pass_id, token_hash, status, revoked_reason, last_used_at, expires_at, created_at) VALUES (?, ?, 'active', NULL, ?, ?, ?)"
-  ).bind(passId, tokenHash, now, expiresAt, now).run();
+  if (options.sourceHash !== undefined) {
+    await db.prepare(
+      "INSERT INTO guest_passes (pass_id, token_hash, status, revoked_reason, last_used_at, expires_at, created_at, issue_source_hash) VALUES (?, ?, 'active', NULL, ?, ?, ?, ?)"
+    ).bind(passId, tokenHash, now, expiresAt, now, options.sourceHash).run();
+  } else {
+    await db.prepare(
+      "INSERT INTO guest_passes (pass_id, token_hash, status, revoked_reason, last_used_at, expires_at, created_at) VALUES (?, ?, 'active', NULL, ?, ?, ?)"
+    ).bind(passId, tokenHash, now, expiresAt, now).run();
+  }
 
   if (options.destination) {
     await db.prepare(
@@ -129,6 +207,27 @@ export async function issueGuestPass(
   }, now);
 
   return { passId, rawToken, expiresAt };
+}
+
+export async function removeGuestDestination(
+  db: D1Db,
+  passId: string,
+  dest: GuestDestination,
+  removedBy: string,
+  now = Date.now()
+): Promise<void> {
+  await db.prepare(
+    `INSERT INTO guest_pass_destinations (id, pass_id, destination_kind, destination_id, created_at, removed_at, removed_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(pass_id, destination_kind, destination_id) DO UPDATE SET
+       removed_at = COALESCE(guest_pass_destinations.removed_at, excluded.removed_at),
+       removed_by = COALESCE(guest_pass_destinations.removed_by, excluded.removed_by)`
+  ).bind(`gpd_${crypto.randomUUID()}`, passId, dest.kind, dest.id, now, now, removedBy).run();
+
+  await appendAuditEvent(db, passId, "destination_removed", "admin", {
+    destination: destinationKey(dest),
+    removedBy,
+  }, now);
 }
 
 export async function revokeGuestPass(
@@ -171,7 +270,7 @@ export async function guestAdmit(
   db: D1Db,
   request: Request,
   dest: GuestDestination,
-  options: { now?: number; defaultMaxCount?: number } = {}
+  options: { now?: number; passDailyLimit?: number; destinationDailyLimit?: number } = {}
 ): Promise<GuestAdmitResult> {
   const now = options.now ?? Date.now();
   const pass = await findActiveGuestPass(db, request, now);
@@ -180,43 +279,46 @@ export async function guestAdmit(
   }
 
   const key = destinationKey(dest);
-  const defaultMax = options.defaultMaxCount ?? DEFAULT_GUEST_DESTINATION_MAX_COUNT;
-  await db.prepare(
-    `INSERT OR IGNORE INTO guest_destination_quotas (destination_key, qr_stopped, max_count, reserved_count, used_count, updated_at)
-     VALUES (?, 0, ?, 0, 0, ?)`
-  ).bind(key, defaultMax, now).run();
-
   const quota = await db.prepare(
-    "SELECT destination_key, qr_stopped, max_count, reserved_count, used_count FROM guest_destination_quotas WHERE destination_key = ? LIMIT 1"
-  ).bind(key).first<{
-    destination_key: string;
-    qr_stopped: number;
-    max_count: number;
-    reserved_count: number;
-    used_count: number;
-  }>();
+    "SELECT qr_stopped FROM guest_destination_quotas WHERE destination_key = ? LIMIT 1"
+  ).bind(key).first<{ qr_stopped: number }>();
 
   if (quota && quota.qr_stopped === 1) {
     return { admitted: false, status: 403, error: "qr_stopped" };
   }
 
-  const reserveRes = await db.prepare(
-    `UPDATE guest_destination_quotas
-        SET reserved_count = reserved_count + 1,
-            updated_at = ?
-      WHERE destination_key = ?
-        AND qr_stopped = 0
-        AND (reserved_count + used_count) < max_count`
-  ).bind(now, key).run();
-  const reservedChanges = Number((reserveRes as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
-  if (reservedChanges === 0) {
-    return { admitted: false, status: 429, error: "destination_quota_exceeded" };
+  const destRow = await db.prepare(
+    "SELECT removed_at FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = ? AND destination_id = ? LIMIT 1"
+  ).bind(pass.pass_id, dest.kind, dest.id).first<{ removed_at: number | null }>();
+  if (destRow && destRow.removed_at !== null) {
+    return { admitted: false, status: 403, error: "destination_removed" };
+  }
+
+  const day = utcDayString(now);
+  const passDailyLimit = options.passDailyLimit ?? GUEST_PASS_DAILY_LIMIT;
+  const destinationDailyLimit = options.destinationDailyLimit ?? GUEST_DESTINATION_DAILY_LIMIT;
+
+  const passOk = await incrementDailyCounter(db, "pass_day", pass.pass_id, day, passDailyLimit);
+  if (!passOk) {
+    return { admitted: false, status: 429, error: "pass_daily_limit_exceeded" };
+  }
+
+  const destOk = await incrementDailyCounter(db, "destination_day", key, day, destinationDailyLimit);
+  if (!destOk) {
+    await decrementDailyCounter(db, "pass_day", pass.pass_id, day);
+    return { admitted: false, status: 429, error: "destination_daily_limit_exceeded" };
   }
 
   const reservationId = `gres_${crypto.randomUUID()}`;
-  await db.prepare(
-    "INSERT INTO guest_slot_reservations (reservation_id, pass_id, destination_key, status, created_at) VALUES (?, ?, ?, 'reserved', ?)"
-  ).bind(reservationId, pass.pass_id, key, now).run();
+  try {
+    await db.prepare(
+      "INSERT INTO guest_slot_reservations (reservation_id, pass_id, destination_key, status, created_at) VALUES (?, ?, ?, 'reserved', ?)"
+    ).bind(reservationId, pass.pass_id, key, now).run();
+  } catch (error) {
+    await decrementDailyCounter(db, "destination_day", key, day).catch(() => undefined);
+    await decrementDailyCounter(db, "pass_day", pass.pass_id, day).catch(() => undefined);
+    throw error;
+  }
 
   await db.prepare(
     "INSERT OR IGNORE INTO guest_pass_destinations (id, pass_id, destination_kind, destination_id, created_at) VALUES (?, ?, ?, ?, ?)"
@@ -238,22 +340,13 @@ export async function guestAdmit(
 export async function commitGuestReservation(
   db: D1Db,
   reservationId: string,
-  destKey: string,
-  now = Date.now()
+  _destKey?: string,
+  _now = Date.now()
 ): Promise<boolean> {
   const res = await db.prepare(
     "UPDATE guest_slot_reservations SET status = 'used' WHERE reservation_id = ? AND status = 'reserved'"
   ).bind(reservationId).run();
   const changes = Number((res as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
-  if (changes === 1) {
-    await db.prepare(
-      `UPDATE guest_destination_quotas
-          SET reserved_count = MAX(0, reserved_count - 1),
-              used_count = used_count + 1,
-              updated_at = ?
-        WHERE destination_key = ?`
-    ).bind(now, destKey).run();
-  }
   return changes === 1;
 }
 
@@ -261,19 +354,21 @@ export async function releaseGuestReservation(
   db: D1Db,
   reservationId: string,
   destKey: string,
-  now = Date.now()
+  _now = Date.now()
 ): Promise<boolean> {
   const res = await db.prepare(
     "UPDATE guest_slot_reservations SET status = 'released' WHERE reservation_id = ? AND status = 'reserved'"
   ).bind(reservationId).run();
   const changes = Number((res as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0);
   if (changes === 1) {
-    await db.prepare(
-      `UPDATE guest_destination_quotas
-          SET reserved_count = MAX(0, reserved_count - 1),
-              updated_at = ?
-        WHERE destination_key = ?`
-    ).bind(now, destKey).run();
+    const row = await db.prepare(
+      "SELECT pass_id, destination_key, created_at FROM guest_slot_reservations WHERE reservation_id = ? LIMIT 1"
+    ).bind(reservationId).first<{ pass_id: string; destination_key: string; created_at: number }>();
+    if (row) {
+      const day = utcDayString(row.created_at);
+      await decrementDailyCounter(db, "pass_day", row.pass_id, day);
+      await decrementDailyCounter(db, "destination_day", row.destination_key || destKey, day);
+    }
   }
   return changes === 1;
 }

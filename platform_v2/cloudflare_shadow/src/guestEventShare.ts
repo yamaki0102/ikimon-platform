@@ -33,7 +33,7 @@ async function checkEventParticipantOrOrganizer(
   const pass = await findActiveGuestPass(db, request);
   if (pass) {
     const dest = await db.prepare(
-      "SELECT 1 AS ok FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'event' AND destination_id = ? LIMIT 1"
+      "SELECT 1 AS ok FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'event' AND destination_id = ? AND removed_at IS NULL LIMIT 1"
     ).bind(pass.pass_id, eventId).first();
     if (dest) {
       return { allowed: true, isOrganizer: false };
@@ -90,7 +90,7 @@ export async function handleSetGuestObservationShareScope(
   }
 
   const hasDest = await env.OBS_DB.prepare(
-    "SELECT 1 AS ok FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'event' AND destination_id = ? LIMIT 1"
+    "SELECT 1 AS ok FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = 'event' AND destination_id = ? AND removed_at IS NULL LIMIT 1"
   ).bind(pass.pass_id, eventId).first();
   if (!hasDest) {
     return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
