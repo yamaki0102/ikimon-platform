@@ -103,7 +103,7 @@ test("J4: つなぎの取り消し確認が出て、取り消すと図鑑から�
   assert.match(pageHtml, />やめる</);
 
   const lib = await worker.fetch(new Request(`${base}/ja/library`, { headers: { cookie } }), env);
-  assert.match(await lib.text(), /library\/link\/cancel\?group=/);
+  assert.match(await lib.text(), /library\/link\/cancel\?obs=o1/);
 
   const cross = await worker.fetch(post(cookie, "cancel", { group: GROUP }, "https://evil.example"), env);
   assert.equal(cross.status, 403);
@@ -115,6 +115,22 @@ test("J4: つなぎの取り消し確認が出て、取り消すと図鑑から�
 
   const again = await worker.fetch(new Request(`${base}/ja/library/link/cancel?group=${encodeURIComponent(GROUP)}`, { headers: { cookie } }), env);
   assert.equal(again.status, 302);
+});
+
+test("J4: 旧表のみ掲載中でもobs指定で取り消せ、新表のpublished=0が旧表の1に勝つ", async () => {
+  const { env, core, store, cookie } = setup();
+  core.prepare("DELETE FROM zukan_observation_publications").run();
+  core.prepare("INSERT INTO zukan_book_publications VALUES (?,?,?,?,?,?)").run(GROUP, "u1", "連理の木の下で", JSON.stringify(["o1"]), 1, 1);
+  store.set("zukan-link-ledger/u1/obs/o1.json", "{}");
+
+  const done = await worker.fetch(post(cookie, "cancel", { obs: "o1" }), env);
+  assert.equal(done.status, 303);
+  assert.equal((core.prepare("SELECT published FROM zukan_observation_publications WHERE user_id = 'u1' AND observation_id = 'o1'").get() as { published: number }).published, 0);
+  assert.equal((core.prepare("SELECT published FROM zukan_book_publications WHERE group_key = ?").get(GROUP) as { published: number }).published, 1);
+  assert.equal(store.size, 0);
+
+  const libHtml = await (await worker.fetch(new Request(`${base}/ja/library`, { headers: { cookie } }), env)).text();
+  assert.match(libHtml, /data-library-status="private"/);
 });
 
 test("J5: 共有リンクを期間つきで作り、誰でも開け、期限が過ぎると開けない", async () => {

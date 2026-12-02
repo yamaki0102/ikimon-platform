@@ -300,7 +300,7 @@ test("PR2: toggle to private removes readmodel and zukan layer entry; toggle bac
   }), env);
   assert.equal(pubRes.status, 200);
   assert.equal((coreSqlite.prepare("SELECT published FROM zukan_observation_publications WHERE observation_id = ?").get("pr2-toggle") as { published: number } | undefined)?.published, 1);
-  assert.equal((coreSqlite.prepare("SELECT published FROM zukan_book_publications WHERE group_key = ?").get("2026-12-01__place-1") as { published: number } | undefined)?.published, 1);
+  assert.equal((coreSqlite.prepare("SELECT COUNT(*) AS n FROM zukan_book_publications").get() as { n: number }).n, 0);
 
   // Toggle to private ("自分のみに戻す")
   const fdPriv = new FormData();
@@ -315,7 +315,7 @@ test("PR2: toggle to private removes readmodel and zukan layer entry; toggle bac
   assert.equal(privRes.status, 303);
   assert.equal(obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("pr2-toggle"), undefined);
   assert.equal((coreSqlite.prepare("SELECT published FROM zukan_observation_publications WHERE observation_id = ?").get("pr2-toggle") as { published: number } | undefined)?.published, 0);
-  assert.equal((coreSqlite.prepare("SELECT published FROM zukan_book_publications WHERE group_key = ?").get("2026-12-01__place-1") as { published: number } | undefined)?.published, 0);
+  assert.equal((coreSqlite.prepare("SELECT COUNT(*) AS n FROM zukan_book_publications").get() as { n: number }).n, 0);
 
   // Toggle back to public
   const fdPub = new FormData();
@@ -330,7 +330,7 @@ test("PR2: toggle to private removes readmodel and zukan layer entry; toggle bac
   assert.equal(backPubRes.status, 303);
   assert.equal((obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("pr2-toggle") as { observation_id: string } | undefined)?.observation_id, "pr2-toggle");
   assert.equal((coreSqlite.prepare("SELECT published FROM zukan_observation_publications WHERE observation_id = ?").get("pr2-toggle") as { published: number } | undefined)?.published, 0);
-  assert.equal((coreSqlite.prepare("SELECT published FROM zukan_book_publications WHERE group_key = ?").get("2026-12-01__place-1") as { published: number } | undefined)?.published, 0);
+  assert.equal((coreSqlite.prepare("SELECT COUNT(*) AS n FROM zukan_book_publications").get() as { n: number }).n, 0);
 });
 
 test("PR2: client payloads default to public and UI copy matches specification", () => {

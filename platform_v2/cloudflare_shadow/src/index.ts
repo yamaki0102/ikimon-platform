@@ -186,12 +186,12 @@ import {
   renderGuidePublicPage
 } from "./guideBookingDesk";
 import {
-  ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL,
   ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL,
   loadZukanTopPageData,
   renderZukanTopPage,
   type ZukanTopLang
 } from "./zukanTopPage";
+import { resolveDeterministicObservationPlaceIds } from "./zukanObservationPublicationPlaceBackfill";
 import { GUEST_TOP_V2_FLAG } from "./zukanGuestTopV2";
 const OBSERVATION_CORRECTION_FLAG = "OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
 const PLACE_E_V2_FLAG = "PLACE_E_V2_ENABLED";
@@ -4105,8 +4105,7 @@ export const worker = {
         const body = await readJson<{ groupKey?: unknown; placeId?: unknown; placeName?: unknown; observationIds?: unknown[] }>(request);
         const groupKey = typeof body.groupKey === "string" ? body.groupKey.trim().slice(0, 160) : "";
         const rawPlaceId = typeof body.placeId === "string" ? body.placeId.trim() : "";
-        const placeId = /^[A-Za-z][A-Za-z0-9_-]{2,159}$/u.test(rawPlaceId) ? rawPlaceId : null;
-        const placeName = typeof body.placeName === "string" ? body.placeName.trim().slice(0, 120) : "場所";
+        const explicitPlaceId = /^[A-Za-z][A-Za-z0-9_-]{2,159}$/u.test(rawPlaceId) ? rawPlaceId : null;
         const observationIds = Array.isArray(body.observationIds)
           ? body.observationIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).slice(0, 50)
           : [];
@@ -4119,9 +4118,13 @@ export const worker = {
             return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
           }
         }
+        const resolvedPlaces = explicitPlaceId
+          ? new Map<string, string>()
+          : await resolveDeterministicObservationPlaceIds(env.OBS_DB, observationIds).catch(() => new Map<string, string>());
         const now = Date.now();
         await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
         for (const obsId of observationIds) {
+          const obsPlaceId = explicitPlaceId ?? resolvedPlaces.get(obsId) ?? null;
           await env.CORE_DB.prepare(
             `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
              VALUES (?1, ?2, ?3, ?4, 1, ?5)
@@ -4130,26 +4133,9 @@ export const worker = {
                legacy_group_key = COALESCE(excluded.legacy_group_key, zukan_observation_publications.legacy_group_key),
                published = 1,
                updated_at = excluded.updated_at`
-          ).bind(session.userId, obsId, placeId, groupKey || null, now).run();
+          ).bind(session.userId, obsId, obsPlaceId, groupKey || null, now).run();
         }
-        if (groupKey) {
-          await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-          const existing = await env.CORE_DB.prepare(
-            "SELECT user_id FROM zukan_book_publications WHERE group_key = ?1 LIMIT 1"
-          ).bind(groupKey).first<{ user_id: string }>();
-          if (existing && existing.user_id !== session.userId) {
-            return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
-          }
-          await env.CORE_DB.prepare(
-            `INSERT INTO zukan_book_publications (group_key, user_id, place_name, observation_ids_json, published, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5)
-             ON CONFLICT(group_key) DO UPDATE SET
-               place_name = excluded.place_name,
-               observation_ids_json = excluded.observation_ids_json,
-               published = 1,
-               updated_at = excluded.updated_at`
-          ).bind(groupKey, session.userId, placeName, JSON.stringify(observationIds), now).run();
-        }
+        const placeId = explicitPlaceId ?? (observationIds.length === 1 ? resolvedPlaces.get(observationIds[0]!) ?? null : null);
         return json({ ok: true, published: true, groupKey, placeId, observationIds }, 200, { "cache-control": "no-store" });
       }
 
@@ -4178,23 +4164,54 @@ export const worker = {
         await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
         for (const obsId of observationIds) {
           await env.CORE_DB.prepare(
-            "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND observation_id = ?2"
-          ).bind(session.userId, obsId, now).run();
+            `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
+             VALUES (?1, ?2, NULL, ?3, 0, ?4)
+             ON CONFLICT(user_id, observation_id) DO UPDATE SET
+               published = 0,
+               updated_at = excluded.updated_at`
+          ).bind(session.userId, obsId, groupKey || null, now).run();
         }
         if (groupKey) {
+          if (observationIds.length === 0) {
+            const ownRow = await env.CORE_DB.prepare(
+              "SELECT observation_id FROM zukan_observation_publications WHERE user_id = ?1 AND legacy_group_key = ?2 LIMIT 1"
+            ).bind(session.userId, groupKey).first<{ observation_id: string }>().catch(() => null);
+            const ownLegacy = ownRow
+              ? null
+              : await env.CORE_DB.prepare(
+                  "SELECT observation_ids_json FROM zukan_book_publications WHERE group_key = ?1 AND user_id = ?2 LIMIT 1"
+                ).bind(groupKey, session.userId).first<{ observation_ids_json: string | null }>().catch(() => null);
+            if (!ownRow && ownLegacy?.observation_ids_json) {
+              try {
+                const parsed = JSON.parse(ownLegacy.observation_ids_json) as unknown;
+                if (Array.isArray(parsed)) {
+                  for (const item of parsed) {
+                    if (typeof item === "string" && item.trim()) {
+                      await env.CORE_DB.prepare(
+                        `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
+                         VALUES (?1, ?2, NULL, ?3, 0, ?4)
+                         ON CONFLICT(user_id, observation_id) DO UPDATE SET
+                           published = 0,
+                           updated_at = excluded.updated_at`
+                      ).bind(session.userId, item.trim(), groupKey, now).run();
+                    }
+                  }
+                }
+              } catch {
+              }
+            }
+            if (!ownRow && !ownLegacy) {
+              const otherRow = await env.CORE_DB.prepare(
+                "SELECT user_id FROM zukan_observation_publications WHERE legacy_group_key = ?1 AND user_id <> ?2 LIMIT 1"
+              ).bind(groupKey, session.userId).first<{ user_id: string }>().catch(() => null);
+              if (otherRow) {
+                return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+              }
+            }
+          }
           await env.CORE_DB.prepare(
             "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND legacy_group_key = ?2"
           ).bind(session.userId, groupKey, now).run();
-          await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-          const existing = await env.CORE_DB.prepare(
-            "SELECT user_id FROM zukan_book_publications WHERE group_key = ?1 LIMIT 1"
-          ).bind(groupKey).first<{ user_id: string }>();
-          if (existing && existing.user_id !== session.userId) {
-            return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
-          }
-          await env.CORE_DB.prepare(
-            "UPDATE zukan_book_publications SET published = 0, updated_at = ?2 WHERE group_key = ?1 AND user_id = ?3"
-          ).bind(groupKey, now, session.userId).run();
         }
         return json({ ok: true, published: false, groupKey, observationIds }, 200, { "cache-control": "no-store" });
       }
@@ -4567,9 +4584,12 @@ export const worker = {
         const session = await readCompatibleSession(request, env).catch(() => null);
         const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
         const groupKey = url.searchParams.get("group") ?? "";
-        if (nativePathname === "/library/group" && groupKey && session && !session.banned && libraryV2On(env, session)) {
+        const obsKey = url.searchParams.get("obs") ?? "";
+        if (nativePathname === "/library/group" && (groupKey || obsKey) && session && !session.banned && libraryV2On(env, session)) {
           const v2 = await loadUserLibraryV2Data(env, session.userId, "", { limit: 200 });
-          const visit = v2.visits.find((v) => v.visitKey === groupKey) ?? null;
+          const visit = (obsKey ? v2.visits.find((v) => v.observationIds.includes(obsKey)) : null)
+            ?? (groupKey ? v2.visits.find((v) => v.visitKey === groupKey) : null)
+            ?? null;
           if (visit) {
             const cspNonce = createHtmlCspNonce();
             const body = request.method === "HEAD" ? null : renderLibraryV2VisitDetailPage(visit, { lang, displayName: session.displayName, cspNonce });
@@ -28257,23 +28277,13 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
   if (action === "set_visibility" && form.get("visibility") === "private" && env.CORE_DB) {
     const now = Date.now();
     await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
-    const pubGroups = await env.CORE_DB.prepare(
-      "SELECT DISTINCT legacy_group_key FROM zukan_observation_publications WHERE user_id = ?1 AND observation_id = ?2 AND published = 1 AND legacy_group_key IS NOT NULL"
-    ).bind(session.userId, recordId).all<{ legacy_group_key: string }>().catch(() => ({ results: [] }));
     await env.CORE_DB.prepare(
-      "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND observation_id = ?2"
+      `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
+       VALUES (?1, ?2, NULL, NULL, 0, ?3)
+       ON CONFLICT(user_id, observation_id) DO UPDATE SET
+         published = 0,
+         updated_at = excluded.updated_at`
     ).bind(session.userId, recordId, now).run();
-    for (const group of pubGroups.results ?? []) {
-      const remaining = await env.CORE_DB.prepare(
-        "SELECT COUNT(*) AS count FROM zukan_observation_publications WHERE user_id = ?1 AND legacy_group_key = ?2 AND published = 1"
-      ).bind(session.userId, group.legacy_group_key).first<{ count: number }>().catch(() => ({ count: 0 }));
-      if ((remaining?.count ?? 0) === 0) {
-        await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-        await env.CORE_DB.prepare(
-          "UPDATE zukan_book_publications SET published = 0, updated_at = ?2 WHERE group_key = ?1 AND user_id = ?3"
-        ).bind(group.legacy_group_key, now, session.userId).run();
-      }
-    }
   }
   if (refreshVisibility) await refreshPublicReadmodel(recordId, env);
   if (publicVisibilityRequested) {

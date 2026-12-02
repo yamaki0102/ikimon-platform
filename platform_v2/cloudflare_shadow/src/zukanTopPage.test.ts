@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { loadZukanTopPageData, renderZukanTopPage, type ZukanTopPageData } from "./zukanTopPage";
+import type { Env } from "./core/env";
+import { loadUserLibraryData, loadZukanTopPageData, renderZukanTopPage, type ZukanTopPageData } from "./zukanTopPage";
 
 const emptyEventsBaseData: ZukanTopPageData = {
   heroPhotos: [
@@ -246,4 +248,66 @@ test("guest top v2 renders in English for en/es/pt-br with invite-only wording a
     assert.equal((html.match(/<span class="zg2-dev-badge">In development<\/span>/g) ?? []).length, 4);
   }
   assert.match(ja, /順番待ちに登録する/);
+});
+
+test("loadUserLibraryData keys year-ago comparison by placeId instead of placeName and isolates unplaced groupKeys per user", async (t) => {
+  const obs = new DatabaseSync(":memory:");
+  const core = new DatabaseSync(":memory:");
+  t.after(() => {
+    obs.close();
+    core.close();
+  });
+  obs.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, note TEXT, public_area_label TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, exact_lat REAL, exact_lng REAL);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT, asset_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, public_profile_status TEXT NOT NULL);
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, field_id TEXT NOT NULL);
+  `);
+  obs.prepare("INSERT INTO places VALUES (?,?,?)").run("plc_north", "中央公園", "published");
+  obs.prepare("INSERT INTO places VALUES (?,?,?)").run("plc_south", "中央公園", "published");
+
+  const insObs = obs.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, taxon_label, public_area_label, visibility) VALUES (?,?,?,?,?,?)");
+  const insAsset = obs.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?,?,?,?)");
+  const add = (id: string, uid: string, at: string, area: string | null, placeId?: string) => {
+    insObs.run(id, uid, at, "カワセミ", area, "public");
+    insAsset.run(`a-${id}`, id, "image/jpeg", "uploaded", `derived/${id}/display.webp`, at, "{}", "scrubbed", at, at);
+    if (placeId) obs.prepare("INSERT INTO civic_observation_contexts VALUES (?,?)").run(id, placeId);
+  };
+
+  add("o-north-2025", "u1", "2025-11-20T09:00:00Z", "浜松市北区", "plc_north");
+  add("o-north-2026", "u1", "2026-11-20T09:00:00Z", "中央公園エリア", "plc_north");
+  add("o-south-2026", "u1", "2026-11-21T09:00:00Z", "中央公園", "plc_south");
+  add("o-noloc-2025", "u1", "2025-11-22T09:00:00Z", null);
+  add("o-noloc-2026", "u1", "2026-11-22T09:00:00Z", null);
+  add("o-u2-noloc", "u2", "2026-11-22T09:00:00Z", null);
+
+  const d1 = (sqlite: DatabaseSync) => ({
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+        async first<T>() { return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null; },
+        async run() { sqlite.prepare(query).run(...(values as never[])); return { success: true }; },
+      };
+      return stmt;
+    },
+  });
+  const env = { OBS_DB: d1(obs), CORE_DB: d1(core) } as unknown as Env;
+
+  const u1 = await loadUserLibraryData(env, "u1");
+  assert.equal(u1.yearPairs.length, 1);
+  assert.equal(u1.yearPairs[0]!.placeId, "plc_north");
+  assert.deepEqual(
+    u1.yearPairs[0]!.photos.map((p) => p.observationId),
+    ["o-north-2025", "o-north-2026"],
+  );
+
+  const u2 = await loadUserLibraryData(env, "u2");
+  const u1NoLocGroup = u1.groups.find((g) => g.photos.some((p) => p.observationId === "o-noloc-2026"))!;
+  const u2NoLocGroup = u2.groups.find((g) => g.photos.some((p) => p.observationId === "o-u2-noloc"))!;
+  assert.notEqual(u1NoLocGroup.groupKey, u2NoLocGroup.groupKey);
+  assert.doesNotMatch(u1NoLocGroup.groupKey, /身近な場所/);
+  assert.match(u1NoLocGroup.groupKey, /^2026-11-22__u_[0-9a-f]{16}__o_o-noloc-2026$/);
 });

@@ -723,3 +723,67 @@ test("library v2 loads every photo of a record: 4 small thumbs + +1, day count e
   assert.match(html, /data:image\/svg\+xml/);
   assert.match(html, /<script nonce="n1">\(function\(\)\{function m\(i\)\{i\.classList\.add\("zv2l-imgfail"\)/);
 });
+
+test("library v2 prioritizes zukan_observation_publications published=0 over stale legacy zukan_book_publications published=1", async (t) => {
+  const { loadUserLibraryV2Data } = await import("./zukanLibraryV2");
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, note TEXT, exact_lat REAL, exact_lng REAL, public_area_label TEXT, visibility TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, duration_ms INTEGER, processing_state TEXT, public_derivative_key TEXT, uploaded_at TEXT);
+    CREATE TABLE zukan_book_publications (group_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, place_name TEXT, observation_ids_json TEXT, published INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL);
+    CREATE TABLE zukan_observation_publications (user_id TEXT NOT NULL, observation_id TEXT NOT NULL, place_id TEXT, legacy_group_key TEXT, published INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, observation_id));
+  `);
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, public_area_label, visibility) VALUES (?,?,?,?,?)").run("o-unpub", "u1", "2026-11-25T10:00:00+09:00", "佐鳴湖", "public");
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, public_area_label, visibility) VALUES (?,?,?,?,?)").run("o-legacy-only", "u1", "2026-11-24T10:00:00+09:00", "常磐公園", "public");
+  sqlite.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?)").run("a1", "o-unpub", "image/webp", null, "uploaded", "derived/o-unpub/display.webp", "2026-11-25T01:00:00Z");
+  sqlite.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?)").run("a2", "o-legacy-only", "image/webp", null, "uploaded", "derived/o-legacy-only/display.webp", "2026-11-24T01:00:00Z");
+  sqlite.prepare("INSERT INTO zukan_book_publications VALUES (?,?,?,?,?,?)").run("2026-11-25__佐鳴湖", "u1", "佐鳴湖", JSON.stringify(["o-unpub"]), 1, 100);
+  sqlite.prepare("INSERT INTO zukan_observation_publications VALUES (?,?,?,?,?,?)").run("u1", "o-unpub", null, "2026-11-25__佐鳴湖", 0, 200);
+  sqlite.prepare("INSERT INTO zukan_book_publications VALUES (?,?,?,?,?,?)").run("2026-11-24__常磐公園", "u1", "常磐公園", JSON.stringify(["o-legacy-only"]), 1, 100);
+
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+      };
+      return stmt;
+    },
+  } as unknown as Env["OBS_DB"];
+  const env = { OBS_DB: db, CORE_DB: db } as unknown as Env;
+  const { visits } = await loadUserLibraryV2Data(env, "u1");
+  const unpublishedVisit = visits.find((v) => v.observationIds.includes("o-unpub"));
+  const legacyOnlyVisit = visits.find((v) => v.observationIds.includes("o-legacy-only"));
+  assert.ok(unpublishedVisit);
+  assert.ok(legacyOnlyVisit);
+  assert.equal(unpublishedVisit!.zukanPublished, false);
+  assert.equal(legacyOnlyVisit!.zukanPublished, true);
+});
+
+test("groupObservationsIntoVisitsV2 scopes visitKey by user and observationId when placeId is null without placeName strings", () => {
+  const baseItem: LibraryV2ObservationInput = {
+    observationId: "obs-noplace-1",
+    observedAt: "2026-11-25T09:00:00+09:00",
+    placeId: null,
+    placeName: "佐鳴湖",
+    areaLabel: "佐鳴湖",
+    lat: 34.7,
+    lng: 137.7,
+    reportTitle: null,
+    reportBody: null,
+    mediaKind: "photo",
+    photoUrl: "/derived/x/display.webp",
+    durationMs: null,
+    visibility: "private",
+    zukanPublished: false,
+    eventSession: null,
+  };
+  const vA = groupObservationsIntoVisitsV2([baseItem], { userId: "user-a" })[0]!;
+  const vB = groupObservationsIntoVisitsV2([{ ...baseItem, observationId: "obs-noplace-2" }], { userId: "user-b" })[0]!;
+  assert.notEqual(vA.visitKey, vB.visitKey);
+  assert.doesNotMatch(vA.visitKey, /佐鳴湖|%E4%BD%90/);
+  assert.match(vA.visitKey, /^2026-11-25__u_[0-9a-f]{16}__o_obs-noplace-1$/);
+  assert.match(vB.visitKey, /^2026-11-25__u_[0-9a-f]{16}__o_obs-noplace-2$/);
+});
