@@ -117,7 +117,6 @@ import {
   ensureOtayoriTable,
   normalizeOtayoriStatus,
   purgeExpiredOtayoriLetters,
-  renderOtayoriPage,
   sanitizeOtayoriPagePath,
   shouldNotifyOtayoriStatus,
   type OtayoriLetterRow,
@@ -126,6 +125,11 @@ import {
   handleOtayoriInboxRoute,
   runScheduledOtayoriPurge,
 } from "./otayoriInbox";
+import {
+  loadOtayoriScreenData,
+  renderOtayoriScreenPage,
+  type OtayoriScreenLang,
+} from "./otayoriScreen";
 import {
   handleNocosilOutcomeUsageApi,
   listNocosilOutcomeUsagesForPlace,
@@ -40216,37 +40220,19 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
 
 async function handleOtayoriPageRequest(request: Request, url: URL, env: Env): Promise<Response> {
   const session = await readCompatibleSession(request, env).catch(() => null);
-  const lang = publicLangFromPath(url.pathname) ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja";
-  let letters: OtayoriLetterRow[] = [];
-  if (session && !session.banned) {
-    try {
-      await ensureOtayoriTable(env.CORE_DB);
-      const res = await env.CORE_DB.prepare(
-        `SELECT letter_id, user_id, sender_name, body, page_path, status, reply_text, replied_at, created_at, updated_at
-           FROM zukan_otayori_letters
-          WHERE user_id = ?
-          ORDER BY created_at DESC
-          LIMIT 50`
-      ).bind(session.userId).all<OtayoriLetterRow>();
-      letters = res.results ?? [];
-    } catch {
-      letters = [];
-    }
-  }
-  return html(
-    renderOtayoriPage({
-      lang,
-      authenticated: Boolean(session && !session.banned),
-      letters,
-      fromPath: sanitizeOtayoriPagePath(url.searchParams.get("from")),
-      sent: url.searchParams.get("sent") === "1",
-      deleted: url.searchParams.get("deleted") === "1",
-      error: url.searchParams.get("error"),
-      displayName: session && !session.banned ? session.displayName : null,
-    }),
-    200,
-    { "cache-control": "private, no-store" }
-  );
+  const rawLang = publicLangFromPath(url.pathname) ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja";
+  const lang: OtayoriScreenLang = rawLang === "en" || rawLang === "es" || rawLang === "pt-br" ? rawLang : "ja";
+  const data = await loadOtayoriScreenData({ env, url, lang, session });
+  const nonce = createHtmlCspNonce();
+  const rendered = renderOtayoriScreenPage({ ...data, nonce });
+  const body = applyCspNonceToHtmlScripts(rendered, nonce);
+  const response = html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "private, no-store",
+  });
+  return request.method !== "GET"
+    ? new Response(null, { status: response.status, headers: response.headers })
+    : response;
 }
 
 async function handleCreateOtayoriRequest(request: Request, env: Env): Promise<Response> {
