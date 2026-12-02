@@ -14,10 +14,25 @@ export type PublicLocationDisclosure =
       radiusM: number;
       radiusLabelJa: string;
       coarsenedByProtection: boolean;
+      dateJst: string | null;
+      placeName: string | null;
+      policyVersion: string | null;
     }
-  | { status: "withheld"; reason: WithheldReason };
+  | {
+      status: "withheld";
+      reason: WithheldReason;
+      dateJst: string | null;
+      placeName: string | null;
+      policyVersion: string | null;
+    };
 
 const RADIUS_TIERS_M = [100, 250, 500, 800, 1500, 3000, 5000, 8000, 12000, 20000, 50000, 100000] as const;
+const PREFECTURE_LABEL_RE = /^(?:東京都|北海道|京都府|大阪府|.+県)$/u;
+
+export function formatPublicLocationPolicyVersion(gateVersion: number, listVersion?: string | null): string {
+  const list = (listVersion ?? "").trim();
+  return list ? `gate-v${gateVersion}/${list}` : `gate-v${gateVersion}`;
+}
 
 export function cellGridDeg(publicCell: string): 0.01 | 0.1 | null {
   const raw = publicCell.replace(/^cell:/, "");
@@ -47,17 +62,23 @@ export function disclosePublicLocation(input: {
   observedAt: string;
   nowMs: number;
   protection?: LocationProtection;
+  placeName?: string | null;
+  policyVersion?: string | null;
 }): PublicLocationDisclosure {
   const protection = input.protection ?? "none";
+  const dateJst = publicDateJst(input.observedAt);
+  const policyVersion = (input.policyVersion ?? "").trim() || null;
   const cell = (input.publicCell ?? "").trim();
-  if (!cell || cell === "hidden") return { status: "withheld", reason: "hidden" };
-  if (isLocationDelayed24Hours(input.observedAt, input.nowMs)) return { status: "withheld", reason: "delayed" };
+  if (!cell || cell === "hidden") return { status: "withheld", reason: "hidden", dateJst, placeName: null, policyVersion };
+  if (isLocationDelayed24Hours(input.observedAt, input.nowMs)) return { status: "withheld", reason: "delayed", dateJst, placeName: null, policyVersion };
   const grid = cellGridDeg(cell);
   const [latRaw, lngRaw] = cell.replace(/^cell:/, "").split(",");
   const lat = Number(latRaw);
   const lng = Number(lngRaw);
-  if (!grid || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return { status: "withheld", reason: "unparseable" };
-  if (protection === "withhold") return { status: "withheld", reason: "protected_withhold" };
+  if (!grid || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return { status: "withheld", reason: "unparseable", dateJst, placeName: null, policyVersion };
+  }
+  if (protection === "withhold") return { status: "withheld", reason: "protected_withhold", dateJst, placeName: null, policyVersion };
   let gridDeg: 0.01 | 0.1 = grid;
   let centerLat = lat;
   let centerLng = lng;
@@ -69,6 +90,10 @@ export function disclosePublicLocation(input: {
     coarsened = true;
   }
   const radiusM = publicRadiusM(centerLat, centerLng, gridDeg);
+  const rawPlaceName = (input.placeName ?? "").trim() || null;
+  const placeName = protection === "coarse"
+    ? (rawPlaceName && PREFECTURE_LABEL_RE.test(rawPlaceName) ? rawPlaceName : null)
+    : rawPlaceName;
   return {
     status: "point",
     cell: `cell:${centerLat.toFixed(gridDeg === 0.1 ? 1 : 2)},${centerLng.toFixed(gridDeg === 0.1 ? 1 : 2)}`,
@@ -79,6 +104,9 @@ export function disclosePublicLocation(input: {
     radiusM,
     radiusLabelJa: radiusLabelJa(radiusM),
     coarsenedByProtection: coarsened,
+    dateJst,
+    placeName,
+    policyVersion,
   };
 }
 
