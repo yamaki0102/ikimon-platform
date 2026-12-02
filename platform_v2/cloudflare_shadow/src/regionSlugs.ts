@@ -56,13 +56,13 @@ export function labelToSlugPath(label: string): string | null {
   return currentLabelIndex.get(label)?.path ?? null;
 }
 
-export function regionPath(lang: string, labelOrCode: string, suffix: "" | "/species" | "/invasive" | "/events" | "/places" = ""): string {
+export function regionPath(lang: string, labelOrCode: string, suffix: "" | "/species" | "/invasive" | "/events" | "/places" | "/jobs" = ""): string {
   const prefix = `/${lang}`;
   const slugPath = labelToSlugPath(labelOrCode) ?? currentCodeIndex.get(labelOrCode) ?? null;
   return slugPath ? `${prefix}/regions/${slugPath}${suffix}` : `${prefix}/regions/${encodeURIComponent(labelOrCode)}${suffix}`;
 }
 
-export function regionPathNoLang(label: string, suffix: "" | "/species" | "/invasive" | "/events" | "/places" = ""): string {
+export function regionPathNoLang(label: string, suffix: "" | "/species" | "/invasive" | "/events" | "/places" | "/jobs" = ""): string {
   const slugPath = labelToSlugPath(label);
   return slugPath ? `/regions/${slugPath}${suffix}` : `/regions/${encodeURIComponent(label)}${suffix}`;
 }
