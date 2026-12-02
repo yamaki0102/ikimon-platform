@@ -26,6 +26,10 @@ export const PLACE_V4_PROPOSAL_TYPES = [
 export type PlaceV4ProposalType = (typeof PLACE_V4_PROPOSAL_TYPES)[number];
 const LIGHT_PROPOSAL_TYPES = new Set<PlaceV4ProposalType>(["classification", "typo"]);
 const ALL_PROPOSAL_TYPES = new Set<string>(PLACE_V4_PROPOSAL_TYPES);
+export const PLACE_V4_PROPOSAL_STATUSES = ["pending", "applied", "dismissed"] as const;
+export const PLACE_V4_PROPOSAL_DECISIONS = ["applied", "dismissed"] as const;
+const VALID_PROPOSAL_STATUSES = new Set<string>(PLACE_V4_PROPOSAL_STATUSES);
+const VALID_PROPOSAL_DECISIONS = new Set<string>(PLACE_V4_PROPOSAL_DECISIONS);
 const PHONE_KEYS = new Set(["phone", "tel", "telephone", "phone_number", "phonenumber"]);
 const OWNER_CATEGORY_SOURCES = new Set(["human", "manual", "owner"]);
 const EVIDENCE_KINDS = new Set(["on_site", "official", "my_record"]);
@@ -264,6 +268,219 @@ function sanitizeProposalPayload(
   if (!proposedValue) return { ok: false, status: 400, error: "invalid_proposal_payload" };
   const currentValue = cleanStr(rawObj.currentValue, 300);
   return { ok: true, fields: { proposedValue, ...(currentValue ? { currentValue } : {}), ...(note ? { note } : {}) } };
+}
+
+async function isActivePlaceManager(
+  db: Env["OBS_DB"],
+  placeId: string,
+  userId: string,
+  nowIso: string,
+): Promise<boolean> {
+  try {
+    const hit = await db
+      .prepare(
+        `SELECT 1 AS hit
+           FROM field_managers
+          WHERE field_id = ?
+            AND user_id = ?
+            AND role IN ('owner', 'steward')
+            AND (expires_at IS NULL OR expires_at > ?)
+          LIMIT 1`,
+      )
+      .bind(placeId, userId, nowIso)
+      .first<{ hit: number }>();
+    return Boolean(hit);
+  } catch {
+    return false;
+  }
+}
+
+async function findVisiblePlace(
+  db: Env["OBS_DB"],
+  placeId: string,
+): Promise<{ place_id: string; public_profile_status: string; superseded_by_place_id: string | null } | null> {
+  const place = await db
+    .prepare("SELECT place_id, public_profile_status, superseded_by_place_id FROM places WHERE place_id = ? LIMIT 1")
+    .bind(placeId)
+    .first<{ place_id: string; public_profile_status: string; superseded_by_place_id: string | null }>()
+    .catch(() => null);
+  if (!place || place.superseded_by_place_id || place.public_profile_status === "private") {
+    return null;
+  }
+  return place;
+}
+
+export async function handleListPlaceV4CorrectionProposals(
+  placeId: string,
+  url: URL,
+  session: { userId: string; banned?: boolean },
+  env: Env,
+  now: Date = new Date(),
+): Promise<Response> {
+  const fail = (status: number, error: string) =>
+    json({ ok: false, error }, status, { "cache-control": "no-store" });
+
+  const place = await findVisiblePlace(env.OBS_DB, placeId);
+  if (!place) {
+    return fail(404, "place_not_found");
+  }
+
+  const rawStatusParam = url.searchParams.get("proposal_status") || url.searchParams.get("status");
+  const statusFilter = rawStatusParam != null && rawStatusParam.trim() !== ""
+    ? normalizeOptionalText(rawStatusParam)
+    : null;
+  if (statusFilter && !VALID_PROPOSAL_STATUSES.has(statusFilter)) {
+    return fail(400, "invalid_proposal_status");
+  }
+
+  const nowIso = now.toISOString();
+  const isManager = await isActivePlaceManager(env.OBS_DB, placeId, session.userId, nowIso);
+
+  const conditions = ["place_id = ?"];
+  const params: string[] = [placeId];
+  if (!isManager) {
+    conditions.push("proposer_user_id = ?");
+    params.push(session.userId);
+  }
+  if (statusFilter) {
+    conditions.push("proposal_status = ?");
+    params.push(statusFilter);
+  }
+
+  const res = await env.OBS_DB
+    .prepare(
+      `SELECT proposal_id, proposal_type, proposed_payload_json, proposal_status, review_note, reviewed_at, created_at
+         FROM place_correction_proposals
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 100`,
+    )
+    .bind(...params)
+    .all<{
+      proposal_id: string;
+      proposal_type: string;
+      proposed_payload_json: string;
+      proposal_status: string;
+      review_note: string | null;
+      reviewed_at: string | null;
+      created_at: string;
+    }>();
+
+  const proposals = (res.results ?? []).map((row) => ({
+    proposal_id: String(row.proposal_id),
+    proposal_type: String(row.proposal_type),
+    proposed_payload_json: String(row.proposed_payload_json),
+    proposal_status: String(row.proposal_status),
+    review_note: row.review_note == null ? null : String(row.review_note),
+    reviewed_at: row.reviewed_at == null ? null : String(row.reviewed_at),
+    created_at: String(row.created_at),
+  }));
+
+  return json({ ok: true, proposals }, 200, { "cache-control": "no-store" });
+}
+
+export async function handleDecidePlaceV4CorrectionProposal(
+  placeId: string,
+  proposalId: string,
+  request: Request,
+  session: { userId: string; banned?: boolean },
+  env: Env,
+  now: Date = new Date(),
+): Promise<Response> {
+  const fail = (status: number, error: string) =>
+    json({ ok: false, error }, status, { "cache-control": "no-store" });
+
+  const place = await findVisiblePlace(env.OBS_DB, placeId);
+  if (!place) {
+    return fail(404, "place_not_found");
+  }
+
+  const nowIso = now.toISOString();
+  const isManager = await isActivePlaceManager(env.OBS_DB, placeId, session.userId, nowIso);
+  if (!isManager) {
+    return fail(403, "place_manager_required");
+  }
+
+  const body = await request.json().catch(() => null) as {
+    decision?: unknown;
+    note?: unknown;
+  } | null;
+
+  const rawDecision = normalizeOptionalText(body?.decision);
+  if (!rawDecision || !VALID_PROPOSAL_DECISIONS.has(rawDecision)) {
+    return fail(400, "invalid_decision");
+  }
+  const decision = rawDecision as "applied" | "dismissed";
+
+  const reviewNote = cleanStr(body?.note, 500);
+  if (decision === "dismissed" && !reviewNote) {
+    return fail(400, "review_note_required");
+  }
+
+  const existing = await env.OBS_DB
+    .prepare(
+      `SELECT proposal_id, place_id, proposal_type, proposed_payload_json, proposal_status, created_at
+         FROM place_correction_proposals
+        WHERE proposal_id = ? AND place_id = ?
+        LIMIT 1`,
+    )
+    .bind(proposalId, placeId)
+    .first<{
+      proposal_id: string;
+      place_id: string;
+      proposal_type: string;
+      proposed_payload_json: string;
+      proposal_status: string;
+      created_at: string;
+    }>()
+    .catch(() => null);
+
+  if (!existing) {
+    return fail(404, "proposal_not_found");
+  }
+  if (existing.proposal_status !== "pending") {
+    return fail(409, "proposal_already_decided");
+  }
+
+  const updateResult = await env.OBS_DB
+    .prepare(
+      `UPDATE place_correction_proposals
+          SET proposal_status = ?,
+              review_note = ?,
+              reviewed_by_user_id = ?,
+              reviewed_at = ?,
+              updated_at = ?
+        WHERE proposal_id = ?
+          AND place_id = ?
+          AND proposal_status = 'pending'`,
+    )
+    .bind(decision, reviewNote, session.userId, nowIso, nowIso, proposalId, placeId)
+    .run();
+
+  const changes = Number((updateResult as { meta?: { changes?: number | bigint } })?.meta?.changes ?? 0);
+  if (changes === 0) {
+    return fail(409, "proposal_already_decided");
+  }
+
+  return json(
+    {
+      ok: true,
+      proposal: {
+        proposal_id: existing.proposal_id,
+        place_id: existing.place_id,
+        proposal_type: existing.proposal_type,
+        proposed_payload_json: existing.proposed_payload_json,
+        proposal_status: decision,
+        review_note: reviewNote,
+        reviewed_by_user_id: session.userId,
+        reviewed_at: nowIso,
+        created_at: existing.created_at,
+        updated_at: nowIso,
+      },
+    },
+    200,
+    { "cache-control": "no-store" },
+  );
 }
 
 export async function handleCreatePlaceV4CorrectionProposal(

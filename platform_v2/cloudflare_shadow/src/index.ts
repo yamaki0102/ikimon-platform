@@ -334,7 +334,11 @@ import {
   handlePlaceNearbyApi,
   handlePlaceProposeOrNearbyRoute,
 } from "./zukanPlaceProposalsAndNearby";
-import { handleCreatePlaceV4CorrectionProposal } from "./placeV4CorrectionProposals";
+import {
+  handleCreatePlaceV4CorrectionProposal,
+  handleDecidePlaceV4CorrectionProposal,
+  handleListPlaceV4CorrectionProposals,
+} from "./placeV4CorrectionProposals";
 import {
   createFixedPointStationRecord,
   listFixedPointsAndRecordsForPlace,
@@ -5625,13 +5629,35 @@ export const worker = {
       }
 
       const placeV4CorrectionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals$/);
-      if (request.method === "POST" && placeV4CorrectionMatch?.[1]) {
+      if (placeV4CorrectionMatch?.[1] && (request.method === "POST" || request.method === "GET")) {
+        if (request.method === "POST") {
+          const sameOriginError = assertSameOriginRequest(request);
+          if (sameOriginError) return sameOriginError;
+        }
+        const session = await readCompatibleSession(request, env);
+        if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
+        if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        const placeId = decodeURIComponent(placeV4CorrectionMatch[1]);
+        if (request.method === "GET") {
+          return handleListPlaceV4CorrectionProposals(placeId, url, session, env);
+        }
+        return handleCreatePlaceV4CorrectionProposal(placeId, request, session, env);
+      }
+
+      const placeV4CorrectionDecisionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals\/([^/]+)\/decision$/);
+      if (request.method === "POST" && placeV4CorrectionDecisionMatch?.[1] && placeV4CorrectionDecisionMatch?.[2]) {
         const sameOriginError = assertSameOriginRequest(request);
         if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env);
         if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
         if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
-        return handleCreatePlaceV4CorrectionProposal(decodeURIComponent(placeV4CorrectionMatch[1]), request, session, env);
+        return handleDecidePlaceV4CorrectionProposal(
+          decodeURIComponent(placeV4CorrectionDecisionMatch[1]),
+          decodeURIComponent(placeV4CorrectionDecisionMatch[2]),
+          request,
+          session,
+          env,
+        );
       }
 
       const placeProposalApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/proposals$/);
