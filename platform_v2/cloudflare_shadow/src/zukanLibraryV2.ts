@@ -5,6 +5,12 @@ import { sizedImgAttrs } from "./derivedImageUrl";
 import { ZUKAN_STATUS_BAND_CSS } from "./zukanShell";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
+import {
+  loadUserObservationPublicationState,
+  resolveObservationPublishedState,
+  userScopeToken,
+  type UserObservationPublicationState,
+} from "./zukanTopPage";
 
 export type LibraryV2ObservationInput = {
   observationId: string;
@@ -125,10 +131,6 @@ function formatDurationMs(ms: number | null): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function slugPlaceSegment(raw: string): string {
-  return encodeURIComponent(raw.replace(/\s+/g, "").slice(0, 40) || "place");
-}
-
 function samePlaceBucket(a: LibraryV2ObservationInput, b: LibraryV2ObservationInput): boolean {
   if (a.placeId && b.placeId) return a.placeId === b.placeId;
   if (a.placeId || b.placeId) {
@@ -158,8 +160,12 @@ function samePlaceBucket(a: LibraryV2ObservationInput, b: LibraryV2ObservationIn
  * 2) Same place (matching placeId / placeName, or <= 500m apart)
  * 3) Sequential time gap <= 3 hours (180 min)
  */
-export function groupObservationsIntoVisitsV2(items: readonly LibraryV2ObservationInput[]): LibraryV2Visit[] {
+export function groupObservationsIntoVisitsV2(
+  items: readonly LibraryV2ObservationInput[],
+  options?: { userId?: string | null },
+): LibraryV2Visit[] {
   if (items.length === 0) return [];
+  const userPrefix = options?.userId ? `u_${userScopeToken(options.userId)}__` : "";
   const enriched = items
     .map((item) => ({ item, wall: jstWallParts(item.observedAt) }))
     .sort((a, b) => a.wall.ms - b.wall.ms || a.item.observationId.localeCompare(b.item.observationId));
@@ -273,11 +279,15 @@ export function groupObservationsIntoVisitsV2(items: readonly LibraryV2Observati
         : first.wall.hhmm;
 
     const headingTitle = report?.title || placeName || areaLabel || "記録";
-    const keyPlacePart = placeId ?? slugPlaceSegment(placeName || areaLabel || "spot");
-    const sameBucketVisits = clusters.filter(
-      (other) => other.day === c.day && (other.entries[0]?.item.placeId ?? slugPlaceSegment(other.entries[0]?.item.placeName ?? other.entries[0]?.item.areaLabel ?? "spot")) === keyPlacePart,
-    );
-    const visitKey = sameBucketVisits.length > 1 ? `${c.day}__${keyPlacePart}__${first.wall.hhmm.replace(":", "")}` : `${c.day}__${keyPlacePart}`;
+    const anchorObsId = c.entries.map((e) => e.item.observationId).sort()[0] ?? first.item.observationId;
+    const samePlaceDayVisits = placeId
+      ? clusters.filter((other) => other.day === c.day && (other.entries.map((e) => e.item.placeId).find(Boolean) ?? null) === placeId)
+      : [];
+    const visitKey = placeId
+      ? samePlaceDayVisits.length > 1
+        ? `${c.day}__${userPrefix}p_${placeId}__o_${anchorObsId}`
+        : `${c.day}__${userPrefix}p_${placeId}`
+      : `${c.day}__${userPrefix}o_${anchorObsId}`;
 
     return {
       visitKey,
@@ -1186,16 +1196,15 @@ export async function loadUserLibraryV2Data(
 
   const ownerLabels = await loadOwnerAreaLabels(env, sliced.filter((r) => !(r.public_area_label ?? "").trim()).map((r) => r.observation_id)).catch(() => new Map<string, string>());
 
-  const pubByObs = new Map<string, boolean>();
-  const pubByGroup = new Map<string, boolean>();
+  let pubState: UserObservationPublicationState = {
+    byObservation: new Map<string, boolean>(),
+    legacyByObservation: new Map<string, boolean>(),
+    legacyByGroupKey: new Map<string, boolean>(),
+  };
   try {
-    const [oPub, gPub] = await Promise.all([
-      env.CORE_DB.prepare("SELECT observation_id, published FROM zukan_observation_publications WHERE user_id = ?1").bind(userId).all<{ observation_id: string; published: number }>().catch(() => ({ results: [] })),
-      env.CORE_DB.prepare("SELECT group_key, published FROM zukan_book_publications WHERE user_id = ?1").bind(userId).all<{ group_key: string; published: number }>().catch(() => ({ results: [] })),
-    ]);
-    for (const row of oPub.results ?? []) pubByObs.set(row.observation_id, row.published === 1);
-    for (const row of gPub.results ?? []) pubByGroup.set(row.group_key, row.published === 1);
-  } catch { /* optional */ }
+    pubState = await loadUserObservationPublicationState(env.CORE_DB, userId);
+  } catch {
+  }
 
   const eventsByPlaceOrDay = new Map<string, { sessionId: string; title: string }>();
   try {
@@ -1252,7 +1261,10 @@ export async function loadUserLibraryV2Data(
     const pl = placeByObs.get(r.observation_id);
     const area = (r.public_area_label ?? "").trim() || ownerLabels.get(r.observation_id) || "";
     const dateDay = r.observed_at.slice(0, 10);
-    const legacyKey = `${dateDay}__${pl?.placeId ?? (area || "身近な場所")}`;
+    const legacyGroupKeys = [
+      ...(pl?.placeId ? [`${dateDay}__${pl.placeId}`] : []),
+      `${dateDay}__${area || "身近な場所"}`,
+    ];
     const eventSession = (pl?.placeId ? eventsByPlaceOrDay.get(`${dateDay}__${pl.placeId}`) : null) ?? eventsByPlaceOrDay.get(dateDay) ?? null;
     const resolvedTaxon = resolvedTaxonMap.get(r.observation_id);
     const confirmedTaxonLabel = resolvedTaxon?.effectiveTaxonLabel ?? "";
@@ -1280,12 +1292,12 @@ export async function loadUserLibraryV2Data(
       extraMedia: extraByObs.get(r.observation_id) ?? [],
       durationMs: typeof r.duration_ms === "number" ? r.duration_ms : null,
       visibility: r.visibility === "public" ? "public" : "private",
-      zukanPublished: pubByObs.get(r.observation_id) === true || pubByGroup.get(legacyKey) === true,
+      zukanPublished: resolveObservationPublishedState(pubState, r.observation_id, legacyGroupKeys),
       eventSession,
     };
   });
 
-  const allVisits = groupObservationsIntoVisitsV2(inputs);
+  const allVisits = groupObservationsIntoVisitsV2(inputs, { userId });
   if (asc) allVisits.reverse();
   if (!isSearchMode) {
     return { visits: allVisits, nextCursor };

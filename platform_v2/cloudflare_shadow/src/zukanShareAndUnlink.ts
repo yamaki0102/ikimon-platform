@@ -3,9 +3,11 @@ import { assertSameOriginRequest, escapeHtml, html } from "./core/http";
 import { publicLangFromPath, readCompatibleSession } from "./core/shared";
 import { handleCreateObservationShareLink } from "./zukanObservationCommentsAndShare";
 import {
-  ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL,
   ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL,
-  loadUserLibraryGroup,
+  canonicalLinkLedgerKey,
+  groupAnchorObservationId,
+  legacyLinkLedgerKeys,
+  resolveUserLibraryGroup,
   type TopLibraryGroup,
 } from "./zukanTopPage";
 
@@ -73,6 +75,10 @@ export function renderUnlinkConfirmPage(options: { lang: string; group: TopLibra
   const img = first?.photoUrl
     ? `<img src="${escapeHtml(first.photoUrl)}" alt="">`
     : `<span class="su-ph"></span>`;
+  const anchor = groupAnchorObservationId(group);
+  const hiddenInputs = anchor
+    ? `<input type="hidden" name="obs" value="${escapeHtml(anchor)}">${group.placeId ? `<input type="hidden" name="place" value="${escapeHtml(group.placeId)}">` : ""}`
+    : `<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">`;
   return pageDoc(
     "つなぎを取り消す",
     options.lang,
@@ -81,7 +87,7 @@ export function renderUnlinkConfirmPage(options: { lang: string; group: TopLibra
 <form class="su-dialog" method="post" action="${prefix}/library/link/cancel" role="alertdialog" aria-labelledby="su-t" data-zukan-unlink-dialog="j4">
 <h1 id="su-t">つなぎを取り消しますか？</h1>
 <p>「${escapeHtml(group.placeName)} の図鑑」から見えなくなります。<br>写真そのものは、あなたのライブラリに残ります。</p>
-<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">
+${hiddenInputs}
 <button class="su-btn danger" type="submit">取り消す</button>
 <a class="su-btn sub" href="${prefix}/library">やめる</a>
 </form>`
@@ -130,9 +136,6 @@ ${linkBox}
   );
 }
 
-const ledgerKey = (userId: string, groupKey: string): string =>
-  `zukan-link-ledger/${encodeURIComponent(userId)}/${encodeURIComponent(groupKey)}.json`;
-
 const redirect = (location: string, status = 302): Response =>
   new Response(null, { status, headers: { location, "cache-control": "no-store" } });
 
@@ -165,25 +168,40 @@ export async function handleZukanShareAndUnlinkRoute(
   const headers = { "cache-control": "private, no-store" };
 
   if (nativePathname === "/library/link/cancel") {
+    const obsParam = param("obs").slice(0, 128);
+    const placeParam = param("place").slice(0, 160);
     const groupKey = param("group").slice(0, 160);
-    const group = groupKey ? await loadUserLibraryGroup(env, session.userId, groupKey) : null;
+    const group = obsParam || groupKey
+      ? await resolveUserLibraryGroup(env, session.userId, { observationId: obsParam || null, placeId: placeParam || null, groupKey: groupKey || null })
+      : null;
     if (!group || !group.published) return redirect(`${prefix}/library`);
     if (!isPost) return html(renderUnlinkConfirmPage({ lang, group }), 200, headers);
     const now = Date.now();
     await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
     for (const photo of group.photos) {
       await env.CORE_DB.prepare(
-        "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND observation_id = ?2"
-      ).bind(session.userId, photo.observationId, now).run();
+        `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5)
+         ON CONFLICT(user_id, observation_id) DO UPDATE SET
+           published = 0,
+           updated_at = excluded.updated_at`
+      ).bind(session.userId, photo.observationId, group.placeId ?? null, group.groupKey, now).run();
     }
-    await env.CORE_DB.prepare(
-      "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND legacy_group_key = ?2"
-    ).bind(session.userId, group.groupKey, now).run();
-    await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-    await env.CORE_DB.prepare(
-      "UPDATE zukan_book_publications SET published = 0, updated_at = ?2 WHERE group_key = ?1 AND user_id = ?3"
-    ).bind(group.groupKey, now, session.userId).run();
-    await env.ASSET_BUCKET.delete(ledgerKey(session.userId, group.groupKey)).catch(() => undefined);
+    const keysToUnpublish = new Set<string>([group.groupKey, ...(group.legacyGroupKeys ?? [])]);
+    if (groupKey) keysToUnpublish.add(groupKey);
+    for (const key of keysToUnpublish) {
+      if (!key) continue;
+      await env.CORE_DB.prepare(
+        "UPDATE zukan_observation_publications SET published = 0, updated_at = ?3 WHERE user_id = ?1 AND legacy_group_key = ?2"
+      ).bind(session.userId, key, now).run();
+    }
+    const ledgerKeysToDelete = [
+      canonicalLinkLedgerKey(session.userId, group),
+      ...legacyLinkLedgerKeys(session.userId, group, groupKey),
+    ];
+    for (const key of ledgerKeysToDelete) {
+      await env.ASSET_BUCKET.delete(key).catch(() => undefined);
+    }
     return redirect(`${prefix}/library`, 303);
   }
 

@@ -1,7 +1,12 @@
 import type { Env } from "./core/env";
 import { assertSameOriginRequest, escapeHtml, html } from "./core/http";
 import { publicLangFromPath, readCompatibleSession } from "./core/shared";
-import { loadUserLibraryGroup, type TopLibraryGroup } from "./zukanTopPage";
+import {
+  buildGroupRefQuery,
+  groupAnchorObservationId,
+  resolveUserLibraryGroup,
+  type TopLibraryGroup,
+} from "./zukanTopPage";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
 
 export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked";
@@ -11,6 +16,7 @@ export type OrgLinkRequest = {
   userId: string;
   orgName: string;
   groupKey: string;
+  placeId?: string | null;
   placeName: string;
   dateLabel: string;
   photoCount: number;
@@ -199,6 +205,18 @@ export function renderOrgRequestDeclinedPage(options: { lang: string; request: O
   );
 }
 
+function groupObservedDay(group: TopLibraryGroup): string {
+  const fromPhoto = group.photos[0]?.observedAt?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+  return fromPhoto ?? group.groupKey.slice(0, 10);
+}
+
+function groupRefInputs(group: TopLibraryGroup): string {
+  const anchor = groupAnchorObservationId(group);
+  if (!anchor) return `<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">`;
+  const placeInput = group.placeId ? `<input type="hidden" name="place" value="${escapeHtml(group.placeId)}">` : "";
+  return `<input type="hidden" name="obs" value="${escapeHtml(anchor)}">${placeInput}`;
+}
+
 export function renderAlbumShareCreatePage(options: {
   lang: string;
   group: TopLibraryGroup;
@@ -208,8 +226,9 @@ export function renderAlbumShareCreatePage(options: {
 }): string {
   const prefix = `/${options.lang}`;
   const { group } = options;
+  const hiddenInputs = groupRefInputs(group);
   const linkBox = options.linkUrl
-    ? `<div class="oa-linkbox" data-album-link-box><input type="text" readonly value="${escapeHtml(options.linkUrl)}" aria-label="共有リンク"></div>${options.expiresLabel ? `<p class="oa-note">${escapeHtml(options.expiresLabel)}</p>` : ""}${options.token ? `<form method="post" action="${prefix}/library/link/album/revoke"><input type="hidden" name="token" value="${escapeHtml(options.token)}"><input type="hidden" name="group" value="${escapeHtml(group.groupKey)}"><button class="oa-text-danger" type="submit">このリンクを取り消す</button></form>` : ""}`
+    ? `<div class="oa-linkbox" data-album-link-box><input type="text" readonly value="${escapeHtml(options.linkUrl)}" aria-label="共有リンク"></div>${options.expiresLabel ? `<p class="oa-note">${escapeHtml(options.expiresLabel)}</p>` : ""}${options.token ? `<form method="post" action="${prefix}/library/link/album/revoke"><input type="hidden" name="token" value="${escapeHtml(options.token)}">${hiddenInputs}<button class="oa-text-danger" type="submit">このリンクを取り消す</button></form>` : ""}`
     : "";
   return pageDoc(
     "共有リンク",
@@ -224,7 +243,7 @@ ${linkBox}
 <label class="oa-opt"><input type="radio" name="expires" value="30d" checked><span class="oa-radio"></span><span><strong>30日</strong><span class="oa-hint">30日たつと見られなくなります</span></span></label>
 </fieldset>
 <p class="oa-note">アルバムには、あなたの名前は出ません。</p>
-<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">
+${hiddenInputs}
 <button class="oa-btn" type="submit">リンクを作る</button>
 </form>`
   );
@@ -339,9 +358,15 @@ export async function handleZukanOrgLinkRoute(
   };
   const headers = { "cache-control": "private, no-store" };
   const findGroup = async (): Promise<TopLibraryGroup | null> => {
+    const obsParam = param("obs").slice(0, 128);
+    const placeParam = param("place").slice(0, 160);
     const groupKey = param("group").slice(0, 160);
-    if (!groupKey) return null;
-    return loadUserLibraryGroup(env, session.userId, groupKey);
+    if (!obsParam && !groupKey) return null;
+    return resolveUserLibraryGroup(env, session.userId, {
+      observationId: obsParam || null,
+      placeId: placeParam || null,
+      groupKey: groupKey || null,
+    });
   };
   const loadRequest = async (): Promise<OrgLinkRequest | null> => {
     const id = param("id");
@@ -359,8 +384,9 @@ export async function handleZukanOrgLinkRoute(
       userId: session.userId,
       orgName,
       groupKey: group.groupKey,
+      placeId: group.placeId ?? null,
       placeName: group.placeName,
-      dateLabel: monthDay(group.groupKey),
+      dateLabel: monthDay(groupObservedDay(group)),
       photoCount: group.photos.length,
       observationIds: group.photos.map((p) => p.observationId),
       photoUrl: group.photos.find((p) => p.photoUrl)?.photoUrl ?? null,
@@ -455,11 +481,11 @@ export async function handleZukanOrgLinkRoute(
       expiresAt: days ? new Date(Date.now() + days * 86400000).toISOString() : null,
       placeId: group.placeId ?? null,
       placeName: group.placeName,
-      observedOn: group.groupKey.slice(0, 10),
+      observedOn: groupObservedDay(group),
       photos,
     };
     await putJson(env, shareKey(token), record);
-    return redirect(`${prefix}/library/link/album?group=${encodeURIComponent(group.groupKey)}&token=${token}`, 303);
+    return redirect(`${prefix}/library/link/album?${buildGroupRefQuery(group)}&token=${token}`, 303);
   }
 
   return null;

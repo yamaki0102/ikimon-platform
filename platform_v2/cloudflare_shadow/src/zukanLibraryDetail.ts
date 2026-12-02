@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import type { TopLibraryGroup, TopOneYearPair } from "./zukanTopPage";
-import { loadUserLibraryData, loadUserLibraryGroup } from "./zukanTopPage";
+import { buildGroupRefQuery, loadUserLibraryData, resolveUserLibraryGroup } from "./zukanTopPage";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -63,7 +63,7 @@ export function renderLibraryGroupDetailPage(
 ): string {
   const isEn = options.lang === "en";
   const prefix = `/${options.lang}`;
-  const k = encodeURIComponent(group.groupKey);
+  const refQuery = buildGroupRefQuery(group);
   const withPhoto = group.photos.filter((p) => Boolean(p.photoUrl));
   const ordered = withPhoto.length > 0 ? withPhoto : group.photos;
   const head3 = ordered.slice(0, 3);
@@ -92,8 +92,8 @@ export function renderLibraryGroupDetailPage(
       <div class="zd-row"><dt>${isEn ? "Photos" : "枚数"}</dt><dd>${isEn ? group.photos.length : `${group.photos.length}枚`}</dd></div>
     </dl>
     <div class="zd-cta">
-      <a class="is-main" href="${esc(group.published ? `${prefix}/records?view=mine` : `${prefix}/library/link?group=${k}`)}">${BOOK}${group.published ? (isEn ? "Review" : "公開中・確認") : (isEn ? "Add to ZUKAN" : "図鑑に載せる")}</a>
-      <a class="is-ghost" href="${esc(`${prefix}/library/link/album?group=${k}`)}">${SHARE}${isEn ? "Share" : "共有する"}</a>
+      <a class="is-main" href="${esc(group.published ? `${prefix}/records?view=mine` : `${prefix}/library/link?${refQuery}`)}">${BOOK}${group.published ? (isEn ? "Review" : "公開中・確認") : (isEn ? "Add to ZUKAN" : "図鑑に載せる")}</a>
+      <a class="is-ghost" href="${esc(`${prefix}/library/link/album?${refQuery}`)}">${SHARE}${isEn ? "Share" : "共有する"}</a>
     </div>
   </section>`;
   return renderZukanCommonShell({
@@ -168,8 +168,14 @@ export async function handleLibraryDetailRoute(
     const data = await loadUserLibraryData(env, session.userId);
     return new Response(renderLibraryYearAgoListPage(data.yearPairs, { lang, displayName: session.displayName }), { status: 200, headers });
   }
+  const obs = (searchParams.get("obs") ?? "").slice(0, 128);
+  const place = (searchParams.get("place") ?? "").slice(0, 160);
   const key = (searchParams.get("group") ?? "").slice(0, 160);
-  const group = await loadUserLibraryGroup(env, session.userId, key);
+  const group = await resolveUserLibraryGroup(env, session.userId, {
+    observationId: obs || null,
+    placeId: place || null,
+    groupKey: key || null,
+  });
   if (!group) return new Response(null, { status: 302, headers: { location: `${prefix}/library`, "cache-control": "no-store" } });
   return new Response(renderLibraryGroupDetailPage(group, { lang, displayName: session.displayName }), { status: 200, headers });
 }
