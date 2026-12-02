@@ -1,6 +1,7 @@
 import { extractHamamatsuOdpf, HAMAMATSU_ODPF_URL } from "./extractHamamatsuOdpf";
 import { extractHamamatsuCityJobsPage, HAMAMATSU_CITY_JOBS_URL } from "./extractHamamatsuCityJobsPage";
 import { extractCommunityCoop, J5_SEED_URLS } from "./extractCommunityCoop";
+import { extractSilverJobs, J8_SILVER_URL } from "./extractSilverJobs";
 import type { FetchImpl } from "./fetchSource";
 import { extractHamamatsuOdpfJobs } from "./extractHamamatsuOdpfJobs";
 import type { ExtractedFact } from "./types";
@@ -22,5 +23,9 @@ export const SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   J5: {
     url: J5_SEED_URLS[0]!,
     extract: extractCommunityCoop,
+  },
+  J8: {
+    url: J8_SILVER_URL,
+    extract: extractSilverJobs,
   },
 };
