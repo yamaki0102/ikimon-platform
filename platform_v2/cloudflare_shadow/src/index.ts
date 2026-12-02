@@ -119,6 +119,10 @@ import {
   type OtayoriLetterRow,
 } from "./otayori";
 import {
+  handleOtayoriInboxRoute,
+  runScheduledOtayoriPurge,
+} from "./otayoriInbox";
+import {
   handleNocosilOutcomeUsageApi,
   listNocosilOutcomeUsagesForPlace,
   listNocosilOutcomeUsagesForRecord,
@@ -4474,6 +4478,10 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/otayori") {
         return handleOtayoriPageRequest(request, url, env);
       }
+      if (url.pathname.startsWith("/api/v1/otayori/threads") || url.pathname.startsWith("/api/v1/admin/otayori/threads")) {
+        const otayoriInboxResponse = await handleOtayoriInboxRoute(request, url, env);
+        if (otayoriInboxResponse) return otayoriInboxResponse;
+      }
       if (request.method === "POST" && url.pathname === "/api/v1/otayori") {
         return handleCreateOtayoriRequest(request, env);
       }
@@ -5851,6 +5859,7 @@ export const worker = {
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
+    ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },
 
   async queue(batch: { messages: Array<{ body: MediaJob | AlertDeliveryJob }> }, env: Env): Promise<void> {
