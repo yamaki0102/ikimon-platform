@@ -31748,6 +31748,14 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   if (existingAsset) {
     return replayExistingPhoto(existingAsset);
   }
+  const existingObservationAssetCount = observation.visibility === "public"
+    ? await env.OBS_DB.prepare(
+      `SELECT COUNT(*) AS count
+       FROM asset_ledger
+       WHERE observation_id = ?`
+    ).bind(observationId).first<{ count: number }>()
+    : null;
+  const isFirstObservationPhoto = Number(existingObservationAssetCount?.count ?? 0) === 0;
 
   // The browser-side face check result travels with the original so the public
   // derivative writer can record it (publication feeds require it).
@@ -31857,12 +31865,16 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   await writeRecordMediaOrder(env.OBS_DB, observationId, assetId, input.position);
   let publicOutcome: "public" | "private" | "held" = "private";
   if (observation.visibility === "public") {
-    if (facePrivacy === "pending") {
-      await deletePublicReadmodelRow(observationId, env);
-      publicOutcome = "held";
+    if (isFirstObservationPhoto) {
+      if (facePrivacy === "pending") {
+        await deletePublicReadmodelRow(observationId, env);
+        publicOutcome = "held";
+      } else {
+        const safety = await publicSafetyGateForObservation(observationId, env).catch(() => ({ blocked: true }));
+        publicOutcome = safety.blocked ? "held" : "public";
+      }
     } else {
-      const safety = await publicSafetyGateForObservation(observationId, env).catch(() => ({ blocked: true }));
-      publicOutcome = safety.blocked ? "held" : "public";
+      publicOutcome = facePrivacy === "pending" ? "held" : "public";
     }
   }
   const dispatch = await dispatchOutboxBestEffort(env, [

@@ -374,3 +374,67 @@ test("PR2: client payloads default to public and UI copy matches specification",
   } as never, { lang: "ja", displayName: "Tester" });
   assert.match(libHtml, /いまは自分のみです。公開すると、この場所の記録として載ります。/);
 });
+
+test("gate-once: photo upload runs civic_observation_contexts gate and readmodel delete only on first photo per observation", async () => {
+  const { env, token } = createPr2TestEnv();
+
+  await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      observationId: "pr2-gate-once",
+      userId: "user-pr2",
+      observedAt: "2026-12-01T09:00:00Z",
+      latitude: 34.9706,
+      longitude: 138.3806,
+      taxon: { vernacularName: "カワセミ", rank: "species" },
+    }),
+  }), env);
+
+  const civicContextQueries: string[] = [];
+  const readmodelDeleteQueries: string[] = [];
+  const originalPrepare = env.OBS_DB.prepare.bind(env.OBS_DB);
+  env.OBS_DB.prepare = ((sql: string) => {
+    if (sql.includes("FROM civic_observation_contexts")) {
+      civicContextQueries.push(sql);
+    }
+    if (sql.includes("DELETE FROM readmodel_public_observations")) {
+      readmodelDeleteQueries.push(sql);
+    }
+    return originalPrepare(sql);
+  }) as typeof env.OBS_DB.prepare;
+
+  const uploadPhoto = async (tag: number, facePrivacy: string) => {
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, tag]);
+    const res = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/pr2-gate-once/photos/upload", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+      body: JSON.stringify({
+        filename: `photo-${tag}.jpg`,
+        mimeType: "image/jpeg",
+        base64Data: jpegBytes.toString("base64"),
+        facePrivacy,
+      }),
+    }), env);
+    assert.equal(res.status, 200);
+    return await res.json() as { ok: boolean; publicOutcome?: string };
+  };
+
+  const first = await uploadPhoto(1, "no_faces");
+  assert.equal(first.ok, true);
+  assert.equal(first.publicOutcome, "public");
+  assert.equal(civicContextQueries.length, 1);
+  assert.equal(readmodelDeleteQueries.length, 0);
+
+  const second = await uploadPhoto(2, "no_faces");
+  assert.equal(second.ok, true);
+  assert.equal(second.publicOutcome, "public");
+  assert.equal(civicContextQueries.length, 1);
+  assert.equal(readmodelDeleteQueries.length, 0);
+
+  const third = await uploadPhoto(3, "pending");
+  assert.equal(third.ok, true);
+  assert.equal(third.publicOutcome, "held");
+  assert.equal(civicContextQueries.length, 1);
+  assert.equal(readmodelDeleteQueries.length, 0);
+});
