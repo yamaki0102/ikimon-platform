@@ -203,21 +203,22 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       const suffix = window.crypto?.randomUUID?.() || (Date.now().toString(36) + Math.random().toString(36).slice(2));
       return "record-video:" + suffix;
     }
+    let draftProgressWrites = Promise.resolve();
     async function persistRecordDraftProgress(formData, patch = {}) {
       const files = selectedFiles();
       if (!files.length) throw new Error("record_draft_media_missing");
       const latitude = String(formData.get("latitude") || "").trim();
       const longitude = String(formData.get("longitude") || "").trim();
-      await writeRecordDraft({
+      const isSubmittingProgress = submitting;
+      const runWrite = () => writeRecordDraft({
         ownerKey: draftOwnerKey,
         continuationToken: null,
-        file: files[0],
-        files,
+        ...(isSubmittingProgress ? {} : { file: files[0], files }),
         kind: mediaKind,
         savedAt: Date.now(),
         metadata: {
           ...patch,
-          preparedPhotoUploads,
+          preparedPhotoUploads: isSubmittingProgress ? [] : preparedPhotoUploads,
           photoPreparationVersion: "webp2560-v1",
           recoverySubmissionId,
           pendingMediaRetryVideoIdempotencyKey: pendingVideoIdempotencyKey,
@@ -231,6 +232,13 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           location: { latitude, longitude }
         }
       });
+      if (!isSubmittingProgress) {
+        await runWrite();
+        return;
+      }
+      const next = draftProgressWrites.then(runWrite);
+      draftProgressWrites = next.catch(() => undefined);
+      await next;
     }
     let draftWrites = Promise.resolve();
     let draftClaimed = false;
@@ -339,6 +347,21 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       if (/\\b4\\d\\d\\b/.test(message)) return "4xx";
       return "unknown";
     }
+    function startPhotoPreparation(file) {
+      Promise.resolve(preparePhotoUpload(file)).then((upload) => {
+        for (let index = 0; index < selectedPhotos.length; index += 1) {
+          if (selectedPhotos[index] === file && !completedPhotoIndexes.has(index)) {
+            preparedPhotoUploads[index] = upload;
+          }
+        }
+      }).catch(() => {
+        for (let index = 0; index < selectedPhotos.length; index += 1) {
+          if (selectedPhotos[index] === file) {
+            preparedPhotoUploads[index] = null;
+          }
+        }
+      });
+    }
     function addPhotoFiles(input) {
       if (submitting || submitRequested || serverSaved) return;
       const incoming = input && input.files ? Array.from(input.files).filter(file => file instanceof File && file.size > 0) : [];
@@ -346,7 +369,12 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       pendingVideoUploadUrl = "";
       pendingVideoBodyUploaded = false;
       pendingVideoIdempotencyKey = "";
+      const startIndex = selectedPhotos.length;
       selectedPhotos.push(...incoming);
+      incoming.forEach((file, offset) => {
+        preparedPhotoUploads[startIndex + offset] = null;
+        startPhotoPreparation(file);
+      });
       if (input) input.value = "";
       reveal("photo");
       void eventMetric("event_photo_selected");
@@ -475,38 +503,65 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         });
         observationStored = true;
         visitId = String(observation.visitId || observation.observationId || observationId);
+        const resolvedPlaceId = (observation && observation.placeId) || initialPlaceId;
         let publicOutcome = (observation && observation.publicOutcome) || "public";
+        function mergePublicOutcome(current, next) {
+          if (next === "held" || current === "held") return "held";
+          if (next === "private" || current === "private") return "private";
+          return current || "public";
+        }
         try {
-          await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId });
+          await persistRecordDraftProgress(formData, {
+            pendingMediaRetryVisitId: visitId,
+            completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b)
+          });
         } catch (draftError) {
           console.error(draftError);
         }
         if (mediaKind === "photo") {
-          for (let index = 0; index < files.length; index += 1) {
-            if (completedPhotoIndexes.has(index)) continue;
-            setStatus(copy.preparing + " " + (index + 1) + "/" + files.length, false);
-            const upload = preparedPhotoUploads[index] || await preparePhotoUpload(files[index]);
-            preparedPhotoUploads[index] = upload;
-            await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId });
-            setStatus(copy.uploading + " " + (index + 1) + "/" + files.length, false);
+          let earlySavedShown = false;
+          let shownPublicOutcome = publicOutcome;
+          const showSavedDisplay = () => {
+            earlySavedShown = true;
+            shownPublicOutcome = publicOutcome;
+            showSavedRecordLinks(visitId, resolvedPlaceId, publicOutcome);
+            setStatus(savedOutcomeMessage(publicOutcome), false);
+          };
+          const photoTasks = files.map(async (file, index) => {
+            if (completedPhotoIndexes.has(index)) {
+              if (index === 0 && !earlySavedShown) showSavedDisplay();
+              return;
+            }
+            const upload = preparedPhotoUploads[index] || await preparePhotoUpload(file);
             const photoRes = await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
               ...upload,
               mediaRole: index === 0 ? "primary" : "context",
-            position: index,
+              position: index,
               facePrivacy: photoFacePrivacyStatus(upload)
             });
-            if (photoRes && photoRes.publicOutcome === "held") publicOutcome = "held";
-            else if (photoRes && photoRes.publicOutcome === "private" && publicOutcome !== "held") publicOutcome = "private";
+            publicOutcome = mergePublicOutcome(publicOutcome, photoRes && photoRes.publicOutcome);
             preparedPhotoUploads[index] = null;
             completedPhotoIndexes.add(index);
-            await persistRecordDraftProgress(formData, { pendingMediaRetryVisitId: visitId, completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b) });
+            await persistRecordDraftProgress(formData, {
+              pendingMediaRetryVisitId: visitId,
+              completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b)
+            });
+            if (index === 0 && !earlySavedShown) {
+              showSavedDisplay();
+            }
+          });
+          const photoResults = await Promise.allSettled(photoTasks);
+          const failedPhoto = photoResults.find((result) => result.status === "rejected");
+          if (failedPhoto) {
+            throw failedPhoto.reason;
           }
           await deleteRecordDraft();
           serverSaved = true;
           submitting = false;
           volatileDraft = false;
-          showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId, publicOutcome);
-          setStatus(savedOutcomeMessage(publicOutcome), false);
+          if (!earlySavedShown || shownPublicOutcome !== publicOutcome) {
+            showSavedDisplay();
+          }
           return;
         }
       const file = files[0];
@@ -563,6 +618,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         setStatus(savedOutcomeMessage(publicOutcome), false);
       } catch (error) {
         submitting = false;
+        if (savedLinks) savedLinks.hidden = true;
         document.querySelectorAll(".cf-record-picker input, #record-form input, #record-form textarea, #record-use-location").forEach(el => el.disabled = false);
         document.querySelectorAll("#record-photo-review button").forEach(el => el.disabled = false);
         reviewOpen.disabled = false;
@@ -574,6 +630,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         try {
           await persistRecordDraftProgress(formData, {
             pendingMediaRetryVisitId: visitId,
+            completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b),
             pendingMediaRetryVideoUid: pendingVideoUid,
             pendingMediaRetryVideoUploadUrl: pendingVideoUploadUrl,
             pendingMediaRetryVideoBodyUploaded: pendingVideoBodyUploaded,
