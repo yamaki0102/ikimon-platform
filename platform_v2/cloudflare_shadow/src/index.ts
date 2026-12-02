@@ -31663,11 +31663,10 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
     return json({ ok: false, error: "forbidden" }, 403);
   }
 
-  const input = await readJson<LegacyPhotoUploadInput>(request);
-  const mimeType = (normalizeOptionalText(input.mimeType) ?? "image/jpeg").split(";", 1)[0]!.trim().toLowerCase();
-  const filename = sanitizeFileName(normalizeOptionalText(input.filename) ?? "upload.jpg");
-  const rawBytes = new Uint8Array(base64ToArrayBuffer(normalizeOptionalText(input.base64Data) ?? ""));
-  const cleanBytes = stripMediaLocationMetadata(rawBytes, mimeType);
+  const input = await parseLegacyCompatiblePhotoUpload(request);
+  const mimeType = input.mimeType;
+  const filename = input.filename;
+  const cleanBytes = stripMediaLocationMetadata(input.rawBytes, mimeType);
   const body = new Uint8Array(cleanBytes).buffer;
   if (body.byteLength === 0) {
     throw new HttpError(400, "decoded image is empty");
@@ -31920,7 +31919,54 @@ function requiresStrictPhotoUploadValidation(request: Request, env: Env): boolea
   return hostname === "staging.ikimon.life" || PUBLIC_CUSTOM_HOSTS.has(hostname);
 }
 
-function validateObservationPhotoUpload(bytes: Uint8Array, declaredMime: string, filename: string): string | null {
+function parseFacePrivacyHeader(headerValue: string | null): string | null {
+  const raw = normalizeOptionalText(headerValue);
+  if (!raw) return null;
+  try {
+    return facePrivacyStatusFromMetadata({ facePrivacy: JSON.parse(raw) as unknown });
+  } catch {
+    return null;
+  }
+}
+
+interface ParsedLegacyPhotoUpload {
+  mimeType: string;
+  filename: string | null;
+  rawBytes: Uint8Array;
+  mediaRole: string | null;
+  facePrivacy: unknown;
+  position: number | null | undefined;
+}
+
+async function parseLegacyCompatiblePhotoUpload(request: Request): Promise<ParsedLegacyPhotoUpload> {
+  const requestContentType = (request.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (requestContentType.startsWith("image/")) {
+    const url = new URL(request.url);
+    const rawPosition = url.searchParams.get("position");
+    const parsedPosition = rawPosition !== null && /^-?\d+$/.test(rawPosition.trim())
+      ? Number(rawPosition.trim())
+      : null;
+    return {
+      mimeType: requestContentType,
+      filename: null,
+      rawBytes: new Uint8Array(await request.arrayBuffer()),
+      mediaRole: normalizeOptionalText(url.searchParams.get("mediaRole")),
+      facePrivacy: parseFacePrivacyHeader(request.headers.get("x-face-privacy")),
+      position: parsedPosition !== null && Number.isSafeInteger(parsedPosition) ? parsedPosition : null,
+    };
+  }
+  const jsonInput = await readJson<LegacyPhotoUploadInput>(request);
+  return {
+    mimeType: (normalizeOptionalText(jsonInput.mimeType) ?? "image/jpeg").split(";", 1)[0]!.trim().toLowerCase(),
+    filename: sanitizeFileName(normalizeOptionalText(jsonInput.filename) ?? "upload.jpg"),
+    rawBytes: new Uint8Array(base64ToArrayBuffer(normalizeOptionalText(jsonInput.base64Data) ?? "")),
+    mediaRole: normalizeOptionalText(jsonInput.mediaRole),
+    facePrivacy: jsonInput.facePrivacy,
+    position: jsonInput.position,
+  };
+}
+
+function validateObservationPhotoUpload(bytes: Uint8Array, declaredMime: string, filename: string | null): string | null {
   if (!Object.prototype.hasOwnProperty.call(OBSERVATION_PHOTO_EXTENSIONS, declaredMime)) {
     return "unsupported_image_type";
   }
@@ -31928,9 +31974,11 @@ function validateObservationPhotoUpload(bytes: Uint8Array, declaredMime: string,
   if (!detectedMime || detectedMime !== declaredMime) {
     return "image_content_type_mismatch";
   }
-  const extension = filename.includes(".") ? filename.split(".").pop()?.toLowerCase() ?? "" : "";
-  if (!extension || !OBSERVATION_PHOTO_EXTENSIONS[declaredMime]?.includes(extension)) {
-    return "image_extension_mismatch";
+  if (filename !== null) {
+    const extension = filename.includes(".") ? filename.split(".").pop()?.toLowerCase() ?? "" : "";
+    if (!extension || !OBSERVATION_PHOTO_EXTENSIONS[declaredMime]?.includes(extension)) {
+      return "image_extension_mismatch";
+    }
   }
   return null;
 }

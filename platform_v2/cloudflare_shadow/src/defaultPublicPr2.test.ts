@@ -112,6 +112,10 @@ function createPr2TestEnv() {
         const data = r2Objects.get(key);
         return data ? { body: data } : null;
       },
+      async head(key: string) {
+        const data = r2Objects.get(key);
+        return data ? { size: data.byteLength } : null;
+      },
       async delete(key: string) {
         r2Objects.delete(key);
       },
@@ -437,4 +441,224 @@ test("gate-once: photo upload runs civic_observation_contexts gate and readmodel
   assert.equal(third.publicOutcome, "held");
   assert.equal(civicContextQueries.length, 1);
   assert.equal(readmodelDeleteQueries.length, 0);
+});
+
+test("dual-accept: binary image upload matches JSON response shape", async () => {
+  const { env, token } = createPr2TestEnv();
+
+  await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      observationId: "dual-accept-shape",
+      userId: "user-pr2",
+      observedAt: "2026-12-01T09:00:00Z",
+      latitude: 34.9706,
+      longitude: 138.3806,
+      taxon: { vernacularName: "カワセミ", rank: "species" },
+    }),
+  }), env);
+
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x11]);
+  const res = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-shape/photos/upload?mediaRole=primary&position=0", {
+    method: "POST",
+    headers: {
+      "content-type": "image/jpeg",
+      "x-face-privacy": JSON.stringify({ detector: "mediapipe", status: "no_faces", faceCount: 0, error: null }),
+      origin: "https://zukan.earth",
+      cookie: `ikimon_v2_session=${token}`,
+    },
+    body: jpegBytes,
+  }), env);
+
+  assert.equal(res.status, 200);
+  const body = await res.json() as Record<string, unknown>;
+  assert.equal(body.ok, true);
+  assert.equal(body.visitId, "dual-accept-shape");
+  assert.equal(body.occurrenceId, "occ:dual-accept-shape:0");
+  assert.equal(typeof body.relativePath, "string");
+  assert.equal(body.publicUrl, `/${body.relativePath}`);
+  assert.equal(body.publicOutcome, "public");
+  assert.deepEqual(body.compatibility, { attempted: false, succeeded: false });
+  assert.equal(body.facePrivacy, "no_faces");
+  assert.deepEqual(Object.keys(body.idempotency as Record<string, unknown>).sort(), ["key", "reused"]);
+  assert.equal((body.idempotency as { reused: boolean }).reused, false);
+  assert.deepEqual(body.reassessment, {
+    state: "pending",
+    kind: "standard",
+    source: "cloudflare_photo_upload_atomic_reassessment",
+  });
+  assert.ok(body.dispatch && typeof body.dispatch === "object");
+});
+
+test("dual-accept: same image bytes via JSON and binary converge to one asset", async () => {
+  const { obsSqlite, env, token } = createPr2TestEnv();
+
+  await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      observationId: "dual-accept-idempotent",
+      userId: "user-pr2",
+      observedAt: "2026-12-01T09:00:00Z",
+      latitude: 34.9706,
+      longitude: 138.3806,
+      taxon: { vernacularName: "カワセミ", rank: "species" },
+    }),
+  }), env);
+
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x22]);
+  const jsonRes = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-idempotent/photos/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      filename: "bird.jpg",
+      mimeType: "image/jpeg",
+      base64Data: jpegBytes.toString("base64"),
+      facePrivacy: "no_faces",
+    }),
+  }), env);
+  assert.equal(jsonRes.status, 200);
+  const jsonBody = await jsonRes.json() as { ok: boolean; relativePath: string; idempotency: { key: string; reused: boolean } };
+  assert.equal(jsonBody.ok, true);
+  assert.equal(jsonBody.idempotency.reused, false);
+
+  const binRes = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-idempotent/photos/upload", {
+    method: "POST",
+    headers: {
+      "content-type": "image/jpeg",
+      "x-face-privacy": JSON.stringify({ status: "no_faces" }),
+      origin: "https://zukan.earth",
+      cookie: `ikimon_v2_session=${token}`,
+    },
+    body: jpegBytes,
+  }), env);
+  assert.equal(binRes.status, 200);
+  const binBody = await binRes.json() as { ok: boolean; relativePath: string; idempotency: { key: string; reused: boolean } };
+  assert.equal(binBody.ok, true);
+  assert.equal(binBody.idempotency.reused, true);
+  assert.equal(binBody.idempotency.key, jsonBody.idempotency.key);
+  assert.equal(binBody.relativePath, jsonBody.relativePath);
+
+  const countRow = obsSqlite.prepare("SELECT COUNT(*) AS count FROM asset_ledger WHERE observation_id = ?").get("dual-accept-idempotent") as { count: number };
+  assert.equal(countRow.count, 1);
+});
+
+test("dual-accept: x-face-privacy pending summary holds upload like JSON pending", async () => {
+  const { obsSqlite, env, token } = createPr2TestEnv();
+
+  await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      observationId: "dual-accept-face-pending",
+      userId: "user-pr2",
+      observedAt: "2026-12-01T09:00:00Z",
+      latitude: 34.9706,
+      longitude: 138.3806,
+      taxon: { vernacularName: "カワセミ", rank: "species" },
+    }),
+  }), env);
+
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x33]);
+  const res = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-face-pending/photos/upload", {
+    method: "POST",
+    headers: {
+      "content-type": "image/jpeg",
+      "x-face-privacy": JSON.stringify({ detector: "mediapipe", status: "pending", faceCount: 0, error: null }),
+      origin: "https://zukan.earth",
+      cookie: `ikimon_v2_session=${token}`,
+    },
+    body: jpegBytes,
+  }), env);
+
+  assert.equal(res.status, 200);
+  const body = await res.json() as { ok: boolean; publicOutcome?: string; facePrivacy?: string };
+  assert.equal(body.ok, true);
+  assert.equal(body.facePrivacy, "pending");
+  assert.equal(body.publicOutcome, "held");
+  assert.equal(obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("dual-accept-face-pending"), undefined);
+});
+
+test("dual-accept: missing or malformed x-face-privacy falls back to default without throwing", async () => {
+  const { env, token } = createPr2TestEnv();
+
+  for (const [idx, headerValue] of [[1, null], [2, "{broken-json"]] as const) {
+    const obsId = `dual-accept-face-fallback-${idx}`;
+    await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+      body: JSON.stringify({
+        observationId: obsId,
+        userId: "user-pr2",
+        observedAt: "2026-12-01T09:00:00Z",
+        latitude: 34.9706,
+        longitude: 138.3806,
+        taxon: { vernacularName: "カワセミ", rank: "species" },
+      }),
+    }), env);
+
+    const headers: Record<string, string> = {
+      "content-type": "image/jpeg",
+      origin: "https://zukan.earth",
+      cookie: `ikimon_v2_session=${token}`,
+    };
+    if (headerValue !== null) {
+      headers["x-face-privacy"] = headerValue;
+    }
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x40 + idx]);
+    const res = await worker.fetch(new Request(`https://zukan.earth/api/v1/observations/${obsId}/photos/upload?position=bad`, {
+      method: "POST",
+      headers,
+      body: jpegBytes,
+    }), env);
+
+    assert.equal(res.status, 200);
+    const body = await res.json() as { ok: boolean; facePrivacy?: string; publicOutcome?: string };
+    assert.equal(body.ok, true);
+    assert.equal(body.facePrivacy, "pending");
+    assert.equal(body.publicOutcome, "held");
+  }
+});
+
+test("dual-accept: binary upload enforces magic-byte validation like JSON", async () => {
+  const { env, token } = createPr2TestEnv();
+
+  await worker.fetch(new Request("https://zukan.earth/api/v1/observations/upsert", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      observationId: "dual-accept-magic",
+      userId: "user-pr2",
+      observedAt: "2026-12-01T09:00:00Z",
+      latitude: 34.9706,
+      longitude: 138.3806,
+      taxon: { vernacularName: "カワセミ", rank: "species" },
+    }),
+  }), env);
+
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x55]);
+  const jsonRes = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-magic/photos/upload", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://zukan.earth", cookie: `ikimon_v2_session=${token}` },
+    body: JSON.stringify({
+      filename: "mismatch.png",
+      mimeType: "image/png",
+      base64Data: jpegBytes.toString("base64"),
+    }),
+  }), env);
+  assert.equal(jsonRes.status, 415);
+  assert.deepEqual(await jsonRes.json(), { ok: false, error: "image_content_type_mismatch" });
+
+  const binRes = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/dual-accept-magic/photos/upload", {
+    method: "POST",
+    headers: {
+      "content-type": "image/png",
+      origin: "https://zukan.earth",
+      cookie: `ikimon_v2_session=${token}`,
+    },
+    body: jpegBytes,
+  }), env);
+  assert.equal(binRes.status, 415);
+  assert.deepEqual(await binRes.json(), { ok: false, error: "image_content_type_mismatch" });
 });
