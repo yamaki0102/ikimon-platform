@@ -118,6 +118,7 @@ async function setupEnv(t: test.TestContext, flagValue: "true" | "false" = "true
     "../migrations/observations/0068_universal_place_atlas.sql",
     "../migrations/observations/0078_guest_posting_core.sql",
     "../migrations/observations/0089_shop_photo_perk.sql",
+    "../migrations/observations/0106_guest_posting_spec_diff.sql",
   ]) {
     obsSqlite.exec(await readFile(new URL(file, import.meta.url), "utf8"));
   }

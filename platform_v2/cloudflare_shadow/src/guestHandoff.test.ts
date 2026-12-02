@@ -41,6 +41,7 @@ async function setupDb(t: test.TestContext) {
   for (const rel of [
     "../migrations/observations/0078_guest_posting_core.sql",
     "../migrations/observations/0080_guest_owner_claims.sql",
+    "../migrations/observations/0106_guest_posting_spec_diff.sql",
   ]) {
     sqlite.exec(await readFile(new URL(rel, import.meta.url), "utf8"));
   }
@@ -93,13 +94,11 @@ test("guest handoff enforces handoff code, 3 conditions, first-claimer-wins race
   );
   assert.equal(codeRes.status, 201);
   const { code } = await codeRes.json() as { ok: boolean; code: string };
-  assert.match(code, /^ZKN-/);
+  assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
 
-  // Raw code is hashed in DB
   const codeRow = sqlite.prepare("SELECT code_hash FROM guest_handoff_codes WHERE pass_id = ?").get(pass.passId) as { code_hash: string };
   assert.notEqual(codeRow.code_hash, code);
 
-  // Recovery works before claim and rotates pass cookie
   const recoverRes = await handleRecoverGuestPass(
     new Request("https://ikimon.life/api/v1/guest/handoff/recover", {
       method: "POST",
@@ -111,21 +110,82 @@ test("guest handoff enforces handoff code, 3 conditions, first-claimer-wins race
   assert.equal(recoverRes.status, 200);
   const setCookie = recoverRes.headers.get("set-cookie") ?? "";
   assert.match(setCookie, /zukan_guest_pass=/);
+  const recoveredCookie = setCookie.split(";")[0]!;
 
-  // Old token is now invalid, recovered token is active
+  const consumedRow = sqlite.prepare(
+    "SELECT claimed_by_user_id, claimed_at, consumed_reason FROM guest_handoff_codes WHERE pass_id = ?"
+  ).get(pass.passId) as { claimed_by_user_id: string | null; claimed_at: number | null; consumed_reason: string | null };
+  assert.equal(consumedRow.claimed_by_user_id, null);
+  assert.ok(consumedRow.claimed_at !== null);
+  assert.equal(consumedRow.consumed_reason, "recovered");
+
+  const reuseAfterRecover = await handleRecoverGuestPass(
+    new Request("https://ikimon.life/api/v1/guest/handoff/recover", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ handoffCode: code }),
+    }),
+    env
+  );
+  assert.equal(reuseAfterRecover.status, 409);
+
+  const claimWithRecoveredCode = await handleClaimGuestHandoff(
+    new Request("https://ikimon.life/api/v1/guest/handoff/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: recoveredCookie },
+      body: JSON.stringify({ handoffCode: code }),
+    }),
+    env,
+    { userId: "user-alice", banned: false }
+  );
+  assert.equal(claimWithRecoveredCode.status, 409);
+
   const oldActive = await findActiveGuestPass(
     db,
     new Request("https://ikimon.life/", { headers: { cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}` } })
   );
   assert.equal(oldActive, null);
 
-  // First-claimer-wins: concurrent claims with the same code -> only 1 succeeds (200), second gets 409
+  const codeRes2 = await handleIssueGuestHandoffCode(
+    new Request("https://ikimon.life/api/v1/guest/handoff-code", {
+      method: "POST",
+      headers: { cookie: recoveredCookie },
+    }),
+    env
+  );
+  assert.equal(codeRes2.status, 201);
+  const { code: claimCode } = await codeRes2.json() as { ok: boolean; code: string };
+  assert.match(claimCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+  const claimWithoutCookie = await handleClaimGuestHandoff(
+    new Request("https://ikimon.life/api/v1/guest/handoff/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ handoffCode: claimCode }),
+    }),
+    env,
+    { userId: "user-alice", banned: false }
+  );
+  assert.equal(claimWithoutCookie.status, 403);
+
+  const otherPass = await issueGuestPass(db, { destination: { kind: "event", id: "evt-1" } });
+  const claimWithWrongCookie = await handleClaimGuestHandoff(
+    new Request("https://ikimon.life/api/v1/guest/handoff/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: `${GUEST_PASS_COOKIE_NAME}=${otherPass.rawToken}` },
+      body: JSON.stringify({ handoffCode: claimCode }),
+    }),
+    env,
+    { userId: "user-alice", banned: false }
+  );
+  assert.equal(claimWithWrongCookie.status, 403);
+
   const [claimA, claimB] = await Promise.all([
     handleClaimGuestHandoff(
       new Request("https://ikimon.life/api/v1/guest/handoff/claim", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ handoffCode: code }),
+        headers: { "content-type": "application/json", cookie: recoveredCookie },
+        body: JSON.stringify({ handoffCode: claimCode }),
       }),
       env,
       { userId: "user-alice", banned: false }
@@ -133,8 +193,8 @@ test("guest handoff enforces handoff code, 3 conditions, first-claimer-wins race
     handleClaimGuestHandoff(
       new Request("https://ikimon.life/api/v1/guest/handoff/claim", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ handoffCode: code }),
+        headers: { "content-type": "application/json", cookie: recoveredCookie },
+        body: JSON.stringify({ handoffCode: claimCode }),
       }),
       env,
       { userId: "user-bob", banned: false }
@@ -149,7 +209,6 @@ test("guest handoff enforces handoff code, 3 conditions, first-claimer-wins race
   assert.deepEqual(await getClaimedGuestOwnerKeysForUser(db, winnerId), [`guest:${pass.passId}`]);
   assert.deepEqual(await getClaimedGuestOwnerKeysForUser(db, loserId), []);
 
-  // Pass is revoked after claim, and recovery is rejected after claim
   const passRow = sqlite.prepare("SELECT status, revoked_reason FROM guest_passes WHERE pass_id = ?").get(pass.passId) as {
     status: string;
     revoked_reason: string;
@@ -161,7 +220,7 @@ test("guest handoff enforces handoff code, 3 conditions, first-claimer-wins race
     new Request("https://ikimon.life/api/v1/guest/handoff/recover", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ handoffCode: code }),
+      body: JSON.stringify({ handoffCode: claimCode }),
     }),
     env
   );
