@@ -37,6 +37,42 @@ export const MAP_V2_CHIP_LABELS_EN: Record<MapV2TaxonChip["value"], string> = {
   invasive: "Invasive species",
 };
 
+export type MapV2PlaceCategoryChip = {
+  id: string;
+  label: string;
+  labelEn?: string;
+};
+
+export const MAP_V2_PLACE_CATEGORY_LABELS_EN: Record<string, string> = {
+  nature: "Nature walks",
+  eat: "Eat & drink",
+  buy: "Shop",
+  care: "Care & relax",
+  medical: "Medical",
+  learn: "Learn",
+  play: "Play & visit",
+  pray: "Shrines & temples",
+  stay: "Stay",
+  service: "Services",
+  admin: "Civic & errands",
+  transit: "Transit",
+};
+
+export const MAP_V2_PLACE_CATEGORY_ITEMS: readonly MapV2PlaceCategoryChip[] = [
+  { id: "nature", label: "自然を歩く", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.nature },
+  { id: "eat", label: "食べる・飲む", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.eat },
+  { id: "buy", label: "買う", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.buy },
+  { id: "care", label: "整える・癒やす", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.care },
+  { id: "medical", label: "診てもらう", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.medical },
+  { id: "learn", label: "学ぶ・通う", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.learn },
+  { id: "play", label: "遊ぶ・観る", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.play },
+  { id: "pray", label: "祈る・弔う", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.pray },
+  { id: "stay", label: "泊まる", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.stay },
+  { id: "service", label: "頼む・直す", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.service },
+  { id: "admin", label: "手続き・用事", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.admin },
+  { id: "transit", label: "移動する", labelEn: MAP_V2_PLACE_CATEGORY_LABELS_EN.transit },
+] as const;
+
 export type MapV2SummaryCopyInput = {
   recordedCount: number;
   zeroCount: number;
@@ -100,6 +136,7 @@ export type MapExplorerV2Options = {
   monitoringMapApi?: string | null;
   placeTab?: boolean;
   navRouterHtml?: string | null;
+  placeCategories?: readonly MapV2PlaceCategoryChip[];
 };
 
 const ICON_SEARCH =
@@ -157,7 +194,8 @@ a,button{font:inherit;color:inherit}
 .zv2-sdrop-row span{font-size:12px;color:#55615A}
 .zv2-sdrop-empty{padding:14px 16px;font-size:14px;color:#55615A}
 .zv2-sinput::placeholder{color:#55615A;opacity:1}
-.zv2-chips{display:flex;gap:7px;margin-top:9px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.zv2-chips{display:flex;flex-wrap:nowrap;align-items:center;gap:7px;margin-top:9px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.zv2-chips-div{flex:none;width:1px;height:24px;background:#B9C4BB}
 .zv2-regions-m{pointer-events:auto;flex:none;display:inline-flex;align-items:center;min-height:44px;margin-top:9px;padding:0 14px;border-radius:999px;background:#fff;color:#143F2E;font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;box-shadow:0 1px 6px rgba(9,25,16,.2)}
 .zv2-chips::-webkit-scrollbar{display:none}
 .zv2-fchip{flex:none;display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 14px;border:0;border-radius:999px;background:#fff;color:#17211B;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 1px 6px rgba(9,25,16,.2)}
@@ -289,6 +327,7 @@ a,button{font:inherit;color:inherit}
   .zv2-pc-chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px}
   .zv2-pc-chips .zv2-fchip{box-shadow:none;border:1.5px solid #DDE2DC}
   .zv2-pc-chips .zv2-fchip.on{border-color:#143F2E}
+  .zv2-pc-chips .zv2-chips-div{flex-basis:100%;width:auto;height:1px;background:#E4E9E4;margin:2px 0}
   .zv2-mapwrap{top:64px;left:372px;right:0;bottom:0}
   .zv2-topbar,.zv2-sheet,.zv2-tabbar{display:none}
   .zv2-zoombox{display:flex}
@@ -350,6 +389,12 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     ? `<a class="zv2-login" href="${escapeHtml(meHref)}">${escapeHtml(options.displayName || meLabel)}</a>`
     : `<a class="zv2-login" href="${escapeHtml(`${prefix}/login`)}">${isEn ? "Sign in" : "ログイン"}</a>`;
 
+  const rawPlaceCategories = options.placeCategories?.length ? options.placeCategories : MAP_V2_PLACE_CATEGORY_ITEMS;
+  const placeCategories = rawPlaceCategories.map((c) => ({
+    id: c.id,
+    label: isEn ? (c.labelEn ?? MAP_V2_PLACE_CATEGORY_LABELS_EN[c.id] ?? c.label) : c.label,
+  }));
+
   const clientConfig = JSON.stringify({
     placesApi: withBasePath(options.basePath, "/api/v1/map/places"),
     areaPolygonsApi: withBasePath(options.basePath, "/api/v1/map/area-polygons"),
@@ -368,6 +413,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     placeSummaryApi: withBasePath(options.basePath, "/api/v1/map/places/__ID__/summary"),
     defaultCenter: [137.7347, 34.7038],
     defaultZoom: 13,
+    placeCategories,
   }).replace(/</g, "\\u003c");
 
   return `<!doctype html>
@@ -403,7 +449,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       </label>
     </div>
     <a class="zv2-regions" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore by region" : "地域から探す"} ›</a>
-    <div class="zv2-pc-chips" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
+    <div class="zv2-pc-chips" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}<span class="zv2-pcat-chips" style="display:contents"></span></div>
     <div id="zv2-panel-content"></div>
   </aside>
 
@@ -424,7 +470,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       ${ICON_SEARCH}
       <input id="zv2-search-m" class="zv2-sinput" type="search" placeholder="${isEn ? "Search places or records" : "場所や記録を探す"}" aria-label="${isEn ? "Search places or records" : "場所や記録を探す"}" />
     </label>
-    <div class="zv2-chips" id="zv2-chips-m" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}</div>
+    <div class="zv2-chips" id="zv2-chips-m" role="group" aria-label="${isEn ? "Filter by type" : "分類で絞る"}">${chipsHtml}<span class="zv2-pcat-chips" style="display:contents"></span></div>
     <a class="zv2-regions-m" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore by region" : "地域から探す"} ›</a>
     <div class="zv2-sdrop" id="zv2-sdrop" role="listbox" hidden></div>
   </div>
@@ -502,6 +548,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     placeKindFilter: '',
     onlyRecordedFilter: false,
     taxonGroup: '',
+    placeCategory: '',
     invCells: [],
     invSel: null,
     invSpecies: '',
@@ -524,12 +571,40 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     lazyObserver: null
   };
 
+  function renderPlaceCategoryChips() {
+    var defs = Array.isArray(CFG.placeCategories) ? CFG.placeCategories : [];
+    var counts = {};
+    for (var i = 0; i < state.places.length; i++) {
+      var cats = state.places[i] && state.places[i].placeCategories;
+      if (!Array.isArray(cats)) continue;
+      for (var j = 0; j < cats.length; j++) {
+        counts[cats[j]] = (counts[cats[j]] || 0) + 1;
+      }
+    }
+    var visible = defs.filter(function (c) { return (counts[c.id] || 0) > 0; });
+    var html = visible.length
+      ? '<span class="zv2-chips-div" aria-hidden="true"></span>' + visible.map(function (c) {
+          var on = state.placeCategory === c.id;
+          return '<button type="button" class="zv2-fchip' + (on ? ' on' : '') + '" data-place-category="' + esc(c.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(c.label) + '</button>';
+        }).join('')
+      : '';
+    document.querySelectorAll('.zv2-pcat-chips').forEach(function (el) {
+      el.innerHTML = html;
+    });
+  }
+
   function syncChipUi() {
     document.querySelectorAll('[data-taxon]').forEach(function (btn) {
-      var on = btn.getAttribute('data-taxon') === state.taxonGroup;
+      var val = btn.getAttribute('data-taxon') || '';
+      var on = val === '' ? (!state.taxonGroup && !state.placeCategory) : (val === state.taxonGroup);
       btn.classList.toggle('on', on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       if (on && state.taxonGroup === 'invasive' && btn.scrollIntoView) { try { btn.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    });
+    document.querySelectorAll('[data-place-category]').forEach(function (btn) {
+      var on = (btn.getAttribute('data-place-category') || '') === state.placeCategory && Boolean(state.placeCategory);
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 
@@ -565,6 +640,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     return state.places.filter(function (p) {
       var rc = rcOf(p);
       if (state.placeKindFilter && p.placeKind !== state.placeKindFilter) return false;
+      if (state.placeCategory && (!Array.isArray(p.placeCategories) || p.placeCategories.indexOf(state.placeCategory) < 0)) return false;
       if (state.onlyRecordedFilter && rc === 0) return false;
       if (state.taxonGroup && !rc && !q) return false;
       if (q && String(p.name || '').toLowerCase().indexOf(q) < 0) return false;
@@ -1097,6 +1173,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         state.places = d.places;
         state.nearestRecorded = d.nearestRecorded || null;
         if (appEl) appEl.setAttribute('data-zv2-loaded', '1');
+        renderPlaceCategoryChips();
+        syncChipUi();
         renderUI();
         if (state.renderSearchDrop) state.renderSearchDrop();
       })
@@ -1282,11 +1360,21 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       if (t.hasAttribute('data-taxon')) {
         var next = t.getAttribute('data-taxon') || '';
         state.taxonGroup = next;
+        if (next === '') state.placeCategory = '';
         state.invSel = null;
         state.invSpecies = '';
         syncChipUi();
         fetchPlaces();
         fetchInvCells();
+        return;
+      }
+      if (t.hasAttribute('data-place-category')) {
+        var nextCat = t.getAttribute('data-place-category') || '';
+        state.placeCategory = state.placeCategory === nextCat ? '' : nextCat;
+        state.selectedId = null;
+        state.selectedExpanded = false;
+        syncChipUi();
+        renderUI();
       }
     };
     document.addEventListener('click', state.docClickHandler);

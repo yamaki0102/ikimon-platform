@@ -6,7 +6,8 @@ import worker from "./index";
 import type { Env } from "./core/env";
 import * as mapV2Flag from "./flags/MAP_V2_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
-import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
+import { MAP_V2_PLACE_CATEGORY_ITEMS, renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
+import { PLACE_CATEGORIES } from "./placeCategories";
 import { handleMapPlacesBoundsApi, mapPlaceCardFromProfile, selectUnknownCountCandidates } from "./zukanMapView";
 
 function sqliteObsDb(sqlite: DatabaseSync): Env["OBS_DB"] {
@@ -461,4 +462,77 @@ test("map v2 regions pill style is in the base CSS, not only the desktop block",
   const html = renderMapExplorerV2Document({ basePath: "", lang: "ja", authenticated: false });
   const base = html.split("@media (min-width: 960px)")[0] ?? "";
   assert.match(base, /\.zv2-regions-m\{pointer-events:auto/);
+});
+
+test("MAP_V2_PLACE_CATEGORY_ITEMS stays in sync with canonical PLACE_CATEGORIES", () => {
+  assert.deepEqual(
+    MAP_V2_PLACE_CATEGORY_ITEMS.map((c) => ({ id: c.id, label: c.label })),
+    PLACE_CATEGORIES.map((c) => ({ id: c.id, label: c.label })),
+  );
+});
+
+test("/api/v1/map/places?v2=1 attaches placeCategories from assignments/tags and classifyPlace fallback, and filters by place_category", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE places (
+      place_id TEXT PRIMARY KEY,
+      canonical_name TEXT NOT NULL,
+      place_kind TEXT,
+      locality_label TEXT,
+      metadata_json TEXT,
+      public_profile_status TEXT DEFAULT 'published',
+      superseded_by_place_id TEXT
+    );
+    CREATE TABLE place_boundaries (
+      boundary_id TEXT PRIMARY KEY,
+      place_id TEXT NOT NULL,
+      is_primary INTEGER DEFAULT 1,
+      boundary_version INTEGER DEFAULT 1,
+      valid_to TEXT,
+      superseded_by_boundary_id TEXT,
+      bbox_south REAL,
+      bbox_north REAL,
+      bbox_west REAL,
+      bbox_east REAL
+    );
+    CREATE TABLE place_category_assignments (
+      place_id TEXT PRIMARY KEY,
+      primary_category TEXT NOT NULL,
+      status TEXT NOT NULL
+    );
+    CREATE TABLE place_category_tags (
+      place_id TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      PRIMARY KEY (place_id, tag)
+    );
+  `);
+  const insertPlace = sqlite.prepare("INSERT INTO places (place_id, canonical_name, place_kind) VALUES (?, ?, ?)");
+  const insertBound = sqlite.prepare("INSERT INTO place_boundaries (boundary_id, place_id, bbox_south, bbox_north, bbox_west, bbox_east) VALUES (?, ?, ?, ?, ?, ?)");
+  const addPlace = (id: string, name: string, kind: string, lat = 34.705, lng = 137.735) => {
+    insertPlace.run(id, name, kind);
+    insertBound.run(`b_${id}`, id, lat - 0.001, lat + 0.001, lng - 0.001, lng + 0.001);
+  };
+  addPlace("p_pray_eat", "龍潭寺カフェ", "temple_shrine");
+  addPlace("p_park", "佐鳴湖公園", "park");
+  addPlace("p_hidden", "浜松市下水処理場", "other");
+  addPlace("p_fallback_eat", "森の喫茶店", "other");
+
+  sqlite.prepare("INSERT INTO place_category_assignments VALUES ('p_pray_eat', 'pray', 'confirmed')").run();
+  sqlite.prepare("INSERT INTO place_category_tags VALUES ('p_pray_eat', 'eat')").run();
+  sqlite.prepare("INSERT INTO place_category_assignments VALUES ('p_park', 'nature', 'confirmed')").run();
+  sqlite.prepare("INSERT INTO place_category_assignments VALUES ('p_hidden', '_hidden', 'confirmed')").run();
+
+  const db = sqliteObsDb(sqlite);
+  const allRes = await handleMapPlacesBoundsApi(new URL("https://zukan.earth/api/v1/map/places?lat=34.705&lng=137.735&radiusKm=5&v2=1"), db);
+  const allBody = (await allRes.json()) as { places: Array<{ placeId: string; placeCategories: string[] }> };
+  const byId = new Map(allBody.places.map((p) => [p.placeId, p.placeCategories]));
+  assert.deepEqual(byId.get("p_pray_eat"), ["pray", "eat"]);
+  assert.deepEqual(byId.get("p_park"), ["nature"]);
+  assert.deepEqual(byId.get("p_hidden"), []);
+  assert.deepEqual(byId.get("p_fallback_eat"), ["eat"]);
+
+  const eatRes = await handleMapPlacesBoundsApi(new URL("https://zukan.earth/api/v1/map/places?lat=34.705&lng=137.735&radiusKm=5&v2=1&place_category=eat"), db);
+  const eatBody = (await eatRes.json()) as { places: Array<{ placeId: string }> };
+  assert.deepEqual(eatBody.places.map((p) => p.placeId).sort(), ["p_fallback_eat", "p_pray_eat"]);
 });

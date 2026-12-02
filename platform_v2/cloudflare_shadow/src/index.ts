@@ -235,7 +235,7 @@ import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
 import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPlaceFactsHtml, runPlaceFactsBackfill } from "./placeFacts";
-import { isPlaceCategoryId } from "./placeCategories";
+import { PLACE_CATEGORIES, isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
 import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobList, loadRegionJobShelf } from "./externalAggregation/jobs";
@@ -4175,6 +4175,7 @@ export const worker = {
                   invasiveCellsApi: invasiveMapV1On(env, session) ? "/api/v1/map/invasive-cells" : null,
                   monitoringMapApi: session && !session.banned && monitoringMapEnabled(env, session) ? MONITORING_MAP_API_PATH : null,
                   navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : "",
+                  placeCategories: PLACE_CATEGORIES,
                 });
             return new Response(body, {
               status: 200,
@@ -25938,7 +25939,7 @@ async function handleRegionSurfaceRoute(
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const data = await loadRegionSurfaceData(env.OBS_DB, area, (ids) => queryPublicMapPhotoUrls(env, ids));
   if (!speciesList && placeCategoriesOn(env, session)) data.categories = await loadRegionCategories(env.OBS_DB, area);
-  if (!speciesList && regionSeasonOn(env, session)) data.season = await loadRegionSeason(env.OBS_DB, area, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
+  if (speciesList && regionSeasonOn(env, session)) data.season = await loadRegionSeason(env.OBS_DB, area, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
   if (!speciesList && extEventsV2On(env, session)) data.eventShelfV2 = await loadRegionEventShelfV2(env.OBS_DB, area, new Date(), { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   else if (!speciesList && externalShelvesOn(env, session)) { const ext = await loadRegionExternalEvents(env.OBS_DB, area); data.extEvents = ext.items; data.extEventTotal = ext.total; }
   if (!speciesList && extJobsOn(env, session)) data.jobShelf = await loadRegionJobShelf(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });

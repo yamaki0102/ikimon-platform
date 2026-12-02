@@ -228,8 +228,11 @@ export const EXTRA_CSS = `
 .rs-cta .iv-btn{margin-top:0;width:100%;max-width:420px}
 .rs-all{display:inline-flex;align-items:center;min-height:44px;color:var(--green);font-weight:700;font-size:14.5px;text-decoration:none;white-space:nowrap}
 .rs-quicknav{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0}
-.rs-qchip{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:14.5px;font-weight:700;text-decoration:none;white-space:nowrap}
+.rs-qchip{display:inline-flex;align-items:center;max-width:100%;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:14.5px;font-weight:700;text-decoration:none;white-space:nowrap}
 .rs-qchip b{font-weight:800;color:#143F2E}
+.rs-col .iv-title,.rs-col .iv-crumb span,.rs-row .rs-n{overflow-wrap:anywhere;word-break:break-word}
+.rs-species-link{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;margin-top:28px;padding:12px 16px;border-radius:14px;background:var(--surface);border:1px solid var(--line);color:var(--ink);font-weight:800;font-size:15.5px;text-decoration:none}
+.rs-species-link svg{flex:none;color:var(--control)}
 section[data-region-shelf]{scroll-margin-top:76px}
 .rs-shelf-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 4px}
 .rs-shelf-h h2{margin:0;font-size:18px;font-weight:800;display:flex;align-items:baseline;gap:8px}
@@ -290,31 +293,24 @@ export function renderRegionSurfacePage(options: {
   const { data } = options;
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
   const base = regionBase(options.lang, data.area);
-  const stats: string[] = [];
   const L = options.lang;
   const ranked = splitByRank(data.species);
   const fineSpecies = ranked.fine;
-  if (data.recordTotal > 0) stats.push(`<div class="rs-stat"><b>${data.recordTotal}</b><span>${tr(L, "この地域の記録", "Records in this area")}</span></div>`);
-  if (fineSpecies.length > 0) stats.push(`<div class="rs-stat"><b>${fineSpecies.length}</b><span>${tr(L, "記録された種", "Species recorded")}</span></div>`);
+  const shelfV2 = data.eventShelfV2 && data.eventShelfV2.items.length > 0 ? data.eventShelfV2 : null;
+  const extShelf = shelfV2 ? "events-v2" : renderRegionExternalShelf(L, data.extEvents?.length ? { items: data.extEvents, total: data.extEventTotal ?? data.extEvents.length } : null, `${base}/events`);
+  const jobShelf = renderRegionJobShelf(L, data.jobShelf);
+  const eventsCount = shelfV2 ? shelfV2.total : Math.max(data.eventTotal, data.extEventTotal ?? 0);
+  const jobCount = jobShelf && data.jobShelf ? Math.max(data.jobShelf.total, data.jobShelf.items.length) : 0;
+  const townCount = data.townShelf?.items.length ?? 0;
+
+  const stats: string[] = [];
   if (data.placeTotal > 0) stats.push(`<div class="rs-stat"><b>${data.placeTotal}</b><span>${tr(L, "この地域の場所", "Places in this area")}</span></div>`);
-  if (data.eventTotal > 0) stats.push(`<div class="rs-stat"><b>${data.eventTotal}</b><span>${tr(L, "行事", "Events")}</span></div>`);
+  if (eventsCount > 0) stats.push(`<div class="rs-stat"><b>${eventsCount}</b><span>${tr(L, "行事", "Events")}</span></div>`);
+  if (jobCount > 0) stats.push(`<div class="rs-stat"><b>${jobCount}</b><span>${tr(L, "募集", "Openings")}</span></div>`);
+  if (townCount > 0) stats.push(`<div class="rs-stat"><b>${townCount}</b><span>${tr(L, "町", "Towns")}</span></div>`);
+
+  const categoriesHtml = renderRegionCategoryEntrances(L, base, data.categories, data.recordTotal);
   const shelves: string[] = [];
-  if (fineSpecies.length > 0) {
-    const top = fineSpecies.slice(0, 5);
-    const photos = dedupePhotos(top, new Set<string>());
-    const invasiveCount = fineSpecies.filter((s) => s.invasiveSlug).length;
-    shelves.push(`<section data-region-shelf="bio" id="rs-bio"><div class="rs-shelf-h"><h2>${tr(L, "生物", "Wildlife")}<small>${tr(L, "記録されている種", "Species recorded")} ${fineSpecies.length}</small></h2><a class="rs-all" href="${esc(`${base}/species`)}">${tr(L, "すべて見る", "See all")}</a></div>
-    ${top.map((s) => speciesRow(s, photos.get(s.name) ?? null, prefix, L, options.speciesSurface)).join("")}
-    ${absenceNoteHtml(L)}
-    ${options.invasiveAvailable && invasiveCount > 0 ? invasiveCallout(base, invasiveCount, L) : ""}</section>`);
-  }
-  if (data.placeTotal > 0) {
-    const rows = data.places.map((p) => {
-      const meta = [(L === "ja" ? PLACE_KIND_LABELS : PLACE_KIND_LABELS_EN)[p.kind], p.locality].filter(Boolean).join(L === "ja" ? " ・ " : " · ");
-      return `<a class="rs-row" data-region-place="${esc(p.id)}" href="${esc(`${prefix}/places/${encodeURIComponent(p.id)}`)}"><span class="rs-b"><span class="rs-n">${esc(p.name)}</span>${meta ? `<span class="rs-m">${esc(meta)}</span>` : ""}</span>${CHEV_ICON}</a>`;
-    }).join("");
-    shelves.push(`<section data-region-shelf="places" id="rs-places"><div class="rs-shelf-h"><h2>${tr(L, "場所", "Places")}<small>${tr(L, `${data.placeTotal}か所`, plural(data.placeTotal, "place", "places"))}</small></h2></div>${rows}</section>`);
-  }
   if (data.townShelf && data.townShelf.items.length > 0) {
     const row = (t: { code: string; name: string; records: number; places: number }) => {
       const meta = L === "ja"
@@ -326,7 +322,6 @@ export function renderRegionSurfacePage(options: {
     const rest = all.slice(12);
     shelves.push(`<section data-region-shelf="towns" id="rs-towns"><div class="rs-shelf-h"><h2>${tr(L, "町から探す", "Explore by town")}<small>${tr(L, `${all.length}町`, plural(all.length, "town", "towns"))}</small></h2></div>${all.slice(0, 12).map(row).join("")}${rest.length > 0 ? `<details data-region-towns-all="1"><summary class="rs-all">${tr(L, "すべての町", "All towns")}</summary>${rest.map(row).join("")}</details>` : ""}</section>`);
   }
-  const shelfV2 = data.eventShelfV2 && data.eventShelfV2.items.length > 0 ? data.eventShelfV2 : null;
   if (shelfV2) {
     shelves.push(renderEventShelfV2({
       lang: L,
@@ -354,18 +349,27 @@ export function renderRegionSurfacePage(options: {
     const rows = data.events.map((e) => `<a class="rs-row" data-region-event="${esc(e.id)}" href="${esc(`${prefix}/events/${encodeURIComponent(e.id)}/preview`)}"><span class="rs-b"><span class="rs-n">${esc(e.title)}</span><span class="rs-m">${esc(dateLabel(e.startedAt, L))}</span></span>${CHEV_ICON}</a>`).join("");
     shelves.push(`<section data-region-shelf="events" id="rs-events"><div class="rs-shelf-h"><h2>${tr(L, "行事", "Events")}<small>${tr(L, `${data.eventTotal}件`, plural(data.eventTotal, "event", "events"))}</small></h2></div>${rows}</section>`);
   }
-  const extShelf = shelfV2 ? "events-v2" : renderRegionExternalShelf(L, data.extEvents?.length ? { items: data.extEvents, total: data.extEventTotal ?? data.extEvents.length } : null, `${base}/events`);
   if (extShelf && !shelfV2) shelves.push(extShelf);
-  const jobShelf = renderRegionJobShelf(L, data.jobShelf);
   if (jobShelf) shelves.push(jobShelf);
+  if (data.placeTotal > 0) {
+    const rows = data.places.map((p) => {
+      const meta = [(L === "ja" ? PLACE_KIND_LABELS : PLACE_KIND_LABELS_EN)[p.kind], p.locality].filter(Boolean).join(L === "ja" ? " ・ " : " · ");
+      return `<a class="rs-row" data-region-place="${esc(p.id)}" href="${esc(`${prefix}/places/${encodeURIComponent(p.id)}`)}"><span class="rs-b"><span class="rs-n">${esc(p.name)}</span>${meta ? `<span class="rs-m">${esc(meta)}</span>` : ""}</span>${CHEV_ICON}</a>`;
+    }).join("");
+    shelves.push(`<section data-region-shelf="places" id="rs-places"><div class="rs-shelf-h"><h2>${tr(L, "場所", "Places")}<small>${tr(L, `${data.placeTotal}か所`, plural(data.placeTotal, "place", "places"))}</small></h2></div>${rows}</section>`);
+  }
+  const speciesLink = data.species.length > 0
+    ? `<a class="rs-species-link" data-region-species-link="1" href="${esc(`${base}/species`)}"><span>${fineSpecies.length > 0 ? tr(L, `この地域で記録された生きもの（${fineSpecies.length}種）`, `Wildlife recorded in this area (${fineSpecies.length})`) : tr(L, "この地域で記録された生きもの", "Wildlife recorded in this area")}</span>${CHEV_ICON}</a>`
+    : "";
+  const firstStep = shelves.length === 0 && !categoriesHtml
+    ? `<p class="rs-foot" data-region-first-step="1">${tr(L, "この地域には、まだ場所や行事の情報が集まっていません。最初の一歩として、見つけたことや場所を記録してみませんか。", "No places or events have been gathered in this area yet. Take the first step by recording what you find here.")}</p>`
+    : "";
   const qchip = (href: string, label: string, count: string): string => `<a class="rs-qchip" href="${href}">${esc(label)} <b>${esc(count)}</b></a>`;
   const qnav: string[] = [];
-  const eventsCount = shelfV2 ? shelfV2.total : Math.max(data.eventTotal, data.extEventTotal ?? 0);
   if (eventsCount > 0) qnav.push(qchip("#rs-events", tr(L, "行事", "Events"), tr(L, `${eventsCount}件`, `${eventsCount}`)));
-  if (jobShelf && data.jobShelf) qnav.push(qchip("#rs-jobs", tr(L, "募集", "Openings"), tr(L, `${data.jobShelf.total}件`, `${data.jobShelf.total}`)));
+  if (jobCount > 0) qnav.push(qchip("#rs-jobs", tr(L, "募集", "Openings"), tr(L, `${jobCount}件`, `${jobCount}`)));
   if (data.placeTotal > 0) qnav.push(qchip("#rs-places", tr(L, "場所", "Places"), tr(L, `${data.placeTotal}か所`, `${data.placeTotal}`)));
-  if (data.townShelf && data.townShelf.items.length > 0) qnav.push(qchip("#rs-towns", tr(L, "町から探す", "By town"), tr(L, `${data.townShelf.items.length}町`, `${data.townShelf.items.length}`)));
-  if (fineSpecies.length > 0) qnav.push(qchip("#rs-bio", tr(L, "生物", "Wildlife"), tr(L, `${fineSpecies.length}種`, `${fineSpecies.length}`)));
+  if (townCount > 0) qnav.push(qchip("#rs-towns", tr(L, "町から探す", "By town"), tr(L, `${townCount}町`, `${townCount}`)));
   const quickNav = qnav.length >= 2 ? `<nav class="rs-quicknav" data-region-quicknav="1" aria-label="${tr(L, "このページの中身", "On this page")}">${qnav.join("")}</nav>` : "";
   const mapCard = regionMapCardHtml(data.cells ?? [], `${prefix}/map`, L);
   const body = `<div class="iv-col rs-col${mapCard ? " rs-wide" : ""}" data-region-surface="${esc(data.area)}"><div class="rs-main">
@@ -376,22 +380,28 @@ export function renderRegionSurfacePage(options: {
     ${stats.length ? `<div class="rs-stats">${stats.join("")}</div>` : ""}
     <div class="rs-cta"><a class="iv-btn" href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
     ${quickNav}
-    ${renderSeasonShelf(L, base, prefix, data.season, data.area)}
-    ${renderRegionCategoryEntrances(L, base, data.categories, data.recordTotal)}
+    ${categoriesHtml}
     ${shelves.join("")}
+    ${speciesLink}
+    ${firstStep}
     <p class="rs-foot" data-region-guide="1">${extShelf ? tr(L, "この地域の面には、記録・場所・市や施設の公開情報から集めたものだけを並べています。店、会社・団体、人の棚は、中身が集まってから出します。", "This area page lists only what has been gathered from records, places, and information published by the city and venues. Shelves for shops, companies and organizations, and people will appear once there is content for them.") : tr(L, "この地域の面には、記録や場所から集まったものだけを並べています。店、会社・団体、人の棚は、中身が集まってから出します。", "This area page lists only what has been gathered from records and places. Shelves for shops, companies and organizations, and people will appear once there is content for them.")}</p>
   </div>${mapCard ? `<aside class="rs-rail" aria-label="${tr(L, "この地域の地図", "Map of this area")}">${mapCard}</aside>` : ""}</div>`;
-  const parts = L === "ja"
-    ? [fineSpecies.length > 0 ? `記録された生きもの${fineSpecies.length}種` : "", data.recordTotal > 0 ? `記録${data.recordTotal}件` : "", data.placeTotal > 0 ? `場所${data.placeTotal}か所` : ""].filter(Boolean)
-    : [fineSpecies.length > 0 ? plural(fineSpecies.length, "species", "species") : "", data.recordTotal > 0 ? plural(data.recordTotal, "record", "records") : "", data.placeTotal > 0 ? plural(data.placeTotal, "place", "places") : ""].filter(Boolean);
+  const jaTopics = [data.placeTotal > 0 ? "場所" : "", eventsCount > 0 ? "行事" : "", jobCount > 0 ? "募集" : ""].filter(Boolean);
+  const seoTitleJa = jaTopics.length > 0 ? `${data.area}の${jaTopics.join("・")} | ZUKAN` : `${data.area} | ZUKAN`;
+  const enTopics = [data.placeTotal > 0 ? "places" : "", eventsCount > 0 ? "events" : "", jobCount > 0 ? "openings" : ""].filter(Boolean);
+  const enTopicStr = enTopics.length === 0 ? "" : enTopics.length === 1 ? enTopics[0]! : enTopics.length === 2 ? `${enTopics[0]} and ${enTopics[1]}` : `${enTopics.slice(0, -1).join(", ")}, and ${enTopics[enTopics.length - 1]}`;
+  const seoTitleEn = enTopicStr ? `${enTopicStr[0]!.toUpperCase()}${enTopicStr.slice(1)} in ${data.area} | ZUKAN` : `${data.area} | ZUKAN`;
+  const descParts = L === "ja"
+    ? [data.placeTotal > 0 ? `場所${data.placeTotal}か所` : "", eventsCount > 0 ? `行事${eventsCount}件` : "", jobCount > 0 ? `募集${jobCount}件` : "", townCount > 0 ? `${townCount}町` : ""].filter(Boolean)
+    : [data.placeTotal > 0 ? plural(data.placeTotal, "place", "places") : "", eventsCount > 0 ? plural(eventsCount, "event", "events") : "", jobCount > 0 ? plural(jobCount, "opening", "openings") : "", townCount > 0 ? plural(townCount, "town", "towns") : ""].filter(Boolean);
   const description = L === "ja"
-    ? `${data.area}の生きものと場所。${parts.join("、")}。ZUKANの公開記録から集めています。`
-    : `Wildlife and places in ${data.area}: ${parts.join(", ")}. Gathered from public records on ZUKAN.`;
+    ? (descParts.length ? `${data.area}の地域ページ。${descParts.join("、")}。ZUKANの公開情報から集めています。` : `${data.area}の地域ページ。ZUKANの公開情報から集めています。`)
+    : (descParts.length ? `${data.area}: ${descParts.join(", ")}. Gathered from public information on ZUKAN.` : `${data.area} on ZUKAN.`);
   return shell({
     activeNav: "regions",
-    seo: { title: tr(L, `${data.area}の生きもの・場所 | ZUKAN`, `Wildlife and places in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
+    seo: { title: tr(L, seoTitleJa, seoTitleEn), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: data.area,
-    extraCss: (shelfV2 ? EXTRA_CSS + EVENT_V2_CSS : extShelf ? EXTRA_CSS + EXT_SHELF_CSS : EXTRA_CSS) + (data.categories?.entries.length ? PLACE_CATEGORY_CSS : "") + (data.season ? REGION_SEASON_CSS : "") + (jobShelf ? JOB_CSS : ""),
+    extraCss: (shelfV2 ? EXTRA_CSS + EVENT_V2_CSS : extShelf ? EXTRA_CSS + EXT_SHELF_CSS : EXTRA_CSS) + (data.categories?.entries.length ? PLACE_CATEGORY_CSS : "") + (jobShelf ? JOB_CSS : ""),
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
@@ -452,6 +462,7 @@ export function renderRegionSpeciesListPage(options: {
     ${callout}
     ${list}
     ${coarseHtml}
+    ${renderSeasonShelf(L, base, prefix, data.season, data.area)}
   </div>`;
   const description = L === "ja"
     ? `${data.area}で記録されている生きもの${fine.length}種の一覧。ZUKANの公開記録から。`
@@ -460,7 +471,7 @@ export function renderRegionSpeciesListPage(options: {
     activeNav: "regions",
     seo: { title: tr(L, `${data.area}の生きもの一覧 | ZUKAN`, `Wildlife in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area, "/species"), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: tr(L, `${data.area}の生物`, `Wildlife in ${data.area}`),
-    extraCss: EXTRA_CSS,
+    extraCss: EXTRA_CSS + (data.season ? REGION_SEASON_CSS : ""),
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,

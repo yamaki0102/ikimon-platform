@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, finiteNumberOrNull, json } from "./core/http";
 import { classifyInvasive } from "./mapInvasive";
 import { loadPlaceBoundaries } from "./placeBoundary";
+import { HIDDEN_CATEGORY, classifyPlace, isPlaceCategoryId, type PlaceCategoryId } from "./placeCategories";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { inferTaxonGroupForLabel } from "./zukanMapTaxonGroup";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
@@ -521,6 +522,94 @@ async function findNearestRecordedPlace(
   }
 }
 
+const MAP_PLACES_CATEGORY_CHUNK = 80;
+
+async function loadPlaceCategoriesMap(
+  db: Env["OBS_DB"],
+  rows: readonly PublicPlaceRow[],
+): Promise<Map<string, PlaceCategoryId[]>> {
+  const out = new Map<string, PlaceCategoryId[]>();
+  if (rows.length === 0) return out;
+  const ids = rows.map((r) => r.placeId);
+  const assigned = new Map<string, { primary: string | null; tags: Set<PlaceCategoryId> }>();
+
+  try {
+    for (let i = 0; i < ids.length; i += MAP_PLACES_CATEGORY_CHUNK) {
+      const chunk = ids.slice(i, i + MAP_PLACES_CATEGORY_CHUNK);
+      const ph = chunk.map(() => "?").join(", ");
+      const [assignRes, tagRes] = await Promise.all([
+        db
+          .prepare(`SELECT place_id, primary_category FROM place_category_assignments WHERE status = 'confirmed' AND place_id IN (${ph})`)
+          .bind(...chunk)
+          .all<{ place_id: string; primary_category: string }>(),
+        db
+          .prepare(`SELECT place_id, tag FROM place_category_tags WHERE place_id IN (${ph})`)
+          .bind(...chunk)
+          .all<{ place_id: string; tag: string }>(),
+      ]);
+      for (const r of assignRes.results ?? []) {
+        const cur = assigned.get(r.place_id) ?? { primary: null, tags: new Set<PlaceCategoryId>() };
+        cur.primary = r.primary_category;
+        assigned.set(r.place_id, cur);
+      }
+      for (const r of tagRes.results ?? []) {
+        if (!isPlaceCategoryId(r.tag)) continue;
+        const cur = assigned.get(r.place_id) ?? { primary: null, tags: new Set<PlaceCategoryId>() };
+        cur.tags.add(r.tag);
+        assigned.set(r.place_id, cur);
+      }
+    }
+  } catch {
+    // Minimal test schemas may omit place_category_assignments / place_category_tags; fall back to classifyPlace.
+  }
+
+  const missingIds = rows.filter((r) => !assigned.has(r.placeId)).map((r) => r.placeId);
+  const metaMap = new Map<string, string | null>();
+  if (missingIds.length > 0) {
+    try {
+      for (let i = 0; i < missingIds.length; i += MAP_PLACES_CATEGORY_CHUNK) {
+        const chunk = missingIds.slice(i, i + MAP_PLACES_CATEGORY_CHUNK);
+        const ph = chunk.map(() => "?").join(", ");
+        const metaRes = await db
+          .prepare(`SELECT place_id, metadata_json FROM places WHERE place_id IN (${ph})`)
+          .bind(...chunk)
+          .all<{ place_id: string; metadata_json: string | null }>();
+        for (const r of metaRes.results ?? []) metaMap.set(r.place_id, r.metadata_json ?? null);
+      }
+    } catch {
+      // Minimal test schemas may omit metadata_json.
+    }
+  }
+
+  for (const row of rows) {
+    const a = assigned.get(row.placeId);
+    if (a && a.primary !== null) {
+      if (a.primary === HIDDEN_CATEGORY) {
+        out.set(row.placeId, []);
+        continue;
+      }
+      const cats: PlaceCategoryId[] = [];
+      if (isPlaceCategoryId(a.primary)) cats.push(a.primary);
+      for (const tag of a.tags) if (!cats.includes(tag)) cats.push(tag);
+      out.set(row.placeId, cats);
+      continue;
+    }
+    const c = classifyPlace({
+      place_kind: row.placeKind,
+      canonical_name: row.name,
+      metadata_json: metaMap.get(row.placeId) ?? null,
+    });
+    if (!c || c.primary === HIDDEN_CATEGORY) {
+      out.set(row.placeId, []);
+      continue;
+    }
+    const cats: PlaceCategoryId[] = [c.primary];
+    for (const tag of c.tags) if (isPlaceCategoryId(tag) && !cats.includes(tag)) cats.push(tag);
+    out.set(row.placeId, cats);
+  }
+  return out;
+}
+
 export async function handleMapPlacesBoundsApi(
   url: URL,
   db: Env["OBS_DB"],
@@ -551,8 +640,13 @@ export async function handleMapPlacesBoundsApi(
 
   const viewerUserId = options?.viewerUserId ?? null;
   const taxonFilter = (url.searchParams.get("taxon_group") ?? "").trim().toLowerCase();
+  const rawPlaceCategory = (url.searchParams.get("place_category") ?? "").trim();
+  const placeCategoryFilter = isPlaceCategoryId(rawPlaceCategory) ? rawPlaceCategory : null;
   const hasSearchQuery = Boolean((url.searchParams.get("q") ?? "").trim());
-  const statsMap = await loadBulkV2PlaceStats(db, rows.map((r) => r.placeId), viewerUserId);
+  const [statsMap, categoriesMap] = await Promise.all([
+    loadBulkV2PlaceStats(db, rows.map((r) => r.placeId), viewerUserId),
+    loadPlaceCategoriesMap(db, rows),
+  ]);
 
   const recordedIndices = rows
     .map((r, i) => ({ i, rc: statsMap.get(r.placeId)?.recordCount ?? 0 }))
@@ -588,6 +682,7 @@ export async function handleMapPlacesBoundsApi(
       lat: row.lat,
       lng: row.lng,
       placeKind: row.placeKind ?? "park",
+      placeCategories: categoriesMap.get(row.placeId) ?? [],
       recordCount: rc,
       speciesCount: null as number | null,
       ...(viewerUserId && stats && stats.ownCount > 0 ? { ownCount: stats.ownCount } : {}),
@@ -602,6 +697,9 @@ export async function handleMapPlacesBoundsApi(
 
   if (taxonFilter && !hasSearchQuery) {
     places = places.filter((p) => (p.recordCount ?? 0) > 0 && p._stats && matchesV2TaxonFilter(taxonFilter, p._stats));
+  }
+  if (placeCategoryFilter && !hasSearchQuery) {
+    places = places.filter((p) => p.placeCategories.includes(placeCategoryFilter));
   }
 
   const boundaries = await loadPlaceBoundaries(db, places.map((p) => p.placeId)).catch(() => new Map());
