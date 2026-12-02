@@ -68,6 +68,14 @@ export function placeV4ProposePath(placeId: string, prefix = "/ja"): string {
   return `${prefix}/places/${encodeURIComponent(placeId)}/edit-propose`;
 }
 
+export function placeV4ReviewPath(placeId: string, prefix = "/ja"): string {
+  return `${prefix}/places/${encodeURIComponent(placeId)}/edit-review`;
+}
+
+export function placeV4MyProposalsPath(placeId: string, prefix = "/ja"): string {
+  return `${prefix}/places/${encodeURIComponent(placeId)}/proposals`;
+}
+
 export function placeV4ProposalErrorMessage(status: number, errorCode: string | null | undefined): string {
   const code = typeof errorCode === "string" ? errorCode.trim() : "";
   if (status === 401 || code === "authentication_required") {
@@ -295,17 +303,18 @@ function handlingMeta(type: PlaceV4ProposalType, data: PlaceV4ProposePageData): 
   };
 }
 
-function renderConfirmationNoteHtml(type: PlaceV4ProposalType, data: PlaceV4ProposePageData): string {
+function renderConfirmationNoteHtml(type: PlaceV4ProposalType, data: PlaceV4ProposePageData, proposalsHref: string): string {
   const immediate = type === "classification" && data.classificationImmediate;
+  const listTail = `結果は、<a class="pv4p-inline-link" href="${e(proposalsHref)}" data-pv4p-my-proposals-link>あなたの提案の一覧</a>で見られます。`;
   if (immediate) {
     return data.hasOwner
-      ? "この提案は<b>送るとすぐ</b>に、ページへ出ます。"
-      : "この場所には、持ち主がまだ登録されていません。この提案は<b>送るとすぐ</b>に、ページへ出ます。";
+      ? `この提案は<b>送るとすぐ</b>に、ページへ出ます。${listTail}`
+      : `この場所には、持ち主がまだ登録されていません。この提案は<b>送るとすぐ</b>に、ページへ出ます。${listTail}`;
   }
   if (data.hasOwner) {
-    return "この提案は<b>持ち主の確認のあと</b>に、ページへ出ます。";
+    return `この提案は<b>持ち主の確認のあと</b>に、ページへ出ます。${listTail}`;
   }
-  return "この場所には、持ち主がまだ登録されていません。提案は<b>運営の確認のあと</b>に、ページへ出ます。";
+  return `この場所には、持ち主がまだ登録されていません。提案は<b>運営の確認のあと</b>に、ページへ出ます。${listTail}`;
 }
 
 function safeJsonForScript(value: unknown): string {
@@ -364,6 +373,7 @@ html,body{margin:0;padding:0;background:#FFFFFF;color:#17211B;font-family:"Hirag
 .pv4p-note{font-size:14px;color:#55615A;line-height:1.7;margin:16px 0 0}
 .pv4p-note b{color:#8A4B00;font-weight:700}
 .pv4p-note.is-immediate b{color:#146C43}
+.pv4p-inline-link,.pv4p-inline-link:visited{color:#0055AD;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .pv4p-error{margin-top:16px;padding:14px 16px;border:1.5px solid #B42318;border-radius:12px;background:#FFFFFF;color:#B42318;font-size:15px;font-weight:700;line-height:1.6}
 .pv4p-error[hidden]{display:none}
 .pv4p-error-actions{margin-top:10px}
@@ -476,21 +486,35 @@ const PROPOSE_CLIENT_SCRIPT = `(() => {
       b.textContent = t;
       noteEl.appendChild(b);
     };
+    const addListLink = () => {
+      if (!cfg.proposalsHref) return;
+      addText("結果は、");
+      const a = document.createElement("a");
+      a.className = "pv4p-inline-link";
+      a.setAttribute("href", cfg.proposalsHref);
+      a.setAttribute("data-pv4p-my-proposals-link", "");
+      a.textContent = "あなたの提案の一覧";
+      noteEl.appendChild(a);
+      addText("で見られます。");
+    };
     if (immediate) {
       if (!hasOwner) addText("この場所には、持ち主がまだ登録されていません。");
       addText("この提案は");
       addBold("送るとすぐ");
       addText("に、ページへ出ます。");
+      addListLink();
       return;
     }
     if (hasOwner) {
       addText("この提案は");
       addBold("持ち主の確認のあと");
       addText("に、ページへ出ます。");
+      addListLink();
     } else {
       addText("この場所には、持ち主がまだ登録されていません。提案は");
       addBold("運営の確認のあと");
       addText("に、ページへ出ます。");
+      addListLink();
     }
   }
 
@@ -696,11 +720,11 @@ const PROPOSE_CLIENT_SCRIPT = `(() => {
       if (doneTitle) doneTitle.textContent = "受け付けました";
       if (doneBody) {
         if (immediate) {
-          doneBody.textContent = "提案を受け付けました。変更はページにすぐ反映されました。";
+          doneBody.textContent = "提案を受け付けました。変更はページにすぐ反映されました。結果は、あなたの提案の一覧で見られます。";
         } else if (proposal.reviewTarget === "owner" || (proposal.reviewTarget !== "moderator" && cfg.hasOwner)) {
-          doneBody.textContent = "提案を受け付けました。持ち主の確認のあとに、ページへ出ます。";
+          doneBody.textContent = "提案を受け付けました。持ち主の確認のあとに結果が記録されます。結果は、あなたの提案の一覧で見られます。";
         } else {
-          doneBody.textContent = "提案を受け付けました。運営の確認のあとに、ページへ出ます。";
+          doneBody.textContent = "提案を受け付けました。運営の確認のあとに結果が記録されます。結果は、あなたの提案の一覧で見られます。";
         }
       }
       if (formWrap) formWrap.hidden = true;
@@ -724,6 +748,7 @@ export function renderPlaceV4ProposePage(input: PlaceV4ProposeRenderInput): stri
   const encodedPlaceId = encodeURIComponent(data.placeId);
   const placeHref = `${prefix}/places/${encodedPlaceId}`;
   const currentPath = placeV4ProposePath(data.placeId, prefix);
+  const proposalsHref = placeV4MyProposalsPath(data.placeId, prefix);
   const loginHref = `${prefix}/login?redirect=${encodeURIComponent(currentPath)}`;
   const ownerClaimHref = `${prefix}/otayori?from=${encodeURIComponent(placeHref)}`;
   const defaultType: PlaceV4ProposalType = "hours";
@@ -765,6 +790,7 @@ export function renderPlaceV4ProposePage(input: PlaceV4ProposeRenderInput): stri
   const clientConfig = {
     placeId: data.placeId,
     endpoint: `/api/v1/places/${encodedPlaceId}/correction-proposals`,
+    proposalsHref,
     defaultType,
     hasOwner: data.hasOwner,
     classificationImmediate: data.classificationImmediate,
@@ -861,7 +887,7 @@ ${PLACE_V4_PROPOSE_STYLES}</style></head><body data-zukan-app-experience="place-
         <p class="pv4p-hint">この場所で残した自分の記録のIDを入れてください。</p>
       </div>
 
-      <p class="pv4p-note" id="pv4p-confirm-note">${renderConfirmationNoteHtml(defaultType, data)}</p>
+      <p class="pv4p-note" id="pv4p-confirm-note">${renderConfirmationNoteHtml(defaultType, data, proposalsHref)}</p>
 
       <div class="pv4p-error" id="pv4p-error" role="alert" aria-live="assertive" tabindex="-1" hidden>
         <div id="pv4p-error-text"></div>
@@ -875,7 +901,8 @@ ${PLACE_V4_PROPOSE_STYLES}</style></head><body data-zukan-app-experience="place-
   <section class="pv4p-done" id="pv4p-done" data-pv4p-done aria-labelledby="pv4p-done-title" hidden>
     <h2 class="pv4p-done-title" id="pv4p-done-title" tabindex="-1">受け付けました</h2>
     <p class="pv4p-done-body" id="pv4p-done-body"></p>
-    <a class="pv4p-btn-primary" href="${e(placeHref)}">場所ページに戻る</a>
+    <a class="pv4p-btn-primary" href="${e(proposalsHref)}" data-pv4p-done-proposals>あなたの提案の一覧を見る</a>
+    <a class="pv4p-btn-line" href="${e(placeHref)}">場所ページに戻る</a>
     <button type="button" class="pv4p-btn-line" id="pv4p-reset">別の項目を提案する</button>
   </section>
 
