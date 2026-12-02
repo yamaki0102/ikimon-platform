@@ -32,6 +32,11 @@ export type PublicSafetyGateDecision = {
   mediaWithheld: boolean;
 };
 
+export type PublicSafetySensitiveLookup = {
+  listVersion: string;
+  tierOf(nameKey: string): PublicSafetySpeciesTier;
+};
+
 export type PublicSafetyGateInput = {
   context: PublicSafetyContextRow | null;
   speciesTier: PublicSafetySpeciesTier;
@@ -39,6 +44,7 @@ export type PublicSafetyGateInput = {
   publicCell?: string | null;
   collectionRisk?: boolean;
   overrideWithhold?: boolean;
+  sensitiveListUnavailable?: boolean;
 };
 
 export type PublicSafetyGateStatement = {
@@ -175,6 +181,16 @@ export function evaluatePublicSafetyGate(input: PublicSafetyGateInput): PublicSa
     };
   }
 
+  if (input.sensitiveListUnavailable === true) {
+    return {
+      action: "hold",
+      coarsen: "none",
+      generalization: null,
+      reason: "sensitive_list_unavailable",
+      mediaWithheld: false,
+    };
+  }
+
   if (input.speciesTier === "withhold") {
     return {
       action: "withhold",
@@ -277,12 +293,29 @@ async function collectObservationNameKeys(
     if (!isMissingSchemaError(error)) throw error;
   }
 
+  const claimObservationIds = new Set<string>([observationId]);
+  try {
+    const siblings = await db.prepare(
+      `SELECT observation_id
+       FROM record_observations
+       WHERE record_id = ? AND lifecycle_status = 'active'`
+    ).bind(observationId).all<{ observation_id: string | null }>();
+    for (const row of siblings.results) {
+      if (row.observation_id) claimObservationIds.add(row.observation_id);
+    }
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+  }
+
+  const claimIds = [...claimObservationIds];
+  const claimPlaceholders = claimIds.map(() => "?").join(", ");
+
   try {
     const claims = await db.prepare(
       `SELECT proposed_name, proposed_scientific_name, accepted_name
        FROM observation_identification_claims
-       WHERE observation_id = ?`
-    ).bind(observationId).all<{
+       WHERE observation_id IN (${claimPlaceholders})`
+    ).bind(...claimIds).all<{
       proposed_name: string | null;
       proposed_scientific_name: string | null;
       accepted_name: string | null;
@@ -291,6 +324,24 @@ async function collectObservationNameKeys(
       add(row.proposed_name);
       add(row.proposed_scientific_name);
       add(row.accepted_name);
+    }
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+  }
+
+  try {
+    const aiSuggestions = await db.prepare(
+      `SELECT proposed_name, proposed_scientific_name
+       FROM observation_ai_suggestions
+       WHERE suggestion_status IN ('active', 'rejected_by_owner', 'superseded', 'hidden')
+         AND observation_id IN (${claimPlaceholders})`
+    ).bind(...claimIds).all<{
+      proposed_name: string | null;
+      proposed_scientific_name: string | null;
+    }>();
+    for (const row of aiSuggestions.results) {
+      add(row.proposed_name);
+      add(row.proposed_scientific_name);
     }
   } catch (error) {
     if (!isMissingSchemaError(error)) throw error;
@@ -345,27 +396,55 @@ async function loadSensitiveTaxonRows(
 
 async function resolveSensitiveSpecies(
   db: PublicSafetyGateDb,
-  nameKeys: readonly string[]
-): Promise<{ tier: PublicSafetySpeciesTier; collectionRisk: boolean }> {
-  const none = { tier: "none" as PublicSafetySpeciesTier, collectionRisk: false };
-  if (nameKeys.length === 0) return none;
+  nameKeys: readonly string[],
+  sensitiveLookup?: PublicSafetySensitiveLookup | null
+): Promise<{ tier: PublicSafetySpeciesTier; collectionRisk: boolean; unavailable: boolean }> {
+  let listVersion: string | null = null;
+  let dbAvailable = true;
   try {
     const version = await db.prepare(
       "SELECT list_version FROM gbif_sensitive_list_versions WHERE status = 'active' LIMIT 1"
     ).bind().first<{ list_version: string }>();
-    if (!version?.list_version) return none;
-    const rows = await loadSensitiveTaxonRows(db, version.list_version, nameKeys);
-    let tier: PublicSafetySpeciesTier = "none";
-    let collectionRisk = false;
-    for (const row of rows) {
-      tier = strictTier(tier, speciesTierFromListValue(row.tier));
-      if (Number(row.collection_risk ?? 0) === 1) collectionRisk = true;
-    }
-    return { tier, collectionRisk };
+    listVersion = version?.list_version?.trim() || null;
   } catch (error) {
-    if (isMissingSchemaError(error)) return none;
-    throw error;
+    if (isMissingSchemaError(error)) dbAvailable = false;
+    else throw error;
   }
+
+  let tier: PublicSafetySpeciesTier = "none";
+  let collectionRisk = false;
+  let resolvedFromDb = false;
+
+  if (dbAvailable && listVersion) {
+    try {
+      if (nameKeys.length === 0) {
+        await db.prepare(
+          "SELECT 1 FROM gbif_sensitive_taxa WHERE list_version = ? LIMIT 1"
+        ).bind(listVersion).first();
+      } else {
+        const rows = await loadSensitiveTaxonRows(db, listVersion, nameKeys);
+        for (const row of rows) {
+          tier = strictTier(tier, speciesTierFromListValue(row.tier));
+          if (Number(row.collection_risk ?? 0) === 1) collectionRisk = true;
+        }
+      }
+      resolvedFromDb = true;
+    } catch (error) {
+      if (!isMissingSchemaError(error)) throw error;
+    }
+  }
+
+  if (!resolvedFromDb && !sensitiveLookup) {
+    return { tier: "none", collectionRisk: false, unavailable: true };
+  }
+
+  if (sensitiveLookup) {
+    for (const key of nameKeys) {
+      tier = strictTier(tier, sensitiveLookup.tierOf(key));
+    }
+  }
+
+  return { tier, collectionRisk, unavailable: false };
 }
 
 async function loadObservationPlaceIds(db: PublicSafetyGateDb, observationId: string): Promise<string[]> {
@@ -411,7 +490,12 @@ async function hasActiveWithholdOverride(
 export async function resolvePublicSafetyGateForObservation(
   db: PublicSafetyGateDb,
   observationId: string,
-  options: { taxonLabel?: string | null; publicCell?: string | null; additionalNames?: ReadonlyArray<string | null | undefined> } = {}
+  options: {
+    taxonLabel?: string | null;
+    publicCell?: string | null;
+    additionalNames?: ReadonlyArray<string | null | undefined>;
+    sensitiveLookup?: PublicSafetySensitiveLookup | null;
+  } = {}
 ): Promise<PublicSafetyGateDecision> {
   const [context, hasPendingFace, nameKeys, placeIds] = await Promise.all([
     loadCivicContext(db, observationId),
@@ -420,7 +504,7 @@ export async function resolvePublicSafetyGateForObservation(
     loadObservationPlaceIds(db, observationId),
   ]);
   const [species, overrideWithhold] = await Promise.all([
-    resolveSensitiveSpecies(db, nameKeys),
+    resolveSensitiveSpecies(db, nameKeys, options.sensitiveLookup),
     hasActiveWithholdOverride(db, nameKeys, placeIds),
   ]);
   return evaluatePublicSafetyGate({
@@ -430,6 +514,7 @@ export async function resolvePublicSafetyGateForObservation(
     publicCell: options.publicCell,
     collectionRisk: species.collectionRisk,
     overrideWithhold,
+    sensitiveListUnavailable: species.unavailable,
   });
 }
 
@@ -576,6 +661,10 @@ async function overrideTargetScope(
       binds: [target.targetKey],
     };
   }
+  const hasRecordObservations = await isReadable(db, "SELECT 1 FROM record_observations LIMIT 1");
+  const claimScopeSql = (alias: string) => hasRecordObservations
+    ? `(${alias}.observation_id = o.observation_id OR EXISTS (SELECT 1 FROM record_observations ro WHERE ro.record_id = o.observation_id AND ro.lifecycle_status = 'active' AND ro.observation_id = ${alias}.observation_id))`
+    : `${alias}.observation_id = o.observation_id`;
   const occurrenceIds = "(o.observation_id, 'occ:' || o.observation_id || ':0')";
   const sources: Array<{ probe: string; sql: (match: (column: string) => string) => string; columns: number }> = [
     {
@@ -585,8 +674,13 @@ async function overrideTargetScope(
     },
     {
       probe: "SELECT 1 FROM observation_identification_claims LIMIT 1",
-      sql: (match) => `EXISTS (SELECT 1 FROM observation_identification_claims c WHERE c.observation_id = o.observation_id AND (${match("c.proposed_name")} OR ${match("c.proposed_scientific_name")} OR ${match("c.accepted_name")}))`,
+      sql: (match) => `EXISTS (SELECT 1 FROM observation_identification_claims c WHERE ${claimScopeSql("c")} AND (${match("c.proposed_name")} OR ${match("c.proposed_scientific_name")} OR ${match("c.accepted_name")}))`,
       columns: 3,
+    },
+    {
+      probe: "SELECT 1 FROM observation_ai_suggestions LIMIT 1",
+      sql: (match) => `EXISTS (SELECT 1 FROM observation_ai_suggestions s WHERE ${claimScopeSql("s")} AND s.suggestion_status IN ('active', 'rejected_by_owner', 'superseded', 'hidden') AND (${match("s.proposed_name")} OR ${match("s.proposed_scientific_name")}))`,
+      columns: 2,
     },
     {
       probe: "SELECT 1 FROM observation_ai_review_targets LIMIT 1",

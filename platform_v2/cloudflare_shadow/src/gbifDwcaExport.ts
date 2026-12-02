@@ -117,7 +117,8 @@ async function assertSafetyGateInputsReadable(db: GbifDb): Promise<void> {
 const gateHeldReason = (decision: PublicSafetyGateDecision): HeldReason =>
   decision.reason === "override:withhold" ? "public_safety_override"
     : decision.reason === "sensitive_species:withhold" ? "location_protected_withhold"
-      : decision.action === "hold" ? "public_safety_hold" : "public_safety_withhold";
+      : decision.reason === "sensitive_list_unavailable" ? "sensitive_list_unavailable"
+        : decision.action === "hold" ? "public_safety_hold" : "public_safety_withhold";
 
 async function loadCandidates(input: BuildInput, afterId: string, limit: number): Promise<Candidate[]> {
   const captive = input.allowUnknownCaptive ? "ro.captive_context IN ('wild', 'unknown')" : "ro.captive_context = 'wild'";
@@ -329,7 +330,10 @@ export async function buildGbifEdition(input: BuildInput): Promise<GbifEditionBu
       for (const key of names) if (key) tier = strictTier(tier, input.sensitive.tierOf(key));
 
       const gate = await resolvePublicSafetyGateForObservation(gateDb, candidate.recordId, {
-        taxonLabel: candidate.taxonLabel, publicCell: candidate.publicCell, additionalNames: [...names],
+        taxonLabel: candidate.taxonLabel,
+        publicCell: candidate.publicCell,
+        additionalNames: [...names],
+        sensitiveLookup: input.sensitive,
       });
       if (gate.action !== "publish") { holdRow(gateHeldReason(gate)); continue; }
       const protection: LocationProtection = tier === "withhold" ? "withhold" : tier === "coarse" || gate.coarsen === "10km" ? "coarse" : "none";

@@ -655,7 +655,13 @@ test("safety gate: a record held on the public surfaces for a pending face check
   const db = openDb();
   await sceneWithPhotos(db);
   db.prepare("UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = 'asset-02'").run(JSON.stringify({ facePrivacy: { status: "pending" } }));
-  assert.equal((await resolvePublicSafetyGateForObservation(gateDbOf(db), "rec-1", { publicCell: CELL })).action, "hold");
+  const withoutList = await resolvePublicSafetyGateForObservation(gateDbOf(db), "rec-1", { publicCell: CELL });
+  assert.equal(withoutList.action, "hold");
+  assert.equal(withoutList.reason, "sensitive_list_unavailable");
+  db.prepare("INSERT INTO gbif_sensitive_list_versions (list_version, status, activated_at) VALUES ('v-face', 'active', '2026-11-01')").run();
+  const withList = await resolvePublicSafetyGateForObservation(gateDbOf(db), "rec-1", { publicCell: CELL });
+  assert.equal(withList.action, "hold");
+  assert.equal(withList.reason, "face_privacy:pending");
   const edition = await build(db);
   assert.equal(edition.rows.length, 0);
   assert.equal(edition.mediaRows.length, 0);

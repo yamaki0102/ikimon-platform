@@ -30281,6 +30281,13 @@ export async function updateCompatibleOccurrenceLocation(
     { taxonLabel: current?.taxon_label, publicCell }
   );
   const readmodelPublicCell = applyCoarsenedPublicCell(publicCell, safetyGate.coarsen);
+  const readmodelLocationStatement = safetyGate.action === "publish"
+    ? env.OBS_DB.prepare(
+        "UPDATE readmodel_public_observations SET public_cell = ?, public_area_label = NULL, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?"
+      ).bind(readmodelPublicCell, occurrenceId)
+    : env.OBS_DB.prepare(
+        "DELETE FROM readmodel_public_observations WHERE observation_id = ?"
+      ).bind(occurrenceId);
   const ownerPlan = await existingOwnerObservationDualWritePlan(occurrenceId, session.userId, env);
   const editPlan = observationDualWriteEnabled(env)
     ? await buildHumanObservationEditPlan({
@@ -30294,9 +30301,7 @@ export async function updateCompatibleOccurrenceLocation(
     env.OBS_DB.prepare(
       "UPDATE observations SET exact_lat = ?, exact_lng = ?, public_cell = ?, public_area_label = NULL WHERE observation_id = ?"
     ).bind(latitude, longitude, publicCell, occurrenceId),
-    env.OBS_DB.prepare(
-      "UPDATE readmodel_public_observations SET public_cell = ?, public_area_label = NULL, updated_at = CURRENT_TIMESTAMP WHERE observation_id = ?"
-    ).bind(readmodelPublicCell, occurrenceId),
+    readmodelLocationStatement,
     compatibleOccurrenceDetailEditEvent(env, occurrenceId, session.userId, "location", { latitude, longitude, publicCell }),
     compatibleReadmodelRefreshOutbox(env, occurrenceId, null),
     ...observationDualWriteStatements(env, ownerPlan),
@@ -34519,7 +34524,9 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   }
   if (safetyGate.action === "hold") {
     await deletePublicReadmodelRow(observationId, env);
-    await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+    if (safetyGate.reason !== "sensitive_list_unavailable") {
+      await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+    }
     return;
   }
 

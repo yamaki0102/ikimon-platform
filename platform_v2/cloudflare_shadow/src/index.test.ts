@@ -6704,8 +6704,11 @@ class FakeStatement {
       const observation = this.db.observations.get(string(v[0]));
       return observation ? ({ taxon_label: observation.taxon_label ?? null } as T) : null;
     }
+    if (normalized.startsWith("SELECT list_version FROM gbif_sensitive_list_versions")) {
+      return { list_version: "v1" } as T;
+    }
     if (
-      normalized.startsWith("SELECT list_version FROM gbif_sensitive_list_versions")
+      normalized.startsWith("SELECT 1 FROM gbif_sensitive_taxa")
       || normalized.startsWith("SELECT 1 AS hit FROM public_safety_overrides")
     ) {
       return null;
@@ -8377,7 +8380,11 @@ class FakeStatement {
     if (
       normalized.startsWith("SELECT public_derivative_metadata_json FROM asset_ledger WHERE observation_id = ? AND mime LIKE 'image/%'")
       || normalized.startsWith("SELECT proposed_name FROM observation_identifications WHERE occurrence_id IN (?, ?) AND is_current = 1")
-      || normalized.startsWith("SELECT proposed_name, proposed_scientific_name, accepted_name FROM observation_identification_claims WHERE observation_id = ?")
+      || normalized.startsWith("SELECT observation_id FROM record_observations WHERE record_id = ? AND lifecycle_status = 'active'")
+      || normalized.startsWith("SELECT proposed_name, proposed_scientific_name, accepted_name FROM observation_identification_claims WHERE observation_id IN (")
+      || normalized.startsWith("SELECT proposed_name, proposed_scientific_name FROM observation_ai_suggestions WHERE suggestion_status IN (")
+      || normalized.startsWith("SELECT name_key, tier, collection_risk FROM gbif_sensitive_taxa WHERE list_version = ?")
+      || normalized.startsWith("SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ?")
       || normalized.startsWith("SELECT scientific_name, vernacular_name, candidate_scientific_name, candidate_vernacular_name, ai_recommended_taxon_name FROM observation_ai_review_targets WHERE occurrence_id IN (?, ?)")
       || normalized.startsWith("SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?")
     ) {
