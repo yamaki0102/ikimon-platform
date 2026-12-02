@@ -112,12 +112,14 @@ test("前原の雑木林の初回公開撮影でサイト点の位置が有効�
   const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林");
   assert.ok(maehara);
   const shots = [
+    { plot_id: "p1", observation_id: "m2", observed_at: "2026-11-29T00:00:00Z", overlap: null, lat: 34.816, lng: 137.735, derivative_key: "derived/m2.jpg" },
     { plot_id: "p1", observation_id: "m1", observed_at: "2026-11-25T00:00:00Z", overlap: null, lat: 34.815, lng: 137.734, derivative_key: "derived/m1.jpg" },
   ];
   const mData = await loadSiteData(fake({ records: [], shots }).db, maehara, NOW);
   assert.equal(mData.points.find((p) => p.id === "p1")?.hasPosition, true);
   assert.equal(mData.points.find((p) => p.id === "p1")?.lat, 34.815);
   assert.equal(mData.points.find((p) => p.id === "p1")?.lng, 137.734);
+  assert.equal(mData.points.find((p) => p.id === "p1")?.lastShotAt, "2026-11-29T00:00:00Z");
   assert.equal(mData.points.find((p) => p.id === "p2")?.hasPosition, false);
 
   const renriData = await loadSiteData(fake({ records: [], shots: [{ plot_id: "p2", observation_id: "r2", observed_at: "2026-11-25T00:00:00Z", overlap: null, lat: 34.81, lng: 137.73, derivative_key: "derived/r2.jpg" }] }).db, SITE, NOW);

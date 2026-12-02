@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleMonitoringRoute } from "./monitoringRoutes";
 import { MONITORING_SITES } from "./monitoringSites";
-import { chooseReference, pickCompare, remainingTypes, renderPointPage, loadPointPageData } from "./monitoringPointPage";
+import { chooseReference, pickCompare, remainingTypes, renderPointPage, loadPointPageData, resolveBaselineFromShots } from "./monitoringPointPage";
 import { SHOOT_CLIENT, buildMonitoringUpsert, renderShootPage } from "./monitoringShootPage";
 import { buildStampRows, seasonCycle, seasonOf, seasonOfIso, type MonitoringDb, type MonitoringShot } from "./monitoringStamps";
 
@@ -209,4 +209,68 @@ test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /
   assert.equal(cfg.lng, 137.734);
   assert.equal(cfg.headingDeg, 135);
   assert.equal(cfg.referenceUrl, "/u/obs1.jpg");
+});
+
+test("resolveBaselineFromShots: 初回位置・向き・見本写真を基準化し、向きの欠損は最古の有効値で補う。連理の木は変えない", () => {
+  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林")!;
+  const p1 = maehara.points[0]!;
+  const shots: MonitoringShot[] = [
+    { observationId: "m2", pointId: "p1", shotType: "overview", observedAt: "2026-11-28T01:00:00Z", overlap: "matched", lat: 34.8159, lng: 137.7349, headingDeg: 210 },
+    { observationId: "m1", pointId: "p1", shotType: "overview", observedAt: "2026-11-25T01:00:00Z", overlap: "matched", lat: 34.815, lng: 137.734, headingDeg: null },
+  ];
+  const photos = new Map([["m1", "/u/m1.jpg"], ["m2", "/u/m2.jpg"]]);
+  const res = resolveBaselineFromShots(maehara, p1, shots, photos);
+  assert.equal(res.point.lat, 34.815);
+  assert.equal(res.point.lng, 137.734);
+  assert.equal(res.point.headingDeg, 210);
+  assert.equal(res.reference?.observationId, "m1");
+  assert.equal(res.reference?.url, "/u/m1.jpg");
+
+  const renriP2 = resolveBaselineFromShots(SITE, P2, [{ ...shots[0]!, pointId: "p2" }], photos);
+  assert.equal(renriP2.point.lat, null);
+  assert.equal(renriP2.reference, null);
+
+  const renriP1 = resolveBaselineFromShots(SITE, P1, shots, photos);
+  assert.equal(renriP1.point.lat, P1.lat);
+  assert.equal(renriP1.reference, null);
+});
+
+test("前原の雑木林: 17件以上の再訪があっても初回撮影の写真が見本として読み込まれ、ミニ地図に基準点が描かれる", async () => {
+  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林")!;
+  const rows = Array.from({ length: 20 }, (_, i) => {
+    const n = 20 - i;
+    const day = String(n).padStart(2, "0");
+    return {
+      observation_id: `obs-${day}`,
+      point_id: "p1",
+      observed_at: `2026-11-${day}T01:00:00Z`,
+      payload: JSON.stringify({ monitoring: { v: 1, pointId: "p1", shotType: "overview", headingDeg: 100 + n } }),
+      lat: 34.815 + n * 0.0001,
+      lng: 137.734 + n * 0.0001,
+    };
+  });
+  const requestedIds: string[] = [];
+  const db = fakeDb([{ match: /FROM civic_observation_contexts c JOIN/, rows }]);
+  const data = await loadPointPageData(
+    db,
+    async (ids) => {
+      requestedIds.push(...ids);
+      return new Map(ids.map((id) => [id, `/u/${id}.jpg`]));
+    },
+    maehara,
+    maehara.points[0]!,
+    OWNER,
+    NOW,
+  );
+  assert.ok(requestedIds.includes("obs-01"));
+  assert.equal(data.reference?.observationId, "obs-01");
+  assert.equal(data.reference?.url, "/u/obs-01.jpg");
+  assert.equal(data.point.lat, 34.8151);
+  assert.equal(data.point.lng, 137.7341);
+  assert.equal(data.point.headingDeg, 101);
+  const html = renderPointPage(data, "/ja");
+  assert.match(html, /role="img" aria-label="範囲の中の定点1の位置"/);
+  assert.match(html, /<circle /);
+  assert.match(html, /向き目安 101°/);
+  assert.doesNotMatch(html, /位置未設定/);
 });
