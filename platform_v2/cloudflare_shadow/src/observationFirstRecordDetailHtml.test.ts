@@ -2260,3 +2260,28 @@ test("owner sees one line when the public side shows no photos, and visitors nev
   assert.doesNotMatch(visitor, /公開先では写真は出ていません/);
   assert.doesNotMatch(visitor, /<img[^>]+media\.example/);
 });
+
+test("reading panel wires proposals, agree/object, owner revert and history only to the existing reading routes", () => {
+  const reading = {
+    recordId: "visit-ui-contract", analyzed: true, media: [],
+    recordLevel: {
+      found: [{ itemId: "item-1", kind: "organism", state: "proposed", code: null, labelJa: "ナミアゲハ", observationId: "obs-owner" }],
+      place: { place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null }, placeRead: false,
+    },
+  } as unknown as NonNullable<Parameters<typeof renderObservationFirstRecordDetailHtml>[1]["recordPage"]>["reading"];
+  const base = { title: "公開記録", observedLabel: "観察日時は未設定です", note: null, media: [], actionNonce: "nonce-rp", recordPage: { reading, protectedRecord: false } };
+  const visitor = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: true });
+  assert.match(visitor, /data-of-rp data-record="visit-ui-contract" data-owner="0" data-viewer="1" data-accepts="1"/);
+  assert.match(visitor, /<form class="of-rp-form" data-of-rp-form>/);
+  assert.match(visitor, /\/reading-proposals/);
+  assert.match(visitor, /\/reading-history/);
+  assert.match(visitor, /body\.messageJa/);
+  assert.doesNotMatch(visitor, /少し時間をおいてからもう一度どうぞ/, "rate-limit wording comes from the route, not a client-made sentence");
+  const guest = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: false });
+  assert.match(guest, /data-accepts="0"/);
+  assert.doesNotMatch(guest, /<form class="of-rp-form"/);
+  const owner = renderObservationFirstRecordDetailHtml(detail, { ...base, viewerAuthenticated: true });
+  assert.match(owner, /data-owner="1" data-viewer="1" data-accepts="0"/);
+  assert.match(owner, /op:'revert'/);
+  assert.doesNotMatch(owner, /<form class="of-rp-form"/);
+});

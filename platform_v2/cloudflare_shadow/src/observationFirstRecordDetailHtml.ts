@@ -893,6 +893,118 @@ function renderFoundSection(
   return `<section class="of-found" aria-labelledby="of-summary-title"><div class="of-found-head"><h2 id="of-summary-title">${escapeHtml(copy.foundTitle)}</h2>${headingLink}</div>${list}${empty}</section>`;
 }
 
+type ReadingProposalTarget = { observationId: string; label: string };
+function readingProposalTargets(reading: RecordReading | null | undefined): ReadingProposalTarget[] {
+  if (!reading) return [];
+  const found = [...reading.recordLevel.found, ...reading.media.flatMap((media) => media.found)];
+  const seen = new Set<string>();
+  const out: ReadingProposalTarget[] = [];
+  for (const item of found) {
+    if (item.kind !== "organism" || !item.observationId || seen.has(item.observationId)) continue;
+    seen.add(item.observationId);
+    out.push({ observationId: item.observationId, label: item.labelJa ?? "" });
+  }
+  return out.slice(0, 5);
+}
+
+const readingProposalCss = `.of-rp{margin-top:20px;border-top:1px solid #dce2dc;padding-top:16px;color:#17211B}.of-rp h2{margin:0 0 8px;font-size:16px}.of-rp-status{margin:8px 0;font-size:14px;color:#55615A;min-height:1.4em}.of-rp-status.is-error{color:#a32920}.of-rp-item{margin:12px 0;padding:0;list-style:none}.of-rp-item h3{margin:0 0 4px;font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.of-rp-state{font-size:12px;font-weight:700;color:#143F2E;background:#EEF1EC;border-radius:6px;padding:3px 7px}.of-rp-revs{margin:0;padding:0;list-style:none}.of-rp-revs li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid #eef1ec;font-size:13px;color:#55615A}.of-rp-revs li.is-void{opacity:.55;text-decoration:line-through}.of-rp-revs strong{color:#17211B}.of-rp button{min-height:44px;min-width:44px;padding:0 14px;border-radius:8px;font:inherit;font-size:14px;cursor:pointer;border:1px solid #143F2E;background:#fff;color:#143F2E}.of-rp button:focus-visible,.of-rp input:focus-visible,.of-rp select:focus-visible{outline:3px solid #143F2E;outline-offset:2px}.of-rp button.is-primary{background:#143F2E;color:#F7F7F3}.of-rp button:disabled{opacity:.5;cursor:default}.of-rp-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}.of-rp-form label{font-size:13px;color:#55615A;width:100%}.of-rp-form input,.of-rp-form select{min-height:44px;box-sizing:border-box;border:1px solid #9aa59d;border-radius:8px;padding:0 10px;font:inherit;flex:1;min-width:160px;background:#fff;color:#17211B}`;
+
+function renderReadingProposalPanel(detail: ObservationFirstRecordDetail, presentation: ObservationFirstRecordPresentation, lang: ObservationRecordLang, copy: ObservationFirstRecordDetailCopy): string {
+  if (lang !== "ja" || !/^[A-Za-z0-9:_-]{1,180}$/u.test(detail.recordId)) return "";
+  const targets = readingProposalTargets(presentation.recordPage?.reading);
+  const viewer = Boolean(presentation.viewerAuthenticated);
+  const accepts = !detail.owner && viewer && detail.proposalPolicy.identification;
+  return `<section class="of-rp" data-of-rp data-record="${escapeHtml(detail.recordId)}" data-owner="${detail.owner ? "1" : "0"}" data-viewer="${viewer ? "1" : "0"}" data-accepts="${accepts ? "1" : "0"}" data-targets="${escapeHtml(JSON.stringify(targets))}" data-label-confirmed="${escapeHtml(copy.statusConfirmed)}" data-label-proposed="${escapeHtml(copy.statusProposed)}" data-label-ai="${escapeHtml(copy.statusAiRead)}"><style>${readingProposalCss}</style><h2>読みの提案と履歴</h2><p class="of-rp-status" role="status" aria-live="polite" data-of-rp-status></p><ul class="of-rp-list" data-of-rp-list style="margin:0;padding:0"></ul>${accepts && targets.length > 0 ? `<form class="of-rp-form" data-of-rp-form><label for="of-rp-name">名前の提案</label>${targets.length > 1 ? `<select aria-label="対象" data-of-rp-target>${targets.map((target, index) => `<option value="${escapeHtml(target.observationId)}">${escapeHtml(target.label || `対象${index + 1}`)}</option>`).join("")}</select>` : ""}<input id="of-rp-name" type="text" maxlength="160" autocomplete="off" data-of-rp-name><button type="submit" class="is-primary">提案する</button></form>` : ""}</section>`;
+}
+
+const readingProposalScript = `<script data-of-rp-script>
+(function(){
+  var root=document.querySelector('[data-of-rp]'); if(!root) return;
+  var details=document.getElementById('of-reading');
+  var rid=root.getAttribute('data-record'), owner=root.getAttribute('data-owner')==='1', viewer=root.getAttribute('data-viewer')==='1', accepts=root.getAttribute('data-accepts')==='1';
+  var targets=[]; try{targets=JSON.parse(root.getAttribute('data-targets')||'[]');}catch(e){}
+  var stateLabel={confirmed:root.getAttribute('data-label-confirmed'),proposed:root.getAttribute('data-label-proposed')};
+  var aiLabel=root.getAttribute('data-label-ai');
+  var list=root.querySelector('[data-of-rp-list]'), st=root.querySelector('[data-of-rp-status]'), form=root.querySelector('[data-of-rp-form]');
+  var base='/api/v1/records/'+encodeURIComponent(rid);
+  var actionLabel={read:'AIの読み',propose:'提案',agree:'賛成',object:'異議',set:'本人が決定',remove:'外した',revert:'戻した'};
+  function label(state){return stateLabel[state]||aiLabel;}
+  function say(text,err){st.textContent=text||'';st.className='of-rp-status'+(err?' is-error':'');}
+  function reqId(){return 'rp-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);}
+  function fail(res,body){
+    if(res&&res.status===429&&body&&body.messageJa) return body.messageJa;
+    if(res&&res.status===401) return 'ログインすると提案できます';
+    return 'うまくいきませんでした。もう一度お試しください';
+  }
+  function post(payload){
+    payload.requestId=reqId();
+    return fetch(base+'/reading-proposals',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(payload)})
+      .then(function(res){return res.json().catch(function(){return {};}).then(function(body){return {res:res,body:body};});});
+  }
+  function act(payload,done){
+    say('送っています…');
+    post(payload).then(function(r){
+      if(!r.res.ok||!r.body.ok){say(fail(r.res,r.body),true);return;}
+      say(done+'（いまの状態：'+label(r.body.current&&r.body.current.state)+'）');
+      load(true);
+    }).catch(function(){say(fail(null,null),true);});
+  }
+  function btn(text,fn,primary){var b=document.createElement('button');b.type='button';b.textContent=text;if(primary)b.className='is-primary';b.addEventListener('click',function(){b.disabled=true;fn();});return b;}
+  function when(v){return v?String(v).slice(0,16):'';}
+  function render(data){
+    list.textContent='';
+    var items=(data.items||[]).filter(function(i){return (i.revisions||[]).some(function(r){return r.actorKind!=='ai';});});
+    if(!items.length){var p=document.createElement('li');p.className='of-rp-item';p.textContent='まだ提案はありません';list.appendChild(p);return;}
+    items.forEach(function(item){
+      var reverted={};(item.revisions||[]).forEach(function(r){if(r.action==='revert'&&r.revertsRevisionId)reverted[r.revertsRevisionId]=true;});
+      var li=document.createElement('li');li.className='of-rp-item';
+      var h=document.createElement('h3');h.appendChild(document.createTextNode(item.kind==='organism'?'名前':(item.kind==='feature'?'見つけたもの':'場所の読み')));
+      var s=document.createElement('span');s.className='of-rp-state';s.textContent=label(item.current&&item.current.state);h.appendChild(s);
+      if(item.current&&item.current.labelJa){h.appendChild(document.createTextNode(item.current.labelJa));}
+      li.appendChild(h);
+      var ul=document.createElement('ul');ul.className='of-rp-revs';
+      (item.revisions||[]).forEach(function(r){
+        var row=document.createElement('li');if(r.voided)row.className='is-void';
+        var who=r.actorKind==='ai'?'AIの読み':(r.mine?'あなた':(r.fieldName||(r.actorKind==='owner'?'記録した人':'利用者')));
+        var value=r.name||r.labelJa||'';
+        var strong=document.createElement('strong');strong.textContent=who;row.appendChild(strong);
+        row.appendChild(document.createTextNode((actionLabel[r.action]||r.action)+(value?'：'+value:'')+(r.voided?'（無効）':'')+(reverted[r.revisionId]?'（戻されました）':'')));
+        var t=document.createElement('span');t.textContent=when(r.createdAt);row.appendChild(t);
+        var live=!r.voided&&!reverted[r.revisionId]&&r.actorKind==='community'&&r.action==='propose';
+        var key=item.kind==='organism'?{name:r.name}:{valueCode:r.valueCode};
+        if(live&&viewer&&!owner&&accepts&&!r.mine&&(r.name||r.valueCode)){
+          row.appendChild(btn('賛成',function(){var p={op:'agree',itemId:item.itemId};for(var k in key)p[k]=key[k];act(p,'賛成しました');}));
+          row.appendChild(btn('異議',function(){act({op:'object',itemId:item.itemId},'異議を付けました');}));
+        }
+        if(live&&owner){row.appendChild(btn('戻す',function(){act({op:'revert',itemId:item.itemId,targetRevisionId:r.revisionId},'戻しました');}));}
+        ul.appendChild(row);
+      });
+      li.appendChild(ul);list.appendChild(li);
+    });
+  }
+  var loaded=false;
+  function load(force){
+    if(loaded&&!force) return; loaded=true;
+    fetch(base+'/reading-history',{credentials:'same-origin'}).then(function(res){return res.json().then(function(b){return {res:res,body:b};});})
+      .then(function(r){if(!r.res.ok||!r.body.ok){say('履歴を読み込めませんでした',true);loaded=false;return;}render(r.body);})
+      .catch(function(){say('履歴を読み込めませんでした',true);loaded=false;});
+  }
+  if(form){form.addEventListener('submit',function(ev){
+    ev.preventDefault();
+    var input=form.querySelector('[data-of-rp-name]'), sel=form.querySelector('[data-of-rp-target]');
+    var name=(input.value||'').trim(); if(!name){say('名前を入力してください',true);return;}
+    var obs=sel?sel.value:(targets[0]&&targets[0].observationId); if(!obs) return;
+    var submit=form.querySelector('button');submit.disabled=true;say('送っています…');
+    post({op:'propose',observationId:obs,name:name}).then(function(r){
+      submit.disabled=false;
+      if(!r.res.ok||!r.body.ok){say(fail(r.res,r.body),true);return;}
+      input.value='';say('提案を送りました（いまの状態：'+label(r.body.current&&r.body.current.state)+'）');load(true);
+    }).catch(function(){submit.disabled=false;say(fail(null,null),true);});
+  });}
+  if(details){details.addEventListener('toggle',function(){if(details.open)load(false);});if(details.open)load(false);}else load(false);
+})();
+</script>`;
+
 const readingTone = (state: ReadingState): FoundRow["tone"] => state === "confirmed" ? "confirmed" : state === "proposed" ? "proposed" : "ai";
 const readingStateLabel = (state: ReadingState, copy: ObservationFirstRecordDetailCopy): string => state === "confirmed" ? copy.statusConfirmed : state === "proposed" ? copy.statusProposed : copy.statusAiRead;
 const clock = (ms: number): string => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
@@ -1543,7 +1655,8 @@ export function renderObservationFirstRecordDetailHtml(
   const otherHeader = !detail.owner && lang === "ja" && (posterName || presentation.placeHref)
     ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
     : "";
-  const readingInner = `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}`;
+  const readingProposalPanel = summary.reading !== "" ? renderReadingProposalPanel(detail, presentation, lang, copy) : "";
+  const readingInner = `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}${readingProposalPanel}`;
   const reading = readingInner
     ? `<details class="of-reading${canEditNames ? " is-linked" : ""}" id="of-reading"><summary>${escapeHtml(copy.readingDetails)}</summary><div class="of-reading-body" id="of-reading-body">${readingInner}</div></details>`
     : "";
@@ -1601,5 +1714,5 @@ export function renderObservationFirstRecordDetailHtml(
   .of-other-head{display:grid;gap:10px;margin:12px 0}.of-poster{display:flex;align-items:center;gap:10px;margin:0}.of-poster-avatar{width:32px;height:32px;border-radius:50%;background:#143F2E;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:14px}.of-place-card{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border:1px solid #dfe4dd;border-radius:12px;background:#F7F7F3;color:#17211B;text-decoration:none}.of-place-card small{display:block;color:#55615A;font-size:12px}.of-place-card strong{font-size:14px}
   .of-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.of-links a,.of-links a:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #dfe4dd;border-radius:999px;background:#F7F7F3;color:#143F2E;font-size:14px;text-decoration:none;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
   .of-delete-entry{margin:20px 0 8px;text-align:center}.of-delete-open{min-height:44px;padding:0 16px;border:0;background:none;color:#B3261E;font-size:14px;text-decoration:underline;cursor:pointer;white-space:nowrap}.of-delete-dialog[hidden]{display:none}.of-delete-dialog{position:fixed;inset:0;z-index:130;background:rgba(8,12,20,.6);display:flex;align-items:flex-end;justify-content:center;padding:16px}.of-delete-card{width:100%;max-width:420px;background:#fff;color:#17211B;border-radius:16px;padding:20px;display:grid;gap:12px}.of-delete-card h2{margin:0;font-size:18px}.of-delete-card p{margin:0;font-size:14px;color:#55615A;line-height:1.7}.of-delete-go,.of-delete-cancel{min-height:48px;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}.of-delete-go{border:0;background:#B3261E;color:#fff}.of-delete-cancel{border:1px solid #cfd6cf;background:#fff;color:#17211B}.of-delete-go:disabled{opacity:.6}
-  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${presentation.humanExpertCommentsHtml ?? ""}${renderCountBand(presentation.countBand)}${presentation.placeFactsHtml ?? ""}${environment}${capture}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readerModesScript}</body></html>`;
+  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${presentation.humanExpertCommentsHtml ?? ""}${renderCountBand(presentation.countBand)}${presentation.placeFactsHtml ?? ""}${environment}${capture}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readingProposalPanel ? readingProposalScript : ""}${readerModesScript}</body></html>`;
 }
