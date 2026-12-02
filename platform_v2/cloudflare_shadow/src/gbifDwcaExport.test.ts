@@ -123,7 +123,7 @@ test("eligible: two independent people confirmed, consent on, 14+ days, protecti
   assert.equal(v.coordinateUncertaintyInMeters, "800");
   assert.equal(v.recordedBy, "あおぞら");
   assert.equal(v.identificationVerificationStatus, "community consensus");
-  assert.equal(v.license, "https://creativecommons.org/licenses/by/4.0/");
+  assert.equal(v.license, "https://creativecommons.org/publicdomain/zero/1.0/");
   assert.equal(v.taxonID, "https://www.gbif.org/species/2482468");
   assert.equal(v.vernacularName, "ハシブトガラス");
   assert.equal(v.references, "https://zukan.earth/ja/observations/rec-1");
@@ -196,7 +196,7 @@ test("same bird in two photos is one row; media rows only for consented photos",
   assert.equal(edition.mediaRows.length, 1);
   assert.equal(edition.rows[0]!.mediaCount, 1);
   const mm = edition.mediaRows[0]!.values;
-  assert.equal(mm.license, "https://creativecommons.org/licenses/by-nc/4.0/");
+  assert.equal(mm.license, "https://creativecommons.org/licenses/by/4.0/");
   assert.equal(mm.identifier, "https://zukan.earth/derived/asset-01.webp");
   assert.equal(mm.creator, "あおぞら");
   assert.doesNotMatch(edition.files["multimedia.txt"], /orig\/|asset-02/);
@@ -292,7 +292,7 @@ test("the archive is structurally valid: meta.xml maps every column, eml is well
     assert.equal(stack.length, 0, `${name} balanced`);
   }
   assert.match(files["eml.xml"], new RegExp(`packageId="${edition.editionId}"`));
-  assert.match(files["eml.xml"], /creativecommons\.org\/licenses\/by\/4\.0/);
+  assert.match(files["eml.xml"], /creativecommons\.org\/publicdomain\/zero\/1\.0/);
   assert.match(files["eml.xml"], /<calendarDate>2026-11-10<\/calendarDate>/);
 
   const zip = zipStore(files);
@@ -414,10 +414,10 @@ test("guests, captive or unknown wild status, private and hidden records never e
     addRecord(db, record, { owner: (over as { owner?: string }).owner });
     addOrganism(db, uuid(id.charCodeAt(0)), record, { owner: (over as { owner?: string }).owner, captive: (over as { captive?: string }).captive });
     addClaim(db, uuid(id.charCodeAt(0)), "owner-1", "owner"); addClaim(db, uuid(id.charCodeAt(0)), "user-2", "community_member");
-    db.prepare("INSERT INTO gbif_consent_events (consent_id, record_id, scope, asset_id, decision, license_uri, attribution_alias, notice_version, actor_id, request_id) VALUES (?, ?, 'data', '', 'on', 'https://creativecommons.org/licenses/by/4.0/', 'a', 'n', 'u', ?)").run(uuid(++seq), record, `r-${record}`);
+    db.prepare("INSERT INTO gbif_consent_events (consent_id, record_id, scope, asset_id, decision, license_uri, attribution_alias, notice_version, actor_id, request_id) VALUES (?, ?, 'data', '', 'on', 'https://creativecommons.org/publicdomain/zero/1.0/', 'a', 'n', 'u', ?)").run(uuid(++seq), record, `r-${record}`);
   }
   addRecord(db, "rec-priv", { visibility: "private" }); addOrganism(db, uuid(5), "rec-priv"); addClaim(db, uuid(5), "owner-1", "owner"); addClaim(db, uuid(5), "user-2", "community_member");
-  db.prepare("INSERT INTO gbif_consent_events (consent_id, record_id, scope, asset_id, decision, license_uri, attribution_alias, notice_version, actor_id, request_id) VALUES (?, 'rec-priv', 'data', '', 'on', 'https://creativecommons.org/licenses/by/4.0/', 'a', 'n', 'u', 'r-priv')").run(uuid(++seq));
+  db.prepare("INSERT INTO gbif_consent_events (consent_id, record_id, scope, asset_id, decision, license_uri, attribution_alias, notice_version, actor_id, request_id) VALUES (?, 'rec-priv', 'data', '', 'on', 'https://creativecommons.org/publicdomain/zero/1.0/', 'a', 'n', 'u', 'r-priv')").run(uuid(++seq));
   await addMatch(db, "Corvus macrorhynchos", "species", CROW);
   assert.equal((await build(db)).candidateCount, 0);
   assert.equal((await build(db, { allowUnknownCaptive: true })).candidateCount, 1);
@@ -445,9 +445,9 @@ test("consent API: owner only, notice version, alias, idempotent replay, linear 
   );
   const initial = await (await route("GET", null))!.json() as { data: { on: boolean }; media: Array<{ assetId: string; on: boolean }>; notice: { data: string; media: string }; noticeVersion: string };
   assert.equal(initial.data.on, false);
-  assert.deepEqual(initial.media, [{ assetId: "asset-01", on: false, licenseUri: "https://creativecommons.org/licenses/by-nc/4.0/", decidedAt: null }]);
-  assert.match(initial.notice.data, /CC BY 4\.0/);
-  assert.match(initial.notice.media, /CC BY-NC 4\.0/);
+  assert.deepEqual(initial.media, [{ assetId: "asset-01", on: false, licenseUri: "https://creativecommons.org/licenses/by/4.0/", decidedAt: null }]);
+  assert.match(initial.notice.data, /CC0 1\.0/);
+  assert.match(initial.notice.media, /CC BY 4\.0/);
 
   assert.equal((await route("GET", null, { user: "someone-else" }))!.status, 403);
   assert.equal((await route("GET", null, { user: null }))!.status, 401);
@@ -542,12 +542,12 @@ async function sceneWithPhotos(db: DatabaseSync) {
   assert.equal((await consent(db, "rec-1", "media", "on", { assetId: "asset-02" }))!.status, 200);
 }
 
-const NORMAL_OCCURRENCE_ROW = "urn:uuid:00000000-0000-4000-8000-000000000001\tHumanObservation\tpresent\t2026-11-10\tJP\t35.68\t139.77\tWGS84\t800\tCorvus macrorhynchos\tspecies\tAnimalia\tChordata\tAves\tPasseriformes\tCorvidae\tCorvus\thttps://www.gbif.org/species/2482468\tハシブトガラス\t3\tあおぞら\tcommunity consensus\thttps://creativecommons.org/licenses/by/4.0/\tあおぞら\thttps://zukan.earth/ja/observations/rec-1\tCoordinates replaced by the center of a public grid cell (about 1 km); event date given to the day.\tOriginal coordinates, time of day and detailed place names are withheld.\t2026-12-01";
+const NORMAL_OCCURRENCE_ROW = "urn:uuid:00000000-0000-4000-8000-000000000001\tHumanObservation\tpresent\t2026-11-10\tJP\t35.68\t139.77\tWGS84\t800\tCorvus macrorhynchos\tspecies\tAnimalia\tChordata\tAves\tPasseriformes\tCorvidae\tCorvus\thttps://www.gbif.org/species/2482468\tハシブトガラス\t3\tあおぞら\tcommunity consensus\thttps://creativecommons.org/publicdomain/zero/1.0/\tあおぞら\thttps://zukan.earth/ja/observations/rec-1\tCoordinates replaced by the center of a public grid cell (about 1 km); event date given to the day.\tOriginal coordinates, time of day and detailed place names are withheld.\t2026-12-01";
 const NORMAL_MEDIA_ROWS = [
-  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-01.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by-nc/4.0/\tあおぞら",
-  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-02.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by-nc/4.0/\tあおぞら",
+  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-01.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by/4.0/\tあおぞら",
+  "urn:uuid:00000000-0000-4000-8000-000000000001\tStillImage\timage/webp\thttps://zukan.earth/derived/asset-02.webp\thttps://zukan.earth/ja/observations/rec-1\tあおぞら\thttps://creativecommons.org/licenses/by/4.0/\tあおぞら",
 ];
-const NORMAL_ROW_DIGEST = "ea1f63f5496d50241b7f035464ad42b04719bcb01e6fb2de9bbdf479902c20ae";
+const NORMAL_ROW_DIGEST = "d14090f56833643639617187e2de0c8c31936fa597ba01e1b6ece2c981fa2b4b";
 
 test("safety gate: a record the gate does not touch is exported byte for byte as before the gate was wired in", async () => {
   const db = openDb();
