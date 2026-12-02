@@ -164,7 +164,11 @@ export function renderGlobalPlaceDetailPage(input: {
   e2?: boolean;
   e2Events?: PlaceEEvent[];
   e2Discovery?: PlaceEInput["discovery"];
-  v4?: { data: PlaceV4Data; events: PlaceEEvent[] };
+  v4?: {
+    data: PlaceV4Data;
+    events: PlaceEEvent[];
+    proposalEntry?: { isManager: boolean; pendingCount: number; ownProposalCount: number } | null;
+  };
   ownerRecords?: { count: number; latestObservationId: string | null } | null;
   nocosilEventLink?: boolean;
   fieldCardHref?: string;
@@ -385,6 +389,7 @@ export function renderGlobalPlaceDetailPage(input: {
     events: input.v4.events,
     regionLink: input.regionLink ?? null,
     perkHtml: shopPerkTopHtml,
+    ...(input.v4.proposalEntry ? { proposalEntry: input.v4.proposalEntry } : {}),
   }) : "";
   const v4Extra = [input.nocosilUsageHtml ?? "", input.fixedPointTimelineHtml ?? "", input.paperArchiveTimelineHtml ?? ""].join("");
   const v4Body = `${v4Html}${input.speciesReaderLayersHtml ?? ""}${v4Extra ? `<div class="gpd-details" id="gpd-details">${v4Extra}</div>` : ""}${sourceCredit}${latestHtml}${savedStatusHtml}${shopSetupHtml}`;
