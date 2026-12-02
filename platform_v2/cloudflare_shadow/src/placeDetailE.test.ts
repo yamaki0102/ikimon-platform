@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PlaceAtlasProfile } from "../../src/services/placeAtlasContract";
+import { buildPlaceEDiscovery } from "./placeDetailE";
 import { renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { renderRecordPlaceAndTimeHtml } from "./zukanRecordPlaceAndTime";
 
@@ -41,19 +42,24 @@ test("switch off and e2:false render identical legacy page", () => {
   assert.doesNotMatch(render(profile()), /data-place-e-v2/);
 });
 
-test("E1: hero, name, chips, strip, rows, one primary, more button", () => {
+test("E1: hero title, action row, supported stats, mosaic, record rows and details", () => {
   const html = render(profile(), { e2: true });
   const main = mainOf(html);
   assert.match(main, /data-pe-hero/);
   assert.match(main, /<h1 id="gpd-title" class="pe-name">連理の木の下で<\/h1>/);
-  assert.match(main, /記録 128件/);
+  assert.match(main, /data-pe-hero>[\s\S]*<h1[\s\S]*浜松市中央区/);
+  assert.match(main, /class="pe-actions"[\s\S]*data-pe-record[\s\S]*data-pe-stats><div><dd>128<\/dd><dt>記録/);
+  assert.match(main, /<dd>2024<\/dd><dt>記録の始まり/);
+  assert.doesNotMatch(main, /図鑑に掲載|data-pe-chips/);
+  assert.match(main, /href="\/ja\/places\/plc_etest\/records">すべて見る/);
+  assert.match(main, /クスノキ1[\s\S]*11月11日 ・ 確認済み/);
   assert.match(main, /data-pe-strip/);
   assert.equal((main.match(/class="pe-row"/g) ?? []).length, 2);
   assert.equal((main.match(/data-pe-record[ >]/g) ?? []).length, 1);
   assert.match(main, /この場所で記録する/);
-  assert.doesNotMatch(main, /data-pe-more/);
+  assert.match(html, /<details class="pv3-details" id="gpd-details"><summary>場所について詳しく見る<\/summary>/);
   assert.match(main, /placeId=plc_etest&amp;placeName=/);
-  assert.doesNotMatch(main, /rep\.jpg/);
+  assert.match(main, /rep\.jpg/);
 });
 
 test("E1: no photo appears twice on the page main", () => {
@@ -73,15 +79,65 @@ test("E1: with few photos no strip, still no duplicates", () => {
   assert.equal(new Set(byImg).size, byImg.length);
 });
 
-test("E3: zero records shows clear first step, no image", () => {
+test("E3: the known empty state invites a first record and uses available place photography", () => {
   const main = mainOf(render(empty(), { e2: true }));
-  assert.match(main, /data-pe-empty/);
-  assert.match(main, /まだ記録がありません/);
-  assert.match(main, /この場所で最初の記録を残す/);
-  assert.match(main, /記録 0件/);
+  assert.match(main, /data-pe-hero[\s\S]*rep\.jpg/);
+  assert.match(main, /data-pe-record[\s\S]*この場所で記録する[\s\S]*data-pe-empty/);
+  assert.match(main, /この場所の記録は、まだありません/);
+  assert.match(main, /最初に見つけたものを残すと、この場所の図鑑がここから始まります。/);
   assert.match(main, /href="\/ja\/record\?placeId=plc_etest&amp;placeName=/);
-  assert.doesNotMatch(main, /<img |data-pe-strip|data-pe-records/);
+  assert.doesNotMatch(main, /0件|data-pe-stats|data-pe-strip|data-pe-records|data-pe-seasonal|data-pe-nearby/);
   assert.equal((main.match(/data-pe-record[ >]/g) ?? []).length, 1);
+});
+
+test("E3: seasonal hints and nearby rows use public observations and complete counts", () => {
+  const nearby = profile({
+    recentRecords: [
+      { ...record(15, "アオサギ"), taxonGroup: "bird" },
+      { ...record(16, "ツバメ"), taxonGroup: "bird" },
+      { ...record(17, "候補"), taxonGroup: "insect", identificationStatus: "awaiting_identification" },
+      { ...record(18, "サクラ"), taxonGroup: "plant", observedAt: "2026-04-01T00:00:00Z" },
+    ],
+  });
+  nearby.place.canonicalPlaceId = "plc_nearby";
+  nearby.place.name = "東川の河川敷";
+  const hidden = profile();
+  hidden.policy = { ...nearby.policy!, publicLocationMode: "hidden" };
+  const e2Discovery = buildPlaceEDiscovery([nearby, hidden], NOW);
+  const main = mainOf(render(empty(), { e2: true, e2Discovery }));
+  assert.match(main, /data-pe-seasonal[\s\S]*いまの季節に見つかるかも[\s\S]*鳥の仲間[\s\S]*この季節に見つかっています/);
+  assert.match(main, /data-pe-nearby[\s\S]*近くの場所の記録[\s\S]*東川の河川敷[\s\S]*記録 128件/);
+  assert.doesNotMatch(main, /昆虫の仲間|植物/);
+  assert.equal(e2Discovery.seasonal.length, 1);
+  assert.equal(e2Discovery.nearby.length, 1);
+});
+
+test("E3: a missing record count and suppressed records are distinct from zero", () => {
+  const p = empty();
+  p.summary.recordCount = null;
+  p.publication.status = "partial";
+  const unavailable = mainOf(render(p, { e2: true }));
+  assert.match(unavailable, /data-pe-unavailable[^>]*>この場所の記録を読み込めませんでした/);
+  assert.doesNotMatch(unavailable, /data-pe-empty|まだありません|0件/);
+  p.publication.status = "suppressed";
+  const suppressed = mainOf(render(p, { e2: true }));
+  assert.match(suppressed, /data-pe-pending/);
+  assert.doesNotMatch(suppressed, /data-pe-empty|data-pe-unavailable|まだありません|0件/);
+});
+
+test("E8: saved control, notice and removal use the authenticated saved state", () => {
+  const savedItem = { kind: "place", objectId: "plc_etest", path: "/places/plc_etest", title: "連理の木の下で", state: "saved", revision: 4, savedAt: NOW.toISOString(), updatedAt: NOW.toISOString() };
+  const saved = render(profile(), { e2: true, savedStateAvailable: true, savedItem });
+  assert.match(mainOf(saved), /data-zukan-save[^>]*data-saved-revision="4" aria-pressed="true"[\s\S]*<span>保存済み<\/span>/);
+  assert.match(mainOf(saved), /data-pe-saved-notice>保存した場所です。/);
+  assert.match(saved, /data-pe-remove-save>保存をやめる<\/button>/);
+  assert.doesNotMatch(mainOf(saved), /今週/);
+  const unsaved = mainOf(render(profile(), { e2: true, savedStateAvailable: true }));
+  assert.match(unsaved, /data-zukan-save[^>]*aria-pressed="false"[\s\S]*<span>保存する<\/span>/);
+  const anonymous = render(profile(), { e2: true, viewerAuthenticated: false });
+  assert.match(mainOf(anonymous), /login\?redirect=[^"]+">ログインして保存/);
+  assert.doesNotMatch(mainOf(anonymous), /data-zukan-save|data-pe-saved-notice/);
+  assert.doesNotMatch(anonymous, /data-pe-remove-save>/);
 });
 
 test("events only when supplied; credits kept", () => {
@@ -92,7 +148,7 @@ test("events only when supplied; credits kept", () => {
   assert.match(html, /出典：浜松市オープンデータ/);
 });
 
-test("E8: record page keeps the place and shows its name", () => {
+test("record page keeps the place and shows its name", () => {
   const html = renderRecordPlaceAndTimeHtml({ lang: "ja", initialPlaceId: "plc_etest", initialPlaceName: "連理の木の下で", defaultObservedAtLocal: "" });
   assert.match(html, /name="placeId" id="record-place-id" value="plc_etest"/);
   assert.match(html, /選んだ場所: 連理の木の下で/);

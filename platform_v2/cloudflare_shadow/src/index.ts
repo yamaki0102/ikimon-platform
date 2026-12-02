@@ -302,6 +302,7 @@ import {
 import { renderQuietHome, renderSavedPage, renderSavedControl, renderSavedItemsScript, savedItemsScriptBody, QUIET_HOME_STYLES, quietHomeCopy } from "./quietHome";
 import { loadPlaceLinkedEvents } from "./placeInvasive";
 import { eventTiming } from "./zukanEventUi";
+import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { handlePlaceFixedPointTimelineApi, handlePlaceTimelinePageRoute } from "./zukanPlaceShareAndTimeline";
@@ -328,6 +329,7 @@ import { handlePlaceRecordsOrPhotosRoute } from "./zukanPlaceRecordsAndPhotos";
 import {
   handleCreatePlaceProposal,
   handlePlaceNearbyApi,
+  loadNearbyPlacesForPlace,
   handlePlaceProposeOrNearbyRoute,
 } from "./zukanPlaceProposalsAndNearby";
 import { handleCreatePlaceV4CorrectionProposal } from "./placeV4CorrectionProposals";
@@ -2775,6 +2777,15 @@ async function getGlobalPlaceDetailPage(
     locality: v4Exposed ? (profile.place.localityLabel ?? "") : "", boundary, exposeLocation: v4Exposed,
     suppressed: profile.publication?.status === "suppressed", session,
   }) : null;
+  const e2Discovery = e2On && lang === "ja" && v4Exposed
+    && profile.summary.recordCount === 0 && profile.recentRecords.length === 0
+    && profile.publication.status !== "suppressed"
+    ? await loadNearbyPlacesForPlace(canonicalPlaceId, env.OBS_DB).then(async (result) => {
+        const nearby = (result?.places ?? []).filter((place) => place.distanceKm !== undefined && place.distanceKm <= 10).slice(0, 4);
+        const profiles = await Promise.all(nearby.map((place) => loadPublicPlaceProfile(env, place.placeId)));
+        return buildPlaceEDiscovery(profiles.filter((item): item is PublicPlaceProfile => !(item instanceof Response)), new Date());
+      }).catch(() => undefined)
+    : undefined;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
@@ -2791,7 +2802,7 @@ async function getGlobalPlaceDetailPage(
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
     ...(v4Data ? { v4: { data: v4Data, events: e2Events } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
-    ...(e2On ? { e2: true, e2Events } : {}),
+    ...(e2On ? { e2: true, e2Events, e2Discovery } : {}),
     ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
     ...(lang === "ja" && fieldCardOn(env, session) ? { fieldCardHref: `/ja/places/${encodeURIComponent(canonicalPlaceId)}/card` } : {})
   });
