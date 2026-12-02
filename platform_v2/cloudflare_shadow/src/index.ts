@@ -235,7 +235,7 @@ import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
 import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPlaceFactsHtml, runPlaceFactsBackfill } from "./placeFacts";
-import { isPlaceCategoryId } from "./placeCategories";
+import { PLACE_CATEGORIES, isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
 import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadRegionJobList, loadRegionJobShelf } from "./externalAggregation/jobs";
@@ -4175,6 +4175,7 @@ export const worker = {
                   invasiveCellsApi: invasiveMapV1On(env, session) ? "/api/v1/map/invasive-cells" : null,
                   monitoringMapApi: session && !session.banned && monitoringMapEnabled(env, session) ? MONITORING_MAP_API_PATH : null,
                   navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : "",
+                  placeCategories: PLACE_CATEGORIES,
                 });
             return new Response(body, {
               status: 200,
