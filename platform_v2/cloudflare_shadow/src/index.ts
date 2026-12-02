@@ -308,6 +308,7 @@ import { loadPlaceLinkedEvents } from "./placeInvasive";
 import { eventTiming } from "./zukanEventUi";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
+import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
 import { handlePlaceFixedPointTimelineApi, handlePlaceTimelinePageRoute } from "./zukanPlaceShareAndTimeline";
 import { handlePlaceAboutOrSeasonsRoute, handlePlaceSeasonsApi } from "./zukanPlaceAboutAndSeasons";
 import {
@@ -2813,6 +2814,49 @@ async function getGlobalPlaceDetailPage(
   return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }
 
+async function getPlaceV4EditProposePage(
+  request: Request,
+  url: URL,
+  env: Env,
+  rawPlaceId: string,
+): Promise<Response> {
+  let placeId: string;
+  try {
+    placeId = decodeURIComponent(rawPlaceId);
+  } catch {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const lang = publicLangFromPath(url.pathname) ?? "ja";
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (lang !== "ja" || !placePageV4On(env, session)) {
+    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const authenticated = Boolean(session && !session.banned);
+  const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
+  const viewerAuthenticated = authenticated && !v4GuestPreview;
+  const data = await loadPlaceV4ProposePageData({
+    db: env.OBS_DB,
+    placeId,
+    viewerUserId: viewerAuthenticated && session ? session.userId : null,
+  });
+  if (!data) {
+    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+  }
+  const rendered = renderPlaceV4ProposePage({
+    data,
+    viewerAuthenticated,
+    prefix: "/ja",
+  });
+  const nonce = createHtmlCspNonce();
+  const body = applyCspNonceToHtmlScripts(rendered, nonce);
+  const response = html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "private, no-store",
+    "x-ikimon-cloudflare-native": "place-v4-edit-propose",
+  });
+  return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+}
+
 type EventLiveMapSessionRow = {
   session_id: string;
   title: string;
@@ -3070,6 +3114,11 @@ export const worker = {
       const globalPlaceDetailMatch = nativePathname.match(/^\/places\/(plc_[A-Za-z0-9_-]{1,156})$/u);
       if ((request.method === "GET" || request.method === "HEAD") && globalPlaceDetailMatch?.[1]) {
         return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
+      }
+
+      const placeV4EditProposeMatch = nativePathname.match(/^\/places\/([^/]+)\/edit-propose$/u);
+      if ((request.method === "GET" || request.method === "HEAD") && placeV4EditProposeMatch?.[1]) {
+        return getPlaceV4EditProposePage(request, url, env, placeV4EditProposeMatch[1]);
       }
 
       const nativePlacePageMatch = nativePathname.match(/^\/places\/([^/]+)$/);
