@@ -1534,3 +1534,197 @@ test("migration 0101 widens tier CHECK to include fine, updates the 8 target spe
   ).n;
   assert.equal(afterSecondFineCount, fineKeys.length);
 });
+
+test("migration 0102 sets collection_risk=1 for the 76 accepted coarse taxa, preserves tier/excluded/existing rows, and is idempotent", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of [
+    "0085_gbif_export.sql",
+    "0095_sensitive_redlist_moe2020.sql",
+    "0097_public_safety_collection_risk_overrides.sql",
+    "0099_sensitive_redlist_missing_groups.sql",
+    "0100_public_safety_collection_risk_values.sql",
+    "0101_gbif_sensitive_taxa_fine_tier.sql",
+  ]) {
+    sqlite.exec(observationsMigration(file));
+  }
+
+  const acceptedKeys = [
+    "ミズトンボ", "habenaria sagittifera",
+    "ミシマサイコ", "bupleurum scorzonerifolium var. stenophyllum",
+    "マツラン", "gastrochilus matsuran",
+    "スギラン", "lycopodium cryptomerinum",
+    "オニイノデ", "polystichum rigens",
+    "マヤラン", "cymbidium macrorhizon",
+    "イワレンゲ", "orostachys malacophylla var. iwarenge",
+    "オオハクウンラン", "kuhlhasseltia nakaiana var. fissa",
+    "コウリンカ", "tephroseris flammea subsp. glabrifolia",
+    "ソナレセンブリ", "swertia noguchiana",
+    "ソナレマツムシソウ", "scabiosa japonica var. lasiophylla",
+    "テンリュウヌリトラノオ", "asplenium shimurae",
+    "ハコネコメツツジ", "rhododendron tsusiophyllum",
+    "ハルザキヤツシロラン", "gastrodia nipponica",
+    "フキヤミツバ", "sanicula tuberculata",
+    "ミヤマハナシノブ", "polemonium caeruleum subsp. yezoense var. nipponicum",
+    "ムシャリンドウ", "dracocephalum argunense",
+    "オキナグサ", "pulsatilla cernua",
+    "ヒロハアツイタ", "elaphoglossum tosaense",
+    "オクタマシダ", "asplenium pseudowilfordii",
+    "サイコクイカリソウ", "epimedium diphyllum subsp. kitamuranum",
+    "イソマツ", "limonium wrightii var. wrightii",
+    "オキナワマツバボタン", "portulaca okinawensis",
+    "トクノシマカンアオイ", "asarum simile",
+    "ミズキンバイ", "ludwigia peploides subsp. stipulacea",
+    "ワタナベソウ", "peltoboykinia watanabei",
+    "アマミトンボ", "platanthera mandarinorum subsp. hachijoensis var. amamiana",
+    "オオヤマカタバミ", "oxalis obtriangulata",
+    "コジマエンレイソウ", "trillium smallii",
+    "ミチノクサイシン", "asarum fauriei var. fauriei",
+    "アオモリマンテマ", "silene aomorensis",
+    "イイデリンドウ", "gentiana jamesii var. robusta",
+    "イシダテクサタチバナ", "vincetoxicum calcareum",
+    "イズモコバイモ", "fritillaria ayakoana",
+    "エチゼンダイモンジソウ", "saxifraga acerifolia",
+    "オオシロショウジョウバカマ", "helonias leucantha",
+    "オオヒラウスユキソウ", "leontopodium miyabeanum",
+    "キナンカンアオイ", "asarum fauriei var. austrokiiensis",
+    "サンイントラノオ", "veronica ogurae",
+    "シコクカッコソウ", "primula kisoana var. shikokiana",
+    "シマゴショウ", "peperomia boninsimensis",
+    "ジングウツツジ", "rhododendron sanctum var. sanctum",
+    "ソラチコザクラ", "primula sorachiana",
+    "チトセカズラ", "gardneria multiflora",
+    "ツガルミセバヤ", "hylotelephium ussuriense var. tsugaruense",
+    "ツクシクガイソウ", "veronicastrum sibiricum var. zuccarinii",
+    "トサコバイモ", "fritillaria shikokiana",
+    "ハガクレカナワラビ", "arachniodes yasu-inouei var. yasu-inouei",
+    "ハマサワヒヨドリ", "eupatorium lindleyanum var. yasushii",
+    "ヒロハトンボソウ", "platanthera fuscescens",
+    "ホソバノシバナ", "triglochin palustris",
+    "マツモトセンノウ", "silene sieboldii",
+    "ミチノクコザクラ", "primula cuneifolia var. heterodonta",
+    "リシリリンドウ", "gentiana jamesii var. jamesii",
+    "ロクオンソウ", "vincetoxicum amplexicaule",
+    "アズマシライトソウ", "chionographis hisauchiana subsp. hisauchiana",
+    "アポイタチツボスミレ", "viola sacchalinensis f. alpina",
+    "アワコバイモ", "fritillaria muraiana",
+    "オゼソウ", "japonolirion osense",
+    "キビノクロウメモドキ", "rhamnus yoshinoi",
+    "ハナビスゲ", "carex cruciata",
+    "ヒダカミセバヤ", "hylotelephium cauticola f. cauticola",
+    "メアカンキンバイ", "potentilla miyabei",
+    "リシリオウギ", "astragalus frigidus subsp. parviflorus",
+    "ルリトラノオ", "veronica subsessilis",
+    "ジャアナヒラタゴミムシ", "jujiroa ana",
+    "オオイタサンショウウオ", "hynobius dunni",
+    "オオダイガハラサンショウウオ", "hynobius boulengeri",
+    "オキサンショウウオ", "hynobius okiensis",
+    "ベッコウサンショウウオ", "hynobius ikioi",
+    "オキナワキノボリトカゲ", "diploderma polygonatum polygonatum",
+    "コモチカナヘビ", "zootoca vivipara",
+    "イシドンコ", "odontobutis hikimius",
+    "ホシマダラハゼ", "ophiocara porocephala",
+    "ルリボウズハゼ", "sicyopterus lagocephalus",
+    "アカヒゲ", "luscinia komadori komadori",
+  ];
+  assert.equal(acceptedKeys.length, 152);
+  assert.equal(new Set(acceptedKeys).size, 152);
+
+  const beforeTotalRows = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }
+  ).n;
+  assert.equal(beforeTotalRows, 8120);
+
+  const tierDistributionQuery = sqlite.prepare(
+    "SELECT list_version, tier, COUNT(*) AS n FROM gbif_sensitive_taxa GROUP BY list_version, tier ORDER BY list_version, tier"
+  );
+  const beforeTierDistribution = tierDistributionQuery.all();
+
+  const beforeRiskCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }
+  ).n;
+  assert.equal(beforeRiskCount, 204);
+
+  const lookup = sqlite.prepare(
+    "SELECT list_version, tier, collection_risk, collection_risk_source FROM gbif_sensitive_taxa WHERE name_key = ?"
+  );
+
+  for (const key of acceptedKeys) {
+    const row = lookup.get(key) as
+      | { list_version: string; tier: string; collection_risk: number; collection_risk_source: string | null }
+      | undefined;
+    assert.ok(row, `missing row for ${key}`);
+    assert.equal(row.list_version, "moe-redlist-2020-v1", `unexpected list_version for ${key}`);
+    assert.equal(row.tier, "coarse", `expected coarse tier before 0102 for ${key}`);
+    assert.equal(row.collection_risk, 0, `expected collection_risk=0 before 0102 for ${key}`);
+    assert.equal(row.collection_risk_source, null, `expected null source before 0102 for ${key}`);
+  }
+
+  const sql0102 = observationsMigration("0102_public_safety_collection_risk_values_2.sql");
+  sqlite.exec(sql0102);
+
+  const afterTotalRows = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }
+  ).n;
+  assert.equal(afterTotalRows, beforeTotalRows);
+  assert.deepEqual(tierDistributionQuery.all(), beforeTierDistribution);
+
+  const afterRiskCount = (
+    sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }
+  ).n;
+  assert.equal(afterRiskCount, 356);
+
+  for (const key of acceptedKeys) {
+    const row = lookup.get(key) as
+      | { list_version: string; tier: string; collection_risk: number; collection_risk_source: string | null }
+      | undefined;
+    assert.ok(row, `missing row after 0102 for ${key}`);
+    assert.equal(row.tier, "coarse", `expected coarse tier unchanged for ${key}`);
+    assert.equal(row.collection_risk, 1, `expected collection_risk=1 after 0102 for ${key}`);
+    assert.equal(row.collection_risk_source, "moe-rdb-2014", `expected moe-rdb-2014 after 0102 for ${key}`);
+  }
+
+  const excludedKeys = [
+    "アサマシジミ本州高地亜種",
+    "plebejus subsolanus yarigadakeanus",
+    "ゴマシジミ中部高地帯亜種",
+    "phengaris teleius hosonoi",
+  ];
+  for (const excludedKey of excludedKeys) {
+    const row = lookup.get(excludedKey) as
+      | { list_version: string; tier: string; collection_risk: number; collection_risk_source: string | null }
+      | undefined;
+    assert.ok(row, `missing excluded row for ${excludedKey}`);
+    assert.equal(row.collection_risk, 0, `expected collection_risk=0 for excluded ${excludedKey}`);
+    assert.equal(row.collection_risk_source, null, `expected null source for excluded ${excludedKey}`);
+  }
+
+  const sourceCounts = (
+    sqlite.prepare(
+      "SELECT collection_risk_source, COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1 GROUP BY collection_risk_source ORDER BY collection_risk_source"
+    ).all() as Array<{ collection_risk_source: string | null; n: number }>
+  ).map((r) => ({ ...r }));
+  assert.deepEqual(sourceCounts, [
+    { collection_risk_source: "moe-rdb-2014", n: 352 },
+    { collection_risk_source: "種の保存法 特定第二種", n: 4 },
+  ]);
+
+  sqlite.exec(sql0102);
+
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa").get() as { n: number }).n,
+    beforeTotalRows
+  );
+  assert.deepEqual(tierDistributionQuery.all(), beforeTierDistribution);
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1").get() as { n: number }).n,
+    356
+  );
+  assert.deepEqual(
+    (
+      sqlite.prepare(
+        "SELECT collection_risk_source, COUNT(*) AS n FROM gbif_sensitive_taxa WHERE collection_risk = 1 GROUP BY collection_risk_source ORDER BY collection_risk_source"
+      ).all() as Array<{ collection_risk_source: string | null; n: number }>
+    ).map((r) => ({ ...r })),
+    sourceCounts
+  );
+});
