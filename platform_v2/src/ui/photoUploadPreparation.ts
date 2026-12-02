@@ -2,6 +2,7 @@
 export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
   const PHOTO_UPLOAD_MAX_EDGE = 2560;
   const PHOTO_UPLOAD_QUALITY = 0.88;
+  const PHOTO_UPLOAD_PNG_MAX_BYTES = 2 * 1024 * 1024;
   const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -14,9 +15,33 @@ export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
     if (!match || match[1] !== requestedType) return null;
     return { dataUrl: value, mimeType: match[1] };
   };
+  const encodedByteLength = (encoded) => {
+    if (encoded && encoded.blob && typeof encoded.blob.size === 'number') {
+      return encoded.blob.size;
+    }
+    const encodedPayload = String(encoded && encoded.dataUrl || '').split(',')[1] || '';
+    return Math.floor((encodedPayload.length * 3) / 4)
+      - (encodedPayload.endsWith('==') ? 2 : encodedPayload.endsWith('=') ? 1 : 0);
+  };
+  const hasTransparentPixels = (context, width, height) => {
+    if (!context || typeof context.getImageData !== 'function') return false;
+    try {
+      const data = context.getImageData(0, 0, width, height).data;
+      if (!data || typeof data.length !== 'number') return false;
+      for (let index = 3; index < data.length; index += 4) {
+        if (data[index] < 255) return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  };
   const canvasToImage = (canvas, mimeType) => new Promise((resolve, reject) => {
     const fallback = () => {
-      try { resolve(encodedDataUrl(canvas.toDataURL(mimeType, PHOTO_UPLOAD_QUALITY), mimeType)); }
+      try {
+        const encoded = encodedDataUrl(canvas.toDataURL(mimeType, PHOTO_UPLOAD_QUALITY), mimeType);
+        resolve(encoded ? { ...encoded, blob: null } : null);
+      }
       catch (error) { reject(error); }
     };
     if (typeof canvas.toBlob !== 'function') { fallback(); return; }
@@ -24,7 +49,10 @@ export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
       canvas.toBlob((blob) => {
         if (!blob || String(blob.type || '').toLowerCase() !== mimeType) { fallback(); return; }
         const reader = new FileReader();
-        reader.onload = () => resolve(encodedDataUrl(reader.result, mimeType));
+        reader.onload = () => {
+          const encoded = encodedDataUrl(reader.result, mimeType);
+          resolve(encoded ? { ...encoded, blob } : null);
+        };
         reader.onerror = () => fallback();
         reader.readAsDataURL(blob);
       }, mimeType, PHOTO_UPLOAD_QUALITY);
@@ -83,7 +111,7 @@ export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
   const runPreparePhotoUpload = async (file) => {
     const originalType = String(file && file.type || 'image/jpeg').toLowerCase();
     if (originalType === 'image/gif') {
-      return { filename: file.name || 'upload.gif', mimeType: originalType, base64Data: await readFileAsDataUrl(file) };
+      return { filename: file.name || 'upload.gif', mimeType: originalType, base64Data: await readFileAsDataUrl(file), blob: file };
     }
     let image = null;
     let canvas = null;
@@ -105,23 +133,32 @@ export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
       image = null;
       const facePrivacyPromise = checkFacesForUpload(canvas);
       const alphaSafeInput = !/^image\/jpeg$/.test(originalType);
+      const hasTransparency = originalType === 'image/png' ? hasTransparentPixels(context, targetWidth, targetHeight) : false;
       let encoded = await canvasToImage(canvas, 'image/webp');
+      const webpSupported = Boolean(encoded);
       if (!encoded && !alphaSafeInput) encoded = await canvasToImage(canvas, 'image/jpeg');
       if (!encoded && alphaSafeInput) encoded = await canvasToImage(canvas, 'image/png');
       if (!encoded) throw new Error('photo_encode_failed');
       const facePrivacy = await facePrivacyPromise;
-      const encodedPayload = encoded.dataUrl.split(',')[1];
-      const encodedBytes = Math.floor((encodedPayload.length * 3) / 4)
-        - (encodedPayload.endsWith('==') ? 2 : encodedPayload.endsWith('=') ? 1 : 0);
-      if (scale === 1 && file.size > 0 && file.size <= encodedBytes && /^image\/(?:jpeg|png|webp)$/.test(originalType)) {
-        return { filename: file.name || 'upload', mimeType: originalType, base64Data: await readFileAsDataUrl(file), facePrivacy };
+      const encodedBytes = encodedByteLength(encoded);
+      if (encoded.mimeType === 'image/png' && webpSupported && encodedBytes > PHOTO_UPLOAD_PNG_MAX_BYTES) {
+        const webpEncoded = await canvasToImage(canvas, 'image/webp');
+        if (webpEncoded) encoded = webpEncoded;
+      }
+      const canReuseOriginal = scale === 1
+        && file.size > 0
+        && file.size <= encodedBytes
+        && /^image\/(?:jpeg|png|webp)$/.test(originalType)
+        && (originalType !== 'image/png' || (file.size <= PHOTO_UPLOAD_PNG_MAX_BYTES && hasTransparency));
+      if (canReuseOriginal) {
+        return { filename: file.name || 'upload', mimeType: originalType, base64Data: await readFileAsDataUrl(file), blob: file, facePrivacy };
       }
       const extension = encoded.mimeType === 'image/webp' ? 'webp' : encoded.mimeType === 'image/png' ? 'png' : 'jpg';
       const safeName = String(file.name || 'upload').replace(/\.[A-Za-z0-9]+$/, '') || 'upload';
-      return { filename: safeName + '.' + extension, mimeType: encoded.mimeType, base64Data: encoded.dataUrl, facePrivacy };
+      return { filename: safeName + '.' + extension, mimeType: encoded.mimeType, base64Data: encoded.dataUrl, blob: encoded.blob || null, facePrivacy };
     } catch (_) {
       return {
-        filename: file.name || 'upload.jpg', mimeType: file.type || 'image/jpeg', base64Data: await readFileAsDataUrl(file),
+        filename: file.name || 'upload.jpg', mimeType: file.type || 'image/jpeg', base64Data: await readFileAsDataUrl(file), blob: file,
         facePrivacy: { detector: 'server_async_face_privacy', status: 'pending', faceCount: 0, error: 'photo_canvas_fallback' },
       };
     } finally {

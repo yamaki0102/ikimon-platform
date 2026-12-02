@@ -4,7 +4,19 @@ import vm from "node:vm";
 import { PHOTO_UPLOAD_PREPARATION_SCRIPT } from "./photoUploadPreparation.js";
 
 type FaceResult = { available: boolean; redacted: boolean; faceCount: number; error: string | null; detector: string };
-type Options = { width?: number; height?: number; fail?: boolean; gif?: boolean; type?: string; size?: number; unsupported?: boolean; nullContext?: boolean; faceDetector?: () => Promise<FaceResult> };
+type Options = {
+  width?: number;
+  height?: number;
+  fail?: boolean;
+  gif?: boolean;
+  type?: string;
+  size?: number;
+  unsupported?: boolean;
+  nullContext?: boolean;
+  transparent?: boolean;
+  encodedBytes?: number;
+  faceDetector?: () => Promise<FaceResult>;
+};
 
 function fixture(options: Options = {}) {
   let closed = 0;
@@ -14,11 +26,21 @@ function fixture(options: Options = {}) {
   const encode = (type: string, quality: number) => {
     encodings.push({ type, quality });
     const actual = options.unsupported && type === "image/webp" ? "image/png" : type;
-    return { data: `data:${actual};base64,ZmFrZQ==`, type: actual };
+    return {
+      data: `data:${actual};base64,ZmFrZQ==`,
+      type: actual,
+      ...(typeof options.encodedBytes === "number" ? { size: options.encodedBytes } : {}),
+    };
   };
+  const imageData = options.transparent
+    ? new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 128])
+    : new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255]);
   const canvas = {
     width: 0, height: 0,
-    getContext: () => options.nullContext ? null : ({ drawImage: (_: unknown, _x: number, _y: number, width: number, height: number) => { drawn = [width, height]; } }),
+    getContext: () => options.nullContext ? null : ({
+      drawImage: (_: unknown, _x: number, _y: number, width: number, height: number) => { drawn = [width, height]; },
+      getImageData: () => ({ data: imageData }),
+    }),
     toBlob: (callback: (blob: unknown) => void, type: string, quality: number) => callback(encode(type, quality)),
     toDataURL: (type: string) => encode(type, 0.88).data,
   };
@@ -201,4 +223,39 @@ test("preparePhotoUpload reuses in-flight/completed work for the same file and r
   assert.equal(decoded, 1);
   assert.equal(encoded, 1);
   assert.deepEqual(a, b);
+});
+
+test("PNG rule: keeps PNG only when transparent pixels exist and size <= 2MB", async () => {
+  const transparentSmall = await fixture({
+    width: 800,
+    height: 600,
+    type: "image/png",
+    size: 1024,
+    encodedBytes: 2048,
+    transparent: true,
+  }).result;
+  assert.equal(transparentSmall.mimeType, "image/png");
+  assert.equal(transparentSmall.filename, "field.photo.png");
+
+  const opaqueSmall = await fixture({
+    width: 800,
+    height: 600,
+    type: "image/png",
+    size: 1024,
+    encodedBytes: 2048,
+    transparent: false,
+  }).result;
+  assert.equal(opaqueSmall.mimeType, "image/webp");
+  assert.equal(opaqueSmall.filename, "field.photo.webp");
+
+  const overTwoMb = await fixture({
+    width: 800,
+    height: 600,
+    type: "image/png",
+    size: 2 * 1024 * 1024 + 1,
+    encodedBytes: 2 * 1024 * 1024 + 100,
+    transparent: true,
+  }).result;
+  assert.equal(overTwoMb.mimeType, "image/webp");
+  assert.equal(overTwoMb.filename, "field.photo.webp");
 });

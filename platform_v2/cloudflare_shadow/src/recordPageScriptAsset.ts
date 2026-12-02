@@ -423,6 +423,33 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       }
       return payload;
     }
+    function dataUrlToUint8Array(dataUrl) {
+      const comma = String(dataUrl || "").indexOf(",");
+      if (comma < 0) return null;
+      const raw = atob(String(dataUrl).slice(comma + 1));
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) {
+        bytes[i] = raw.charCodeAt(i);
+      }
+      return bytes;
+    }
+    function preparedUploadBinaryBody(upload, fallbackFile) {
+      const blob = upload && upload.blob;
+      if (blob && ((typeof Blob === "function" && blob instanceof Blob) || blob instanceof Uint8Array || blob instanceof ArrayBuffer || typeof blob.arrayBuffer === "function")) {
+        return blob;
+      }
+      if (upload && upload.base64Data) {
+        const decoded = dataUrlToUint8Array(upload.base64Data);
+        if (decoded) return decoded;
+      }
+      return fallbackFile;
+    }
+    function facePrivacyHeaderValue(upload) {
+      const summary = upload && upload.facePrivacy && typeof upload.facePrivacy === "object"
+        ? { ...upload.facePrivacy, status: photoFacePrivacyStatus(upload) }
+        : { status: photoFacePrivacyStatus(upload) };
+      return JSON.stringify(summary);
+    }
     form?.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submitting || serverSaved || submitRequested) return;
@@ -533,12 +560,23 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
               return;
             }
             const upload = preparedPhotoUploads[index] || await preparePhotoUpload(file);
-            const photoRes = await postJson("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload", {
-              ...upload,
+            const uploadParams = new URLSearchParams({
               mediaRole: index === 0 ? "primary" : "context",
-              position: index,
-              facePrivacy: photoFacePrivacyStatus(upload)
+              position: String(index)
             });
+            const photoResponse = await fetch("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload?" + uploadParams.toString(), {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "content-type": (upload && upload.mimeType) || file.type || "image/webp",
+                "x-face-privacy": facePrivacyHeaderValue(upload)
+              },
+              body: preparedUploadBinaryBody(upload, file)
+            });
+            const photoRes = await photoResponse.json().catch(() => ({}));
+            if (!photoResponse.ok || photoRes.ok === false) {
+              throw new Error(photoRes.error || "request_failed");
+            }
             publicOutcome = mergePublicOutcome(publicOutcome, photoRes && photoRes.publicOutcome);
             preparedPhotoUploads[index] = null;
             completedPhotoIndexes.add(index);
