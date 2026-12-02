@@ -23,9 +23,9 @@ export const QUIET_HOME_STYLES = `
 .zs-availability{display:block;color:#55615a;font-size:.8125rem;line-height:1.5}.zs-availability[data-saved-availability="withdrawn"]{color:#8a3d2f}.zs-availability[data-saved-availability="unavailable"]{color:#8a5d20}.qh-item-link[data-saved-target-disabled="true"]{color:#55615a;cursor:not-allowed;text-decoration:line-through}
 @media(max-width:600px){.qh{margin-top:16px;padding-inline:0}.qh-item{gap:12px}.qh-recent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.qh-recent-grid>:nth-child(n+3){display:none}.qh-search button{padding-inline:12px}.qh-heading{gap:8px}}
 `;
-export function renderSavedControl(reference: Pick<SavedItem,"kind"|"objectId"|"path"|"title">, lang:QuietHomeLang, current:SavedItem|null=null) {
+export function renderSavedControl(reference: Pick<SavedItem,"kind"|"objectId"|"path"|"title">, lang:QuietHomeLang, current:SavedItem|null=null, saveLabel?:string) {
  const c=quietHomeCopy[lang];const saved=current?.state==="saved";
- return `<button type="button" class="zs-control" data-zukan-save data-saved-reference="${escapeHtml(JSON.stringify({kind:reference.kind,objectId:reference.objectId,path:reference.path,title:reference.title}))}" data-saved-revision="${current?.revision??0}" aria-pressed="${saved}" aria-label="${escapeHtml(`${saved?c.remove:c.save}: ${reference.title}`)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="${saved?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>${escapeHtml(saved?c.savedButton:c.save)}</span></button>`;
+ return `<button type="button" class="zs-control" data-zukan-save data-saved-reference="${escapeHtml(JSON.stringify({kind:reference.kind,objectId:reference.objectId,path:reference.path,title:reference.title}))}" data-saved-revision="${current?.revision??0}" aria-pressed="${saved}" aria-label="${escapeHtml(`${saved?c.remove:(saveLabel??c.save)}: ${reference.title}`)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="${saved?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>${escapeHtml(saved?c.savedButton:(saveLabel??c.save))}</span></button>`;
 }
 function savedRows(items:SavedItem[],lang:QuietHomeLang,controls:boolean) {
  const c=quietHomeCopy[lang]; return items.map(item=>{const href=`/${lang}${item.path}`;return `<article class="qh-item" data-saved-item-row data-saved-target-state="unknown" data-saved-target-href="${escapeHtml(href)}"><a class="qh-item-link" href="${escapeHtml(href)}"><strong>${escapeHtml(item.title)}</strong><span class="qh-meta">${escapeHtml(c[item.kind])}</span><span class="zs-availability" data-saved-availability="pending" hidden>${escapeHtml(lang==="ja"?"公開情報を確認しています…":"Checking the public information…")}</span></a>${controls?renderSavedControl(item,lang,item):""}</article>`;}).join("");
@@ -40,14 +40,15 @@ export function renderQuietHome(options:{lang:QuietHomeLang;saved:{items:SavedIt
  // Current runtime has records, places and participation. Future peer portals enter only after availability is proven.
  return `<section class="qh" data-zukan-quiet-home data-home-primary-state="explore" data-home-primary-active="true"><style>${QUIET_HOME_STYLES}</style><h1>${c.title}</h1><p class="qh-introduction">${c.lead}</p><form class="qh-search" action="/${lang}/records" method="get" role="search"><input type="hidden" name="view" value="public"><label for="qh-query">${c.search}</label><div class="qh-search-row"><input id="qh-query" type="search" name="q" maxlength="80" placeholder="${c.searchHint}"><button type="submit">${c.submit}</button></div></form><nav class="qh-entrances" aria-label="${c.title}"><a href="/${lang}/map?tab=places">${c.places}</a><a href="/${lang}/community/events">${c.events}</a>${biosecurityEntry}</nav><section class="qh-section"><div class="qh-heading"><h2>${c.saved}</h2><a href="/${lang}/records?view=saved">${c.all}</a></div>${saved===null?`<p>${c.unavailable}</p>`:saved.items.length?`<div class="qh-list">${savedRows(saved.items.slice(0,3),lang,false)}</div>`:`<p>${c.none}</p>`}</section>${recentHtml||options.recordsUnavailable?`<section class="qh-section"><div class="qh-heading"><h2>${c.mine}</h2><a href="/${lang}/records?view=mine">${c.all}</a></div>${options.recordsUnavailable?`<p role="status">${c.recordUnavailable}</p>`:`<div class="qh-recent-grid">${recentHtml}</div>`}</section>`:""}</section>`;
 }
-export function savedItemsScriptBody(lang:QuietHomeLang) {
+export function savedItemsScriptBody(lang:QuietHomeLang, saveLabel?:string) {
+ const saveText=saveLabel ? JSON.stringify(saveLabel).replace(/</g,"\\u003c") : "copy.save";
  const c=JSON.stringify(quietHomeCopy[lang]).replace(/</g,"\\u003c");
  return `(()=>{
  const copy=${c};const buttons=document.querySelectorAll('[data-zukan-save]');
  let status=document.querySelector('[data-zukan-saved-status]');
  if(!status&&buttons.length){status=document.createElement('p');status.className='zs-status';status.setAttribute('aria-live','polite');status.setAttribute('data-zukan-saved-status','');buttons[0].parentElement.parentElement.before(status);}
  const say=text=>{if(status)status.textContent=text;};
- const set=(button,item)=>{const saved=item?.state==='saved';button.dataset.savedRevision=String(item?.revision??0);button.setAttribute('aria-pressed',String(saved));button.querySelector('span').textContent=saved?copy.savedButton:copy.save;button.querySelector('svg').setAttribute('fill',saved?'currentColor':'none');const ref=JSON.parse(button.dataset.savedReference);button.setAttribute('aria-label',(saved?copy.remove:copy.save)+': '+ref.title);};
+ const set=(button,item)=>{const saved=item?.state==='saved';button.dataset.savedRevision=String(item?.revision??0);button.setAttribute('aria-pressed',String(saved));button.querySelector('span').textContent=saved?copy.savedButton:${saveText};button.querySelector('svg').setAttribute('fill',saved?'currentColor':'none');const ref=JSON.parse(button.dataset.savedReference);button.setAttribute('aria-label',(saved?copy.remove:${saveText})+': '+ref.title);};
  buttons.forEach(button=>button.addEventListener('click',async()=>{
   if(button.disabled)return;button.disabled=true;
   const reference=JSON.parse(button.dataset.savedReference);const previous=button.getAttribute('aria-pressed')==='true';
@@ -60,7 +61,7 @@ export function savedItemsScriptBody(lang:QuietHomeLang) {
    if(!result.item||result.item.kind!==reference.kind||result.item.objectId!==reference.objectId||result.item.state!==command.state)throw Error('receipt');
    set(button,result.item);delete button._savedPending;say(result.item.state==='saved'?copy.savedStatus:copy.removedStatus);
    if(result.item.state==='removed'&&button.closest('[data-zukan-saved-page]')){const row=button.closest('[data-saved-item-row]');const next=row.nextElementSibling?.querySelector('a')??row.previousElementSibling?.querySelector('a')??document.querySelector('.qh-footer a');row.remove();next?.focus();}
-  }catch{button.querySelector('span').textContent=previous?copy.savedButton:copy.save;say(copy.error);}
+  }catch{button.querySelector('span').textContent=previous?copy.savedButton:${saveText};say(copy.error);}
   finally{button.disabled=false;}
  }));
  const targetState=(row,state,text)=>{const link=row.querySelector('.qh-item-link');const note=row.querySelector('[data-saved-availability]');if(!link||!note)return;note.hidden=false;note.dataset.savedAvailability=state;note.textContent=text;if(state==='withdrawn'){link.dataset.savedTargetDisabled='true';link.setAttribute('aria-disabled','true');link.removeAttribute('href');}else if(state==='available'){link.dataset.savedTargetDisabled='false';link.removeAttribute('aria-disabled');link.setAttribute('href',row.dataset.savedTargetHref||'');}};
@@ -69,6 +70,6 @@ export function savedItemsScriptBody(lang:QuietHomeLang) {
 })();`;
 }
 
-export function renderSavedItemsScript(lang:QuietHomeLang) {
- return "<script>" + savedItemsScriptBody(lang) + "</script>";
+export function renderSavedItemsScript(lang:QuietHomeLang, saveLabel?:string) {
+ return "<script>" + savedItemsScriptBody(lang,saveLabel) + "</script>";
 }
