@@ -1,4 +1,5 @@
 import { recordsDiscoveryDetailHref, recordsDiscoveryListHref, type RecordsDiscoveryContext } from "./recordsDiscoveryContext";
+import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { observationDetailLinks } from "./observationDetailLinks";
 import { renderObservationOwnerDeletePanel, renderObservationOwnerDeleteScript } from "../../src/ui/observationOwnerDelete";
 import { APP_EXPERIENCE_STYLES, renderAppExperienceHeader, renderAppExperienceNavigation, renderAppExperienceQuickCamera } from "../../src/ui/appExperience";
@@ -154,11 +155,9 @@ const forbiddenEmptyCopy = /対象はまだ分けられていません|人から
 const template = (value: string, name: string): string => value.replace("{name}", name);
 const mediaLabel = (kind: ObservationFirstMediaPresentation["mediaKind"], copy: ObservationFirstRecordDetailCopy): string => kind === "photo" ? copy.photo : kind === "video" ? copy.video : copy.audio;
 const langPrefix = (lang: ObservationRecordLang): string => `/${lang}`;
-const internalSubjectPlaceholder = /^(?:unidentified|unknown(?:[_ -]subject)?|unclassified|unspecified|未同定|同定待ち|名前待ち|不明)$/iu;
-
 const publicSubjectName = (value: string | null | undefined): string | null => {
   const normalized = value?.trim();
-  return normalized && !internalSubjectPlaceholder.test(normalized) ? normalized : null;
+  return normalized && !isWeakTaxonLabel(normalized) ? normalized : null;
 };
 
 const displayAiSuggestions = (card: ObservationFirstCard, personPrimaryNames?: readonly string[]): ObservationFirstCard["aiSuggestions"] => card.aiSuggestions

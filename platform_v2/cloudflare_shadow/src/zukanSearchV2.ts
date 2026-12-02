@@ -3,6 +3,7 @@ import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { jstYearFromMs, parseLibraryV2SearchToken } from "./zukanLibraryV2";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { isWeakTaxonLabel, NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import { isTestTaxonLabel } from "./zukanSearchPromptAndSuggest";
 import {
   PLACE_SEARCH_SELECT,
@@ -190,10 +191,20 @@ export async function querySearchV2Results(rawQuery: string, type: SearchV2Type,
                 .then((r) => r.results)
                 .catch(() => [] as Raw[]);
             });
-          return rows
+          const matched = rows
             .filter((r) => matchesTemporal(parsed, r.observed_at))
-            .slice(0, 150)
-            .map((r) => ({ observationId: r.observation_id, label: (r.taxon_label ?? "").trim(), observedAt: r.observed_at, areaLabel: r.public_area_label ?? null, assetId: r.asset_id ?? null }));
+            .slice(0, 150);
+          const resolvedNames = await resolveTaxonNamesForObservations(
+            db,
+            matched.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
+          );
+          return matched.map((r) => {
+            const resolved = resolvedNames.get(r.observation_id);
+            const label = resolved && (resolved.effectiveTaxonLabel || resolved.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
+              ? resolved.displayName
+              : "";
+            return { observationId: r.observation_id, label, observedAt: r.observed_at, areaLabel: r.public_area_label ?? null, assetId: r.asset_id ?? null };
+          });
         })()
       : Promise.resolve([] as SearchV2Results["records"]),
   ]);
@@ -219,7 +230,7 @@ export async function loadSearchV2Suggestions(rawQuery: string, db: Db, lang: Se
       .prepare(`SELECT TRIM(taxon_label) AS label FROM observations WHERE ${publicReadmodelGateSql("")} AND taxon_label IS NOT NULL AND TRIM(taxon_label) <> '' AND ${c.sql} GROUP BY TRIM(taxon_label) ORDER BY MAX(created_at) DESC LIMIT 12`)
       .bind(...c.binds)
       .all<{ label: string }>()
-      .then((r) => r.results)
+      .then((r) => r.results.filter((s) => !isWeakTaxonLabel(s.label)))
       .catch(() => [] as Array<{ label: string }>),
     (async () => {
       const where = `WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND ${cp.sql} ORDER BY p.canonical_name ASC LIMIT 4`;
@@ -295,7 +306,7 @@ async function loadRecentSpecies(db: Db, userId: string): Promise<string[]> {
     .all<{ label: string }>()
     .then((r) => r.results)
     .catch(() => [] as Array<{ label: string }>);
-  return rows.map((r) => r.label).filter((l) => !isTestTaxonLabel(l)).slice(0, 6);
+  return rows.map((r) => r.label).filter((l) => !isWeakTaxonLabel(l) && !isTestTaxonLabel(l)).slice(0, 6);
 }
 
 const LIVE_SCRIPT = (prefix: string, isEn: boolean, lang: string): string => `<script>(function(){
@@ -449,7 +460,7 @@ export async function handleSearchResultsV2Route(
       }),
     )
     .join("");
-  const isUnnamed = (label: string): boolean => !label || /^unidentified$/i.test(label) || label === "未同定";
+  const isUnnamed = (label: string): boolean => isWeakTaxonLabel(label);
   const RECORD_CAP = 10;
   const dayOf = (iso: string): string => iso.slice(0, 10);
   const named = data.records.filter((r) => !isUnnamed(r.label));

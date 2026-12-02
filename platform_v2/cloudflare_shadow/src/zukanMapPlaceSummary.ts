@@ -12,13 +12,12 @@ import {
 } from "./placeAtlasProfileNative";
 import { loadBulkV2PlaceStats } from "./zukanMapView";
 import { PLACE_ATLAS_DEFAULT_MIN_PUBLIC_RECORDS } from "../../src/services/placeAtlasContract";
+import { isWeakTaxonLabel } from "./taxonNameResolver";
 
 export const MAP_PLACE_SUMMARY_RECORD_LIMIT = 60;
 export const MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT = 400;
 export const MAP_PLACE_SUMMARY_PHOTOS = 4;
 export const MAP_PLACE_SUMMARY_TAXA = 5;
-
-const PLACEHOLDER_LABELS = new Set(["名前待ち", "名前なし", "同定待ち", "未同定", "不明", "unknown", "unidentified", "awaiting id"]);
 
 export type MapPlaceSummary = {
   placeId: string;
@@ -36,7 +35,7 @@ type Cand = { id: string; ids: string[]; label: string; observedAt: string };
 
 function cleanLabel(v: unknown): string {
   const s = String(v ?? "").trim().slice(0, 120);
-  if (!s || PLACEHOLDER_LABELS.has(s.toLowerCase())) return "";
+  if (!s || isWeakTaxonLabel(s)) return "";
   return s;
 }
 

@@ -6,6 +6,7 @@ import { renderZukanErrorState, renderZukanSheet, renderZukanShellDocument } fro
 import { dayBoundsFromGroupKey, decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { ZUKAN_LIBRARY_CSS, renderLibraryEmpty, renderLibraryGroups, renderLibraryMore, renderYearPairCard } from "./zukanLibraryBlocks";
 import { GUEST_TOP_V2_CSS, renderGuestTopV2Main } from "./zukanGuestTopV2";
+import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 function publicMediaUrl(key: string, width: 360 | 680 = 360): string {
   const cleanKey = key.replace(/^\/+/, "");
@@ -653,7 +654,13 @@ async function loadUserLibraryPage(
       ).bind(userId).all<{ observation_id: string; published: number }>().catch(() => ({ results: [] as Array<{ observation_id: string; published: number }> })),
       resolveObservationPlaceLinks(env, filtered.map((r) => r.observation_id)),
     ]);
-    const ownerLabels = await loadOwnerAreaLabels(env, filtered.filter((r) => !(r.public_area_label ?? "").trim()).map((r) => r.observation_id));
+    const [ownerLabels, resolvedTaxonMap] = await Promise.all([
+      loadOwnerAreaLabels(env, filtered.filter((r) => !(r.public_area_label ?? "").trim()).map((r) => r.observation_id)),
+      resolveTaxonNamesForObservations(
+        env.OBS_DB,
+        filtered.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
+      ),
+    ]);
     const publishedMap = new Map<string, boolean>();
     for (const p of pubRes.results ?? []) {
       publishedMap.set(p.group_key, p.published === 1);
@@ -699,10 +706,14 @@ async function loadUserLibraryPage(
       }
       if (!noLocation) existing.noLocation = false;
       const photoUrl = r.derivative_key ? publicMediaUrl(r.derivative_key) : null;
+      const resolvedTaxon = resolvedTaxonMap.get(r.observation_id);
+      const taxonTitle = resolvedTaxon && (resolvedTaxon.effectiveTaxonLabel || resolvedTaxon.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
+        ? resolvedTaxon.displayName
+        : null;
       existing.photos.push({
         observationId: r.observation_id,
         photoUrl,
-        title: (r.taxon_label ?? "").trim() || placeName,
+        title: taxonTitle || placeName,
         observedAt: r.observed_at
       });
       groupMap.set(groupKey, existing);

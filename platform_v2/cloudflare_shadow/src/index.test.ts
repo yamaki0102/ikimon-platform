@@ -9973,6 +9973,85 @@ test("public map keeps persisted unknown labels unconfirmed without exposing coo
   }
 });
 
+test("map API, record detail API, and record detail HTML share the exact same species name and never emit 名前待ち", async () => {
+  const { env, obs } = createEnv();
+  obs.readmodel.set("obs-unified-named", {
+    observation_id: "obs-unified-named",
+    public_cell: "35.01,138.39",
+    observed_at: "2026-09-04T00:00:00.000Z",
+    taxon_label: "カワセミ",
+    asset_count: 0,
+    partition_month: "2026-09",
+    public_area_label: "静岡市",
+  });
+  obs.observations.set("obs-unified-named", {
+    observation_id: "obs-unified-named",
+    draft_id: "draft-unified-named",
+    owner_user_id: "owner-1",
+    observed_at: "2026-09-04T00:00:00.000Z",
+    partition_month: "2026-09",
+    taxon_label: "カワセミ",
+    note: null,
+    public_cell: "35.01,138.39",
+    exact_lat: 35.01,
+    exact_lng: 138.39,
+    location_accuracy_m: 10,
+    visibility: "public",
+    processing_state: "ready",
+    emergency_hidden: 0,
+  });
+
+  obs.readmodel.set("obs-unified-unnamed", {
+    observation_id: "obs-unified-unnamed",
+    public_cell: "35.01,138.39",
+    observed_at: "2026-09-05T00:00:00.000Z",
+    taxon_label: "名前待ち",
+    asset_count: 0,
+    partition_month: "2026-09",
+    public_area_label: "静岡市",
+  });
+  obs.observations.set("obs-unified-unnamed", {
+    observation_id: "obs-unified-unnamed",
+    draft_id: "draft-unified-unnamed",
+    owner_user_id: "owner-1",
+    observed_at: "2026-09-05T00:00:00.000Z",
+    partition_month: "2026-09",
+    taxon_label: "名前待ち",
+    note: null,
+    public_cell: "35.01,138.39",
+    exact_lat: 35.01,
+    exact_lng: 138.39,
+    location_accuracy_m: 10,
+    visibility: "public",
+    processing_state: "ready",
+    emergency_hidden: 0,
+  });
+
+  const mapRes = await worker.fetch(new Request("https://shadow.test/api/v1/map/observations?cell_id=cell%3A35.0%2C138.4"), env);
+  assert.equal(mapRes.status, 200);
+  const mapPayload = (await mapRes.json()) as { items: Array<{ visitId: string; displayName: string }> };
+  const mapById = new Map(mapPayload.items.map((item) => [item.visitId, item.displayName]));
+  assert.equal(mapById.get("obs-unified-named"), "カワセミ");
+  assert.equal(mapById.get("obs-unified-unnamed"), "自然の記録");
+
+  for (const [id, expected] of [
+    ["obs-unified-named", "カワセミ"],
+    ["obs-unified-unnamed", "自然の記録"],
+  ] as const) {
+    const detailApiRes = await worker.fetch(new Request(`https://shadow.test/api/v1/observations/${id}/public-detail`), env);
+    assert.equal(detailApiRes.status, 200);
+    const detailJson = (await detailApiRes.json()) as { observation: { displayName: string } };
+    assert.equal(detailJson.observation.displayName, expected);
+    assert.equal(mapById.get(id), detailJson.observation.displayName);
+
+    const detailHtmlRes = await worker.fetch(new Request(`https://shadow.test/observations/${id}`), env);
+    assert.equal(detailHtmlRes.status, 200);
+    const detailHtml = await detailHtmlRes.text();
+    assert.match(detailHtml, new RegExp(expected));
+    assert.doesNotMatch(detailHtml, /名前待ち/);
+  }
+});
+
 test("public map routes prefer D1 snapshot records when present", async () => {
   const { env, obs } = createEnv();
   obs.readmodel.set("legacy-readmodel-row", {
