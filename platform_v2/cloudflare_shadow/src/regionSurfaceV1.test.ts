@@ -29,17 +29,18 @@ test("flag definition", () => {
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "REGION_SURFACE_V1_ENABLED"));
 });
 
-test("region page shows only shelves with content and never repeats a photo", () => {
+test("region page shows only shelves with content, omits species/absence/invasive, and links to species list at the end", () => {
   const html = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: true, invasiveAvailable: true });
-  assert.match(html, /data-region-shelf="bio"/);
+  assert.doesNotMatch(html, /data-region-shelf="bio"/);
   assert.doesNotMatch(html, /data-region-shelf="places"/);
-  assert.equal((html.match(/記録がない場所は、その種がいないことを示しません。/g) ?? []).length, 1);
-  assert.match(html, /data-region-shelf="bio"[\s\S]*data-absence-note="1"/);
+  assert.doesNotMatch(html, /記録がない場所は、その種がいないことを示しません。/);
+  assert.doesNotMatch(html, /data-absence-note/);
   assert.doesNotMatch(html, /data-region-shelf="events"/);
+  assert.doesNotMatch(html, /data-region-invasive/);
+  assert.doesNotMatch(html, /この地域の記録|記録された種/);
   assert.match(html, /data-region-guide="1"/);
-  assert.match(html, /\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82\/species/);
-  assert.match(html, /data-region-invasive="1"/);
-  assert.equal((html.split(/<body\b[^>]*>/)[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
+  assert.match(html, /data-region-species-link="1" href="\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82\/species"/);
+  assert.match(html, /この地域で記録された生きもの（3種）/);
   assert.doesNotMatch(html, /店<|人<small/);
 });
 
@@ -113,7 +114,8 @@ test("worker routes regions only when REGION_SURFACE_V1_ENABLED is on; unknown a
   assert.equal(page.status, 200);
   assert.equal(page.headers.get("x-ikimon-cloudflare-native"), "region-surface-v1");
   const html = await page.text();
-  assert.match(html, /カワセミ/);
+  assert.doesNotMatch(html, /data-region-shelf="bio"/);
+  assert.match(html, /data-region-species-link="1"/);
   assert.doesNotMatch(html, /data-region-shelf="places"/);
 
   const list = await get(`/ja/regions/${enc("テスト市")}/species?group=bird`, on);
@@ -155,11 +157,10 @@ test("loader tolerates missing places and events tables", async () => {
   sqlite.close();
 });
 
-test("region map card only when cells exist; photo never repeats", () => {
+test("region map card only when cells exist", () => {
   const withCells = renderRegionSurfacePage({ data: sample({ cells: [{ cell: "34.70,137.70", count: 3 }, { cell: "34.71,137.72", count: 1 }] }), lang: "ja", authenticated: false });
   assert.match(withCells, /data-region-map="1"/);
   assert.match(withCells, /class="iv-col rs-col rs-wide"/);
-  assert.equal((withCells.split(/<body\b[^>]*>/)[1]!.match(/\/p\/1\.webp/g) ?? []).length, 1);
   const without = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: false });
   assert.doesNotMatch(without, /data-region-map|class="iv-col rs-col rs-wide"/);
 });
@@ -224,15 +225,15 @@ test("place region lookup: published only, empty municipality yields null; place
 test("region pages carry SEO head tags", () => {
   const d = sample({ placeTotal: 2 });
   const ja = renderRegionSurfacePage({ data: d, lang: "ja", authenticated: false, origin: "https://zukan.earth" });
-  assert.match(ja, /<title>テスト市の生きもの・場所 \| ZUKAN<\/title>/);
-  assert.match(ja, /<meta name="description" content="テスト市の生きものと場所。記録された生きもの3種、記録6件、場所2か所/);
+  assert.match(ja, /<title>テスト市の場所 \| ZUKAN<\/title>/);
+  assert.match(ja, /<meta name="description" content="テスト市の地域ページ。場所2か所/);
   assert.match(ja, /<link rel="canonical" href="https:\/\/zukan\.earth\/ja\/regions\/%E3%83%86%E3%82%B9%E3%83%88%E5%B8%82" \/>/);
   assert.match(ja, /hreflang="en" href="https:\/\/zukan\.earth\/en\/regions\//);
   assert.match(ja, /hreflang="x-default" href="https:\/\/zukan\.earth\/ja\/regions\//);
   assert.match(ja, /property="og:image" content="https:\/\/zukan\.earth\/p\/1\.webp"/);
   assert.match(ja, /property="og:url"/);
   const en = renderRegionSurfacePage({ data: d, lang: "en", authenticated: false });
-  assert.match(en, /<title>Wildlife and places in テスト市 \| ZUKAN<\/title>/);
+  assert.match(en, /<title>Places in テスト市 \| ZUKAN<\/title>/);
   assert.match(en, /rel="canonical" href="https:\/\/zukan\.earth\/en\/regions\//);
   const noImg = renderRegionSurfacePage({ data: sample({ species: sample().species.map((x) => ({ ...x, photoUrl: null })) }), lang: "ja", authenticated: false });
   assert.doesNotMatch(noImg, /og:image/);
@@ -302,11 +303,59 @@ test("region page quick nav links to the shelves that exist on the page", () => 
   assert.match(html, /data-region-quicknav="1"/);
   assert.match(html, /<a class="rs-qchip" href="#rs-jobs">募集 <b>1件<\/b><\/a>/);
   assert.match(html, /<a class="rs-qchip" href="#rs-places">場所 <b>1か所<\/b><\/a>/);
-  assert.match(html, /<a class="rs-qchip" href="#rs-bio">生物 <b>3種<\/b><\/a>/);
+  assert.doesNotMatch(html, /href="#rs-bio"/);
   assert.match(html, /<section data-region-shelf="jobs" id="rs-jobs"/);
   assert.match(html, /<section data-region-shelf="places" id="rs-places"/);
-  assert.match(html, /<section data-region-shelf="bio" id="rs-bio"/);
+  assert.doesNotMatch(html, /<section data-region-shelf="bio"/);
+  assert.match(html, /data-region-species-link="1"/);
   assert.doesNotMatch(html, /href="#rs-events"/);
+});
+
+test("city page redesign: title, stats, section order, empty states, and long names", () => {
+  const full = renderRegionSurfacePage({
+    data: sample({
+      area: "浜松市",
+      places: [{ id: "p1", name: "佐鳴湖公園", kind: "park", locality: null }],
+      placeTotal: 518,
+      events: [{ id: "e1", title: "観察会", startedAt: "2026-12-07T09:00:00Z" }],
+      eventTotal: 1118,
+      jobShelf: { items: [{ job_id: "j1", title: "募集1", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["S1"], conflicts: [], href: "/ja/regions/jp/shizuoka/hamamatsu/jobs/j1" }], total: 7 },
+      categories: { entries: [{ id: "nature", count: 12 }], total: 12, primaryTotal: 12, pending: 0 },
+      townShelf: { items: [{ code: "221350010", name: "中区", records: 10, places: 5 }] },
+      season: { month: 12, cards: [], monthCounts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3] },
+    }),
+    lang: "ja",
+    authenticated: false,
+    invasiveAvailable: true,
+  });
+  assert.match(full, /<title>浜松市の場所・行事・募集 \| ZUKAN<\/title>/);
+  assert.doesNotMatch(full, /この地域の記録|記録された種/);
+  assert.match(full, /<b>518<\/b><span>この地域の場所<\/span>/);
+  assert.match(full, /<b>1118<\/b><span>行事<\/span>/);
+  assert.match(full, /<b>7<\/b><span>募集<\/span>/);
+  assert.match(full, /<b>1<\/b><span>町<\/span>/);
+  assert.doesNotMatch(full, /data-region-shelf="calendar"|data-region-shelf="season"|data-region-shelf="bio"|data-region-invasive/);
+  const order = [
+    full.indexOf('data-region-shelf="categories"'),
+    full.indexOf('data-region-shelf="towns"'),
+    full.indexOf('data-region-shelf="events"'),
+    full.indexOf('data-region-shelf="jobs"'),
+    full.indexOf('data-region-shelf="places"'),
+    full.indexOf('data-region-species-link="1"'),
+  ];
+  assert.ok(order.every((i) => i > 0), `all sections present: ${JSON.stringify(order)}`);
+  for (let i = 1; i < order.length; i++) assert.ok(order[i - 1]! < order[i]!, `order ${i - 1} < ${i}`);
+
+  const empty = renderRegionSurfacePage({
+    data: { area: "とても長い名前の市町村テスト地域", recordTotal: 0, species: [], places: [], placeTotal: 0, events: [], eventTotal: 0 },
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.match(empty, /<title>とても長い名前の市町村テスト地域 \| ZUKAN<\/title>/);
+  assert.match(empty, /data-region-first-step="1"/);
+  assert.match(empty, /overflow-wrap:anywhere/);
+  assert.doesNotMatch(empty, /data-region-shelf=/);
+  assert.doesNotMatch(empty, /data-region-species-link/);
 });
 
 test("region page bottom nav highlights regions and offers no profile tab", () => {

@@ -162,8 +162,13 @@ test("routes: flag off changes nothing; on serves the calendar month page and th
   assert.notEqual((await get(`/ja/regions/jp/shizuoka/hamamatsu/calendar/${month}`, "off")).status, 200);
   const on = await get("/ja/regions/jp/shizuoka/hamamatsu", "all");
   const onHtml = await on.text();
-  assert.match(onHtml, /data-region-shelf="calendar"/);
-  assert.match(onHtml, new RegExp(`/ja/regions/jp/shizuoka/hamamatsu/calendar/${month}"`));
+  assert.doesNotMatch(onHtml, /data-region-shelf="calendar"/);
+  assert.doesNotMatch(onHtml, /data-region-shelf="season"/);
+  const sp = await get("/ja/regions/jp/shizuoka/hamamatsu/species", "all");
+  assert.equal(sp.status, 200);
+  const spHtml = await sp.text();
+  assert.match(spHtml, /data-region-shelf="calendar"/);
+  assert.match(spHtml, new RegExp(`/ja/regions/jp/shizuoka/hamamatsu/calendar/${month}"`));
   const page = await get(`/ja/regions/jp/shizuoka/hamamatsu/calendar/${month}`, "all");
   assert.equal(page.status, 200);
   assert.match(await page.text(), /data-region-calendar-month-page=/);
