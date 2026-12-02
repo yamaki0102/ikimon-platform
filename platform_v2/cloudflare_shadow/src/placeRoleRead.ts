@@ -113,7 +113,7 @@ type DisputeRow = {
 
 export function toPlaceSubjectId(placeId: string): string {
   const trimmed = placeId.trim();
-  return trimmed.startsWith("place:") ? trimmed : `place:${trimmed}`;
+  return /^place:/.test(trimmed) ? trimmed : `place:${trimmed}`;
 }
 
 function parseJsonObject(raw: string | null | undefined): Record<string, unknown> {
