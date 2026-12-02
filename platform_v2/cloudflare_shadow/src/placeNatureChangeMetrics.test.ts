@@ -7,6 +7,7 @@ import { SHOOT_CLIENT } from "./monitoringShootPage";
 import {
   classifySpeciesOrigin,
   computeGreenPixelRatio,
+  loadPlaceNatureChangeMetrics,
   summarizeMonthlyPlaceNatureMetrics,
 } from "./placeNatureChangeMetrics";
 
@@ -179,7 +180,7 @@ function createNatureApiTestEnv() {
     PLACE_DB: db,
     ASSET_BUCKET: { async get() { return null; }, async put() {} },
   } as unknown as Parameters<typeof worker.fetch>[1];
-  return { env };
+  return { env, db, sqlite };
 }
 
 test("GET /api/v1/places/:id/nature-metrics enforces 401/403 and returns owner read-only JSON without external calls", async () => {
@@ -243,4 +244,54 @@ test("GET /api/v1/places/:id/nature-metrics enforces 401/403 and returns owner r
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("loadPlaceNatureChangeMetrics resolves occ:-keyed identifications, claims-only identifications, and occ:-keyed disputes", async () => {
+  const { db, sqlite } = createNatureApiTestEnv();
+  sqlite.exec(`
+    CREATE TABLE observation_identification_claims (
+      identification_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      claim_status TEXT NOT NULL DEFAULT 'candidate',
+      proposed_name TEXT NOT NULL,
+      proposed_scientific_name TEXT,
+      accepted_name TEXT,
+      stance TEXT NOT NULL DEFAULT 'support',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // 1. Identification stored only under occ:<id>:0
+  sqlite.prepare("INSERT INTO observations VALUES ('obs-occ-ident', 'user-owner', '2026-11-05T03:00:00Z', NULL, 34.81, 137.73, 'public', 0)").run();
+  sqlite.prepare("INSERT INTO civic_observation_contexts VALUES ('obs-occ-ident', 'site-maehara-1', 'public', 'normal', '{}')").run();
+  sqlite.prepare("INSERT INTO observation_identifications VALUES ('occ:obs-occ-ident:0', 'u1', 'キツネ', 1)").run();
+
+  // 2. Identification stored only in observation_identification_claims
+  sqlite.prepare("INSERT INTO observations VALUES ('obs-claim-only', 'user-owner', '2026-11-06T03:00:00Z', NULL, 34.81, 137.73, 'public', 0)").run();
+  sqlite.prepare("INSERT INTO civic_observation_contexts VALUES ('obs-claim-only', 'site-maehara-1', 'public', 'normal', '{}')").run();
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims (identification_id, observation_id, claim_status, proposed_name, accepted_name, stance)
+     VALUES ('claim-1', 'obs-claim-only', 'accepted', 'タヌキ', 'ホンドタヌキ', 'support')`,
+  ).run();
+
+  // 3. Open dispute stored under occ:<id>:0 suppresses the occ:-keyed identification
+  sqlite.prepare("INSERT INTO observations VALUES ('obs-occ-disputed', 'user-owner', '2026-11-07T03:00:00Z', NULL, 34.81, 137.73, 'public', 0)").run();
+  sqlite.prepare("INSERT INTO civic_observation_contexts VALUES ('obs-occ-disputed', 'site-maehara-1', 'public', 'normal', '{}')").run();
+  sqlite.prepare("INSERT INTO observation_identifications VALUES ('occ:obs-occ-disputed:0', 'u1', 'カモシカ', 1)").run();
+  sqlite.prepare("INSERT INTO observation_identification_disputes VALUES ('occ:obs-occ-disputed:0', 'open')").run();
+
+  // 4. Non-taxonomic / rejected claim must not be counted
+  sqlite.prepare("INSERT INTO observations VALUES ('obs-claim-ignored', 'user-owner', '2026-11-08T03:00:00Z', NULL, 34.81, 137.73, 'public', 0)").run();
+  sqlite.prepare("INSERT INTO civic_observation_contexts VALUES ('obs-claim-ignored', 'site-maehara-1', 'public', 'normal', '{}')").run();
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims (identification_id, observation_id, claim_status, proposed_name, accepted_name, stance)
+     VALUES ('claim-2', 'obs-claim-ignored', 'rejected', 'イノシシ', NULL, 'support')`,
+  ).run();
+
+  const metrics = await loadPlaceNatureChangeMetrics(db, "site-maehara-1", "user-owner");
+  const nov = metrics.find((m) => m.month === "2026-11");
+  assert.ok(nov);
+  assert.equal(nov.observationCount, 4);
+  assert.equal(nov.speciesCount, 2); // キツネ + ホンドタヌキ; カモシカ suppressed by occ: dispute; イノシシ rejected
 });
