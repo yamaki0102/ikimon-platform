@@ -29,7 +29,7 @@ type Rule = { topic: EventTopicKey; re: RegExp };
 const RULES: readonly Rule[] = [
   { topic: "exhibit", re: /展示|展覧会|企画展|特別展|所蔵品展|収蔵品展|テーマ展|常設展|平常展|作品展|写真展|画展|ギャラリー|[^\s「『（(]展(?![開望])(?=[\s」』）)～―ー]|$)|^展/u },
   { topic: "craft", re: /押し花|プリザーブド|アレンジメント|フラワーアレンジ|リース|オーナメント|しめ飾り|しめ縄|門松|キャンドル|水引|ひな飾り|雛飾り|五月飾り|干支飾り|糸鋸|染め|さき織|ロケット作り|ロケットを作/u },
-  { topic: "nature", re: /自然|生き物|生きもの|生物|野鳥|鳥|バードウォッチ|昆虫|虫|里山|森|植物|草花|花|桜|梅|椿|樹|剪定|栽培|農|いちご|海苔|干潟|海岸|湖|ネイチャー|星(?!クラス)|天文|観望|プラネタリウム|流星|化石|恐竜|動物|魚|きのこ|ハーブ|バラ|竹|庭園|園芸|盆栽|フルーツパーク|環境|エコ|SDGs|エネルギー/u },
+  { topic: "nature", re: /自然|生き物|生きもの|生物|野鳥|鳥|バードウォッチ|昆虫|虫|里山|森|植物|草花|桜|梅|椿|樹|剪定|栽培|農|いちご|海苔|干潟|海岸|湖|ネイチャー|化石|恐竜|動物|魚|きのこ|ハーブ|バラ|竹|庭園|園芸|盆栽|環境|エコ|SDGs|エネルギー/u },
   { topic: "kids", re: /親子|子育て|乳幼児|赤ちゃん|ベビー|[0-2]歳|ママ|パパ|読み聞かせ|おはなし会|絵本|リトミック|不登校|託児|ひろば|広場|ファミサポ/u },
   { topic: "culture", re: /コンサート|演奏会|映画|上映|演劇|劇場|バレエ|ミュージカル|オーケストラ|吹奏楽|落語|ライブ|ステージ/u },
   { topic: "history", re: /歴史|史跡|遺跡|古墳|探訪|文化財|発掘|郷土|地域遺産|木簡/u },
@@ -71,5 +71,5 @@ export function rankEventTopics(counts: ReadonlyMap<EventTopicKey, number>): { k
   return [...counts.entries()]
     .filter(([, n]) => n > 0)
     .map(([key, count]) => ({ key, count }))
-    .sort((a, b) => (a.key === "nature" ? -1 : b.key === "nature" ? 1 : 0) || (a.key === "other" ? 1 : b.key === "other" ? -1 : 0) || b.count - a.count || order.get(a.key)! - order.get(b.key)!);
+    .sort((a, b) => (a.key === "other" ? 1 : b.key === "other" ? -1 : 0) || b.count - a.count || order.get(a.key)! - order.get(b.key)!);
 }
