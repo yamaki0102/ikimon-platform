@@ -194,8 +194,6 @@ import {
 } from "./zukanTopPage";
 import { GUEST_TOP_V2_FLAG } from "./zukanGuestTopV2";
 const OBSERVATION_CORRECTION_FLAG = "OBSERVATION_CORRECTION_PROTOTYPE_ENABLED";
-const RECORD_PAGE_PER_MEDIA_FLAG = "RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
-const recordPagePerMediaOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_PAGE_PER_MEDIA_FLAG, v.principalId, v.role); };
 const PLACE_E_V2_FLAG = "PLACE_E_V2_ENABLED";
 const placeEV2On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, PLACE_E_V2_FLAG, v.principalId, v.role); };
 const PLACE_PAGE_V4_FLAG = "PLACE_PAGE_V4_ENABLED";
@@ -393,8 +391,9 @@ import { buildObservationAiDualWritePlan, guardObservationAiMutation } from "./c
 import { recordReadingInputs } from "./recordReadingInputs";
 import { READING_BACKFILL_MAX_PER_TICK, READING_BACKFILL_MAX_SCAN_PER_TICK, READING_BACKFILL_SELECT_SQL, buildReadingBackfillPayload, buildReadingOnlyMutations, isPublicOnlyReassessmentPayload, isReadingOnlyPayload, READING_BACKFILL_REVALIDATE_SQL, readingBackfillEnabled, type ReadingBackfillTargetRow } from "./readingBackfill";
 import { VIDEO_READ_MODEL, VIDEO_READ_PROMPT_VERSION, candidateWithVideoSubjects, mergedFromVideoReadings, readVideos, videoReadingInputs, type VideoAssetSource, type VideoReadResult } from "./recordVideoReading";
-import { d1ReadingQuery, readRecordReading, writeRecordMediaOrder } from "./recordReading";
-import { buildRecordPageSections, recordPageSectionsJson } from "./recordPageSections";
+import { PLACE_SLOTS, d1ReadingQuery, readRecordReading, writeRecordMediaOrder, type RecordReading } from "./recordReading";
+import { RECORD_PAGE_AI_PLACE_DISCLOSURE_JA, buildRecordPageAiNote, buildRecordPageSections, recordPageSectionsJson, type RecordPageFoundItem, type RecordPageMediaSection, type RecordPagePlaceField } from "./recordPageSections";
+import type { VisibleAiNoteSlot } from "./recordAiNote";
 import { generateAndStoreAiNote, loadVisibleAiNote } from "./recordAiNoteService";
 import { generateAndStoreObservationGuide, loadObservationGuide, parseGuideBackfillOwnerIds, runObservationGuideOwnerBackfill } from "./recordObservationGuide";
 import {
@@ -27385,32 +27384,62 @@ export async function resolveLiveSignboardTitle(
   }
 }
 
+function publicDetailAllowsAiNote(
+  recordClass: string | null | undefined,
+  aiCandidateInsights: ReadonlyArray<{ name?: string | null; scientificName?: string | null }> | null | undefined,
+  aiPersonPrimaryNames: readonly string[] | null | undefined,
+  hasFeatureFound: boolean,
+): boolean {
+  if (recordClass === "food" || recordClass === "person") return false;
+  if (recordClass === "object" && !hasFeatureFound) return false;
+  const subjects = (aiCandidateInsights ?? []).map((candidate) => [candidate.name ?? null, candidate.scientificName ?? null] as const);
+  const eligible = (names: readonly [string | null, string | null]) => isPublicObservationAiSubjectEligible(names[0], aiPersonPrimaryNames, names[1]);
+  const humanOnly = subjects.some((names) => !eligible(names))
+    && !subjects.some((names) => eligible(names) && names.some((name) => Boolean(name?.trim())));
+  return !humanOnly;
+}
+
 async function getPublicObservationDetailJson(rawId: string, env: Env): Promise<Response> {
-  const built = await buildPublicObservationDetail(rawId, env);
+  const metaOut = { recordClass: null as string | null, aiPersonPrimaryNames: [] as string[] };
+  const built = await buildPublicObservationDetail(rawId, env, metaOut);
   if (!built) {
     return json({ ok: false, error: "observation_not_found" }, 404, { "cache-control": "no-store" });
   }
   const detail = { ...built, environmentRecord: publicCompatibleEnvironmentRecord(built.environmentRecord) };
-  if (!prototypeEnabledForViewer(env, RECORD_PAGE_PER_MEDIA_FLAG, null)) {
-    return json({ ok: true, observation: detail }, 200, { "cache-control": "no-store" });
-  }
   const mediaRefs = [
     ...detail.photoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "photo" as const })),
     ...detail.videoAssets.map((item) => ({ mediaId: item.assetId, mediaKind: "video" as const })),
     ...(detail.audioAssets as Array<{ assetId: string }>).map((item) => ({ mediaId: item.assetId, mediaKind: "audio" as const })),
   ];
-  const recordPageSource = await Promise.race([
-    (async () => {
-      const [reading, gate] = await Promise.all([
-        readRecordReading(d1ReadingQuery(env.OBS_DB), detail.visitId),
-        publicSafetyGateForObservation(detail.visitId, env),
-      ]);
-      return { reading, protectedRecord: gate.blocked };
-    })().catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+  const [recordPageSource, aiNoteSlots, customTitleObj] = await Promise.all([
+    Promise.race([
+      (async () => {
+        const [reading, gate] = await Promise.all([
+          readRecordReading(d1ReadingQuery(env.OBS_DB), detail.visitId),
+          publicSafetyGateForObservation(detail.visitId, env),
+        ]);
+        return { reading, protectedRecord: gate.blocked };
+      })().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]),
+    Promise.race([
+      loadRecordAiNoteForPage(env, detail.visitId, false),
+      new Promise<VisibleAiNoteSlot[]>((resolve) => setTimeout(() => resolve([]), 2500)),
+    ]),
+    env.ASSET_BUCKET?.get(`record-title/${detail.visitId}.json`).catch(() => null) ?? Promise.resolve(null),
   ]);
-  const recordPage = recordPageSectionsJson(buildRecordPageSections({ reading: recordPageSource?.reading ?? null, media: mediaRefs, protectedRecord: recordPageSource?.protectedRecord ?? true }));
-  return json({ ok: true, observation: { ...detail, recordPage } }, 200, { "cache-control": "no-store" });
+  const customTitleParsed = customTitleObj
+    ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+    : null;
+  const hasCustomTitle = typeof customTitleParsed?.title === "string" && customTitleParsed.title.trim().length > 0;
+  const protectedRecord = recordPageSource?.protectedRecord ?? true;
+  const sections = buildRecordPageSections({ reading: recordPageSource?.reading ?? null, media: mediaRefs, protectedRecord });
+  const hasFeatureFound = sections.media.some((section) => section.found.some((item) => item.kind === "feature"));
+  const aiNote = !protectedRecord && publicDetailAllowsAiNote(metaOut.recordClass, detail.aiCandidateInsights, metaOut.aiPersonPrimaryNames, hasFeatureFound)
+    ? buildRecordPageAiNote(aiNoteSlots, { owner: false, hasCustomTitle })
+    : null;
+  const recordPage = recordPageSectionsJson(sections, aiNote);
+  return json({ ok: true, observation: { ...detail, aiNote, recordPage } }, 200, { "cache-control": "no-store" });
 }
 
 function renderObservationSavedContinuity(
@@ -27555,7 +27584,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
               new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
             ])
           : Promise.resolve(null),
-        recordLang === "ja" && recordPagePerMediaOn(env, session)
+        recordLang === "ja"
           ? Promise.race([
               (async () => {
                 const [reading, gate] = await Promise.all([
@@ -28245,10 +28274,14 @@ async function getOwnerObservationProcessingStatusJson(rawId: string, request: R
   });
 }
 
-async function buildPublicObservationDetail(rawId: string, env: Env) {
-  const detail = await buildObservationDetail(rawId, env, null);
+async function buildPublicObservationDetail(rawId: string, env: Env, metaOut?: { recordClass: string | null; aiPersonPrimaryNames: string[] }) {
+  const recordClassOut = { value: null as string | null };
+  const detail = await buildObservationDetail(rawId, env, null, recordClassOut);
   if (!detail) return null;
-  // Primary person identities guide server rendering only, never the public API.
+  if (metaOut) {
+    metaOut.recordClass = recordClassOut.value;
+    metaOut.aiPersonPrimaryNames = detail.aiPersonPrimaryNames;
+  }
   const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ...publicDetail } = detail;
   return publicDetail;
 }

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRecordPageSections, recordPageSectionsJson } from "./recordPageSections";
+import {
+  RECORD_PAGE_AI_NOTE_DISCLOSURE_JA,
+  RECORD_PAGE_AI_PLACE_DISCLOSURE_JA,
+  RECORD_PAGE_AI_TITLE_AND_NOTE_DISCLOSURE_JA,
+  RECORD_PAGE_SECTION_ORDER,
+  buildRecordPageAiNote,
+  buildRecordPageSections,
+  recordPageSectionsJson,
+} from "./recordPageSections";
 import type { ReadingFoundItem, ReadingPlaceFields, ReadingPlaceValue, RecordReading, RecordReadingMedia } from "./recordReading";
 
 const noPlace = (): ReadingPlaceFields => ({ place_type: null, contact_surface: null, surrounding_cover: null, environment_condition: null, human_change: null });
@@ -95,4 +103,41 @@ test("record-level items fill media without their own, duplicates and unknown va
   assert.deepEqual(sections[0]!.place!.map((field) => field.slot), ["place_type"]);
   assert.deepEqual(sections[1]!.found.map((item) => item.label), ["建物"]);
   assert.deepEqual(sections[1]!.place!.map((field) => field.slot), ["place_type"]);
+});
+
+test("buildRecordPageAiNote matches HTML disclosure rules and strips slot 3 for non-owners", () => {
+  const slots = [
+    { slot: 1 as const, text: "水辺の護岸と草むらが並んでいます。" },
+    { slot: 3 as const, text: "次は少し離れて撮ると、全体の位置関係も残せます。" },
+  ];
+  const publicNote = buildRecordPageAiNote(slots, { owner: false, hasCustomTitle: false });
+  assert.deepEqual(publicNote, {
+    text: "水辺の護岸と草むらが並んでいます。",
+    slots: [{ slot: 1, text: "水辺の護岸と草むらが並んでいます。" }],
+    disclosure: RECORD_PAGE_AI_TITLE_AND_NOTE_DISCLOSURE_JA,
+  });
+  const customNote = buildRecordPageAiNote(slots, { owner: true, hasCustomTitle: true });
+  assert.equal(customNote?.slots.length, 2);
+  assert.equal(customNote?.disclosure, RECORD_PAGE_AI_NOTE_DISCLOSURE_JA);
+  assert.equal(buildRecordPageAiNote([], { owner: false }), null);
+});
+
+test("recordPageSectionsJson includes fixed sectionOrder, placeDisclosure and aiNote", () => {
+  const sections = buildRecordPageSections({
+    reading: reading([mediaEntry("v1", {
+      mediaKind: "video",
+      found: [
+        feature("revetment", "護岸", { locator: { kind: "time_range", startMs: 0, endMs: 4000 } }),
+        feature("grass_patch", "草むら", { locator: { kind: "time_range", startMs: 4000, endMs: 8000 } }),
+      ],
+      place: { ...noPlace(), place_type: placeValue("water_edge", "水辺"), surrounding_cover: placeValue("low_grass", "低い草") },
+      placeRead: true,
+    })]),
+    media: [ref("v1", "video")],
+  });
+  const aiNote = buildRecordPageAiNote([{ slot: 2, text: "このあたりの水辺には、公開された記録が12件あります。" }], { owner: false });
+  const json = recordPageSectionsJson(sections, aiNote);
+  assert.deepEqual(json.sectionOrder, [...RECORD_PAGE_SECTION_ORDER]);
+  assert.equal(json.media[0]!.placeDisclosure, RECORD_PAGE_AI_PLACE_DISCLOSURE_JA);
+  assert.deepEqual(json.aiNote, aiNote);
 });
