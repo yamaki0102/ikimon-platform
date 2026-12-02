@@ -31,6 +31,10 @@ test("B3 loadExtEventDetail loads facts, source, coords, up to 3 safe photos/rec
   const addObs = (id: string, userId: string, taxon: string, observedAt: string, opts: { vis?: string; hidden?: number; ctx?: string; withdrawn?: boolean; asset?: string } = {}) => {
     sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,?)")
       .run(id, `d-${id}`, userId, observedAt, "34.70,137.73", taxon, opts.vis ?? "public", opts.hidden ?? 0);
+    if ((opts.vis ?? "public") === "public" && (opts.hidden ?? 0) === 0) {
+      sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES (?,?,?,?,?)")
+        .run(id, "34.70,137.73", observedAt, taxon, opts.asset ? 1 : 0);
+    }
     sqlite.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,public_precision,calculation_version) VALUES (?,?,?,?,?,?,?,?)")
       .run(`mem-${id}`, id, "zp-1", "manual", "confirmed", "user", "place", "v1");
     if (opts.asset) {
