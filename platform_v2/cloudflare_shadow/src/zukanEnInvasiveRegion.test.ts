@@ -79,15 +79,19 @@ test("English region pages have no Japanese UI strings", () => {
     assertNoJa(renderRegionSpeciesListPage({ data: region({ species: [] }), group: null, lang, authenticated: false }), `species-empty ${lang}`);
   }
   const html = renderRegionSurfacePage({ data: region(), lang: "en", authenticated: false, invasiveAvailable: true });
-  assert.match(html, /Wildlife/);
   assert.match(html, /2 places/);
-  assert.match(html, /Birds · <span class="iv-nb">3 records<\/span>/);
+  assert.match(html, /Wildlife recorded in this area \(3\)/);
+  const spEn = renderRegionSpeciesListPage({ data: region(), group: null, lang: "en", authenticated: false, invasiveAvailable: true });
+  assert.match(spEn, /Wildlife/);
+  assert.match(spEn, /Birds · <span class="iv-nb">3 records<\/span>/);
 });
 
 test("Japanese region page keeps its copy", () => {
   const html = renderRegionSurfacePage({ data: region(), lang: "ja", authenticated: false, invasiveAvailable: true });
-  assert.match(html, /鳥 ・ 記録 <span class="iv-nb">3件<\/span>/);
   assert.match(html, /2か所/);
+  assert.match(html, /この地域で記録された生きもの（3種）/);
+  const spJa = renderRegionSpeciesListPage({ data: region(), group: null, lang: "ja", authenticated: false, invasiveAvailable: true });
+  assert.match(spJa, /鳥 ・ 記録 <span class="iv-nb">3件<\/span>/);
 });
 
 test("place page v3 field-card link is localized", () => {
