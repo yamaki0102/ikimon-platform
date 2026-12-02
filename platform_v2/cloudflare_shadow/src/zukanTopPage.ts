@@ -193,6 +193,7 @@ export type TopLibraryPhoto = {
 
 export type TopLibraryGroup = {
   groupKey: string;
+  legacyGroupKeys?: string[];
   headerLabel: string;
   placeId?: string | null;
   placeName: string;
@@ -253,6 +254,154 @@ CREATE TABLE IF NOT EXISTS zukan_observation_publications (
   PRIMARY KEY (user_id, observation_id)
 )
 `.trim();
+
+export function userScopeToken(userId: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < userId.length; i += 1) {
+    const c = userId.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (c + i) & 0xffff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+export function buildUserBundleKey(options: {
+  userId: string;
+  dateDay: string;
+  placeId?: string | null;
+  anchorObservationId: string;
+}): string {
+  const scope = userScopeToken(options.userId);
+  if (options.placeId) {
+    return `${options.dateDay}__u_${scope}__p_${options.placeId}`;
+  }
+  return `${options.dateDay}__u_${scope}__o_${options.anchorObservationId}`;
+}
+
+export function groupAnchorObservationId(group: Pick<TopLibraryGroup, "photos">): string | null {
+  const ids = group.photos
+    .map((p) => p.observationId)
+    .filter((id) => typeof id === "string" && id.trim().length > 0)
+    .sort();
+  return ids[0] ?? null;
+}
+
+export function buildGroupRefQuery(group: Pick<TopLibraryGroup, "groupKey" | "placeId" | "photos">): string {
+  const anchor = groupAnchorObservationId(group);
+  if (!anchor) return `group=${encodeURIComponent(group.groupKey)}`;
+  const placePart = group.placeId ? `&place=${encodeURIComponent(group.placeId)}` : "";
+  return `obs=${encodeURIComponent(anchor)}${placePart}`;
+}
+
+export function canonicalLinkLedgerKey(
+  userId: string,
+  group: Pick<TopLibraryGroup, "groupKey" | "placeId" | "photos">,
+): string {
+  const anchor = groupAnchorObservationId(group);
+  if (anchor && group.placeId) {
+    return `zukan-link-ledger/${encodeURIComponent(userId)}/place/${encodeURIComponent(group.placeId)}/${encodeURIComponent(anchor)}.json`;
+  }
+  if (anchor) {
+    return `zukan-link-ledger/${encodeURIComponent(userId)}/obs/${encodeURIComponent(anchor)}.json`;
+  }
+  return `zukan-link-ledger/${encodeURIComponent(userId)}/${encodeURIComponent(group.groupKey)}.json`;
+}
+
+export function legacyLinkLedgerKeys(
+  userId: string,
+  group: Pick<TopLibraryGroup, "groupKey" | "placeId" | "placeName" | "photos" | "legacyGroupKeys">,
+  extraGroupKey?: string | null,
+): string[] {
+  const canonical = canonicalLinkLedgerKey(userId, group);
+  const dateDay = group.photos[0]?.observedAt?.slice(0, 10) || group.groupKey.slice(0, 10);
+  const rawKeys = new Set<string>();
+  if (extraGroupKey) rawKeys.add(extraGroupKey);
+  if (group.groupKey) rawKeys.add(group.groupKey);
+  for (const k of group.legacyGroupKeys ?? []) {
+    if (k) rawKeys.add(k);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateDay)) {
+    if (group.placeId) rawKeys.add(`${dateDay}__${group.placeId}`);
+    if (group.placeName) rawKeys.add(`${dateDay}__${group.placeName}`);
+  }
+  const encodedUser = encodeURIComponent(userId);
+  const result: string[] = [];
+  for (const key of rawKeys) {
+    const candidate = `zukan-link-ledger/${encodedUser}/${encodeURIComponent(key)}.json`;
+    if (candidate !== canonical) result.push(candidate);
+  }
+  return result;
+}
+
+export type UserObservationPublicationState = {
+  byObservation: Map<string, boolean>;
+  legacyByObservation: Map<string, boolean>;
+  legacyByGroupKey: Map<string, boolean>;
+};
+
+export async function loadUserObservationPublicationState(
+  coreDb: Env["CORE_DB"],
+  userId: string,
+): Promise<UserObservationPublicationState> {
+  const byObservation = new Map<string, boolean>();
+  const legacyByObservation = new Map<string, boolean>();
+  const legacyByGroupKey = new Map<string, boolean>();
+
+  const [obsPubRes, legacyRes] = await Promise.all([
+    coreDb.prepare(
+      "SELECT observation_id, published FROM zukan_observation_publications WHERE user_id = ?1",
+    ).bind(userId).all<{ observation_id: string; published: number }>().catch(() => ({ results: [] as Array<{ observation_id: string; published: number }> })),
+    coreDb.prepare(
+      "SELECT group_key, observation_ids_json, published FROM zukan_book_publications WHERE user_id = ?1",
+    ).bind(userId).all<{ group_key: string; observation_ids_json?: string | null; published: number }>().catch(async () =>
+      coreDb.prepare(
+        "SELECT group_key, published FROM zukan_book_publications WHERE user_id = ?1",
+      ).bind(userId).all<{ group_key: string; observation_ids_json?: string | null; published: number }>().catch(() => ({ results: [] as Array<{ group_key: string; observation_ids_json?: string | null; published: number }> })),
+    ),
+  ]);
+
+  for (const row of obsPubRes.results ?? []) {
+    byObservation.set(row.observation_id, row.published === 1);
+  }
+
+  for (const row of legacyRes.results ?? []) {
+    const isPub = row.published === 1;
+    legacyByGroupKey.set(row.group_key, isPub);
+    if (typeof row.observation_ids_json === "string" && row.observation_ids_json.trim()) {
+      try {
+        const parsed = JSON.parse(row.observation_ids_json) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === "string" && item.trim()) {
+              legacyByObservation.set(item.trim(), isPub);
+            }
+          }
+        }
+      } catch {
+      }
+    }
+  }
+
+  return { byObservation, legacyByObservation, legacyByGroupKey };
+}
+
+export function resolveObservationPublishedState(
+  state: UserObservationPublicationState,
+  observationId: string,
+  legacyGroupKeys: readonly string[] = [],
+): boolean {
+  const direct = state.byObservation.get(observationId);
+  if (direct !== undefined) return direct;
+  const legacyObs = state.legacyByObservation.get(observationId);
+  if (legacyObs !== undefined) return legacyObs;
+  for (const key of legacyGroupKeys) {
+    if (key && state.legacyByGroupKey.get(key) === true) return true;
+  }
+  return false;
+}
 
 function escapeHtml(value: string): string {
   return String(value ?? "")
@@ -643,15 +792,9 @@ async function loadUserLibraryPage(
     const lastRow = filtered[filtered.length - 1];
     const nextCursor = fetched.length > limit && lastRow ? encodePageCursor(lastRow.observed_at, lastRow.observation_id) : null;
 
-    await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-    await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
-    const [pubRes, obsPubRes, placeLinks] = await Promise.all([
-      env.CORE_DB.prepare(
-        "SELECT group_key, published FROM zukan_book_publications WHERE user_id = ?1"
-      ).bind(userId).all<{ group_key: string; published: number }>(),
-      env.CORE_DB.prepare(
-        "SELECT observation_id, published FROM zukan_observation_publications WHERE user_id = ?1"
-      ).bind(userId).all<{ observation_id: string; published: number }>().catch(() => ({ results: [] as Array<{ observation_id: string; published: number }> })),
+    await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run().catch(() => undefined);
+    const [pubState, placeLinks] = await Promise.all([
+      loadUserObservationPublicationState(env.CORE_DB, userId),
       resolveObservationPlaceLinks(env, filtered.map((r) => r.observation_id)),
     ]);
     const [ownerLabels, resolvedTaxonMap] = await Promise.all([
@@ -661,18 +804,20 @@ async function loadUserLibraryPage(
         filtered.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
       ),
     ]);
-    const publishedMap = new Map<string, boolean>();
-    for (const p of pubRes.results ?? []) {
-      publishedMap.set(p.group_key, p.published === 1);
-    }
-    const obsPublishedMap = new Map<string, boolean>();
-    for (const op of obsPubRes.results ?? []) {
-      obsPublishedMap.set(op.observation_id, op.published === 1);
-    }
 
-    const groupMap = new Map<string, TopLibraryGroup>();
-    const byPlace = new Map<string, Array<{ observationId: string; photoUrl: string; observedAt: string }>>();
-    const placeIdByName = new Map<string, string>();
+    const userScope = userScopeToken(userId);
+    type RawGroupEntry = {
+      dateDay: string;
+      legacyKeys: Set<string>;
+      group: TopLibraryGroup;
+    };
+    const groupMap = new Map<string, RawGroupEntry>();
+    type PlaceCompareBucket = {
+      placeId: string | null;
+      placeName: string;
+      items: Array<{ observationId: string; photoUrl: string; observedAt: string }>;
+    };
+    const byPlace = new Map<string, PlaceCompareBucket>();
 
     for (const r of filtered) {
       const dateDay = r.observed_at.slice(0, 10);
@@ -682,23 +827,32 @@ async function loadUserLibraryPage(
       const keyName = storedName || "身近な場所";
       const areaLabel = storedName || ownerLabels.get(r.observation_id) || null;
       const noLocation = !areaLabel && !r.has_loc;
-      const placeName = areaLabel ?? "身近な場所";
-      const legacyKey = `${dateDay}__${keyName}`;
-      const groupKey = placeId ? `${dateDay}__${placeId}` : legacyKey;
-      const obsPublished = obsPublishedMap.get(r.observation_id);
-      const isPublished = obsPublished !== undefined
-        ? obsPublished
-        : (publishedMap.get(groupKey) === true || publishedMap.get(legacyKey) === true);
-      const existing: TopLibraryGroup = groupMap.get(groupKey) ?? {
-        groupKey,
-        headerLabel: formatMonthDayWeekdayJa(r.observed_at),
-        placeId,
-        placeName,
-        areaLabel: null,
-        noLocation: true,
-        published: false,
-        photos: []
+      const placeName = areaLabel ?? placeLink?.placeName ?? "身近な場所";
+      const legacyNameKey = `${dateDay}__${keyName}`;
+      const legacyPlaceKey = placeId ? `${dateDay}__${placeId}` : "";
+      const bucketKey = placeId ? `${dateDay}__p_${placeId}` : `${dateDay}__u_${userScope}__n_${keyName}`;
+      const isPublished = resolveObservationPublishedState(
+        pubState,
+        r.observation_id,
+        legacyPlaceKey ? [legacyPlaceKey, legacyNameKey] : [legacyNameKey],
+      );
+      const entry: RawGroupEntry = groupMap.get(bucketKey) ?? {
+        dateDay,
+        legacyKeys: new Set<string>(),
+        group: {
+          groupKey: bucketKey,
+          headerLabel: formatMonthDayWeekdayJa(r.observed_at),
+          placeId,
+          placeName,
+          areaLabel: null,
+          noLocation: true,
+          published: false,
+          photos: []
+        }
       };
+      entry.legacyKeys.add(legacyNameKey);
+      if (legacyPlaceKey) entry.legacyKeys.add(legacyPlaceKey);
+      const existing = entry.group;
       if (isPublished) existing.published = true;
       if (areaLabel && !existing.areaLabel) {
         existing.areaLabel = areaLabel;
@@ -716,18 +870,27 @@ async function loadUserLibraryPage(
         title: taxonTitle || placeName,
         observedAt: r.observed_at
       });
-      groupMap.set(groupKey, existing);
+      groupMap.set(bucketKey, entry);
 
       if (photoUrl) {
-        const list = byPlace.get(placeName) ?? [];
-        list.push({ observationId: r.observation_id, photoUrl, observedAt: r.observed_at });
-        byPlace.set(placeName, list);
-        if (placeId) placeIdByName.set(placeName, placeId);
+        const placeCompareKey = placeId
+          ? `p:${placeId}`
+          : areaLabel
+            ? `u:${userScope}:area:${areaLabel}`
+            : `u:${userScope}:obs:${r.observation_id}`;
+        const bucket = byPlace.get(placeCompareKey) ?? {
+          placeId,
+          placeName: placeLink?.placeName || areaLabel || "身近な場所",
+          items: [],
+        };
+        bucket.items.push({ observationId: r.observation_id, photoUrl, observedAt: r.observed_at });
+        byPlace.set(placeCompareKey, bucket);
       }
     }
 
     const yearPairs: TopOneYearPair[] = [];
-    for (const [placeName, list] of byPlace.entries()) {
+    for (const bucket of byPlace.values()) {
+      const list = bucket.items;
       if (list.length >= 2) {
         const newest = list[0]!;
         const yearAgo = list.find((item) => {
@@ -737,8 +900,8 @@ async function loadUserLibraryPage(
         if (yearAgo) {
           yearPairs.push({
             kind: "year_ago",
-            placeName,
-            placeId: placeIdByName.get(placeName) ?? null,
+            placeName: bucket.placeName,
+            placeId: bucket.placeId,
             recordCount: list.length,
             lastObservedAt: newest.observedAt,
             photos: [
@@ -762,17 +925,18 @@ async function loadUserLibraryPage(
     let oneYearPair: TopOneYearPair | null = yearPairs[0] ?? null;
 
     if (!oneYearPair) {
-      let bestPlace: { placeName: string; list: Array<{ observationId: string; photoUrl: string; observedAt: string }> } | null = null;
-      for (const [placeName, list] of byPlace.entries()) {
-        if (!bestPlace || list.length > bestPlace.list.length) {
-          bestPlace = { placeName, list };
+      let bestPlace: PlaceCompareBucket | null = null;
+      for (const bucket of byPlace.values()) {
+        if (!bestPlace || bucket.items.length > bestPlace.items.length) {
+          bestPlace = bucket;
         }
       }
-      if (bestPlace && bestPlace.list[0]) {
-        const item = bestPlace.list[0];
+      if (bestPlace && bestPlace.items[0]) {
+        const item = bestPlace.items[0];
         oneYearPair = {
           kind: "place_now",
           placeName: bestPlace.placeName,
+          placeId: bestPlace.placeId,
           photos: [
             {
               observationId: item.observationId,
@@ -785,10 +949,25 @@ async function loadUserLibraryPage(
       }
     }
 
-    const groups = [...groupMap.values()].filter((g) => g.photos.some((p) => Boolean(p.photoUrl)));
-    for (const g of groups) {
-      g.photos = g.photos.filter((p) => Boolean(p.photoUrl));
-      g.headerLabel = g.areaLabel ? `${g.headerLabel}・${g.areaLabel}` : g.noLocation ? `${g.headerLabel}・${OWNER_AREA_LABEL_NO_LOCATION}` : g.headerLabel;
+    const groups: TopLibraryGroup[] = [];
+    for (const entry of groupMap.values()) {
+      const visiblePhotos = entry.group.photos.filter((p) => Boolean(p.photoUrl));
+      if (visiblePhotos.length === 0) continue;
+      entry.group.photos = visiblePhotos;
+      const anchorObsId = groupAnchorObservationId(entry.group) ?? visiblePhotos[0]!.observationId;
+      entry.group.groupKey = buildUserBundleKey({
+        userId,
+        dateDay: entry.dateDay,
+        placeId: entry.group.placeId,
+        anchorObservationId: anchorObsId,
+      });
+      entry.group.legacyGroupKeys = [...entry.legacyKeys];
+      entry.group.headerLabel = entry.group.areaLabel
+        ? `${entry.group.headerLabel}・${entry.group.areaLabel}`
+        : entry.group.noLocation
+          ? `${entry.group.headerLabel}・${OWNER_AREA_LABEL_NO_LOCATION}`
+          : entry.group.headerLabel;
+      groups.push(entry.group);
     }
     return { groups, oneYearPair, yearPairs, nextCursor };
   } catch {
@@ -796,10 +975,48 @@ async function loadUserLibraryPage(
   }
 }
 
-export async function loadUserLibraryGroup(env: Env, userId: string, groupKey: string): Promise<TopLibraryGroup | null> {
-  if (!dayBoundsFromGroupKey(groupKey)) return null;
+export async function resolveUserLibraryGroup(
+  env: Env,
+  userId: string,
+  ref: { observationId?: string | null; placeId?: string | null; groupKey?: string | null },
+): Promise<TopLibraryGroup | null> {
+  const observationId = typeof ref.observationId === "string" ? ref.observationId.trim().slice(0, 128) : "";
+  const placeId = typeof ref.placeId === "string" ? ref.placeId.trim().slice(0, 160) : "";
+  if (observationId) {
+    const row = await env.OBS_DB.prepare(
+      "SELECT observed_at FROM observations WHERE observation_id = ?1 AND owner_user_id = ?2 LIMIT 1",
+    ).bind(observationId, userId).first<{ observed_at: string }>().catch(() => null);
+    if (!row?.observed_at) return null;
+    const day = row.observed_at.slice(0, 10);
+    if (!dayBoundsFromGroupKey(day)) return null;
+    const data = await loadUserLibraryData(env, userId, "", { day });
+    const matched = data.groups.find((g) => g.photos.some((p) => p.observationId === observationId)) ?? null;
+    if (!matched) return null;
+    if (placeId && matched.placeId && matched.placeId !== placeId) return null;
+    return matched;
+  }
+  const groupKey = typeof ref.groupKey === "string" ? ref.groupKey.trim().slice(0, 160) : "";
+  if (!groupKey || !dayBoundsFromGroupKey(groupKey)) return null;
+  const scopedObsMatch = /^\d{4}-\d{2}-\d{2}__u_([0-9a-f]{16})__o_(.+)$/u.exec(groupKey);
+  if (scopedObsMatch) {
+    if (scopedObsMatch[1] !== userScopeToken(userId)) return null;
+    const embeddedObsId = scopedObsMatch[2]!;
+    const data = await loadUserLibraryData(env, userId, "", { day: groupKey });
+    return data.groups.find((g) => g.groupKey === groupKey || g.photos.some((p) => p.observationId === embeddedObsId)) ?? null;
+  }
+  const scopedPlaceMatch = /^\d{4}-\d{2}-\d{2}__u_([0-9a-f]{16})__p_(.+)$/u.exec(groupKey);
+  if (scopedPlaceMatch) {
+    if (scopedPlaceMatch[1] !== userScopeToken(userId)) return null;
+    const embeddedPlaceId = scopedPlaceMatch[2]!;
+    const data = await loadUserLibraryData(env, userId, "", { day: groupKey });
+    return data.groups.find((g) => g.groupKey === groupKey || g.placeId === embeddedPlaceId) ?? null;
+  }
   const data = await loadUserLibraryData(env, userId, "", { day: groupKey });
-  return data.groups.find((g) => g.groupKey === groupKey) ?? null;
+  return data.groups.find((g) => g.groupKey === groupKey || Boolean(g.legacyGroupKeys?.includes(groupKey))) ?? null;
+}
+
+export async function loadUserLibraryGroup(env: Env, userId: string, groupKey: string): Promise<TopLibraryGroup | null> {
+  return resolveUserLibraryGroup(env, userId, { groupKey });
 }
 
 export async function loadZukanTopPageData(

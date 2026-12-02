@@ -1,4 +1,4 @@
-import type { TopLibraryGroup, TopOneYearPair } from "./zukanTopPage";
+import { buildGroupRefQuery, type TopLibraryGroup, type TopOneYearPair } from "./zukanTopPage";
 import { ZUKAN_SHELL_ICONS } from "./zukanShellChrome";
 
 const esc = (value: string): string =>
@@ -130,10 +130,10 @@ export function renderLibraryGroup(
       ? `<button type="button" class="zk-btn is-secondary zk-act" data-zukan-unpublish="${esc(group.groupKey)}">${isEn ? "In ZUKAN" : "図鑑に掲載中"}</button>`
       : `<button type="button" class="zk-btn is-primary zk-act" data-zukan-open-popover="${esc(group.groupKey)}" data-place-id="${esc(group.placeId ?? "")}" data-place-name="${esc(group.placeName)}">${isEn ? "Add to ZUKAN" : "図鑑に載せる"}</button>`;
   } else {
-    const k = encodeURIComponent(group.groupKey);
-    actions = `<a class="zk-btn ${group.published ? "is-secondary" : "is-primary"}" href="${esc(group.published ? `${prefix}/records?view=mine` : `${prefix}/library/link?group=${k}`)}">${group.published ? (isEn ? "Published" : "公開中・確認") : (isEn ? "Review & publish" : "まとめて確認・公開")}</a>
-      <a class="zk-btn is-secondary" href="${esc(`${prefix}/library/link/album?group=${k}`)}">${isEn ? "Share by link" : "リンクで共有する"}</a>
-      ${group.published ? `<a class="zk-btn is-danger" href="${esc(`${prefix}/library/link/cancel?group=${k}`)}">${isEn ? "Undo link" : "つなぎを取り消す"}</a>` : ""}`;
+    const refQuery = buildGroupRefQuery(group);
+    actions = `<a class="zk-btn ${group.published ? "is-secondary" : "is-primary"}" href="${esc(group.published ? `${prefix}/records?view=mine` : `${prefix}/library/link?${refQuery}`)}">${group.published ? (isEn ? "Published" : "公開中・確認") : (isEn ? "Review & publish" : "まとめて確認・公開")}</a>
+      <a class="zk-btn is-secondary" href="${esc(`${prefix}/library/link/album?${refQuery}`)}">${isEn ? "Share by link" : "リンクで共有する"}</a>
+      ${group.published ? `<a class="zk-btn is-danger" href="${esc(`${prefix}/library/link/cancel?${refQuery}`)}">${isEn ? "Undo link" : "つなぎを取り消す"}</a>` : ""}`;
   }
   return `<section class="zk-group" data-group-key="${esc(group.groupKey)}" data-library-group="${esc(group.groupKey)}">
       <div class="zk-group-head">

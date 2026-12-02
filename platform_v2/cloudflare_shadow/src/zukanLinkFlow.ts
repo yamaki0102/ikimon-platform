@@ -3,9 +3,12 @@ import type { Env } from "./core/env";
 import { assertSameOriginRequest, escapeHtml, html } from "./core/http";
 import { publicLangFromPath, readCompatibleSession } from "./core/shared";
 import {
-  ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL,
   ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL,
-  loadUserLibraryGroup,
+  buildGroupRefQuery,
+  canonicalLinkLedgerKey,
+  groupAnchorObservationId,
+  legacyLinkLedgerKeys,
+  resolveUserLibraryGroup,
   type TopLibraryGroup,
 } from "./zukanTopPage";
 
@@ -16,6 +19,8 @@ export type LinkEventCandidate = { code: string; title: string };
 
 export type LinkLedgerRecord = {
   groupKey: string;
+  placeId?: string | null;
+  anchorObservationId?: string | null;
   target: LinkTargetKind;
   targetLabel: string;
   targetRef: string | null;
@@ -117,6 +122,18 @@ function targetLabel(target: LinkTargetKind, group: TopLibraryGroup, event: Link
   return `${group.placeName} の図鑑`;
 }
 
+function groupObservedDay(group: TopLibraryGroup): string {
+  const fromPhoto = group.photos[0]?.observedAt?.match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+  return fromPhoto ?? groupDay(group.groupKey);
+}
+
+function groupRefInputs(group: TopLibraryGroup): string {
+  const anchor = groupAnchorObservationId(group);
+  if (!anchor) return `<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">`;
+  const placeInput = group.placeId ? `<input type="hidden" name="place" value="${escapeHtml(group.placeId)}">` : "";
+  return `<input type="hidden" name="obs" value="${escapeHtml(anchor)}">${placeInput}`;
+}
+
 export function renderLinkChooserSheet(options: {
   lang: string;
   group: TopLibraryGroup;
@@ -124,7 +141,7 @@ export function renderLinkChooserSheet(options: {
 }): string {
   const prefix = `/${options.lang}`;
   const { group, event } = options;
-  const dateLabel = groupDateLabel(group.groupKey);
+  const dateLabel = groupDateLabel(groupObservedDay(group));
   const subjectName = event?.title ?? group.placeName;
   const rows: Array<{ kind: LinkTargetKind; title: string; hint: string }> = [
     { kind: "place", title: "場所のページ", hint: `${group.placeName} の図鑑に載ります` },
@@ -147,7 +164,7 @@ export function renderLinkChooserSheet(options: {
 <div class="lk-grab"></div>
 <h1 id="lk-title">つなぐ先を選ぶ</h1>
 <p class="lk-sub">写真 ${group.photos.length}枚 ・ ${escapeHtml(dateLabel)} ${escapeHtml(subjectName)}</p>
-<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">
+${groupRefInputs(group)}
 <fieldset class="lk-opts">${optsHtml}</fieldset>
 <button class="lk-btn" type="submit">次へ</button>
 </form>`
@@ -163,16 +180,16 @@ export function renderLinkConfirmPage(options: {
 }): string {
   const prefix = `/${options.lang}`;
   const { group, target } = options;
-  const dateLabel = groupDateLabel(group.groupKey);
+  const dateLabel = groupDateLabel(groupObservedDay(group));
   const dest = targetLabel(target, group, options.event);
-  const backHref = `${prefix}/library/link?group=${encodeURIComponent(group.groupKey)}`;
+  const backHref = `${prefix}/library/link?${buildGroupRefQuery(group)}`;
   const name = options.fieldName || "あなた";
   return pageDoc(
     "つなぐ確認",
     options.lang,
     `<div class="lk-back"><a href="${escapeHtml(backHref)}" aria-label="戻る">${ICON_BACK}</a>つなぐ確認</div>
 <form class="lk-page" method="post" action="${prefix}/library/link/confirm" data-zukan-link-confirm="j2">
-<input type="hidden" name="group" value="${escapeHtml(group.groupKey)}">
+${groupRefInputs(group)}
 <input type="hidden" name="target" value="${target}">
 <div class="lk-sum">${photoImg(group, 0)}<div><strong>写真 ${group.photos.length}枚</strong><span>${escapeHtml(dateLabel)} ・ ${escapeHtml(options.event?.title ?? group.placeName)}</span></div></div>
 <div class="lk-label">つなぎ先</div>
@@ -210,18 +227,27 @@ ${photoImg(options.group, 0)}
   );
 }
 
-const ledgerKey = (userId: string, groupKey: string): string =>
-  `zukan-link-ledger/${encodeURIComponent(userId)}/${encodeURIComponent(groupKey)}.json`;
-
-async function readLedger(env: Env, userId: string, groupKey: string): Promise<LinkLedgerRecord | null> {
-  const obj = await env.ASSET_BUCKET.get(ledgerKey(userId, groupKey)).catch(() => null);
-  if (!obj) return null;
-  return ((await new Response(obj.body).json().catch(() => null)) as LinkLedgerRecord | null) ?? null;
+async function readLedger(
+  env: Env,
+  userId: string,
+  group: TopLibraryGroup,
+  rawGroupParam?: string,
+): Promise<LinkLedgerRecord | null> {
+  const keys = [
+    canonicalLinkLedgerKey(userId, group),
+    ...legacyLinkLedgerKeys(userId, group, rawGroupParam),
+  ];
+  for (const key of keys) {
+    const obj = await env.ASSET_BUCKET.get(key).catch(() => null);
+    if (!obj) continue;
+    const parsed = ((await new Response(obj.body).json().catch(() => null)) as LinkLedgerRecord | null) ?? null;
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
-async function findEventCandidate(env: Env, userId: string, groupKey: string): Promise<LinkEventCandidate | null> {
-  const day = groupDay(groupKey);
-  if (!day) return null;
+async function findEventCandidate(env: Env, userId: string, day: string): Promise<LinkEventCandidate | null> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   try {
     const row = await env.OBS_DB.prepare(
       `SELECT s.event_code AS code, s.title AS title
@@ -235,7 +261,6 @@ async function findEventCandidate(env: Env, userId: string, groupKey: string): P
     ).bind(day, userId).first<{ code: string | null; title: string | null }>();
     if (row?.code && row.title) return { code: row.code, title: row.title };
   } catch {
-    // event tables may be absent in minimal fixtures
   }
   return null;
 }
@@ -275,10 +300,15 @@ export async function handleZukanLinkFlowRoute(
     return typeof value === "string" ? value : "";
   };
 
-  const groupKey = param("group").slice(0, 160);
-  const group = groupKey ? await loadUserLibraryGroup(env, session.userId, groupKey) : null;
+  const obsParam = param("obs").slice(0, 128);
+  const placeParam = param("place").slice(0, 160);
+  const groupParam = param("group").slice(0, 160);
+  const group = obsParam || groupParam
+    ? await resolveUserLibraryGroup(env, session.userId, { observationId: obsParam || null, placeId: placeParam || null, groupKey: groupParam || null })
+    : null;
   if (!group) return new Response(null, { status: 302, headers: { location: `${prefix}/library`, "cache-control": "no-store" } });
-  const event = await findEventCandidate(env, session.userId, group.groupKey);
+  const event = await findEventCandidate(env, session.userId, groupObservedDay(group));
+  const refQuery = buildGroupRefQuery(group);
 
   if (nativePathname === "/library/link" && !isPost) {
     return html(renderLinkChooserSheet({ lang, group, event }), 200, headers);
@@ -287,7 +317,7 @@ export async function handleZukanLinkFlowRoute(
   if (nativePathname === "/library/link/confirm") {
     const target = parseTarget(param("target"));
     if (!target || (target === "event" && !event)) {
-      return new Response(null, { status: 302, headers: { location: `${prefix}/library/link?group=${encodeURIComponent(group.groupKey)}`, "cache-control": "no-store" } });
+      return new Response(null, { status: 302, headers: { location: `${prefix}/library/link?${refQuery}`, "cache-control": "no-store" } });
     }
     if (!isPost) {
       return html(renderLinkConfirmPage({ lang, group, target, event, fieldName: session.displayName ?? "" }), 200, headers);
@@ -308,20 +338,11 @@ export async function handleZukanLinkFlowRoute(
              updated_at = excluded.updated_at`
         ).bind(session.userId, obsId, group.placeId ?? null, group.groupKey, now).run();
       }
-      await env.CORE_DB.prepare(ZUKAN_BOOK_PUBLICATIONS_CREATE_SQL).run();
-      await env.CORE_DB.prepare(
-        `INSERT INTO zukan_book_publications (group_key, user_id, place_name, observation_ids_json, published, updated_at)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5)
-         ON CONFLICT(group_key) DO UPDATE SET
-           place_name = excluded.place_name,
-           observation_ids_json = excluded.observation_ids_json,
-           published = 1,
-           updated_at = excluded.updated_at
-         WHERE zukan_book_publications.user_id = excluded.user_id`
-      ).bind(group.groupKey, session.userId, group.placeName, JSON.stringify(observationIds), now).run();
     }
     const record: LinkLedgerRecord = {
       groupKey: group.groupKey,
+      placeId: group.placeId ?? null,
+      anchorObservationId: groupAnchorObservationId(group),
       target,
       targetLabel: targetLabel(target, group, event),
       targetRef: target === "event" ? event?.code ?? null : group.placeId ?? null,
@@ -330,17 +351,17 @@ export async function handleZukanLinkFlowRoute(
       observationIds,
       linkedAt: new Date(now).toISOString(),
     };
-    await env.ASSET_BUCKET.put(ledgerKey(session.userId, group.groupKey), JSON.stringify(record), {
+    await env.ASSET_BUCKET.put(canonicalLinkLedgerKey(session.userId, group), JSON.stringify(record), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
     });
     return new Response(null, {
       status: 303,
-      headers: { location: `${prefix}/library/link/done?group=${encodeURIComponent(group.groupKey)}`, "cache-control": "no-store" },
+      headers: { location: `${prefix}/library/link/done?${refQuery}`, "cache-control": "no-store" },
     });
   }
 
   if (nativePathname === "/library/link/done" && !isPost) {
-    const record = await readLedger(env, session.userId, group.groupKey);
+    const record = await readLedger(env, session.userId, group, groupParam);
     if (!record) return new Response(null, { status: 302, headers: { location: `${prefix}/library`, "cache-control": "no-store" } });
     const viewHref = record.target === "event" && record.targetRef
       ? `${prefix}/community/events/${encodeURIComponent(record.targetRef)}`
