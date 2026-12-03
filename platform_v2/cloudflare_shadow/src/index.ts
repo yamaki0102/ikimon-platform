@@ -98,6 +98,16 @@ import {
 } from "./zukanAccountSettingsDetail";
 import { handleProfileAvatarGet, handleProfileAvatarUpload, PROFILE_AVATAR_LOADER_JS } from "./zukanProfileAvatar";
 import {
+  handleAdminQualificationReview,
+  handleEventDisplayPrefsGet,
+  handleEventDisplayPrefsPost,
+  handleEventHostAdd,
+  handleEventHostAvatarGet,
+  handleEventHostRespond,
+  handleQualificationCreate,
+  handleQualificationUpdate,
+} from "./eventHostProfiles";
+import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
@@ -5091,6 +5101,63 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/profile/avatar/me") {
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleProfileAvatarGet(request, session, env.CORE_DB, env.ASSET_BUCKET);
+      }
+
+      // Event page #31: host display prefs, qualifications, event hosts (design: RESULT-event31-backend item 1)
+      if (url.pathname === "/api/v1/profile/event-display-prefs" && (request.method === "GET" || request.method === "POST")) {
+        if (request.method === "POST") {
+          const sameOriginError = assertSameOriginRequest(request, true);
+          if (sameOriginError) return sameOriginError;
+        }
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return request.method === "GET"
+          ? handleEventDisplayPrefsGet(session, env.CORE_DB)
+          : handleEventDisplayPrefsPost(request, session, env.CORE_DB);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/profile/qualifications") {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleQualificationCreate(request, session, env.CORE_DB);
+      }
+
+      const profileQualificationMatch = url.pathname.match(/^\/api\/v1\/profile\/qualifications\/([^/]+)$/);
+      if (request.method === "PATCH" && profileQualificationMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleQualificationUpdate(request, session, env.CORE_DB, decodeURIComponent(profileQualificationMatch[1]));
+      }
+
+      const adminQualificationReviewMatch = url.pathname.match(/^\/api\/v1\/admin\/qualifications\/([^/]+)\/review$/);
+      if (request.method === "POST" && adminQualificationReviewMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const isAdmin = Boolean(session && !session.banned && isSpecialistAuthorityAdminRole(session));
+        return handleAdminQualificationReview(request, session, isAdmin, env.CORE_DB, decodeURIComponent(adminQualificationReviewMatch[1]));
+      }
+
+      const eventHostsAddMatch = url.pathname.match(/^\/api\/v1\/observation-events\/([^/]+)\/hosts$/);
+      if (request.method === "POST" && eventHostsAddMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleEventHostAdd(request, session, env.OBS_DB, env.CORE_DB, decodeURIComponent(eventHostsAddMatch[1]));
+      }
+
+      const eventHostRespondMatch = url.pathname.match(/^\/api\/v1\/observation-events\/([^/]+)\/hosts\/([^/]+)\/respond$/);
+      if (request.method === "POST" && eventHostRespondMatch?.[1] && eventHostRespondMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleEventHostRespond(request, session, env.OBS_DB, decodeURIComponent(eventHostRespondMatch[1]), decodeURIComponent(eventHostRespondMatch[2]));
+      }
+
+      const eventHostAvatarMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/hosts\/([^/]+)\/avatar$/);
+      if (request.method === "GET" && eventHostAvatarMatch?.[1] && eventHostAvatarMatch?.[2]) {
+        return handleEventHostAvatarGet(request, env.OBS_DB, env.CORE_DB, env.ASSET_BUCKET, decodeURIComponent(eventHostAvatarMatch[1]), decodeURIComponent(eventHostAvatarMatch[2]));
       }
 
       const accountSettingsDetailMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/settings\/(edit|notifications|account)$/);
