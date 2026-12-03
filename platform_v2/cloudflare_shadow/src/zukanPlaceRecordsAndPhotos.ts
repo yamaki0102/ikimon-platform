@@ -26,66 +26,118 @@ type ObsDbLike = {
   };
 };
 
-export async function loadPlacePublicRecordsAndPhotos(
-  db: ObsDbLike,
-  placeId: string,
-  limit = 40
-): Promise<{ records: PlaceRecordItem[]; photos: PlacePhotoItem[] }> {
-  const safeLimit = Math.max(1, Math.min(80, Math.trunc(limit)));
-  const rows = await db
-    .prepare(
-      `SELECT
-         o.observation_id,
-         o.taxon_label,
-         o.observed_at,
-         a.asset_id
-       FROM record_place_memberships m
+const PLACE_PUBLIC_RECORD_SOURCE = `FROM record_place_memberships m
        JOIN observations o
-         ON o.observation_id = m.record_id
-       LEFT JOIN asset_ledger a
-         ON a.observation_id = o.observation_id
-        AND a.exif_scrub_state = 'scrubbed'
-        AND ${publicMediaNotWithheldSql("a.observation_id")}
-WHERE m.place_id = ?
+         ON o.observation_id = m.record_id`;
+
+const PLACE_PUBLIC_RECORD_FILTER = `m.place_id = ?
          AND m.membership_state = 'confirmed'
          AND m.public_precision = 'place'
          AND m.removed_at IS NULL
          AND ${publicReadmodelGateSql("o")}
-         AND COALESCE(o.emergency_hidden, 0) = 0
-       ORDER BY o.observed_at DESC
-       LIMIT ?`
+         AND COALESCE(o.emergency_hidden, 0) = 0`;
+
+const PLACE_PUBLIC_PHOTO_SOURCE = `${PLACE_PUBLIC_RECORD_SOURCE}
+       JOIN asset_ledger a
+         ON a.observation_id = o.observation_id
+        AND a.exif_scrub_state = 'scrubbed'
+        AND ${publicMediaNotWithheldSql("a.observation_id")}`;
+
+export async function loadPlacePublicRecordCounts(
+  db: ObsDbLike,
+  placeId: string
+): Promise<{ records: number; photos: number }> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(DISTINCT o.observation_id)
+            ${PLACE_PUBLIC_RECORD_SOURCE}
+           WHERE ${PLACE_PUBLIC_RECORD_FILTER}) AS record_count,
+         (SELECT COUNT(DISTINCT a.asset_id)
+            ${PLACE_PUBLIC_PHOTO_SOURCE}
+           WHERE ${PLACE_PUBLIC_RECORD_FILTER}) AS photo_count`
     )
-    .bind(placeId, safeLimit)
+    .bind(placeId, placeId)
+    .first<{ record_count: number | null; photo_count: number | null }>();
+
+  return {
+    records: Number(row?.record_count ?? 0),
+    photos: Number(row?.photo_count ?? 0),
+  };
+}
+
+export async function loadPlacePublicRecordsAndPhotos(
+  db: ObsDbLike,
+  placeId: string,
+  limit = 40,
+  offset = 0
+): Promise<{ records: PlaceRecordItem[]; photos: PlacePhotoItem[] }> {
+  const safeLimit = Math.max(1, Math.min(80, Math.trunc(limit)));
+  const safeOffset = Math.max(0, Math.trunc(offset));
+  const recordRows = await db
+    .prepare(
+      `SELECT DISTINCT
+         o.observation_id,
+         o.taxon_label,
+         o.observed_at
+         ${PLACE_PUBLIC_RECORD_SOURCE}
+       WHERE ${PLACE_PUBLIC_RECORD_FILTER}
+       ORDER BY o.observed_at DESC, o.observation_id DESC
+       LIMIT ? OFFSET ?`
+    )
+    .bind(placeId, safeLimit, safeOffset)
     .all<{
       observation_id: string;
       taxon_label: string | null;
       observed_at: string | null;
-      asset_id: string | null;
     }>();
 
-  const records: PlaceRecordItem[] = [];
-  const photos: PlacePhotoItem[] = [];
-  const seenObs = new Set<string>();
-
-  for (const row of rows.results ?? []) {
-    const taxonName = (row.taxon_label ?? "").trim() || "観察記録";
-    if (!seenObs.has(row.observation_id)) {
-      seenObs.add(row.observation_id);
-      records.push({
-        observationId: row.observation_id,
-        taxonName,
-        observedAt: row.observed_at,
-        photoAssetId: row.asset_id,
-      });
-    }
-    if (row.asset_id) {
-      photos.push({
-        observationId: row.observation_id,
-        assetId: row.asset_id,
-        taxonName,
-      });
-    }
+  const pageRows = recordRows.results ?? [];
+  if (pageRows.length === 0) {
+    return { records: [], photos: [] };
   }
+
+  const placeholders = pageRows.map(() => "?").join(", ");
+  const photoRows = await db
+    .prepare(
+      `SELECT
+         o.observation_id,
+         o.observed_at,
+         o.taxon_label,
+         a.asset_id
+         ${PLACE_PUBLIC_PHOTO_SOURCE}
+       WHERE ${PLACE_PUBLIC_RECORD_FILTER}
+         AND o.observation_id IN (${placeholders})
+       ORDER BY o.observed_at DESC, a.asset_id ASC`
+    )
+    .bind(placeId, ...pageRows.map((row) => row.observation_id))
+    .all<{
+      observation_id: string;
+      observed_at: string | null;
+      taxon_label: string | null;
+      asset_id: string;
+    }>();
+
+  const photos: PlacePhotoItem[] = [];
+  const firstPhotoByObs = new Map<string, string>();
+  for (const row of photoRows.results ?? []) {
+    const taxonName = (row.taxon_label ?? "").trim() || "観察記録";
+    if (!firstPhotoByObs.has(row.observation_id)) {
+      firstPhotoByObs.set(row.observation_id, row.asset_id);
+    }
+    photos.push({
+      observationId: row.observation_id,
+      assetId: row.asset_id,
+      taxonName,
+    });
+  }
+
+  const records: PlaceRecordItem[] = pageRows.map((row) => ({
+    observationId: row.observation_id,
+    taxonName: (row.taxon_label ?? "").trim() || "観察記録",
+    observedAt: row.observed_at,
+    photoAssetId: firstPhotoByObs.get(row.observation_id) ?? null,
+  }));
 
   return { records, photos };
 }
