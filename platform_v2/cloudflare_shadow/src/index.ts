@@ -14,7 +14,7 @@ import { findYearAgoSamePlaceObservations } from "./zukanLibraryComparisonAndSel
 import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolveInviteTarget } from "./zukanInviteAndWelcome";
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
-import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName } from "./zukanEntryScreens";
+import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
@@ -4383,6 +4383,9 @@ export const worker = {
       }
 
       if ((request.method === "GET" || request.method === "HEAD") && isOriginalUiHtmlPath(url.pathname)) {
+        if (zukanRegisterEntryLang(url.pathname)) {
+          return getZukanRegisterEntryHtml(request, url, env);
+        }
         if (isMapHtmlPath(url.pathname)) {
           const session = await readCompatibleSession(request, env).catch(() => null);
           if (mapV2On(env, session)) {
@@ -23980,6 +23983,32 @@ async function originalUiHtmlBodyForRequest(object: R2ObjectBody, request: Reque
 
 function isAuthHtmlPath(pathname: string): boolean {
   return /^(?:\/(?:ja|en|es|pt-br))?\/(?:login|register)$/.test(pathname);
+}
+
+const ZUKAN_REGISTER_ENTRY_LANGS = new Map<string, "ja" | "en">([
+  ["/register", "ja"],
+  ["/ja/register", "ja"],
+  ["/en/register", "en"],
+]);
+
+function zukanRegisterEntryLang(pathname: string): "ja" | "en" | null {
+  return ZUKAN_REGISTER_ENTRY_LANGS.get(pathname) ?? null;
+}
+
+function getZukanRegisterEntryHtml(request: Request, url: URL, env: Env): Response {
+  const lang = zukanRegisterEntryLang(url.pathname) ?? "ja";
+  const cspNonce = createHtmlCspNonce();
+  const page = renderZukanEntryScreen({ mode: "register", lang });
+  return new Response(request.method === "HEAD" ? null : applyCspNonceToHtmlScripts(page, cspNonce), {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "zukan-entry-register",
+    },
+  });
 }
 
 function isHomeHtmlPath(pathname: string): boolean {
