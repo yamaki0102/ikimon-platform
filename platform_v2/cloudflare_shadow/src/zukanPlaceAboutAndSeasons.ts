@@ -1,5 +1,6 @@
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { loadPlaceAtlasRecordSet, type PlaceAtlasD1Database } from "./placeAtlasProfileNative";
+import { dedupePlaceAtlasRecords } from "../../src/services/placeAtlasContract";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader } from "./zukanSubpageUi";
 
 const escapeHtml = (value: string): string =>
@@ -47,6 +48,21 @@ function seasonForMonth(month1To12: number): SeasonKey {
   return "winter";
 }
 
+type PlaceObservedRow = { observed_at: string | null };
+
+async function loadPlacePublicObservedRows(db: ObsDbLike, placeId: string): Promise<PlaceObservedRow[]> {
+  const set = await loadPlaceAtlasRecordSet(db as unknown as PlaceAtlasD1Database, placeId);
+  if (!set) return [];
+  return dedupePlaceAtlasRecords(set.records).map((record) => ({ observed_at: record.observedAt || null }));
+}
+
+function observedYear(value: string | null): number | null {
+  if (!value) return null;
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return null;
+  return new Date(time).getUTCFullYear();
+}
+
 export function aggregatePlaceSeasons(
   rows: Array<{ observed_at: string | null }>,
   thisYear = new Date().getUTCFullYear()
@@ -91,23 +107,8 @@ export async function handlePlaceSeasonsApi(
     return jsonResponse({ ok: false, error: "place_not_found" }, 404);
   }
 
-  const rows = await db
-    .prepare(
-      `SELECT o.observed_at
-       FROM record_place_memberships m
-       JOIN observations o
-         ON o.observation_id = m.record_id
-       WHERE m.place_id = ?
-         AND m.membership_state = 'confirmed'
-         AND m.public_precision = 'place'
-         AND m.removed_at IS NULL
-         AND ${publicReadmodelGateSql("o")}
-         AND COALESCE(o.emergency_hidden, 0) = 0`
-    )
-    .bind(placeId)
-    .all<{ observed_at: string | null }>();
-
-  const summary = aggregatePlaceSeasons(rows.results ?? [], thisYear);
+  const rows = await loadPlacePublicObservedRows(db, placeId);
+  const summary = aggregatePlaceSeasons(rows, thisYear);
   return jsonResponse({ ok: true, placeId, ...summary }, 200);
 }
 
@@ -148,22 +149,10 @@ export async function handlePlaceAboutOrSeasonsRoute(
   if (tab === "about") {
     let recordFact: string[] | null = null;
     try {
-      const recRows = await db
-        .prepare(
-          `SELECT o.observed_at
-           FROM record_place_memberships m
-           JOIN observations o ON o.observation_id = m.record_id
-           WHERE m.place_id = ?
-             AND m.membership_state = 'confirmed'
-             AND m.public_precision = 'place'
-             AND m.removed_at IS NULL
-             AND ${publicReadmodelGateSql("o")}
-             AND COALESCE(o.emergency_hidden, 0) = 0`
-        )
-        .bind(place.place_id)
-        .all<{ observed_at: string | null }>();
-      const list = recRows.results ?? [];
-      const years = list.map((r) => Number(String(r.observed_at ?? "").slice(0, 4))).filter((y) => y >= 1900 && y < 3000);
+      const list = await loadPlacePublicObservedRows(db, place.place_id);
+      const years = list
+        .map((r) => observedYear(r.observed_at))
+        .filter((y): y is number => y !== null);
       if (list.length > 0) {
         const since = years.length > 0 ? Math.min(...years) : null;
         recordFact = [
@@ -189,22 +178,8 @@ export async function handlePlaceAboutOrSeasonsRoute(
       <a class="zt-sp-primary" href="${escapeHtml(`${prefix}/record?placeId=${encodedPlace}`)}">${isEn ? "Record here" : "この場所で記録する"}</a>
     </section>`;
   } else {
-    const rows = await db
-      .prepare(
-        `SELECT o.observed_at
-         FROM record_place_memberships m
-         JOIN observations o
-           ON o.observation_id = m.record_id
-         WHERE m.place_id = ?
-           AND m.membership_state = 'confirmed'
-           AND m.public_precision = 'place'
-           AND m.removed_at IS NULL
-           AND ${publicReadmodelGateSql("o")}
-           AND COALESCE(o.emergency_hidden, 0) = 0`
-      )
-      .bind(place.place_id)
-      .all<{ observed_at: string | null }>();
-    const summary = aggregatePlaceSeasons(rows.results ?? []);
+    const rows = await loadPlacePublicObservedRows(db, place.place_id);
+    const summary = aggregatePlaceSeasons(rows);
     const seasonShort: Record<SeasonKey, string> = { spring: "春", summer: "夏", autumn: "秋", winter: "冬" };
 
     bodyHtml = `<section class="zt-sp" data-place-seasons="e7">
