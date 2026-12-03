@@ -11990,8 +11990,8 @@ test("v1 observation upsert coarsens tiny municipalities and rejects address-lik
     observationId: "address-like-public-area-materializer",
     userId: "safe-public-area-user",
     observedAt: "2026-06-29T00:50:00.000Z",
-    latitude: 34.71234,
-    longitude: 137.81234,
+    latitude: 34.0,
+    longitude: 138.6,
     visibility: "public",
     municipality: "中区3丁目",
     taxon: { vernacularName: "住所風地域名テスト", rank: "species" }

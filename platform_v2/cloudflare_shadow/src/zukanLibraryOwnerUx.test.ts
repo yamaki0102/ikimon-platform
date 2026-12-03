@@ -127,6 +127,7 @@ test("owner area from reverse geocode: municipality, ward, village coarsening, n
   assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "jp", state: "静岡県", city: "浜松市", city_district: "中央区", suburb: "佐鳴台" } }), "中央区佐鳴台");
   assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "jp", state: "静岡県", city: "浜松市", neighbourhood: "鴨江町" } }), "鴨江町");
   assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "jp", state: "静岡県", city: "浜松市", city_district: "中央区" } }), "浜松市中央区");
+  assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "jp", state: "群馬県", county: "吾妻郡", hamlet: "高山村" } }), "群馬県");
   assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "jp", state: "沖縄県", village: "今帰仁村" } }), null);
   assert.equal(ownerAreaLabelFromNominatim({ address: { country_code: "us", state: "X", city: "Y" } }), null);
 });
