@@ -171,3 +171,57 @@ test("handleResolveShareLinkPage redacts note containing phone/personal info and
   assert.doesNotMatch(html, /090-1234-5678/);
   assert.match(html, /生きものの観察記録/);
 });
+
+test("D8 guest share page shows identity, place, status, and the register entry", async () => {
+  const r2Store = new Map<string, string>();
+  const fakeEnv = {
+    OBS_DB: {
+      prepare(sql: string) {
+        return {
+          bind() {
+            return {
+              async first() {
+                if (sql.includes("observation_publications")) return { place_id: "plc_honmachi" };
+                if (sql.includes("FROM places")) return { name: "本町通り" };
+                return {
+                  observation_id: "obs_fest",
+                  user_id: "owner_1",
+                  visibility: "public",
+                  note: "夕方の光の中で商店街を進む山車",
+                  observed_at: "2026-11-03T06:40:00.000Z",
+                  taxon_label: "本町 秋まつり の山車",
+                };
+              },
+            };
+          },
+        };
+      },
+    },
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = r2Store.get(key);
+        return val ? { body: new Response(val).body } : null;
+      },
+      async put(key: string, val: string) {
+        r2Store.set(key, val);
+      },
+    },
+  };
+
+  const okShare = await handleCreateObservationShareLink(
+    "obs_fest",
+    { userId: "owner_1", banned: false },
+    fakeEnv as any
+  );
+  const shareBody = (await okShare.json()) as { ok: boolean; token: string };
+  const guestPage = await handleResolveShareLinkPage(shareBody.token, "ja", null, fakeEnv as any);
+  assert.equal(guestPage.status, 200);
+  const html = await guestPage.text();
+  assert.match(html, /本町通り/);
+  assert.match(html, /本町 秋まつり の山車/);
+  assert.match(html, /2026年11月3日（火）15:40/);
+  assert.match(html, /本町通りの図鑑に掲載 ・ 共有リンクで公開中/);
+  assert.match(html, /登録して、自分の写真も加える/);
+  assert.match(html, /\/ja\/places\/plc_honmachi/);
+  assert.match(html, /この記録は公開中のため、リンクを知っている人が見られます/);
+});
