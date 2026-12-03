@@ -10586,6 +10586,7 @@ test("public observation detail route exposes a safe read page and JSON without 
     observedAt: "2026-06-15T03:00:00.000Z",
     latitude: 34.71234,
     longitude: 137.81234,
+    municipality: "赤池",
     note: "public detail note",
     taxon: { vernacularName: "詳細テスト植物", rank: "species" }
   });
