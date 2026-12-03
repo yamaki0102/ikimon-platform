@@ -7,6 +7,7 @@
 | EVENTS_SAVED_FILTERS_V1_ENABLED | 行事一覧で絞り込み条件を保存して呼び出す（ログイン中のみ） | zukan_events | /ja/regions/jp/shizuoka/hamamatsu/events |
 | EVENTS_TOPICS_V1_ENABLED | 行事一覧の種類をトピック12種に細分 | zukan_events | /ja/regions/jp/shizuoka/hamamatsu/events |
 | EVENTS_V2_ENABLED | 観察会ページ v2（近くのイベント・詳細・当日・終了後） | zukan_events | /ja/community/events |
+| EVENTS_V2_WALKIN_CHECKIN_ENABLED | 行事ページの登録なし当日チェックインと参加コード（引き取り） | zukan_events | /ja/community/events |
 | EXTERNAL_SHELVES_ENABLED | 地域ページの外部の行事の棚（市や施設の公開情報） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |
 | EXT_EVENTS_V2_ENABLED | 外部イベント第1段 v2（浜松市・行事の棚と詳細） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |
 | EXT_JOBS_V1_ENABLED | 外部の募集第1段（浜松市・募集の棚と詳細） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |

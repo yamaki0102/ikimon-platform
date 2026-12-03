@@ -1,3 +1,4 @@
+import { isEventWalkinCheckinWindowOpen } from "./eventWalkinCheckin";
 import type { Env } from "./core/env";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { escapeHtml } from "./core/http";
@@ -35,6 +36,7 @@ export type EventsV2Event = {
   cost: string | null;
   kind: string | null;
   capacity: number | null;
+  config?: Record<string, unknown>;
 };
 
 export type EventsV2ListItem = EventsV2Event & { phase: EventPhase; distanceKm: number | null };
@@ -196,6 +198,7 @@ function mapRow(row: Record<string, unknown>, participants: number, placeNames: 
     cost: configText(config, COST_KEYS, 80),
     kind: configText(config, KIND_KEYS, 12),
     capacity: configCapacity(config),
+    config,
   };
 }
 
@@ -555,7 +558,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
         .bind(eventId, userId)
         .first<{ status: string | null; checked_in_at: string | null; display_name: string | null }>();
       joined = Boolean(p);
-      checkedIn = Boolean(p && (p.checked_in_at || p.status === "checked_in"));
+      checkedIn = Boolean(p?.checked_in_at);
       myName = p?.display_name ?? "";
     } catch { /* optional */ }
   }
@@ -593,7 +596,13 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
     const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
     const now = Date.now();
     const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : now;
-    const windowOpen = now >= opensAt && (!Number.isFinite(endMs) || now <= endMs);
+    let walkinStopped = false;
+    try {
+      const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
+        .bind(eventId).first<{ walkin_stopped: number }>();
+      walkinStopped = controls?.walkin_stopped === 1;
+    } catch { /* New controls are optional until migration 0108 is applied. */ }
+    const windowOpen = isEventWalkinCheckinWindowOpen({ ...ev, walkinStopped }, now);
     const fmt = (ms: number) => new Intl.DateTimeFormat(en ? "en" : "ja", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
     const r = recs!;
     const meetNotes = [en ? `Walking at ${timing.timeLabel}` : `${timing.timeLabel}に歩きます`, ev.station ? (en ? `Nearest station: ${ev.station}` : `最寄り駅は${ev.station}`) : "", ev.parking ? (en ? `Parking: ${ev.parking}` : `駐車場：${ev.parking}`) : ""].filter(Boolean).join(en ? " / " : " ／ ");
