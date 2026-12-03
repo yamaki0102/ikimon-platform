@@ -239,6 +239,7 @@ import { prototypeEnabledForPrincipal, prototypeEnabledForViewer, viewAsGuest, v
 import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
+import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
@@ -4420,7 +4421,7 @@ export const worker = {
           if (mapV2On(env, session)) {
             const cspNonce = createHtmlCspNonce();
             const mapLang = publicLangFromPath(url.pathname) ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja";
-            const body = request.method === "HEAD"
+            const renderedMap = request.method === "HEAD"
               ? null
               : renderMapExplorerV2Document({
                   lang: mapLang,
@@ -4435,6 +4436,12 @@ export const worker = {
                   navRouterHtml: session && !session.banned ? zukanNavRouterScriptHtml(cspNonce) : "",
                   placeCategories: PLACE_CATEGORIES,
                 });
+            const body = renderedMap
+              ? renderedMap.replace(
+                  "</body>",
+                  `${renderZukanFeedbackUi({ lang: mapLang, authenticated: Boolean(session && !session.banned), nonce: cspNonce })}</body>`,
+                )
+              : null;
             return new Response(body, {
               status: 200,
               headers: {
