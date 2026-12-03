@@ -30,6 +30,23 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
     const confirmCount = document.getElementById("record-confirm-count");
     const confirmNote = document.getElementById("record-confirm-note");
     const confirmLocation = document.getElementById("record-confirm-location");
+    const confirmDatetime = document.getElementById("record-confirm-datetime");
+    const confirmTargets = document.getElementById("record-confirm-targets");
+    const confirmAudience = document.getElementById("record-confirm-audience");
+    const confirmSave = document.getElementById("record-confirm-save");
+    const linkTargetInputs = () => Array.from(document.querySelectorAll('input[name="linkTarget"]'));
+    const selectedLinkTargets = () => linkTargetInputs().filter((el) => el.checked).map((el) => el.value);
+    linkTargetInputs().forEach((el) => {
+      el.addEventListener("change", () => {
+        const inputs = linkTargetInputs();
+        const mineOnly = inputs.find((input) => input.value === "mine_only");
+        if (el.value === "mine_only" && el.checked) {
+          inputs.forEach((input) => { if (input.value !== "mine_only") input.checked = false; });
+        } else if (el.checked && mineOnly) {
+          mineOnly.checked = false;
+        }
+      });
+    });
     const cameraInput = document.getElementById("record-media-camera");
     const photoInput = document.getElementById("record-media-photo");
     const videoInput = document.getElementById("record-media-video");
@@ -129,11 +146,26 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
     document.getElementById("record-add-photo")?.addEventListener("click", () => photoInput?.click());
     reviewOpen?.addEventListener("click", () => {
       const values = new FormData(form);
-      const latitude = String(values.get("latitude") || "").trim();
-      const longitude = String(values.get("longitude") || "").trim();
       confirmCount.textContent = String(selectedFiles().length);
       confirmNote.textContent = String(values.get("note") || "").trim() || copy.reviewUnknown;
-      confirmLocation.textContent = latitude && longitude ? latitude + ", " + longitude : copy.reviewUnknown;
+      const placeIdValue = String(values.get("placeId") || "").trim();
+      const placeLabelText = (document.getElementById("record-selected-place-label")?.textContent || "").trim();
+      confirmLocation.textContent = placeIdValue && placeLabelText
+        ? placeLabelText.replace(/^Selected place:\s*/, "").replace(/^選んだ場所:\s*/, "")
+        : copy.reviewUnknown;
+      const observedAtValue = String(values.get("observedAtLocal") || "").trim();
+      confirmDatetime.textContent = observedAtValue ? observedAtValue.replace("T", " ") : copy.reviewUnknown;
+      const checkedInputs = linkTargetInputs().filter((el) => el.checked);
+      const targetLabels = checkedInputs.map((el) => (el.closest("label")?.querySelector("span")?.textContent || el.value).trim());
+      if (targetLabels.length === 0) {
+        const placeInput = linkTargetInputs().find((el) => el.value === "place_zukan");
+        const placeLabel = placeInput ? (placeInput.closest("label")?.querySelector("span")?.textContent || "").trim() : "";
+        if (placeLabel) targetLabels.push(placeLabel);
+      }
+      confirmTargets.textContent = targetLabels.join(recordPrefix === "/en" ? ", " : "、");
+      const mineOnlyOnly = checkedInputs.length === 1 && checkedInputs[0].value === "mine_only";
+      if (confirmAudience) confirmAudience.hidden = !mineOnlyOnly;
+      if (confirmSave) confirmSave.textContent = mineOnlyOnly ? copy.savePrivate : copy.reviewSave;
       confirmDialog.showModal();
     });
     document.getElementById("record-confirm-back")?.addEventListener("click", () => confirmDialog.close());
@@ -511,6 +543,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           latitude,
           longitude,
           visibility: "public",
+          targets: selectedLinkTargets(),
           note: String(formData.get("note") || ""),
           taxon: { vernacularName: "未同定", rank: "unknown" },
           eventCode: eventContext.eventCode || null,
