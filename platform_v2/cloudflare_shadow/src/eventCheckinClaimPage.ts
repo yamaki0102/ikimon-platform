@@ -1,7 +1,7 @@
 import { escapeHtml } from "./core/http";
 import type { Env } from "./core/env";
 import type { SessionSnapshot } from "./core/shared";
-import { isWalkinCheckinEnabled } from "./eventWalkinCheckin";
+import { isWalkinClaimEnabled } from "./eventWalkinCheckin";
 import { ZUKAN_EVENT_CSS } from "./zukanEventUi";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 
@@ -24,7 +24,7 @@ const CLAIM_CSS = `
 
 export function handleEventCheckinClaimPage(lang: "ja" | "en", session: SessionSnapshot | null, env: Env): Response {
   const cacheControl = "private, no-store";
-  if (!isWalkinCheckinEnabled(env, session)) return new Response("Not found", { status: 404, headers: { "cache-control": cacheControl } });
+  if (!isWalkinClaimEnabled(env)) return new Response("Not found", { status: 404, headers: { "cache-control": cacheControl } });
 
   const t = (ja: string, en: string) => lang === "ja" ? ja : en;
   const pathname = eventCheckinClaimPath(lang);

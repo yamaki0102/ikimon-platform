@@ -159,6 +159,23 @@ test("reissue invalidates old codes, has atomic two-reissue cap and requires sam
   assert.equal((await handleEventCheckinReissueCode(request({}, issued.cookie), env, "ev1")).status, 404);
 });
 
+test("claim remains available with check-in off, unless the claim kill switch is on", async (t) => {
+  const { env, sql, request, issue, login } = setup(t);
+  const { data } = await issue();
+  const cookie = login();
+  const participant = sql.prepare("SELECT user_id FROM observation_event_participants WHERE participant_id=?");
+  const disabled = { ...env, EVENTS_V2_WALKIN_CLAIM_DISABLED: "true" };
+  const denied = await handleClaimEventCheckin(request({ code: data.claimCode }, cookie), disabled);
+  assert.equal(denied.status, 404);
+  assert.deepEqual(await denied.json(), { ok: false, error: "not_found" });
+  assert.equal(participant.get(data.participantId)!.user_id, null);
+
+  const off = { ...env, EVENTS_V2_WALKIN_CHECKIN_ENABLED: "false" };
+  const claimed = await handleClaimEventCheckin(request({ code: data.claimCode }, cookie), off);
+  assert.equal(claimed.status, 200);
+  assert.equal(participant.get(data.participantId)!.user_id, "member");
+});
+
 test("claim: first user wins, reuse/expired/revoked/missing uniformly denied; no unrelated event or private-photo transfer", async (t) => {
   const { env, sql, request, issue, login } = setup(t);
   const { data, cookie } = await issue();
