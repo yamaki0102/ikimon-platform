@@ -26,10 +26,10 @@ const pres = (extra = {}) => ({
   ...extra,
 });
 
-test("D4 owner sees delete entry with confirm dialog calling hide", () => {
+test("D4 owner sees hide entry with confirm dialog calling hide", () => {
   const h = renderObservationFirstRecordDetailHtml(base, pres());
-  assert.match(h, /data-of-delete-open[^>]*>この記録を消す</);
-  assert.match(h, /この記録を消しますか?/);
+  assert.match(h, /data-of-delete-open[^>]*>この記録を見えなくする</);
+  assert.match(h, /この記録を見えなくしますか?/);
   assert.match(h, /data-endpoint="\/api\/v1\/observations\/visit-d\/hide"/);
   assert.match(h, /data-of-delete-script/);
   const o = renderObservationFirstRecordDetailHtml({ ...base, owner: false }, pres());

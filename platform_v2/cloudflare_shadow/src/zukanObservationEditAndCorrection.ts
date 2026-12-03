@@ -83,30 +83,38 @@ export function renderObservationEditAndCorrectionHtml(options: {
           <button type="submit" class="zt-edit-save-btn">${isEn ? "Save correction" : "訂正を保存"}</button>
         </form>
         <details class="zt-delete-confirm">
-          <summary>${isEn ? "Delete this record" : "この記録を削除する"}</summary>
+          <summary>${isEn ? "Hide this record" : "この記録を見えなくする"}</summary>
           <p class="zt-delete-warning">${
             isEn
-              ? "This action cannot be undone. This record will be removed from public views."
-              : "この操作は元に戻せません。公開一覧からも外れます。"
+              ? "This record will no longer appear in lists or on public pages. Photos are kept for audit and are not shown to anyone else."
+              : "この記録は一覧と公開ページから見えなくなります。写真は監査のために保管され、ほかの人には表示されません。"
           }</p>
           <button type="button" id="obs-delete-confirm-btn" class="zt-delete-btn" data-observation-id="${escapeHtml(options.observationId)}">${
-            isEn ? "Confirm delete" : "確認して削除する"
+            isEn ? "Confirm and hide" : "確認して見えなくする"
           }</button>
         </details>
       </details>`
     : "";
 
+  const fieldLabel = (field: string): string =>
+    isEn
+      ? ({ note: "Note", taxon_name: "Name", observed_at: "Date and time" } as Record<string, string>)[field] ?? field
+      : ({ note: "メモ", taxon_name: "名前", observed_at: "日時" } as Record<string, string>)[field] ?? field;
   const historyItems =
     options.history.length > 0
       ? options.history
           .map(
             (item) =>
-              `<li><strong>${escapeHtml(item.field)}</strong>: ${escapeHtml(item.previousValue || "—")} → ${escapeHtml(
+              `<li><strong>${escapeHtml(fieldLabel(item.field))}</strong>: ${escapeHtml(item.previousValue || "—")} → ${escapeHtml(
                 item.nextValue
               )}${item.reason ? ` (${escapeHtml(item.reason)})` : ""}</li>`
           )
           .join("")
       : `<li>${isEn ? "No corrections recorded yet." : "訂正の履歴はまだありません。"}</li>`;
+  const correctedBadge =
+    options.history.length > 0
+      ? `<span class="zt-corrected-badge">${isEn ? "Corrected" : "訂正あり"}</span>`
+      : "";
 
   return `<section class="zt-edit-correct-card" data-detail-edit="d3-d4-d7">
     <style>
@@ -116,14 +124,15 @@ export function renderObservationEditAndCorrectionHtml(options: {
       .zt-edit-form textarea,.zt-edit-form input{width:100%;min-height:44px;padding:8px 10px;border:1px solid #dce3dd;border-radius:8px;font:inherit}
       .zt-edit-save-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #245c3a;background:#245c3a;color:#fff;font:inherit;font-weight:800;cursor:pointer}
       .zt-delete-confirm{margin-top:10px;padding-top:10px;border-top:1px dashed #dce3dd}
-      .zt-delete-warning{margin:6px 0;color:#b42318;font-size:14px;font-weight:700}
-      .zt-delete-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #b42318;background:#fff;color:#b42318;font:inherit;font-weight:800;cursor:pointer}
+      .zt-delete-warning{margin:6px 0;color:#a32920;font-size:14px;font-weight:700}
+      .zt-delete-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #a32920;background:#fff;color:#a32920;font:inherit;font-weight:800;cursor:pointer}
       .zt-correction-list{margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px}
+      .zt-corrected-badge{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#eef1ec;color:#143f2e;font-size:12px;font-weight:700;vertical-align:2px}
       @media (prefers-reduced-motion:reduce){.zt-edit-correct-card,.zt-edit-correct-card *{transition:none!important;animation:none!important}}
     </style>
     ${editBlock}
     <div>
-      <h3 style="margin:0 0 6px;font-size:15px">${escapeHtml(isEn ? "Correction history" : "訂正履歴")}</h3>
+      <h3 style="margin:0 0 6px;font-size:15px">${escapeHtml(isEn ? "Correction history" : "訂正履歴")}${correctedBadge}</h3>
       <ul id="obs-correction-history" class="zt-correction-list">${historyItems}</ul>
     </div>
   </section>`;
