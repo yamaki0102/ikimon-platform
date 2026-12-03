@@ -24034,7 +24034,7 @@ function zukanRegisterEntryLang(pathname: string): "ja" | "en" | null {
 function getZukanRegisterEntryHtml(request: Request, url: URL, env: Env): Response {
   const lang = zukanRegisterEntryLang(url.pathname) ?? "ja";
   const cspNonce = createHtmlCspNonce();
-  const page = renderZukanEntryScreen({ mode: "register", lang });
+  const page = renderZukanEntryScreen({ mode: "register", lang, redirect: url.searchParams.get("redirect") ?? undefined });
   return new Response(request.method === "HEAD" ? null : applyCspNonceToHtmlScripts(page, cspNonce), {
     status: 200,
     headers: {
