@@ -102,7 +102,7 @@ function winningCommunityName(revisions: readonly RevisionEntry[], valueKey: str
   return best?.name ?? null;
 }
 
-async function organismNameFromRow(db: ProposalDb, observationId: string): Promise<CurrentName | null> {
+export async function organismNameFromRow(db: ProposalDb, observationId: string): Promise<CurrentName | null> {
   const row = await db.prepare(
     `SELECT ro.lifecycle_status, ro.accepted_identification_id,
             s.proposed_name AS ai_name, s.proposed_scientific_name AS ai_scientific, s.proposed_rank AS ai_rank,
