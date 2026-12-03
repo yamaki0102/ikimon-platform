@@ -27,7 +27,7 @@ async function reserveRequest(db: D1Database, now: number, emailHash: string, so
       `INSERT INTO password_reset_request_usage (window_start, scope, count)
        SELECT ?1, ?2, 1
         WHERE COALESCE((SELECT count FROM password_reset_request_usage WHERE window_start = ?1 AND scope = ?3), 0) < ?4
-       ON CONFLICT(window_start, scope) DO UPDATE SET count = count + 1 WHERE count < ?5`
+       ON CONFLICT(window_start, scope) DO UPDATE SET count = count + 1 WHERE count < ?5 AND COALESCE((SELECT count FROM password_reset_request_usage WHERE window_start = ?1 AND scope = ?3), 0) < ?4`
     ).bind(windowStart, emailScope, sourceScope, SOURCE_LIMIT, EMAIL_LIMIT),
     db.prepare(
       `INSERT INTO password_reset_request_usage (window_start, scope, count)
