@@ -86,7 +86,7 @@ function setup(t: test.TestContext) {
       notify_comments INTEGER NOT NULL DEFAULT 1, notify_events INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL
     );
   `);
-  obsSqlite.exec(readMigration("observations/0107_event_hosts_and_walkin_checkin.sql"));
+  obsSqlite.exec(readMigration("observations/0107_event_hosts.sql"));
   obsSqlite
     .prepare("INSERT INTO observation_event_sessions (session_id, organizer_user_id, config_json) VALUES ('ev1', 'org', ?)")
     .run(JSON.stringify({ public_page: { organizer_name: "みどりの会" } }));
@@ -133,7 +133,7 @@ const NOW = new Date("2026-06-01T00:00:00.000Z");
 
 test("migrations 0030/0107 are additive only (no DROP/DELETE/UPDATE) and create the designed tables", () => {
   const core = readMigration("core/0030_event_host_profiles_and_qualifications.sql");
-  const obs = readMigration("observations/0107_event_hosts_and_walkin_checkin.sql");
+  const obs = readMigration("observations/0107_event_hosts.sql");
   for (const sql of [core, obs]) {
     // Audit action literals (including 'delete') are data, not SQL statements.
     const statements = sql.replace(/--[^\n]*|'(?:''|[^'])*'/g, " ");
