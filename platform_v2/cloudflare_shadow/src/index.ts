@@ -384,6 +384,7 @@ import { isJapaneseLearnHtmlKey, isJapaneseLearnHtmlPath } from "../../src/learn
 import { APP_EXPERIENCE_STYLES, renderAppExperienceHeader, renderAppExperienceNavigation, renderAppExperienceQuickCamera } from "../../src/ui/appExperience";
 import { DiscoveryError, type DiscoveryCaptureInput } from "./eventDiscovery";
 import * as bcrypt from "bcryptjs";
+import { completePasswordReset, requestPasswordReset } from "./passwordReset";
 import {
   renderCloudflareRecordRecoveryGuestHtml,
   renderCloudflareRecordRecoverySignedHtml,
@@ -5581,6 +5582,14 @@ export const worker = {
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/login") {
         return loginWithPassword(request, env);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/auth/password-reset/request") {
+        return requestPasswordReset(request, env, ctx);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/auth/password-reset/complete") {
+        return completePasswordReset(request, env);
       }
 
       const placeExpertsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/experts$/);
