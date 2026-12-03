@@ -56,6 +56,9 @@ test("GET /api/v1/observations/:id/evidence enforces 401/403 on private records 
                   place_id: null,
                 };
               }
+              if (sql.includes("FROM observation_specialist_reviews")) {
+                return null;
+              }
               return { cnt: 1 };
             },
           };
@@ -111,4 +114,74 @@ test("GET /api/v1/observations/:id/evidence enforces 401/403 on private records 
     } as any
   );
   assert.equal(unauthWorker.status, 404);
+});
+
+function publicObsDb(specialistReviewRow: Record<string, unknown> | null) {
+  const calls: Array<{ sql: string; values: unknown[] }> = [];
+  return {
+    calls,
+    prepare(sql: string) {
+      return {
+        bind(...values: unknown[]) {
+          calls.push({ sql, values });
+          return {
+            async first() {
+              if (sql.includes("FROM observations")) {
+                return {
+                  observation_id: "obs_pub",
+                  user_id: "owner_1",
+                  visibility: "public",
+                  observed_at: "2026-11-25T10:00:00Z",
+                  location_precision: "grid",
+                  place_id: null,
+                };
+              }
+              if (sql.includes("FROM observation_specialist_reviews")) {
+                return specialistReviewRow;
+              }
+              return null;
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+test("GET /api/v1/observations/:id/evidence marks verified when an approve specialist review exists", async () => {
+  const db = publicObsDb({ review_id: "review_1" });
+
+  const res = await handleGetObservationEvidence(
+    "obs_pub",
+    { userId: "viewer", banned: false } as any,
+    db as any
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    ok: boolean;
+    evidence: { verificationState: string };
+  };
+  assert.equal(body.evidence.verificationState, "verified");
+
+  const reviewCall = db.calls.find((call) => call.sql.includes("FROM observation_specialist_reviews"));
+  assert.ok(reviewCall);
+  assert.match(reviewCall.sql, /decision = 'approve'/);
+  assert.match(reviewCall.sql, /LIMIT 1/);
+  assert.deepEqual(reviewCall.values, ["obs_pub"]);
+});
+
+test("GET /api/v1/observations/:id/evidence stays pending when no approve specialist review exists", async () => {
+  const db = publicObsDb(null);
+
+  const res = await handleGetObservationEvidence(
+    "obs_pub",
+    { userId: "viewer", banned: false } as any,
+    db as any
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    ok: boolean;
+    evidence: { verificationState: string };
+  };
+  assert.equal(body.evidence.verificationState, "pending");
 });
