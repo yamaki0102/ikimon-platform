@@ -111,6 +111,15 @@ import {
   handleQualificationUpdate,
 } from "./eventHostProfiles";
 import {
+  handleEventFieldNotebooksList,
+  handleFieldNotebookCreate,
+  handleFieldNotebookGet,
+  handleFieldNotebookPublicationUpdate,
+  handleFieldNotebooksMineList,
+  handleFieldNotebookUpdate,
+  handleFieldNotebookWithdraw,
+} from "./fieldNotebooks";
+import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
@@ -5181,6 +5190,52 @@ export const worker = {
       const eventHostAvatarMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/hosts\/([^/]+)\/avatar$/);
       if (request.method === "GET" && eventHostAvatarMatch?.[1] && eventHostAvatarMatch?.[2]) {
         return handleEventHostAvatarGet(request, env.OBS_DB, env.CORE_DB, env.ASSET_BUCKET, decodeURIComponent(eventHostAvatarMatch[1]), decodeURIComponent(eventHostAvatarMatch[2]));
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/notebooks") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookCreate(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/notebooks/mine") {
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebooksMineList(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
+      const notebookPublicationMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/publication$/);
+      if (request.method === "PATCH" && notebookPublicationMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookPublicationUpdate(request, session, env.OBS_DB, decodeURIComponent(notebookPublicationMatch[1]), env.CORE_DB);
+      }
+
+      const notebookWithdrawMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/withdraw$/);
+      if (request.method === "POST" && notebookWithdrawMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookWithdraw(request, session, env.OBS_DB, decodeURIComponent(notebookWithdrawMatch[1]));
+      }
+
+      const notebookEntryMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)$/);
+      if (request.method === "PATCH" && notebookEntryMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookUpdate(request, session, env.OBS_DB, decodeURIComponent(notebookEntryMatch[1]), env.CORE_DB);
+      }
+      if (request.method === "GET" && notebookEntryMatch?.[1]) {
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookGet(request, session, env.OBS_DB, decodeURIComponent(notebookEntryMatch[1]), env.CORE_DB);
+      }
+
+      const eventNotebooksMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/notebooks$/);
+      if (request.method === "GET" && eventNotebooksMatch?.[1]) {
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleEventFieldNotebooksList(request, session, env.OBS_DB, decodeURIComponent(eventNotebooksMatch[1]), env.CORE_DB);
       }
 
       const accountSettingsDetailMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/settings\/(edit|notifications|account)$/);
