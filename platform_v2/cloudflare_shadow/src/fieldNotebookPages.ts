@@ -59,10 +59,10 @@ const NOTEBOOK_CSS = `
 .nb-row2{display:grid;gap:12px;grid-template-columns:1fr}
 .nb-check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .nb-check input{width:20px;height:20px;flex:none}
-.nb-msg{margin:0;color:#b42318;font-weight:600;line-height:1.6}
+.nb-msg{margin:0;color:#a32920;font-weight:600;line-height:1.6}
 .nb-msg:empty{display:none}
 .nb-msg.is-ok{color:#143F2E}
-.nb-danger{border-color:#b42318;color:#b42318;background:#fff}
+.nb-danger{border-color:#a32920;color:#a32920;background:#fff}
 .nb :focus-visible{outline:2px solid #143F2E;outline-offset:3px}
 @media(min-width:640px){.nb-row2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
