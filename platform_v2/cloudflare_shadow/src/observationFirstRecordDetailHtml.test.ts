@@ -2286,3 +2286,32 @@ test("reading panel wires proposals, agree/object, owner revert and history only
   assert.match(owner, /op:'revert'/);
   assert.doesNotMatch(owner, /<form class="of-rp-form"/);
 });
+
+test("place card shows the resolved place name and record count for a guest", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    lang: "ja",
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [],
+    actionNonce: "nonce-place-card",
+    placeHref: "/ja/places/plc_98aaae2aa4bd02fa",
+    placeName: "連理の木の下で",
+    placeRecordCount: 30,
+  });
+  assert.match(rendered, /<a class="of-place-card" href="\/ja\/places\/plc_98aaae2aa4bd02fa">/);
+  assert.match(rendered, /連理の木の下で/);
+  assert.match(rendered, /記録 30件/);
+});
+
+test("place card hides without a resolved place", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    lang: "ja",
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [],
+    actionNonce: "nonce-place-card-none",
+  });
+  assert.doesNotMatch(rendered, /of-place-card"/);
+});
