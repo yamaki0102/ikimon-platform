@@ -195,9 +195,9 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /register": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "828167f391594b72ee1d2df2991a36c98c480fa2e4c2293706a0aba88cdb9500"
  },
  "GET /about": {
   "status": 404,
