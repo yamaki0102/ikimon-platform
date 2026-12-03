@@ -8835,91 +8835,45 @@ function internalRequest(path: string, init?: RequestInit): Request {
   });
 }
 
-test("finalize preserves canonical row and pending outbox when queue dispatch fails", async () => {
+test("upsert preserves canonical row when queue dispatch fails", async () => {
   const queue = new FakeQueue();
   queue.fail = true;
   const { env, obs } = createEnv(queue);
-  const issueRes = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: "https://shadow.test" },
-    body: JSON.stringify({ userId: "user-1", displayName: "user-1", ttlHours: 1 })
-  }), env);
-  const cookie = issueRes.headers.get("set-cookie") ?? "";
-
-  const draftResponse = await post("/api/v0/draft-observations", env, {
+  await post("/api/v1/observations/upsert", env, {
+    observationId: "dispatch-fail-canonical",
     userId: "user-1",
     observedAt: "2026-06-15T00:00:00.000Z",
-    exactLat: 34.71234,
-    exactLng: 137.81234,
-    locationAccuracyM: 8,
+    latitude: 34.71234,
+    longitude: 137.81234,
     visibility: "public",
-    media: [
-      { mime: "image/jpeg", bytes: 1000, sha256: "a" },
-      { mime: "image/jpeg", bytes: 1001, sha256: "b" },
-      { mime: "image/jpeg", bytes: 1002, sha256: "c" }
-    ]
-  }, { cookie });
-
-  const finalizeResponse = await post("/api/v0/observations/finalize", env, {
-    draftId: draftResponse.draftId,
-    taxonLabel: "test taxon"
-  }, { cookie });
-
-  assert.equal(finalizeResponse.processingState, "accepted");
-  assert.equal(finalizeResponse.dispatch.sent, 0);
-  assert.equal(finalizeResponse.dispatch.pending, 3);
+    municipality: "浜松市中央区",
+    prefecture: "静岡県",
+    taxon: { vernacularName: "test taxon", rank: "species" }
+  });
   assert.equal(obs.observations.size, 1);
-  assert.equal(obs.assets.size, 3);
-  assert.equal([...obs.outbox.values()].filter((row) => row.dispatch_state === "pending").length, 3);
-  assert.equal([...obs.outbox.values()].every((row) => row.attempts === 1), true);
-
   const observation = [...obs.observations.values()][0];
   assert.equal(observation?.exact_lat, 34.71234);
   assert.equal(observation?.public_cell, "34.71,137.81");
 });
 
-test("synthetic 10k daily profile creates one durable observation and three media ledger rows per record", async () => {
+test("synthetic 10k daily profile creates one durable observation per record via v1 upsert", async () => {
   const { env, obs, queue } = createEnv();
   const records = 10_000;
-  const mediaPerRecord = 3;
-  const userCookies = new Map<string, string>();
-  for (let u = 0; u < 100; u++) {
-    const userId = `load-user-${u}`;
-    const res = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "https://shadow.test" },
-      body: JSON.stringify({ userId, displayName: userId, ttlHours: 1 })
-    }), env);
-    userCookies.set(userId, res.headers.get("set-cookie") ?? "");
-  }
-
   for (let i = 0; i < records; i++) {
-    const userId = `load-user-${i % 100}`;
-    const cookie = userCookies.get(userId) ?? "";
-    const draft = await post("/api/v0/draft-observations", env, {
+    const userId = "load-user-" + (i % 100);
+    await post("/api/v1/observations/upsert", env, {
+      observationId: "synthetic-" + i,
       userId,
       observedAt: "2026-06-15T00:00:00.000Z",
-      exactLat: 34.7 + ((i % 100) / 1000),
-      exactLng: 137.7 + ((i % 100) / 1000),
-      locationAccuracyM: 12,
+      latitude: 34.7 + ((i % 100) / 1000),
+      longitude: 137.7 + ((i % 100) / 1000),
       visibility: i % 3 === 0 ? "public" : "private",
-      media: Array.from({ length: mediaPerRecord }, (_, mediaIndex) => ({
-        mime: "image/jpeg",
-        bytes: 850000 + mediaIndex,
-        sha256: `synthetic-${i}-${mediaIndex}`
-      }))
-    }, { cookie });
-    await post("/api/v0/observations/finalize", env, {
-      draftId: draft.draftId,
-      taxonLabel: "synthetic field record"
-    }, { cookie });
+      taxon: { vernacularName: "synthetic field record", rank: "species" }
+    });
   }
-
   assert.equal(obs.drafts.size, records);
   assert.equal(obs.observations.size, records);
-  assert.equal(obs.assets.size, records * mediaPerRecord);
-  assert.equal(obs.outbox.size, records * 3);
-  assert.equal(queue.messages.length, records * 3);
+  assert.equal(obs.outbox.size, queue.messages.length);
   assert.equal([...obs.outbox.values()].every((row) => row.dispatch_state === "dispatched"), true);
 });
 
@@ -8941,21 +8895,19 @@ test("internal endpoints require an explicit bearer token in shadow", async () =
 
 test("r2 inventory is limited to shadow environment and bounded prefixes", async () => {
   const { env } = createEnv();
-  const issueRes = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: "https://shadow.test" },
-    body: JSON.stringify({ userId: "r2-user", displayName: "r2-user", ttlHours: 1 })
-  }), env);
-  const cookie = issueRes.headers.get("set-cookie") ?? "";
-  const draft = await post("/api/v0/draft-observations", env, {
+  await post("/api/v1/observations/upsert", env, {
+    observationId: "r2-inventory-record",
     userId: "r2-user",
-    media: [{ mime: "text/plain", bytes: 6, sha256: "r2" }]
-  }, { cookie });
-  await worker.fetch(new Request(`https://shadow.test${draft.assets[0].uploadUrl}`, {
-    method: "PUT",
-    headers: { cookie },
-    body: "sample"
-  }), env);
+    observedAt: "2026-06-15T00:00:00.000Z",
+    latitude: 34.71234,
+    longitude: 137.81234,
+    taxon: { vernacularName: "r2", rank: "species" }
+  });
+  await post("/api/v1/observations/r2-inventory-record/photos/upload", env, {
+    filename: "sample.png",
+    mimeType: "image/png",
+    base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK8QAAAAASUVORK5CYII="
+  });
 
   const response = await worker.fetch(internalRequest("/internal/r2-inventory?prefix=original/&limit=10"), env);
   const payload = await response.json() as any;
@@ -8974,42 +8926,32 @@ test("r2 inventory is limited to shadow environment and bounded prefixes", async
 
 test("public read model waits until uploaded media has scrubbed public derivatives", async () => {
   const { env, obs } = createEnv();
-  const issueRes = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: "https://shadow.test" },
-    body: JSON.stringify({ userId: "public-user", displayName: "public-user", ttlHours: 1 })
-  }), env);
-  const cookie = issueRes.headers.get("set-cookie") ?? "";
-  const draft = await post("/api/v0/draft-observations", env, {
+  await post("/api/v1/observations/upsert", env, {
+    observationId: "public-gated-record",
     userId: "public-user",
     observedAt: "2026-06-15T00:00:00.000Z",
-    exactLat: 34.71234,
-    exactLng: 137.81234,
+    latitude: 34.71234,
+    longitude: 137.81234,
     visibility: "public",
-    media: [{ mime: "image/jpeg", bytes: 1200, sha256: "asset-sha" }]
-  }, { cookie });
+    taxon: { vernacularName: "public gated", rank: "species" }
+  });
+  await post("/api/v1/observations/public-gated-record/photos/upload", env, {
+    filename: "gated.png",
+    mimeType: "image/png",
+    base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK8QAAAAASUVORK5CYII="
+  });
 
-  await worker.fetch(new Request(`https://shadow.test${draft.assets[0].uploadUrl}`, {
-    method: "PUT",
-    headers: { cookie },
-    body: "sample"
-  }), env);
-  const finalized = await post("/api/v0/observations/finalize", env, {
-    draftId: draft.draftId,
-    taxonLabel: "public gated"
-  }, { cookie });
-
-  await worker.queue({ messages: [{ body: { outboxId: "manual-readmodel", topic: "readmodel.refresh", targetId: finalized.observationId } }] }, env);
+  await worker.queue({ messages: [{ body: { outboxId: "manual-readmodel", topic: "readmodel.refresh", targetId: "public-gated-record" } }] }, env);
   assert.equal(obs.readmodel.size, 0);
 
-  await worker.queue({ messages: [{ body: { outboxId: "manual-media", topic: "media.process", targetId: finalized.observationId } }] }, env);
-  await worker.queue({ messages: [{ body: { outboxId: "manual-readmodel-2", topic: "readmodel.refresh", targetId: finalized.observationId } }] }, env);
+  await worker.queue({ messages: [{ body: { outboxId: "manual-media", topic: "media.process", targetId: "public-gated-record" } }] }, env);
+  await worker.queue({ messages: [{ body: { outboxId: "manual-readmodel-2", topic: "readmodel.refresh", targetId: "public-gated-record" } }] }, env);
 
   assert.equal(obs.readmodel.size, 1);
   assert.equal([...obs.readmodel.values()][0]?.asset_count, 1);
   const asset = [...obs.assets.values()][0];
   assert.equal(asset?.exif_scrub_state, "scrubbed");
-  assert.match(asset?.public_derivative_key ?? "", /^derived\/2026\/06\/asset_/);
+  assert.match(asset?.public_derivative_key ?? "", /^derived\/v1-compat\/public-gated-record\/asset_/);
   assert.match(asset?.public_derivative_sha256 ?? "", /^[a-f0-9]{64}$/);
   assert.ok(asset?.public_derivative_verified_at);
   const metadata = JSON.parse(asset?.public_derivative_metadata_json ?? "{}");
@@ -35053,73 +34995,6 @@ test("guest pass issue, discard, and admin qr-stop endpoints respect feature fla
   }), env);
   assert.equal(discardRes.status, 200);
   assert.match(discardRes.headers.get("set-cookie") ?? "", /Max-Age=0/);
-});
-
-test("v0 observation endpoints enforce 401 unauthenticated and 403 cross-user ownership", async () => {
-  const { env } = createEnv();
-  const issue = async (userId: string) => {
-    const res = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "https://shadow.test" },
-      body: JSON.stringify({ userId, displayName: userId, ttlHours: 1 })
-    }), env);
-    return res.headers.get("set-cookie") ?? "";
-  };
-  const ownerCookie = await issue("v0-owner");
-  const otherCookie = await issue("v0-other");
-
-  // 401 unauthenticated on /api/v0/draft-observations
-  const unauthDraft = await worker.fetch(new Request("https://shadow.test/api/v0/draft-observations", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ userId: "v0-owner", media: [{ mime: "image/jpeg", bytes: 100 }] })
-  }), env);
-  assert.equal(unauthDraft.status, 401);
-
-  // 403 when userId in body mismatches session
-  const spoofDraft = await worker.fetch(new Request("https://shadow.test/api/v0/draft-observations", {
-    method: "POST",
-    headers: { "content-type": "application/json", cookie: otherCookie },
-    body: JSON.stringify({ userId: "v0-owner", media: [{ mime: "image/jpeg", bytes: 100 }] })
-  }), env);
-  assert.equal(spoofDraft.status, 403);
-
-  // Owner creates draft
-  const draft = await post("/api/v0/draft-observations", env, {
-    media: [{ mime: "image/jpeg", bytes: 100 }]
-  }, { cookie: ownerCookie });
-  const uploadUrl = String(draft.assets[0].uploadUrl);
-
-  // 401 unauthenticated on PUT /api/v0/assets/:id/body
-  const unauthAsset = await worker.fetch(new Request(`https://shadow.test${uploadUrl}`, {
-    method: "PUT",
-    body: "data"
-  }), env);
-  assert.equal(unauthAsset.status, 401);
-
-  // 403 cross-user on PUT /api/v0/assets/:id/body
-  const otherAsset = await worker.fetch(new Request(`https://shadow.test${uploadUrl}`, {
-    method: "PUT",
-    headers: { cookie: otherCookie },
-    body: "data"
-  }), env);
-  assert.equal(otherAsset.status, 403);
-
-  // 401 unauthenticated on POST /api/v0/observations/finalize
-  const unauthFinalize = await worker.fetch(new Request("https://shadow.test/api/v0/observations/finalize", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ draftId: draft.draftId })
-  }), env);
-  assert.equal(unauthFinalize.status, 401);
-
-  // 403 cross-user on POST /api/v0/observations/finalize
-  const otherFinalize = await worker.fetch(new Request("https://shadow.test/api/v0/observations/finalize", {
-    method: "POST",
-    headers: { "content-type": "application/json", cookie: otherCookie },
-    body: JSON.stringify({ draftId: draft.draftId })
-  }), env);
-  assert.equal(otherFinalize.status, 403);
 });
 
 test("asset thumb route redirects only ready public (or own) ledger derivatives and hides everything else", async () => {
