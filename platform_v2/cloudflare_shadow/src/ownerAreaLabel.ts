@@ -90,8 +90,9 @@ export function ownerAreaLabelFromNominatim(response: unknown): string | null {
   const wardPart = /区$/u.test(ward) ? ward : "";
   const finePart = fine && fine !== city && fine !== ward ? fine : "";
   const label = finePart ? (wardPart && !finePart.startsWith(wardPart) ? wardPart + finePart : finePart) : "";
-  if (!label) return wardPart && /市$/u.test(city) && !wardPart.startsWith(city) ? normalizeSafePublicAreaLabelCandidate(city + wardPart) : null;
-  return normalizeSafePublicAreaLabelCandidate(label);
+  const composed = label ? label : wardPart && /市$/u.test(city) && !wardPart.startsWith(city) ? city + wardPart : "";
+  if (!composed) return null;
+  return resolveSafePublicAreaLabel({ municipality: composed, prefecture: address.state });
 }
 
 export async function resolveAreaLabelByCoordinates(
