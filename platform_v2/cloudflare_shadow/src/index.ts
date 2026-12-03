@@ -549,8 +549,13 @@ import {
 } from "./zukanObservationCommentsAndShare";
 import {
   ZUKAN_RECORD_LINK_DONE_STYLES,
+  applyRecordLinkTargets,
   handleSaveRecordLinks,
+  normalizeExplicitPlaceId,
+  normalizeRecordLinkTargets,
   renderRecordDoneCardHtml,
+  upsertObservationPublicationRow,
+  type ApplyRecordLinkTargetsResult,
 } from "./zukanRecordLinkAndDone";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { ZUKAN_RECORD_MEMO_ONLY_STYLES, renderRecordMemoOnlyHtml } from "./zukanRecordMemoOnly";
@@ -717,6 +722,7 @@ interface LegacyObservationUpsertInput {
   locationAccuracyM?: number | null;
   note?: string | null;
   siteId?: string | null;
+  placeId?: string | null;
   siteName?: string | null;
   regionId?: string | null;
   municipality?: string | null;
@@ -747,6 +753,7 @@ interface LegacyObservationUpsertInput {
   sourcePayload?: Record<string, unknown> | null;
   dataRights?: Record<string, unknown> | null;
   visibility?: "private" | "public" | null;
+  targets?: unknown[] | null;
 }
 
 interface CompatibleWaterRecordInput {
@@ -4154,15 +4161,15 @@ export const worker = {
         await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
         for (const obsId of observationIds) {
           const obsPlaceId = explicitPlaceId ?? resolvedPlaces.get(obsId) ?? null;
-          await env.CORE_DB.prepare(
-            `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5)
-             ON CONFLICT(user_id, observation_id) DO UPDATE SET
-               place_id = COALESCE(excluded.place_id, zukan_observation_publications.place_id),
-               legacy_group_key = COALESCE(excluded.legacy_group_key, zukan_observation_publications.legacy_group_key),
-               published = 1,
-               updated_at = excluded.updated_at`
-          ).bind(session.userId, obsId, obsPlaceId, groupKey || null, now).run();
+          await upsertObservationPublicationRow(env.CORE_DB, {
+            userId: session.userId,
+            observationId: obsId,
+            placeId: obsPlaceId,
+            legacyGroupKey: groupKey || null,
+            published: 1,
+            updatedAt: now,
+            ensureTable: false,
+          });
         }
         const placeId = explicitPlaceId ?? (observationIds.length === 1 ? resolvedPlaces.get(observationIds[0]!) ?? null : null);
         return json({ ok: true, published: true, groupKey, placeId, observationIds }, 200, { "cache-control": "no-store" });
@@ -4192,13 +4199,15 @@ export const worker = {
         const now = Date.now();
         await env.CORE_DB.prepare(ZUKAN_OBSERVATION_PUBLICATIONS_CREATE_SQL).run();
         for (const obsId of observationIds) {
-          await env.CORE_DB.prepare(
-            `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
-             VALUES (?1, ?2, NULL, ?3, 0, ?4)
-             ON CONFLICT(user_id, observation_id) DO UPDATE SET
-               published = 0,
-               updated_at = excluded.updated_at`
-          ).bind(session.userId, obsId, groupKey || null, now).run();
+          await upsertObservationPublicationRow(env.CORE_DB, {
+            userId: session.userId,
+            observationId: obsId,
+            placeId: null,
+            legacyGroupKey: groupKey || null,
+            published: 0,
+            updatedAt: now,
+            ensureTable: false,
+          });
         }
         if (groupKey) {
           if (observationIds.length === 0) {
@@ -4216,13 +4225,15 @@ export const worker = {
                 if (Array.isArray(parsed)) {
                   for (const item of parsed) {
                     if (typeof item === "string" && item.trim()) {
-                      await env.CORE_DB.prepare(
-                        `INSERT INTO zukan_observation_publications (user_id, observation_id, place_id, legacy_group_key, published, updated_at)
-                         VALUES (?1, ?2, NULL, ?3, 0, ?4)
-                         ON CONFLICT(user_id, observation_id) DO UPDATE SET
-                           published = 0,
-                           updated_at = excluded.updated_at`
-                      ).bind(session.userId, item.trim(), groupKey, now).run();
+                      await upsertObservationPublicationRow(env.CORE_DB, {
+                        userId: session.userId,
+                        observationId: item.trim(),
+                        placeId: null,
+                        legacyGroupKey: groupKey,
+                        published: 0,
+                        updatedAt: now,
+                        ensureTable: false,
+                      });
                     }
                   }
                 }
@@ -6014,11 +6025,13 @@ export const worker = {
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/record/links") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env);
         if (!session || session.banned) {
           return json({ ok: false, error: "unauthorized" }, 401);
         }
-        return handleSaveRecordLinks(request, session.userId, env.OBS_DB, env.CORE_DB);
+        return handleSaveRecordLinks(request, session.userId, env);
       }
 
       const hideObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/hide$/);
@@ -31378,6 +31391,7 @@ function buildLegacyCompatibleObservationResponse(input: {
   publicOutcome?: "public" | "private" | "held";
   placeMemory?: unknown;
   placeMemorySample?: unknown;
+  linkResult?: ApplyRecordLinkTargetsResult | null;
 }, source: LegacyObservationUpsertInput) {
   return {
     ok: true,
@@ -31386,6 +31400,7 @@ function buildLegacyCompatibleObservationResponse(input: {
     occurrenceIds: input.occurrenceIds,
     placeId: input.placeId,
     publicOutcome: input.publicOutcome ?? "private",
+    ...(input.linkResult ? { linkResult: input.linkResult } : {}),
     impact: {
       placeName: input.placeName,
       visitCount: 1,
@@ -31500,6 +31515,11 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   assertNonEmpty(input.observedAt, "observedAt");
   assertLegacyObservedAtBounds(input.observedAt);
 
+  const explicitTargets = normalizeRecordLinkTargets(input.targets ?? input.sourcePayload?.targets);
+  const hasExplicitTargets = explicitTargets.length > 0;
+  const wantsPlaceZukan = explicitTargets.includes("place_zukan");
+  const wantsEvent = explicitTargets.includes("event");
+  const wantsPublicRoute = !hasExplicitTargets || wantsPlaceZukan;
   const requestedObservationId = normalizeOptionalId(input.observationId);
   if (requestedObservationId) {
     const existingObservation = await env.OBS_DB.prepare(
@@ -31561,7 +31581,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
       const existingObs = await env.OBS_DB.prepare(
         "SELECT visibility FROM observations WHERE observation_id = ? LIMIT 1"
       ).bind(visitId).first<{ visibility: string }>().catch(() => null);
-      const replayPublicOutcome = await resolvePublicOutcomeForObservation(env, visitId, existingObs?.visibility ?? (input.visibility === "private" || locationUnset ? "private" : "public"));
+      const replayPublicOutcome = await resolvePublicOutcomeForObservation(env, visitId, existingObs?.visibility ?? (!wantsPublicRoute || input.visibility === "private" || locationUnset ? "private" : "public"));
       return json(buildLegacyCompatibleObservationResponse({
         visitId,
         occurrenceId,
@@ -31640,8 +31660,8 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     ?? normalizeOptionalText(input.municipality)
     ?? normalizeOptionalText(input.prefecture)
     ?? "unknown place";
-  const placeId = normalizeOptionalId(input.siteId) ?? `place:${publicCell}`;
-  const visibility = input.visibility === "private" || locationUnset ? "private" : "public";
+  const placeId = normalizeOptionalId(input.siteId) ?? normalizeOptionalId(input.placeId) ?? `place:${publicCell}`;
+  const visibility = !wantsPublicRoute || input.visibility === "private" || locationUnset ? "private" : "public";
   const publicAreaLabel = visibility === "public" && locationShareMode !== "hidden"
     ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input)))
     : null;
@@ -31910,12 +31930,14 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
 
   const registrationBridge = await claimObservationEventRegistrationBridge(request, env, input, authenticatedSession);
   await recordObservationEventRegistrationBridgeMetric(env, registrationBridge);
-  await hookLegacyObservationToEventNative(env, input, {
-    visitId,
-    occurrenceId,
-    occurrenceIds,
-    taxonLabel
-  });
+  if (!hasExplicitTargets || wantsEvent) {
+    await hookLegacyObservationToEventNative(env, input, {
+      visitId,
+      occurrenceId,
+      occurrenceIds,
+      taxonLabel
+    });
+  }
 
   if (visibility === "public") {
     await refreshPublicReadmodel(visitId, env);
@@ -31924,6 +31946,34 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     await deletePublicReadmodelRow(visitId, env);
   }
   const publicOutcome = await resolvePublicOutcomeForObservation(env, visitId, visibility);
+  let linkResult: ApplyRecordLinkTargetsResult | null = null;
+  if (hasExplicitTargets) {
+    const explicitPlaceId = [
+      input.placeId,
+      input.siteId,
+      input.sourcePayload?.placeId,
+      input.sourcePayload?.place_id,
+      input.sourcePayload?.place_id_hint,
+    ].map((value) => normalizeExplicitPlaceId(value)).find((value): value is string => Boolean(value)) ?? null;
+    const explicitEventCode = normalizeOptionalText(input.eventCode)
+      ?? normalizeOptionalText(input.sourcePayload?.eventCode)
+      ?? normalizeOptionalText(input.sourcePayload?.event_code);
+    const explicitEventSessionId = normalizeOptionalText(input.eventSessionId)
+      ?? normalizeOptionalText(input.sourcePayload?.eventSessionId)
+      ?? normalizeOptionalText(input.sourcePayload?.event_session_id);
+    linkResult = await applyRecordLinkTargets(env, {
+      userId: input.userId,
+      observationId: visitId,
+      observedAt: input.observedAt,
+      targets: explicitTargets,
+      explicitPlaceId,
+      eventCode: explicitEventCode,
+      eventSessionId: explicitEventSessionId,
+      allowPlacePublication: publicOutcome === "public",
+      placeBlockedReason: visibility !== "public" ? "not_public" : "safety_gate_held",
+      writeMineOnlyPublicationRow: false,
+    });
+  }
   if (publicOutcome !== "public") {
     if (publicOutcome === "private") {
       await clearObservationPublicAreaLabel(visitId, env);
@@ -31933,7 +31983,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
       visitId,
       occurrenceId,
       ownerUserId: input.userId,
-      placeId,
+      placeId: linkResult?.placeId ?? placeId,
       fieldId: civicContext?.fieldId ?? null,
       regionId: normalizeOptionalText(input.regionId ?? input.sourcePayload?.region_id ?? input.sourcePayload?.regionId),
       prefecture: normalizeOptionalText(input.prefecture),
@@ -31963,7 +32013,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     visitId,
     occurrenceId,
     occurrenceIds,
-    placeId,
+    placeId: linkResult?.placeId ?? placeId,
     placeName,
     taxonLabel,
     clientSubmissionId,
@@ -31971,6 +32021,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
     publicOutcome,
     placeMemory: placeMemory.result,
     placeMemorySample: placeMemory.sample,
+    linkResult,
   }, input), 201, await observationEventRegistrationBridgeResponseHeaders(registrationBridge));
   } catch (error) {
     if (clientSubmissionId && idempotencyFingerprint && !observationBatchIssued) {
