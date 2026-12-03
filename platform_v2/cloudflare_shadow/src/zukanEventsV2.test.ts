@@ -315,3 +315,17 @@ test("events list empty state points to everyone's public records, not the perso
   assert.match(html, /href="\/ja\/records\?view=public"[^>]*>みんなの記録を見る</);
   assert.doesNotMatch(html, /href="\/ja\/library"[^>]*>みんなの記録を見る</);
 });
+
+test("detail accepts omitted 5th argument and deps object without regression", async (t) => {
+  const { db, coreDb, env } = fixture(t);
+  const noDeps = await handleEventsV2Detail("pa", "ja", null, db);
+  assert.equal(noDeps.status, 200);
+  const noDepsHtml = await noDeps.text();
+  assert.match(noDepsHtml, /先月の朝市/);
+  assert.match(noDepsHtml, /data-event-after="1"/);
+  assert.doesNotMatch(noDepsHtml, /data-event-notebooks="1"/);
+
+  const withDeps = await handleEventsV2Detail("up2", "ja", memberSession("u9"), db, { coreDb, env });
+  assert.equal(withDeps.status, 200);
+  assert.match(await withDeps.text(), /二つ目の朝市/);
+});

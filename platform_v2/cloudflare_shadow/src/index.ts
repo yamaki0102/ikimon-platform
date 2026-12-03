@@ -121,6 +121,11 @@ import {
   handleFieldNotebookWithdraw,
 } from "./fieldNotebooks";
 import {
+  handleEventFieldNotebooksPage,
+  handleFieldNotebookDetailPage,
+  handleFieldNotebookNewPage,
+} from "./fieldNotebookPages";
+import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
@@ -4942,7 +4947,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventPreMatch?.[2]) {
         const viewLang = (eventPreMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventPreAndPcRoute(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB);
       }
 
@@ -4957,7 +4962,7 @@ export const worker = {
         const viewLang = (eventDayAlbumTakeMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const view = eventDayAlbumTakeMatch[3] as "day" | "album" | "take";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventDayAlbumTakeRoute(decodeURIComponent(eventDayAlbumTakeMatch[2]), view, viewLang, session, env.OBS_DB);
       }
 
@@ -5249,6 +5254,38 @@ export const worker = {
         return handleEventFieldNotebooksList(request, session, env.OBS_DB, decodeURIComponent(eventNotebooksMatch[1]), env.CORE_DB);
       }
 
+      const eventNotebooksNewPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/notebooks\/new$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventNotebooksNewPageMatch?.[2]) {
+        const viewLang = (eventNotebooksNewPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookNewPage(decodeURIComponent(eventNotebooksNewPageMatch[2]), viewLang, session, env.OBS_DB, url);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const eventNotebooksListPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/notebooks$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventNotebooksListPageMatch?.[2]) {
+        const viewLang = (eventNotebooksListPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleEventFieldNotebooksPage(decodeURIComponent(eventNotebooksListPageMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const notebookNewPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/notebooks\/new$/);
+      if ((request.method === "GET" || request.method === "HEAD") && notebookNewPageMatch) {
+        const viewLang = (notebookNewPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookNewPage(null, viewLang, session, env.OBS_DB, url);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const notebookDetailPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/notebooks\/([^/]+)$/);
+      if ((request.method === "GET" || request.method === "HEAD") && notebookDetailPageMatch?.[2]) {
+        const viewLang = (notebookDetailPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookDetailPage(decodeURIComponent(notebookDetailPageMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
       const accountSettingsDetailMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/settings\/(edit|notifications|account)$/);
       if ((request.method === "GET" || request.method === "HEAD") && accountSettingsDetailMatch?.[2]) {
         const viewLang = (accountSettingsDetailMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
@@ -5291,7 +5328,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventDetailsMatch?.[2]) {
         const viewLang = (eventDetailsMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventDetailsRoute(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB);
       }
 
