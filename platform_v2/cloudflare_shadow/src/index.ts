@@ -27843,7 +27843,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const editAndCorrectionHtml = !observationCorrectionOn(env, session) ? "" : renderObservationEditAndCorrectionHtml({
         observationId: detail.visitId,
         lang: recordLang,
-        isOwner: Boolean(session && !session.banned && detail.visibility !== "public"),
+        isOwner: observationFirst.detail.owner,
         currentNote: detail.note ?? null,
         currentTaxon: detail.displayName,
         history: correctionHistory,
@@ -27851,11 +27851,11 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const detailEvidenceHtml = renderObservationDetailEvidenceHtml(
         buildObservationDetailEvidence({
           observationId: detail.visitId,
-          isOwner: Boolean(session && !session.banned && detail.visibility !== "public"),
+          isOwner: observationFirst.detail.owner,
           observedAt: detail.observedAt || null,
           placeId: detail.placeName || null,
           locationPrecision: detail.publicLocation?.label ? "public_label" : "grid",
-          hasScrubbedAsset: media.length > 0,
+          expertConfirmed: expertComments.length > 0,
         }),
         recordLang
       );
