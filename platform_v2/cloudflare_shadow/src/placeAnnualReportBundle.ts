@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { listPublicFieldNotebooksForPlace } from "./fieldNotebooks";
 
 export const PLACE_STEWARDSHIP_LOGS_CREATE_SQL = `
 CREATE TABLE IF NOT EXISTS place_stewardship_logs (
@@ -40,6 +41,16 @@ export type PlaceAnnualArchiveItem = {
   sourceImageUrl: string;
 };
 
+export type PlaceAnnualNotebookItem = {
+  entryId: string;
+  observedYear: number;
+  observedDate: string;
+  datePrecision: "day" | "month" | "year";
+  notebookTitle: string;
+  provenanceLine: string;
+  species: string[];
+};
+
 export type PlaceAnnualReportData = {
   placeId: string;
   placeName: string;
@@ -48,11 +59,13 @@ export type PlaceAnnualReportData = {
   observations: PlaceAnnualObservationItem[];
   stewardship: PlaceAnnualStewardshipItem[];
   archives: PlaceAnnualArchiveItem[];
+  notebooks?: PlaceAnnualNotebookItem[];
   totals: {
     observationCount: number;
     stewardshipSessions: number;
     stewardshipHours: number;
     archiveCount: number;
+    notebookCount?: number;
   };
 };
 
@@ -144,7 +157,7 @@ export async function loadPlaceAnnualReportData(
     const arRows = await env.CORE_DB.prepare(
       `SELECT page_id, observed_year, observed_date, place_name, species_json, source_image_url
        FROM paper_archive_pages
-       WHERE place_id = ?1 AND publish_status = 'published'
+       WHERE place_id = ?1 AND publish_status = 'published' AND face_redacted = 1
        ORDER BY observed_year DESC, observed_date DESC LIMIT 100`
     ).bind(placeId).all<{
       page_id: string;
@@ -168,6 +181,22 @@ export async function loadPlaceAnnualReportData(
     }
   } catch {}
 
+  const notebooks: PlaceAnnualNotebookItem[] = [];
+  try {
+    const entries = await listPublicFieldNotebooksForPlace(env.OBS_DB, placeId, { lang: "ja", coreDb: env.CORE_DB, limit: 100 });
+    for (const entry of entries) {
+      notebooks.push({
+        entryId: entry.entryId,
+        observedYear: entry.observedYear,
+        observedDate: entry.observedDate,
+        datePrecision: entry.datePrecision,
+        notebookTitle: entry.notebookTitle,
+        provenanceLine: entry.provenanceLine,
+        species: entry.speciesList,
+      });
+    }
+  } catch {}
+
   return {
     placeId,
     placeName,
@@ -176,11 +205,13 @@ export async function loadPlaceAnnualReportData(
     observations,
     stewardship,
     archives,
+    notebooks,
     totals: {
       observationCount: observations.length,
       stewardshipSessions: stewardship.reduce((sum, s) => sum + s.sessionCount, 0),
       stewardshipHours: Math.round(stewardship.reduce((sum, s) => sum + s.hours, 0) * 10) / 10,
-      archiveCount: archives.length
+      archiveCount: archives.length,
+      notebookCount: notebooks.length
     }
   };
 }
@@ -242,6 +273,9 @@ export function renderPlaceAnnualReportHtml(report: PlaceAnnualReportData): stri
       ${report.archives.length > 0 ? `<table><thead><tr><th>年・日付</th><th>場所</th><th>生きもの</th></tr></thead><tbody>
         ${report.archives.map((a) => `<tr><td>${a.observedYear}年（${escapeHtml(a.observedDate)}）</td><td>${escapeHtml(a.placeName)}</td><td>${escapeHtml(a.species.join("、"))}</td></tr>`).join("")}
       </tbody></table>` : `<p>取り込んだ過去資料はまだありません。</p>`}
+      ${(report.notebooks ?? []).length > 0 ? `<table data-place-annual-notebooks="1"><thead><tr><th>年・日付</th><th>出どころ</th><th>生きもの</th></tr></thead><tbody>
+        ${(report.notebooks ?? []).map((n) => `<tr data-place-notebook-entry="${escapeHtml(n.entryId)}"><td>${n.observedYear}年（${escapeHtml(n.observedDate)}）</td><td>${escapeHtml(n.provenanceLine)}</td><td>${escapeHtml(n.species.join("、"))}</td></tr>`).join("")}
+      </tbody></table>` : ""}
     </section>
   </main>
 </body>

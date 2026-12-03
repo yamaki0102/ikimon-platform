@@ -120,14 +120,21 @@ import {
   handleFieldNotebookPagePrivacyVerify,
   handleFieldNotebookPageRemove,
   handleFieldNotebookPublicationUpdate,
+  handleFieldNotebookObservationLinkCreate,
+  handleFieldNotebookObservationLinkRemove,
+  handleFieldNotebookObservationLinksList,
+  handleFieldNotebooksImport,
   handleFieldNotebooksMineList,
   handleFieldNotebookUpdate,
   handleFieldNotebookWithdraw,
+  handlePlaceFieldNotebooksList,
+  listPublicFieldNotebooksForPlace,
 } from "./fieldNotebooks";
 import {
   handleEventFieldNotebooksPage,
   handleFieldNotebookDetailPage,
   handleFieldNotebookNewPage,
+  renderPlaceFieldNotebookTimelineHtml,
 } from "./fieldNotebookPages";
 import {
   handleMyRecordsApi,
@@ -2819,9 +2826,10 @@ async function getGlobalPlaceDetailPage(
   const confirmedPlaceSpecies = lang === "ja" && speciesReaderLayerOn(env, session)
     ? (profile.recentRecords ?? []).filter((r) => r.identificationStatus === "confirmed" && r.displayName).map((r) => r.displayName!)
     : [];
-  const [placeUsages, paperPages, fp, speciesLayers, shopPerkData] = await Promise.all([
+  const [placeUsages, paperPages, notebookEntries, fp, speciesLayers, shopPerkData] = await Promise.all([
     listNocosilOutcomeUsagesForPlace(env, canonicalPlaceId),
     listPublishedPaperArchivesForPlace(env, canonicalPlaceId),
+    listPublicFieldNotebooksForPlace(env.OBS_DB, canonicalPlaceId, { lang, coreDb: env.CORE_DB }).catch(() => []),
     listFixedPointsAndRecordsForPlace(env, canonicalPlaceId),
     confirmedPlaceSpecies.length > 0 ? loadSpeciesReaderLayersForPlace(env.OBS_DB, confirmedPlaceSpecies).catch(() => []) : Promise.resolve([]),
     loadShopPlacePerkSectionData(env, canonicalPlaceId, session).catch(() => null),
@@ -2870,6 +2878,7 @@ async function getGlobalPlaceDetailPage(
     nocosilUsageHtml: renderNocosilOutcomeUsageHtml(placeUsages),
     fixedPointTimelineHtml,
     paperArchiveTimelineHtml: renderPaperArchiveTimelineHtml(paperPages),
+    fieldNotebookTimelineHtml: renderPlaceFieldNotebookTimelineHtml(notebookEntries, lang),
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
@@ -5258,6 +5267,13 @@ export const worker = {
         return handleFieldNotebookCreate(request, session, env.OBS_DB, env.CORE_DB);
       }
 
+      if (request.method === "POST" && url.pathname === "/api/v1/notebooks/import") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebooksImport(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
       if (request.method === "GET" && url.pathname === "/api/v1/notebooks/mine") {
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleFieldNotebooksMineList(request, session, env.OBS_DB, env.CORE_DB);
@@ -5332,6 +5348,32 @@ export const worker = {
         return handleFieldNotebookWithdraw(request, session, env.OBS_DB, decodeURIComponent(notebookWithdrawMatch[1]));
       }
 
+      const notebookObservationLinkItemMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/observation-links\/([^/]+)$/);
+      if (request.method === "DELETE" && notebookObservationLinkItemMatch?.[1] && notebookObservationLinkItemMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookObservationLinkRemove(
+          request,
+          session,
+          env.OBS_DB,
+          decodeURIComponent(notebookObservationLinkItemMatch[1]),
+          decodeURIComponent(notebookObservationLinkItemMatch[2])
+        );
+      }
+
+      const notebookObservationLinksMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/observation-links$/);
+      if (request.method === "POST" && notebookObservationLinksMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookObservationLinkCreate(request, session, env.OBS_DB, decodeURIComponent(notebookObservationLinksMatch[1]));
+      }
+      if (request.method === "GET" && notebookObservationLinksMatch?.[1]) {
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookObservationLinksList(request, session, env.OBS_DB, decodeURIComponent(notebookObservationLinksMatch[1]));
+      }
+
       const notebookEntryMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)$/);
       if (request.method === "PATCH" && notebookEntryMatch?.[1]) {
         const sameOriginError = assertSameOriginRequest(request);
@@ -5342,6 +5384,11 @@ export const worker = {
       if (request.method === "GET" && notebookEntryMatch?.[1]) {
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleFieldNotebookGet(request, session, env.OBS_DB, decodeURIComponent(notebookEntryMatch[1]), env.CORE_DB);
+      }
+
+      const placeNotebooksMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/notebooks$/);
+      if (request.method === "GET" && placeNotebooksMatch?.[1]) {
+        return handlePlaceFieldNotebooksList(request, env.OBS_DB, decodeURIComponent(placeNotebooksMatch[1]), env.CORE_DB);
       }
 
       const eventNotebooksMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/notebooks$/);

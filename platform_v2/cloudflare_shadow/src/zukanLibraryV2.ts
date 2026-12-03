@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { loadOwnFieldNotebookEntries, type FieldNotebookEntryView } from "./fieldNotebooks";
 import { loadOwnerAreaLabels } from "./ownerAreaLabel";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { sizedImgAttrs } from "./derivedImageUrl";
@@ -47,6 +48,20 @@ export type LibraryV2VisitAudio = {
   timeLabel: string;
 };
 
+export type LibraryV2VisitNotebook = {
+  entryId: string;
+  notebookTitle: string;
+  provenanceLine: string;
+  observedDate: string;
+  datePrecision: FieldNotebookEntryView["datePrecision"];
+  eventSessionId: string | null;
+  placeId: string | null;
+  speciesList: string[];
+  publicationState: FieldNotebookEntryView["publicationState"];
+  visibilityScope: FieldNotebookEntryView["visibilityScope"];
+  isDraft: boolean;
+};
+
 export type LibraryV2Visit = {
   visitKey: string;
   dateDay: string;
@@ -68,6 +83,8 @@ export type LibraryV2Visit = {
   isPublic: boolean;
   zukanPublished: boolean;
   matchedByCandidate: boolean;
+  notebooks?: LibraryV2VisitNotebook[];
+  notebookOnly?: boolean;
 };
 
 export type LibrarySort = "new" | "old";
@@ -1057,6 +1074,38 @@ const OBS_SELECT_SQL = `SELECT o.observation_id,
 
 const SEARCH_SQL_CAP = 1000;
 
+function toLibraryV2VisitNotebook(entry: FieldNotebookEntryView): LibraryV2VisitNotebook {
+  return {
+    entryId: entry.entryId,
+    notebookTitle: entry.notebookTitle,
+    provenanceLine: entry.provenanceLine,
+    observedDate: entry.observedDate,
+    datePrecision: entry.datePrecision,
+    eventSessionId: entry.eventSessionId,
+    placeId: entry.placeId,
+    speciesList: entry.speciesList,
+    publicationState: entry.publicationState,
+    visibilityScope: entry.visibilityScope,
+    isDraft: entry.publicationState === "draft",
+  };
+}
+
+function matchNotebookToVisit(entry: FieldNotebookEntryView, visits: readonly LibraryV2Visit[]): LibraryV2Visit | undefined {
+  const dayPrecise = entry.datePrecision === "day";
+  return (entry.eventSessionId ? visits.find((v) => v.eventParticipation?.sessionId === entry.eventSessionId) : undefined)
+    ?? (entry.visitHintKey ? visits.find((v) => v.visitKey === entry.visitHintKey) : undefined)
+    ?? (dayPrecise && entry.placeId ? visits.find((v) => v.dateDay === entry.observedDate && v.placeId === entry.placeId) : undefined)
+    ?? (dayPrecise ? visits.find((v) => v.dateDay === entry.observedDate) : undefined);
+}
+
+function notebookDateLabel(entry: FieldNotebookEntryView, dayLabel: string): string {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(entry.observedDate);
+  if (!m) return dayLabel;
+  if (entry.datePrecision === "year") return `${Number(m[1])}年`;
+  if (entry.datePrecision === "month") return `${Number(m[1])}年${Number(m[2])}月`;
+  return dayLabel;
+}
+
 export async function loadUserLibraryV2Data(
   env: Env,
   userId: string,
@@ -1323,6 +1372,36 @@ export async function loadUserLibraryV2Data(
       isPublic: false, zukanPublished: false, matchedByCandidate: false,
     });
   }
+  const notebookEntries = await loadOwnFieldNotebookEntries(env.OBS_DB, userId, { coreDb: env.CORE_DB, limit: 1000 })
+    .catch(() => [] as FieldNotebookEntryView[]);
+  const notebookTextsByVisit = new Map<string, string[]>();
+  const existingVisits = [...allVisits];
+  for (const entry of notebookEntries) {
+    const notebook = toLibraryV2VisitNotebook(entry);
+    const target = matchNotebookToVisit(entry, existingVisits);
+    const texts = [entry.notebookTitle, entry.placeNameSnapshot, entry.bodyText, ...entry.speciesList].filter(Boolean);
+    if (target) {
+      (target.notebooks ??= []).push(notebook);
+      notebookTextsByVisit.set(target.visitKey, [...(notebookTextsByVisit.get(target.visitKey) ?? []), ...texts]);
+      continue;
+    }
+    const anchorMs = Date.parse(`${entry.observedDate}T12:00:00+09:00`);
+    if (!Number.isFinite(anchorMs)) continue;
+    const anchorIso = new Date(anchorMs).toISOString();
+    if (!isSearchMode && cursor && (asc ? anchorIso <= cursor.observedAt : anchorIso >= cursor.observedAt)) continue;
+    if (!isSearchMode && nextCursor && lastRow && (asc ? anchorIso > lastRow.observed_at : anchorIso < lastRow.observed_at)) continue;
+    const visitKey = `${entry.observedDate}__nbk_${entry.entryId}`;
+    notebookTextsByVisit.set(visitKey, texts);
+    allVisits.push({
+      visitKey, dateDay: entry.observedDate, dateLabel: notebookDateLabel(entry, jstWallParts(anchorIso).label),
+      timeRangeLabel: entry.observedTimeLabel, headingTitle: entry.notebookTitle,
+      placeId: entry.placeId, placeName: entry.placeNameSnapshot, areaLabel: entry.placeNameSnapshot,
+      startedAt: anchorIso, endedAt: anchorIso, observationIds: [], zukanEligibleObservationIds: [],
+      photos: [], videos: [], audios: [], report: null, eventParticipation: null,
+      isPublic: false, zukanPublished: false, matchedByCandidate: false,
+      notebooks: [notebook], notebookOnly: true,
+    });
+  }
   allVisits.sort((a, b) => (asc ? 1 : -1) * (Date.parse(a.endedAt) - Date.parse(b.endedAt)));
   if (!isSearchMode) {
     // Observation-backed pages retain their existing cursor contract. With no
@@ -1339,8 +1418,9 @@ export async function loadUserLibraryV2Data(
   const visitExtraTexts = new Map<string, string[]>();
   const visitTextsNoAi = new Map<string, string[]>();
   for (const v of allVisits) {
-    visitExtraTexts.set(v.visitKey, v.observationIds.flatMap((id) => obsExtraTextById.get(id) ?? []));
-    visitTextsNoAi.set(v.visitKey, v.observationIds.flatMap((id) => obsExtraTextNoAiById.get(id) ?? []));
+    const notebookTexts = notebookTextsByVisit.get(v.visitKey) ?? [];
+    visitExtraTexts.set(v.visitKey, [...v.observationIds.flatMap((id) => obsExtraTextById.get(id) ?? []), ...notebookTexts]);
+    visitTextsNoAi.set(v.visitKey, [...v.observationIds.flatMap((id) => obsExtraTextNoAiById.get(id) ?? []), ...notebookTexts]);
   }
   const filtered = filterLibraryV2Visits(allVisits, trimmedQuery, visitExtraTexts, options.nowMs);
   const noAiVisits = allVisits.map((v) => ({ ...v, audios: v.audios.map((a) => (aiOnlyAudioIds.has(a.observationId) ? { ...a, title: "" } : a)) }));
