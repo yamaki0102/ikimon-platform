@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import { handleEventsV2Detail, handleEventsV2List, parseEventsV2Schedule } from "./zukanEventsV2";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 
-function sqliteObsDb(sqlite: DatabaseSync): Env["OBS_DB"] {
+function sqliteD1(sqlite: DatabaseSync): Env["OBS_DB"] {
   return {
     prepare(query: string) {
       let values: unknown[] = [];
@@ -27,7 +28,11 @@ const day = (offsetDays: number, hour = 9) => {
 
 function fixture(t: test.TestContext, empty = false) {
   const sqlite = new DatabaseSync(":memory:");
-  t.after(() => sqlite.close());
+  const coreSqlite = new DatabaseSync(":memory:");
+  t.after(() => {
+    sqlite.close();
+    coreSqlite.close();
+  });
   sqlite.exec(`
     CREATE TABLE observation_event_sessions (
       session_id TEXT PRIMARY KEY, legacy_event_id TEXT, event_code TEXT UNIQUE, title TEXT NOT NULL DEFAULT '',
@@ -44,9 +49,17 @@ function fixture(t: test.TestContext, empty = false) {
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0);
     CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, processing_state TEXT, uploaded_at TEXT, mime TEXT, public_derivative_key TEXT);
+    CREATE TABLE zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0);
     INSERT INTO places VALUES ('pl1', 'みなと通り');
   `);
-  if (empty) return sqliteObsDb(sqlite);
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0107_event_hosts.sql", import.meta.url), "utf8"));
+  coreSqlite.exec(`
+    CREATE TABLE auth_users (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, banned INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, profile_bio TEXT, avatar_object_key TEXT, avatar_sha256 TEXT);
+  `);
+  coreSqlite.exec(readFileSync(new URL("../migrations/core/0030_event_host_profiles_and_qualifications.sql", import.meta.url), "utf8"));
+  const stores = { db: sqliteD1(sqlite), coreDb: sqliteD1(coreSqlite), sqlite, coreSqlite };
+  if (empty) return stores;
   const ev = sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, location_lat, location_lng, started_at, ended_at, config_json, field_id) VALUES (?,?,?,?,?,?,?,?,?,?)");
   const cfg = JSON.stringify({ meetingPoint: "北口 7:50", bring: "買い物袋・飲み物", nearestStation: "浜松駅", parking: "公園の駐車場（無料）", cautions: "足元に注意", capacity: 15, eventKind: "観察会", schedule: ["8:00 集合", { time: "8:30", title: "朝市を歩く" }] });
   ev.run("up2", "c-up2", "二つ目の朝市", "org", 35.0, 139.0, day(10), day(10, 11), cfg, "pl1");
@@ -67,8 +80,78 @@ function fixture(t: test.TestContext, empty = false) {
   obs.run("o1", "u1", "public"); obs.run("o4", "u1", "public"); obs.run("o5", "u2", "public");
   const asset = sqlite.prepare("INSERT INTO asset_ledger VALUES (?,?, 'uploaded', '2026-01-01', 'image/jpeg', ?)");
   asset.run("a1", "o1", "derivatives/o1.jpg"); asset.run("a4", "o4", "derivatives/o4.jpg"); asset.run("a5", "o5", "derivatives/o4.jpg");
-  return sqliteObsDb(sqlite);
+  return stores;
 }
+
+function hostFixture(t: test.TestContext, show: 0 | 1) {
+  const stores = fixture(t);
+  const { sqlite, coreSqlite } = stores;
+  sqlite.exec(`
+    UPDATE observation_event_sessions SET config_json = json_set(config_json, '$.organizerName', 'みどりの会') WHERE session_id IN ('up2', 'td', 'pa');
+    INSERT INTO observation_event_hosts (host_id, session_id, user_id, host_role, role_label, consent_status, added_by_user_id) VALUES
+      ('host-org', 'up2', 'org', 'organizer', '', 'accepted', 'org'),
+      ('host-guide', 'up2', 'guide', 'guide', '野鳥担当', 'accepted', 'org'),
+      ('host-invited', 'up2', 'invited', 'guide', '', 'invited', 'org');
+    INSERT INTO zukan_profile_visibility VALUES ('guide', ${show});
+  `);
+  coreSqlite.exec(`
+    INSERT INTO auth_users (user_id, display_name) VALUES ('org', 'もり'), ('guide', '別の表示名'), ('invited', '未同意の案内人');
+    INSERT INTO user_profiles VALUES ('guide', 'カワセミ', '川辺の野鳥を紹介します', 'avatars/guide.png', 'abcdef0123456789');
+    INSERT INTO user_public_profile_prefs (user_id, show_avatar_on_events, show_bio_on_events, show_qualifications_on_events) VALUES ('guide', ${show}, ${show}, ${show});
+    INSERT INTO user_qualifications (qualification_id, user_id, title, issuer_name, verification_status, show_on_events) VALUES
+      ('q-verified', 'guide', '自然観察指導員', '自然観察協会', 'verified', 1),
+      ('q-pending', 'guide', '未確認の資格', '自然観察協会', 'pending', 1);
+  `);
+  return stores;
+}
+
+test("detail hosts: public guide details follow facts and precede participation", async (t) => {
+  const { db, coreDb } = hostFixture(t, 1);
+  const html = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb)).text();
+  assert.match(html, /data-event-facts="1"[\s\S]*?<\/dl><\/section><section[^>]*data-event-hosts="1"/);
+  assert.match(html, /<h2>主催：みどりの会<\/h2>[\s\S]*?<strong>もり<\/strong>[\s\S]*?<h2 class="zev-host-guides">案内する人<\/h2>/);
+  assert.match(html, /<img[^>]+src="\/api\/v1\/events\/up2\/hosts\/host-guide\/avatar\?v=abcdef01"/);
+  assert.match(html, /<a href="\/ja\/u\/guide">カワセミ<\/a>[\s\S]*?野鳥担当/);
+  assert.match(html, /✓<\/span> 自然観察指導員<\/strong><small[^>]*>自然観察協会 ・ 確認済み<\/small>/);
+  assert.match(html, /川辺の野鳥を紹介します/);
+  assert.doesNotMatch(html, /<dt>主催<\/dt>|未同意の案内人|別の表示名|未確認の資格/);
+  assert.ok(html.indexOf('data-event-hosts="1"') < html.indexOf('data-event-cta="join"'));
+
+  const english = await (await handleEventsV2Detail("up2", "en", null, db, coreDb)).text();
+  assert.match(english, /Organizer: みどりの会[\s\S]*?<h2 class="zev-host-guides">Guides<\/h2>[\s\S]*?href="\/en\/u\/guide"[\s\S]*?自然観察協会 · Verified/);
+  for (const id of ["td", "pa"]) {
+    const otherPhase = await (await handleEventsV2Detail(id, "ja", null, db, coreDb)).text();
+    assert.match(otherPhase, /data-event-facts="1"[\s\S]*?<\/dl><\/section><section[^>]*data-event-hosts="1">\s*<h2>主催：みどりの会<\/h2>/);
+    assert.doesNotMatch(otherPhase, /<dt>主催<\/dt>|zev-host-guides">/);
+  }
+});
+
+test("detail hosts: disabled profile fields do not appear", async (t) => {
+  const { db, coreDb } = hostFixture(t, 0);
+  const html = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb)).text();
+  assert.match(html, /<span class="zev-host-avatar" aria-hidden="true">カ<\/span>/);
+  assert.match(html, /<strong>カワセミ<\/strong>/);
+  assert.doesNotMatch(html, /<img class="zev-host-avatar"|\/u\/guide|自然観察指導員|確認済み|川辺の野鳥を紹介します/);
+});
+
+test("detail hosts: empty results preserve the legacy organizer fact", async (t) => {
+  const { db, coreDb, sqlite } = fixture(t);
+  const empty = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb)).text();
+  assert.doesNotMatch(empty, /data-event-hosts="1"|<dt>主催<\/dt>/);
+
+  sqlite.exec(`UPDATE observation_event_sessions SET config_json = '{"organizerName":"従来の主催者"}' WHERE session_id = 'up2'`);
+  const withoutHostResult: Env["OBS_DB"] = {
+    ...db,
+    prepare(query) {
+      // The detail query still reads the legacy label while the independent hosts read is unavailable.
+      if (query.startsWith("SELECT config_json FROM observation_event_sessions")) throw new Error("hosts config unavailable");
+      return db.prepare(query);
+    },
+  };
+  const legacy = await (await handleEventsV2Detail("up2", "ja", null, withoutHostResult, coreDb)).text();
+  assert.match(legacy, /<dt>主催<\/dt><dd>従来の主催者<\/dd>/);
+  assert.doesNotMatch(legacy, /data-event-hosts="1"/);
+});
 
 test("flag EVENTS_V2_ENABLED is registered", () => {
   assert.ok(PROTOTYPE_FLAGS.find((x) => x.flag === "EVENTS_V2_ENABLED"));
@@ -81,7 +164,7 @@ test("schedule parser accepts strings and objects", () => {
 });
 
 test("list: date order, place, participants, distance, QA hidden", async (t) => {
-  const db = fixture(t);
+  const { db, coreDb } = fixture(t);
   const html = await (await handleEventsV2List(new URL("https://x.test/ja/community/events?lat=35.0&lng=139.0"), "ja", null, db)).text();
   assert.ok(!html.includes("テスト観察会"));
   const order = ["本日の観察会", "一つ目のクリーン作戦", "二つ目の朝市"].map((n) => html.indexOf(n));
@@ -100,8 +183,8 @@ test("list: date order, place, participants, distance, QA hidden", async (t) => 
 });
 
 test("detail upcoming: meeting point, bring, flow, join button", async (t) => {
-  const db = fixture(t);
-  const html = await (await handleEventsV2Detail("up2", "ja", { userId: "u9" }, db)).text();
+  const { db, coreDb } = fixture(t);
+  const html = await (await handleEventsV2Detail("up2", "ja", { userId: "u9" }, db, coreDb)).text();
   assert.match(html, /集合場所/);
   assert.match(html, /北口 7:50/);
   assert.match(html, /買い物袋・飲み物/);
@@ -113,18 +196,18 @@ test("detail upcoming: meeting point, bring, flow, join button", async (t) => {
   assert.match(html, /朝市を歩く/);
   assert.match(html, /data-event-cta="join"[^>]*>参加する/);
   assert.match(html, /\/ja\/events\/up2\/confirm/);
-  const bare = await (await handleEventsV2Detail("up1", "ja", { userId: "u9" }, db)).text();
+  const bare = await (await handleEventsV2Detail("up1", "ja", { userId: "u9" }, db, coreDb)).text();
   assert.equal((bare.match(/まだ決まっていません。決まりしだい、このページで知らせます/g) ?? []).length, 5);
-  const joined = await (await handleEventsV2Detail("up2", "ja", { userId: "u1" }, db)).text();
+  const joined = await (await handleEventsV2Detail("up2", "ja", { userId: "u1" }, db, coreDb)).text();
   assert.match(joined, /参加予定です/);
   assert.ok(!joined.includes('data-event-cta="join"'));
-  const guest = await (await handleEventsV2Detail("up2", "ja", null, db)).text();
+  const guest = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb)).text();
   assert.match(guest, /\/ja\/login\?redirect=/);
 });
 
 test("detail day-of: permitted records only, no duplicate photos", async (t) => {
-  const db = fixture(t);
-  const html = await (await handleEventsV2Detail("td", "ja", { userId: "u1" }, db)).text();
+  const { db, coreDb } = fixture(t);
+  const html = await (await handleEventsV2Detail("td", "ja", { userId: "u1" }, db, coreDb)).text();
   assert.match(html, /data-event-day/);
   assert.match(html, /アオサギ/);
   assert.match(html, /ツバメ/);
@@ -135,41 +218,41 @@ test("detail day-of: permitted records only, no duplicate photos", async (t) => 
   assert.match(html, /data-event-cta="checkin"[^>]*>チェックインする/);
   assert.match(html, /\/api\/v1\/observation-events\/td\/checkin/);
   assert.equal((html.match(/derivatives\/o1\.jpg/g) ?? []).length, 1);
-  const outsider = await (await handleEventsV2Detail("td", "ja", { userId: "u9" }, db)).text();
+  const outsider = await (await handleEventsV2Detail("td", "ja", { userId: "u9" }, db, coreDb)).text();
   assert.ok(!outsider.includes("アオサギ"));
   assert.match(outsider, /data-event-cta="join"/);
 });
 
 test("detail after: summary counts, place link, rare hidden from outsiders, photo once", async (t) => {
-  const db = fixture(t);
-  const html = await (await handleEventsV2Detail("pa", "ja", { userId: "u9" }, db)).text();
+  const { db, coreDb } = fixture(t);
+  const html = await (await handleEventsV2Detail("pa", "ja", { userId: "u9" }, db, coreDb)).text();
   assert.match(html, /data-event-after/);
   assert.match(html, /公開された記録 2件 ・ 見つかった生きもの 2種/);
   assert.ok(!html.includes("シラサギ"));
   assert.match(html, /\/ja\/places\/pl1/);
   assert.equal((html.match(/derivatives\/o4\.jpg/g) ?? []).length, 1);
-  const member = await (await handleEventsV2Detail("pa", "ja", { userId: "u2" }, db)).text();
+  const member = await (await handleEventsV2Detail("pa", "ja", { userId: "u2" }, db, coreDb)).text();
   assert.match(member, /シラサギ/);
   assert.match(member, /図鑑に載せる/);
-  assert.equal((await handleEventsV2Detail("nope", "ja", null, db)).status, 404);
+  assert.equal((await handleEventsV2Detail("nope", "ja", null, db, coreDb)).status, 404);
 });
 
 test("detail en/es/pt-br chrome has no Japanese labels and scripts parse", async (t) => {
-  const db = fixture(t);
+  const { db, coreDb } = fixture(t);
   const cases: Array<[string, { userId: string } | null]> = [["up2", null], ["up2", { userId: "u1" }], ["td", { userId: "u1" }], ["td", { userId: "u9" }], ["pa", { userId: "u2" }], ["pa", { userId: "u9" }]];
   for (const lang of ["en", "es", "pt-br"] as const) {
     for (const [id, who] of cases) {
-      const html = await (await handleEventsV2Detail(id, lang, who, db)).text();
+      const html = await (await handleEventsV2Detail(id, lang, who, db, coreDb)).text();
       assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>/g, ""), /参加する|当日の|チェックイン|共有する|イベント一覧|あなたの記録|みんなの記録|この日に集まった|図鑑に載せる|集合場所|最寄り駅|参加予定|企画の記録/, `${lang}/${id}`);
       for (const m of html.matchAll(/<script\b(?![^>]*\btype=["'](?:speculationrules|application\/json)["'])[^>]*>([\s\S]*?)<\/script>/g)) assert.doesNotThrow(() => new Function(m[1] ?? ""), `${lang}/${id}`);
     }
   }
-  const ja = await (await handleEventsV2Detail("td", "ja", { userId: "u1" }, db)).text();
+  const ja = await (await handleEventsV2Detail("td", "ja", { userId: "u1" }, db, coreDb)).text();
   assert.match(ja, /チェックインする/);
 });
 
 test("events list empty state points to everyone's public records, not the personal library", async (t) => {
-  const db = fixture(t, true);
+  const { db } = fixture(t, true);
   const html = await (await handleEventsV2List(new URL("https://x.test/ja/community/events"), "ja", null, db)).text();
   assert.match(html, /data-events-empty="1"/);
   assert.match(html, /href="\/ja\/records\?view=public"[^>]*>みんなの記録を見る</);
