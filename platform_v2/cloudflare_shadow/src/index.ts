@@ -376,7 +376,8 @@ import {
 const recordReaderModesOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_READER_MODES_FLAG, v.principalId, v.role); };
 const speciesReaderLayerOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_READER_LAYER_FLAG, v.principalId, v.role); };
 import { PLACE_REGISTER_FLAG, handlePlaceRegisterRequest, injectMapAdminPlaceRegisterButton, isPlaceRegisterAdmin } from "./zukanPlaceRegister";
-import { handlePlaceRecordsOrPhotosRoute } from "./zukanPlaceRecordsAndPhotos";
+import { countPlacePublicRecordsAndPhotos, handlePlaceRecordsOrPhotosRoute } from "./zukanPlaceRecordsAndPhotos";
+import { resolveRecordPlaceLink } from "./zukanRecordPlaceLink";
 import {
   handleCreatePlaceProposal,
   handlePlaceNearbyApi,
@@ -27982,6 +27983,12 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
         : null;
       const customTitle = typeof customTitleParsed?.title === "string" ? customTitleParsed.title.trim() || null : null;
+      const recordPlaceLink = recordLang === "ja" && !observationFirst.detail.owner && detail.visibility === "public"
+        ? await resolveRecordPlaceLink(env.OBS_DB, detail.visitId)
+        : null;
+      const recordPlaceCount = recordPlaceLink
+        ? await countPlacePublicRecordsAndPhotos(env.OBS_DB, recordPlaceLink.placeId).catch(() => null)
+        : null;
       return html(applyCspNonceToHtmlScripts(appendSharedArrivalContextToLocalHrefs(renderObservationFirstRecordDetailHtml(observationFirst.detail, {
         lang: recordLang,
         recordsDiscoveryContext,
@@ -28005,6 +28012,9 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
           areaLabel: detail.linkableAreaLabel,
           place: await loadObservationPublicPlace(env, detail.visitId, detail.visibility, detail.publicLocation.label),
         },
+        placeHref: recordPlaceLink ? `/${recordLang}/places/${encodeURIComponent(recordPlaceLink.placeId)}` : null,
+        placeName: recordPlaceLink ? recordPlaceLink.name : null,
+        placeRecordCount: recordPlaceCount ? recordPlaceCount.records : null,
         detectionState,
         media,
         aiCandidateInsights: detail.aiCandidateInsights,

@@ -131,6 +131,8 @@ export type ObservationFirstRecordPresentation = {
   recordPage?: { reading: RecordReading | null; protectedRecord: boolean } | null;
   posterName?: string | null;
   placeHref?: string | null;
+  placeName?: string | null;
+  placeRecordCount?: number | null;
   detailLinks?: { speciesOn?: boolean; regionOn?: boolean; areaLabel?: string | null; place?: { id: string; name: string } | null } | null;
   inlineEdit?: boolean;
   inlineEditCorrection?: boolean;
@@ -1652,7 +1654,7 @@ export function renderObservationFirstRecordDetailHtml(
     ? `<div class="of-delete-entry"><button type="button" class="of-delete-open" data-of-delete-open>この記録を消す</button></div><div class="of-delete-dialog" data-of-delete-dialog hidden><div class="of-delete-card" role="alertdialog" aria-modal="true" aria-labelledby="of-delete-title" aria-describedby="of-delete-desc"><h2 id="of-delete-title">この記録を消しますか?</h2><p id="of-delete-desc">この記録は一覧と公開ページから見えなくなります。元に戻せません。写真は監査のために保管され、ほかの人には表示されません。</p><p class="of-delete-status" data-of-delete-status role="status" aria-live="polite"></p><button type="button" class="of-delete-go" data-of-delete-go data-endpoint="${escapeHtml(`/api/v1/observations/${encodeURIComponent(detail.recordId)}/hide`)}" data-next="/ja/records?view=mine">消す</button><button type="button" class="of-delete-cancel" data-of-delete-cancel>やめる</button></div></div>`
     : "";
   const posterName = presentation.posterName?.trim() ?? "";
-  const placeCardInner = `<small>場所</small><strong>${escapeHtml(publicLocation)}</strong>`;
+  const placeCardInner = `<small>場所</small><strong>${escapeHtml(presentation.placeName?.trim() ? presentation.placeName : publicLocation)}</strong>${typeof presentation.placeRecordCount === "number" ? `<small>記録 ${presentation.placeRecordCount}件</small>` : ""}`;
   const otherHeader = !detail.owner && lang === "ja" && (posterName || presentation.placeHref)
     ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
     : "";
