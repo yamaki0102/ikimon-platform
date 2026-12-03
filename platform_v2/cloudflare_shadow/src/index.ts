@@ -5736,6 +5736,10 @@ export const worker = {
         return accountWriteResponse;
       }
 
+      if (request.method === "GET" && url.pathname === "/api/v1/contact/proof") {
+        return issueContactProofNative(env);
+      }
+
       if (request.method === "GET" && url.pathname === "/api/v1/monitoring/packages") {
         return getMonitoringPackageBlueprintsNative();
       }
@@ -11474,6 +11478,17 @@ function isAccountWritePath(request: Request, url: URL): boolean {
     || url.pathname === "/api/v1/auth/remember-tokens/revoke";
 }
 
+async function issueContactProofNative(env: Env): Promise<Response> {
+  try {
+    const issuedAt = Date.now();
+    const nonce = crypto.randomUUID().replace(/-/g, "");
+    const signature = await hmacSha256Base64Url(contactProofSecret(env), `v1.${issuedAt}.${nonce}`);
+    return json({ ok: true, proof: `v1.${issuedAt}.${nonce}.${signature}` }, 200, { "cache-control": "no-store" });
+  } catch {
+    return json({ ok: false, error: "proof_unavailable" }, 500, { "cache-control": "no-store" });
+  }
+}
+
 async function submitContactNative(request: Request, env: Env): Promise<Response> {
   const input = await readJson<Record<string, unknown>>(request);
   if (normalizeOptionalText(input.website) || normalizeOptionalText(input.spamTrap)) {
@@ -11496,6 +11511,8 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json({ ok: false, error: "invalid_email" }, 400, { "cache-control": "no-store" });
   }
+  const contextLabel = normalizeOptionalText(input.contextLabel)?.slice(0, 120) ?? null;
+  const sourceUrl = normalizeOptionalText(input.sourceUrl) ?? request.headers.get("referer");
   const session = await readCompatibleSession(request, env).catch(() => null);
   const ipHash = await contactIpHash(request, env);
   const createdAt = new Date().toISOString();
@@ -11523,7 +11540,7 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
     email,
     normalizeOptionalText(input.organization),
     message.slice(0, 4000),
-    normalizeOptionalText(input.sourceUrl) ?? request.headers.get("referer"),
+    sourceUrl,
     request.headers.get("user-agent"),
     ipHash,
     session?.userId ?? null,
@@ -11536,7 +11553,9 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
     name: normalizeOptionalText(input.name),
     email,
     organization: normalizeOptionalText(input.organization),
-    message
+    message,
+    sourceUrl,
+    contextLabel
   });
   await env.CORE_DB.prepare(
     `UPDATE contact_submissions
@@ -11548,7 +11567,7 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
 
 async function sendContactEmailsBestEffort(
   env: Env,
-  input: { submissionId: string; category: string; name: string | null; email: string | null; organization: string | null; message: string }
+  input: { submissionId: string; category: string; name: string | null; email: string | null; organization: string | null; message: string; sourceUrl: string | null; contextLabel: string | null }
 ): Promise<{ notificationSent: boolean; autoReplySent: boolean; error: string | null }> {
   if (!env.ALERT_EMAIL) return { notificationSent: false, autoReplySent: false, error: "email_binding_unconfigured" };
   let notificationSent = false;
@@ -11564,6 +11583,8 @@ async function sendContactEmailsBestEffort(
         `name: ${input.name ?? ""}`,
         `email: ${input.email ?? ""}`,
         `organization: ${input.organization ?? ""}`,
+        ...(input.contextLabel ? [`page: ${input.contextLabel}`] : []),
+        ...(input.sourceUrl ? [`url: ${input.sourceUrl}`] : []),
         "",
         input.message
       ].join("\n")

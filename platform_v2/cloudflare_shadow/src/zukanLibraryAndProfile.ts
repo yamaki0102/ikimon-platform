@@ -43,6 +43,7 @@ export function renderZukanCommonShell(options: {
     </div>
   </div>
   ${chrome.bottomNavHtml}
+  ${chrome.feedbackUiHtml}
 </body>
 </html>`;
 }
