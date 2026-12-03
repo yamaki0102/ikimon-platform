@@ -39,11 +39,133 @@ test("entry screens render login, field-name register without real-name input, a
 
   assert.match(login, /data-entry-login-form/);
   assert.doesNotMatch(login, /\/waitlist/);
+  assert.doesNotMatch(login, /data-field-name-mic|data-terms-agree/);
   assert.match(register, /data-entry-register-form/);
   assert.doesNotMatch(register, /\/waitlist/);
   assert.match(register, /name="fieldName"/);
-  assert.doesNotMatch(register, /本名|fullName|realName/i);
+  assert.doesNotMatch(register, /name="(?:fullName|realName|name)"|autocomplete="name"/i);
+  assert.match(register, /本名は使いません/);
   assert.match(waitlist, /data-entry-waitlist-form/);
+  assert.doesNotMatch(waitlist, /data-field-name-mic|data-terms-agree/);
+});
+
+function visibleText(html: string): string {
+  return html
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+test("register screen contains the sample A3 field-name, mic, terms, and post-register guidance in Japanese", () => {
+  const html = renderZukanEntryScreen({ mode: "register", lang: "ja" });
+  const text = visibleText(html);
+
+  assert.match(html, /<h1>新規登録<\/h1>/);
+  assert.match(text, /ZUKAN で使う名前を決めます。本名は使いません。/);
+  assert.match(text, /フィールドネーム/);
+  assert.match(html, /placeholder="例：やまけん"/);
+  assert.match(text, /この名前が、記録やプロフィールに出ます。あとから変えられます。/);
+  assert.match(html, /data-field-name-mic/);
+  assert.match(html, /data-field-name-status/);
+  assert.match(html, /data-register-status/);
+  assert.match(html, /data-terms-agree/);
+  assert.match(html, /href="\/ja\/terms"/);
+  assert.match(html, /href="\/ja\/privacy"/);
+  assert.match(html, /利用規約<\/a>と<a href="\/ja\/privacy">プライバシーポリシー<\/a>に同意します/);
+  assert.match(html, /placeholder="8文字以上"/);
+  assert.match(html, /minlength="8"/);
+  assert.match(html, />登録する<\/button>/);
+  assert.match(text, /登録したらそのまま使えます。料金はかかりません。/);
+  assert.doesNotMatch(text, /確認メール|confirmation email/i);
+
+  assert.match(html, /SpeechRecognition/);
+  assert.match(html, /webkitSpeechRecognition/);
+  assert.match(html, /"ja-JP"/);
+  assert.match(html, /"en-US"/);
+  assert.match(html, /setTimeout\(checkName,300\)/);
+  assert.match(html, /\/api\/v1\/auth\/field-name\/check\?name=/);
+  assert.match(html, /\/api\/v1\/auth\/register/);
+  assert.match(html, /content-type":"application\/json/);
+  assert.match(html, /JSON\.stringify\(\{fieldName:/);
+  assert.match(html, /location\.assign\(result\.redirect\|\|"\/record"\)/);
+  for (const copy of [
+    "使えます",
+    "この名前は使われています",
+    "この名前は使えません",
+    "利用規約とプライバシーポリシーへの同意が必要です",
+    "このメールアドレスはすでに登録されています",
+    "パスワードは8文字以上にしてください",
+    "少し時間をおいてからもう一度どうぞ",
+    "メールアドレスの形式を確認してください",
+    "名前を確認してください",
+  ]) {
+    assert.ok(html.includes(copy), `missing Japanese copy: ${copy}`);
+  }
+  assert.doesNotMatch(html, /setStatus\((?:result|response)\.error/);
+});
+
+test("register screen localizes the sample A3 elements and errors in English", () => {
+  const html = renderZukanEntryScreen({ mode: "register", lang: "en" });
+  const text = visibleText(html);
+
+  assert.match(html, /<h1>Create account<\/h1>/);
+  assert.match(text, /Decide the name you'll use on ZUKAN\. Don't use your real name\./);
+  assert.match(text, /Field name/);
+  assert.match(html, /placeholder="e\.g\. yamakens"/);
+  assert.match(text, /This name appears on your records and profile\. You can change it later\./);
+  assert.match(html, /href="\/en\/terms"/);
+  assert.match(html, /href="\/en\/privacy"/);
+  assert.match(text, /I agree to the Terms of Use and Privacy Policy/);
+  assert.match(html, /placeholder="8 characters or more"/);
+  assert.match(html, /minlength="8"/);
+  assert.match(html, />Register<\/button>/);
+  assert.match(text, /You can use it right after registering\. It's free\./);
+  assert.doesNotMatch(text, /確認メール/);
+
+  for (const copy of [
+    "Available",
+    "This name is taken",
+    "This name can't be used",
+    "Please agree to the Terms of Use and Privacy Policy",
+    "This email address is already registered",
+    "Password must be 8 characters or more",
+    "Please wait a moment and try again",
+    "Check the email address format",
+    "Check your name",
+  ]) {
+    assert.ok(html.includes(copy), `missing English copy: ${copy}`);
+  }
+});
+
+test("GET /ja/register and /en/register serve the native zukan register screen", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const env = {
+    CORE_DB: sqliteD1(sqlite),
+    ENVIRONMENT: "staging",
+    ASSET_BUCKET: { get: async () => null },
+  } as unknown as Env;
+
+  for (const [path, heading, lang] of [
+    ["/ja/register", "新規登録", "ja"],
+    ["/en/register", "Create account", "en"],
+  ] as const) {
+    const res = await worker.fetch(new Request(`https://zukan.earth${path}`), env);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("x-ikimon-cloudflare-native"), "zukan-entry-register");
+    assert.match(res.headers.get("content-security-policy") ?? "", /script-src[^;]*'nonce-[^']+'/);
+    const body = await res.text();
+    assert.match(body, /data-zukan-entry="register"/);
+    assert.match(body, new RegExp(`<html lang="${lang}">`));
+    assert.match(body, /data-field-name-mic/);
+    assert.ok(visibleText(body).includes(heading));
+  }
+
+  const head = await worker.fetch(new Request("https://zukan.earth/ja/register", { method: "HEAD" }), env);
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
 });
 
 test("field name duplicate check inspects auth_users when users table has no display_name column", async (t) => {
