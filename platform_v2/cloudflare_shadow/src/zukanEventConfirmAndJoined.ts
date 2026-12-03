@@ -130,11 +130,11 @@ export async function handleConfirmEventParticipation(
   const fieldName = resolveServerFieldName(session, "ja");
   await db.prepare(
     `INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status)
-     VALUES (?, ?, ?, ?, 'checked_in')
+     VALUES (?, ?, ?, ?, 'registered')
      ON CONFLICT(session_id, user_id) DO UPDATE SET
        display_name = excluded.display_name,
-       status = 'checked_in'`
+       status = CASE WHEN checked_in_at IS NOT NULL THEN 'checked_in' ELSE 'registered' END`
   ).bind(`part_${crypto.randomUUID()}`, eventId, session.userId, fieldName).run();
 
-  return json({ ok: true, eventId, fieldName, status: "checked_in" }, 200, { "cache-control": "no-store" });
+  return json({ ok: true, eventId, fieldName, status: "registered" }, 200, { "cache-control": "no-store" });
 }

@@ -44,6 +44,7 @@ function setupDb(t: test.TestContext) {
       user_id TEXT,
       display_name TEXT,
       status TEXT NOT NULL DEFAULT 'checked_in',
+      checked_in_at TEXT,
       UNIQUE(session_id, user_id)
     );
   `);
@@ -94,7 +95,7 @@ test("POST /api/v1/events/:id/confirm enforces 401 and ignores client userId/sta
   const jsonBody = await okRes.json() as { ok: boolean; fieldName: string; status: string };
   assert.equal(jsonBody.ok, true);
   assert.equal(jsonBody.fieldName, "カワセミ太郎");
-  assert.equal(jsonBody.status, "checked_in");
+  assert.equal(jsonBody.status, "registered");
 
   const row = sqlite.prepare("SELECT user_id, display_name, status FROM observation_event_participants WHERE session_id = 'evt-1'").get() as {
     user_id: string;
@@ -103,5 +104,22 @@ test("POST /api/v1/events/:id/confirm enforces 401 and ignores client userId/sta
   };
   assert.equal(row.user_id, "u-1");
   assert.equal(row.display_name, "カワセミ太郎");
+  assert.equal(row.status, "registered");
+});
+
+
+test("confirm never sets a check-in timestamp and preserves an actual check-in", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const session = { userId: "u-1", displayName: "カワセミ太郎", banned: false };
+  const request = () => new Request("https://zukan.earth/api/v1/events/evt-1/confirm", { method: "POST" });
+  await handleConfirmEventParticipation("evt-1", request(), session, db);
+  assert.equal(sqlite.prepare("SELECT checked_in_at FROM observation_event_participants").get()!.checked_in_at, null);
+  sqlite.exec("UPDATE observation_event_participants SET status='checked_in'");
+  await handleConfirmEventParticipation("evt-1", request(), session, db);
+  assert.equal(sqlite.prepare("SELECT status FROM observation_event_participants").get()!.status, "registered");
+  sqlite.exec("UPDATE observation_event_participants SET status='checked_in', checked_in_at='2026-12-03 10:00:00'");
+  await handleConfirmEventParticipation("evt-1", request(), session, db);
+  const row = sqlite.prepare("SELECT status, checked_in_at FROM observation_event_participants").get()!;
   assert.equal(row.status, "checked_in");
+  assert.equal(row.checked_in_at, "2026-12-03 10:00:00");
 });

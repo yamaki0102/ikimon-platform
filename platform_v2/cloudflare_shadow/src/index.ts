@@ -1,3 +1,4 @@
+import { handleEventDayCheckin, handleEventCheckinReissueCode, handleClaimEventCheckin, handleWalkinStop } from "./eventWalkinCheckin";
 import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
 import {
   computePublicLocationView,
@@ -4993,6 +4994,17 @@ export const worker = {
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handlePublicUserProfileRoute(decodeURIComponent(publicUserProfileMatch[2]), viewLang, session, env.OBS_DB);
       }
+
+      const eventDayCheckinApiMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/day-checkin(\/reissue-code)?$/);
+      if (eventDayCheckinApiMatch?.[1]) {
+        const eventId = decodeURIComponent(eventDayCheckinApiMatch[1]);
+        return eventDayCheckinApiMatch[2]
+          ? handleEventCheckinReissueCode(request, env, eventId)
+          : handleEventDayCheckin(request, env, eventId);
+      }
+      if (url.pathname === "/api/v1/event-checkins/claim") return handleClaimEventCheckin(request, env);
+      const walkinStopMatch = url.pathname.match(/^\/api\/v1\/observation-events\/([^/]+)\/walkin-stop$/);
+      if (walkinStopMatch?.[1]) return handleWalkinStop(request, env, decodeURIComponent(walkinStopMatch[1]));
 
       const eventConfirmApiMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/confirm$/);
       if (request.method === "POST" && eventConfirmApiMatch?.[1]) {

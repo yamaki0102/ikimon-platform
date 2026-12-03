@@ -509,7 +509,7 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
   if (visit.report) typeParts.push(`<span class="zv2l-vt">${ICONS.report}<span class="nw">${isEn ? "Field report" : "フィールドレポート"}</span></span>`);
   if (visit.eventParticipation) {
     typeParts.push(
-      `<span class="zv2l-vt">${ICONS.event}<span class="nw">${isEn ? "Joined an event" : "イベントに参加"}</span><a class="zv2l-evlink" href="${esc(`${prefix}/community/events`)}"><span>${esc(visit.eventParticipation.title)}</span>${ICONS.chev}</a></span>`,
+      `<span class="zv2l-vt">${ICONS.event}<span class="nw">${isEn ? "Joined an event" : "イベントに参加"}</span><a class="zv2l-evlink" href="${esc(`${prefix}/events/${encodeURIComponent(visit.eventParticipation.sessionId)}/preview`)}"><span>${esc(visit.eventParticipation.title)}</span>${ICONS.chev}</a></span>`,
     );
   }
   const typesHtml = typeParts.length > 0 ? `<div class="zv2l-types">${typeParts.join('')}</div>` : "";
@@ -1141,7 +1141,7 @@ export async function loadUserLibraryV2Data(
   const sliced = isSearchMode ? rows : rows.slice(0, limit);
   const lastRow = sliced[sliced.length - 1];
   const nextCursor = !isSearchMode && rows.length > limit && lastRow ? encodePageCursor(lastRow.observed_at, lastRow.observation_id) : null;
-  if (sliced.length === 0) return { visits: [], nextCursor: null };
+
 
   const obsIds = sliced.map((r) => r.observation_id);
   const placeholders = obsIds.map(() => "?").join(", ");
@@ -1206,21 +1206,22 @@ export async function loadUserLibraryV2Data(
   } catch {
   }
 
-  const eventsByPlaceOrDay = new Map<string, { sessionId: string; title: string }>();
+  const checkedInEvents: Array<{
+    session_id: string; title: string; started_at: string; ended_at: string | null;
+    checked_in_at: string; field_id: string | null; place_name: string | null;
+  }> = [];
   try {
     const evRes = await env.OBS_DB.prepare(
-      `SELECT s.session_id, s.title, s.started_at, s.field_id
+      `SELECT s.session_id, s.title, s.started_at, s.ended_at, s.field_id, p.checked_in_at,
+              (SELECT canonical_name FROM places WHERE place_id = s.field_id) AS place_name
          FROM observation_event_participants p
          JOIN observation_event_sessions s ON s.session_id = p.session_id
-        WHERE p.user_id = ?1
-        LIMIT 40`,
-    ).bind(userId).all<{ session_id: string; title: string; started_at: string; field_id: string | null }>();
-    for (const ev of evRes.results ?? []) {
-      const day = String(ev.started_at ?? "").slice(0, 10);
-      if (ev.field_id) eventsByPlaceOrDay.set(`${day}__${ev.field_id}`, { sessionId: ev.session_id, title: ev.title });
-      eventsByPlaceOrDay.set(day, { sessionId: ev.session_id, title: ev.title });
-    }
-  } catch { /* optional */ }
+        WHERE p.user_id = ?1 AND p.checked_in_at IS NOT NULL
+        ORDER BY p.checked_in_at DESC, s.session_id DESC
+        LIMIT 1000`,
+    ).bind(userId).all<(typeof checkedInEvents)[number]>();
+    checkedInEvents.push(...(evRes.results ?? []));
+  } catch { /* optional schema in older environments */ }
 
   const titleFetchLimit = isSearchMode ? Math.min(sliced.length, 60) : 20;
   const titleEntries = await Promise.all(
@@ -1265,7 +1266,7 @@ export async function loadUserLibraryV2Data(
       ...(pl?.placeId ? [`${dateDay}__${pl.placeId}`] : []),
       `${dateDay}__${area || "身近な場所"}`,
     ];
-    const eventSession = (pl?.placeId ? eventsByPlaceOrDay.get(`${dateDay}__${pl.placeId}`) : null) ?? eventsByPlaceOrDay.get(dateDay) ?? null;
+
     const resolvedTaxon = resolvedTaxonMap.get(r.observation_id);
     const confirmedTaxonLabel = resolvedTaxon?.effectiveTaxonLabel ?? "";
     const aiLabel = aiLabelByObs.get(r.observation_id) || "";
@@ -1293,13 +1294,45 @@ export async function loadUserLibraryV2Data(
       durationMs: typeof r.duration_ms === "number" ? r.duration_ms : null,
       visibility: r.visibility === "public" ? "public" : "private",
       zukanPublished: resolveObservationPublishedState(pubState, r.observation_id, legacyGroupKeys),
-      eventSession,
+      eventSession: null,
     };
   });
 
   const allVisits = groupObservationsIntoVisitsV2(inputs, { userId });
-  if (asc) allVisits.reverse();
+  for (const ev of checkedInEvents) {
+    const wall = jstWallParts(ev.started_at);
+    const participation = { sessionId: ev.session_id, title: ev.title };
+    const visit = allVisits.find((v) => v.dateDay === wall.day && !v.eventParticipation
+      && (!ev.field_id || !v.placeId || v.placeId === ev.field_id));
+    if (visit) {
+      visit.eventParticipation = participation;
+      continue;
+    }
+    const startedAt = ev.checked_in_at;
+    const endedAt = ev.ended_at ?? startedAt;
+    if (!isSearchMode && cursor && (asc ? endedAt <= cursor.observedAt : endedAt >= cursor.observedAt)) continue;
+    // Keep standalone events in the same observation page interval, so the existing
+    // observation cursor cannot skip an event between two pages.
+    if (!isSearchMode && nextCursor && lastRow && (asc ? endedAt > lastRow.observed_at : endedAt < lastRow.observed_at)) continue;
+    allVisits.push({
+      visitKey: `${wall.day}__ev_${ev.session_id}`, dateDay: wall.day, dateLabel: wall.label,
+      timeRangeLabel: jstWallParts(startedAt).hhmm, headingTitle: ev.title,
+      placeId: ev.field_id, placeName: ev.place_name ?? "", areaLabel: ev.place_name ?? "",
+      startedAt, endedAt, observationIds: [], zukanEligibleObservationIds: [],
+      photos: [], videos: [], audios: [], report: null, eventParticipation: participation,
+      isPublic: false, zukanPublished: false, matchedByCandidate: false,
+    });
+  }
+  allVisits.sort((a, b) => (asc ? 1 : -1) * (Date.parse(a.endedAt) - Date.parse(b.endedAt)));
   if (!isSearchMode) {
+    // Observation-backed pages retain their existing cursor contract. With no
+    // observations, page the synthetic visits themselves.
+    if (sliced.length === 0) {
+      const page = allVisits.slice(0, limit);
+      const last = page.at(-1);
+      return { visits: page, nextCursor: allVisits.length > limit && last
+        ? encodePageCursor(last.endedAt, last.visitKey) : null };
+    }
     return { visits: allVisits, nextCursor };
   }
 
