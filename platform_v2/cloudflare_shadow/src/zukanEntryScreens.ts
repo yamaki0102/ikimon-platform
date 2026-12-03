@@ -155,10 +155,13 @@ function renderRegisterScript(lang: "ja" | "en"): string {
     setStatus("");
     submit.disabled=true;
     try{
+      const payload={fieldName:input.value.trim(),email:emailInput.value.trim(),password:passwordInput.value};
+      const redirectParam=new URLSearchParams(location.search).get("redirect");
+      if(redirectParam)payload.redirect=redirectParam;
       const response=await fetch("/api/v1/auth/register",{
         method:"POST",
         headers:{"content-type":"application/json",accept:"application/json"},
-        body:JSON.stringify({fieldName:input.value.trim(),email:emailInput.value.trim(),password:passwordInput.value})
+        body:JSON.stringify(payload)
       });
       const result=await response.json().catch(()=>null);
       if(response.ok&&result&&result.ok===true){
@@ -279,7 +282,7 @@ export function renderZukanEntryScreen(options: {
         <button type="submit">${lang === "en" ? "Register" : "登録する"}</button>
         <p class="ze-after">${lang === "en" ? "You can use it right after registering. It's free." : "登録したらそのまま使えます。料金はかかりません。"}</p>
       </form>
-      <p class="ze-links"><a href="${prefix}/login">${lang === "en" ? "Sign in" : "すでにアカウントをお持ちの方"}</a></p>`,
+      <p class="ze-links"><a href="${prefix}/login${options.redirect ? `?redirect=${encodeURIComponent(options.redirect)}` : ""}">${lang === "en" ? "Sign in" : "すでにアカウントをお持ちの方"}</a></p>`,
     waitlist: `<form class="ze-form" method="post" action="/api/v1/waitlist" data-entry-waitlist-form>
         <label><span>${lang === "en" ? "Email" : "メールアドレス"}</span><input type="email" name="email" required autocomplete="email"></label>
         <button type="submit">${lang === "en" ? "Join waitlist" : "順番待ちに登録する"}</button>

@@ -29560,21 +29560,17 @@ test("production place snapshot renders from D1 readmodel without origin fallbac
   }
 });
 
-test("production materialized auth html personalizes redirect query without origin fallback", async () => {
+test("native register entry carries redirect while materialized login personalizes auth html without origin fallback", async () => {
   const { env } = createEnv();
   const productionEnv = {
     ...env,
     ENVIRONMENT: "production",
   };
-  await env.ASSET_BUCKET.put("original-ui/html/en/register.html", [
-    "<!doctype html><title>Register</title>",
-    "<form data-auth-form data-redirect=\"/record\"></form>",
-    "<a href=\"/en/login?redirect=%2Frecord\">login</a>",
-    "<a href=\"/auth/oauth/google/start?redirect=%2Frecord\">google</a>"
-  ].join(""), { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   await env.ASSET_BUCKET.put("original-ui/html/ja/login.html", [
     "<!doctype html><title>Login</title>",
     "<form data-auth-form data-redirect=\"/record\"></form>",
+    "<a href=\"/ja/login?redirect=%2Frecord\">login</a>",
+    "<a href=\"/ja/register?redirect=%2Frecord\">register</a>",
     "<span class=\"auth-social-disabled\">Google で続ける は設定中</span>",
     "<span class=\"auth-social-disabled\">X(Twitter) で続ける は設定中</span>"
   ].join(""), { httpMetadata: { contentType: "text/html; charset=utf-8" } });
@@ -29586,26 +29582,40 @@ test("production materialized auth html personalizes redirect query without orig
     return new Response("origin should not be used", { status: 500 });
   }) as typeof fetch;
   try {
-    const explicitResponse = await worker.fetch(new Request("https://ikimon.life/register?redirect=%2Frecord%3Fstart%3Dnote&lang=en"), productionEnv);
-    const explicitHtml = await explicitResponse.text();
-    assert.equal(explicitResponse.status, 200);
-    assert.equal(explicitResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
-    assert.match(explicitHtml, /data-redirect="\/record\?start=note"/);
-    assert.match(explicitHtml, /href="\/en\/login\?redirect=%2Frecord%3Fstart%3Dnote"/);
-    assert.doesNotMatch(explicitHtml, /\/auth\/oauth\/google\/start/);
+    const registerResponse = await worker.fetch(new Request("https://ikimon.life/register?redirect=%2Frecord%3Fstart%3Dnote"), productionEnv);
+    const registerHtml = await registerResponse.text();
+    assert.equal(registerResponse.status, 200);
+    assert.equal(registerResponse.headers.get("x-ikimon-cloudflare-native"), "zukan-entry-register");
+    assert.equal(registerResponse.headers.get("x-ikimon-cloudflare-materialized"), null);
+    assert.match(registerHtml, /data-zukan-entry="register"/);
+    assert.match(registerHtml, /action="\/api\/v1\/auth\/register"/);
+    assert.match(registerHtml, /href="\/ja\/login\?redirect=%2Frecord%3Fstart%3Dnote"/);
+    assert.match(registerHtml, /URLSearchParams\(location\.search\)\.get\("redirect"\)/);
+    assert.match(registerHtml, /payload\.redirect=redirectParam/);
+    assert.doesNotMatch(registerHtml, /\/auth\/oauth\/google\/start/);
 
-    const bareResponse = await worker.fetch(new Request("https://ikimon.life/register?redirect=%2Frecord&lang=en"), productionEnv);
-    const bareHtml = await bareResponse.text();
-    assert.equal(bareResponse.status, 200);
-    assert.equal(bareResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
-    assert.match(bareHtml, /data-redirect="\/record\?start=photo"/);
-    assert.match(bareHtml, /href="\/en\/login\?redirect=%2Frecord%3Fstart%3Dphoto"/);
+    const localizedRegisterResponse = await worker.fetch(new Request("https://ikimon.life/en/register?redirect=%2Frecord%3Fstart%3Dnote"), productionEnv);
+    const localizedRegisterHtml = await localizedRegisterResponse.text();
+    assert.equal(localizedRegisterResponse.status, 200);
+    assert.equal(localizedRegisterResponse.headers.get("x-ikimon-cloudflare-native"), "zukan-entry-register");
+    assert.match(localizedRegisterHtml, /href="\/en\/login\?redirect=%2Frecord%3Fstart%3Dnote"/);
 
-    const loginResponse = await worker.fetch(new Request("https://ikimon.life/ja/login?redirect=%2Fprofile"), productionEnv);
+    const loginResponse = await worker.fetch(new Request("https://ikimon.life/ja/login?redirect=%2Frecord%3Fstart%3Dnote"), productionEnv);
     const loginHtml = await loginResponse.text();
     assert.equal(loginResponse.status, 200);
+    assert.equal(loginResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
+    assert.match(loginHtml, /data-redirect="\/record\?start=note"/);
+    assert.match(loginHtml, /href="\/ja\/login\?redirect=%2Frecord%3Fstart%3Dnote"/);
+    assert.match(loginHtml, /href="\/ja\/register\?redirect=%2Frecord%3Fstart%3Dnote"/);
     assert.doesNotMatch(loginHtml, /\/auth\/oauth\/(?:google|twitter)\/start/);
     assert.doesNotMatch(loginHtml, /auth-social-disabled|設定中/);
+
+    const bareLoginResponse = await worker.fetch(new Request("https://ikimon.life/ja/login?redirect=%2Frecord"), productionEnv);
+    const bareLoginHtml = await bareLoginResponse.text();
+    assert.equal(bareLoginResponse.status, 200);
+    assert.equal(bareLoginResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
+    assert.match(bareLoginHtml, /data-redirect="\/record\?start=photo"/);
+    assert.match(bareLoginHtml, /href="\/ja\/login\?redirect=%2Frecord%3Fstart%3Dphoto"/);
 
     const configuredLoginResponse = await worker.fetch(new Request("https://ikimon.life/ja/login?redirect=%2Fprofile"), {
       ...productionEnv,

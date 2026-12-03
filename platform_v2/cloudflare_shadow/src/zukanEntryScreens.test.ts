@@ -88,7 +88,7 @@ test("register screen contains the sample A3 field-name, mic, terms, and post-re
   assert.match(html, /\/api\/v1\/auth\/field-name\/check\?name=/);
   assert.match(html, /\/api\/v1\/auth\/register/);
   assert.match(html, /content-type":"application\/json/);
-  assert.match(html, /JSON\.stringify\(\{fieldName:/);
+  assert.match(html, /const payload=\{fieldName:/);
   assert.match(html, /location\.assign\(result\.redirect\|\|"\/record"\)/);
   for (const copy of [
     "使えます",
@@ -166,6 +166,31 @@ test("GET /ja/register and /en/register serve the native zukan register screen",
   const head = await worker.fetch(new Request("https://zukan.earth/ja/register", { method: "HEAD" }), env);
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
+});
+
+test("register screen carries the redirect through the login link and the submit payload", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const env = {
+    CORE_DB: sqliteD1(sqlite),
+    ENVIRONMENT: "staging",
+    ASSET_BUCKET: { get: async () => null },
+  } as unknown as Env;
+
+  const res = await worker.fetch(
+    new Request("https://zukan.earth/ja/register?redirect=%2Fja%2Fevents%2Fev1"),
+    env,
+  );
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  assert.match(body, /href="\/ja\/login\?redirect=%2Fja%2Fevents%2Fev1"/);
+  assert.match(body, /URLSearchParams\(location\.search\)\.get\("redirect"\)/);
+  assert.match(body, /payload\.redirect=redirectParam/);
+
+  const plain = await worker.fetch(new Request("https://zukan.earth/ja/register"), env);
+  const plainBody = await plain.text();
+  assert.match(plainBody, /href="\/ja\/login"/);
+  assert.doesNotMatch(plainBody, /\/ja\/login\?redirect=/);
 });
 
 test("field name duplicate check inspects auth_users when users table has no display_name column", async (t) => {

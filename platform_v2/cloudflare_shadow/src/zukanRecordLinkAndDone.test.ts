@@ -169,7 +169,7 @@ test("renderCloudflareRecordHtml includes C7-C9 link selector and completion car
     new URL("https://ikimon.life/ja/record"),
     "test-nonce"
   );
-  assert.match(html, /data-record-link-targets="c7"/);
+  assert.doesNotMatch(html, /data-record-link-targets="c7"/);
   assert.match(html, /id="record-saved-links"/);
   assert.match(html, /data-record-saved-links/);
 });

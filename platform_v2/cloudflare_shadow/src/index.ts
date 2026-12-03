@@ -121,6 +121,11 @@ import {
   handleFieldNotebookWithdraw,
 } from "./fieldNotebooks";
 import {
+  handleEventFieldNotebooksPage,
+  handleFieldNotebookDetailPage,
+  handleFieldNotebookNewPage,
+} from "./fieldNotebookPages";
+import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
@@ -549,7 +554,6 @@ import {
   normalizeExplicitPlaceId,
   normalizeRecordLinkTargets,
   renderRecordDoneCardHtml,
-  renderRecordLinkSelectorHtml,
   upsertObservationPublicationRow,
   type ApplyRecordLinkTargetsResult,
 } from "./zukanRecordLinkAndDone";
@@ -4954,7 +4958,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventPreMatch?.[2]) {
         const viewLang = (eventPreMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventPreAndPcRoute(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB);
       }
 
@@ -4969,7 +4973,7 @@ export const worker = {
         const viewLang = (eventDayAlbumTakeMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const view = eventDayAlbumTakeMatch[3] as "day" | "album" | "take";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventDayAlbumTakeRoute(decodeURIComponent(eventDayAlbumTakeMatch[2]), view, viewLang, session, env.OBS_DB);
       }
 
@@ -5261,6 +5265,38 @@ export const worker = {
         return handleEventFieldNotebooksList(request, session, env.OBS_DB, decodeURIComponent(eventNotebooksMatch[1]), env.CORE_DB);
       }
 
+      const eventNotebooksNewPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/notebooks\/new$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventNotebooksNewPageMatch?.[2]) {
+        const viewLang = (eventNotebooksNewPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookNewPage(decodeURIComponent(eventNotebooksNewPageMatch[2]), viewLang, session, env.OBS_DB, url);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const eventNotebooksListPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/notebooks$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventNotebooksListPageMatch?.[2]) {
+        const viewLang = (eventNotebooksListPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleEventFieldNotebooksPage(decodeURIComponent(eventNotebooksListPageMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const notebookNewPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/notebooks\/new$/);
+      if ((request.method === "GET" || request.method === "HEAD") && notebookNewPageMatch) {
+        const viewLang = (notebookNewPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookNewPage(null, viewLang, session, env.OBS_DB, url);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const notebookDetailPageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/notebooks\/([^/]+)$/);
+      if ((request.method === "GET" || request.method === "HEAD") && notebookDetailPageMatch?.[2]) {
+        const viewLang = (notebookDetailPageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        const response = await handleFieldNotebookDetailPage(decodeURIComponent(notebookDetailPageMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
       const accountSettingsDetailMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/settings\/(edit|notifications|account)$/);
       if ((request.method === "GET" || request.method === "HEAD") && accountSettingsDetailMatch?.[2]) {
         const viewLang = (accountSettingsDetailMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
@@ -5303,7 +5339,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventDetailsMatch?.[2]) {
         const viewLang = (eventDetailsMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
         return handleEventDetailsRoute(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB);
       }
 
@@ -24011,7 +24047,7 @@ function zukanRegisterEntryLang(pathname: string): "ja" | "en" | null {
 function getZukanRegisterEntryHtml(request: Request, url: URL, env: Env): Response {
   const lang = zukanRegisterEntryLang(url.pathname) ?? "ja";
   const cspNonce = createHtmlCspNonce();
-  const page = renderZukanEntryScreen({ mode: "register", lang });
+  const page = renderZukanEntryScreen({ mode: "register", lang, redirect: url.searchParams.get("redirect") ?? undefined });
   return new Response(request.method === "HEAD" ? null : applyCspNonceToHtmlScripts(page, cspNonce), {
     status: 200,
     headers: {
@@ -24295,7 +24331,6 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         </select>
         <small id="record-public-location-preview" data-public-location-preview>${lang === "ja" ? "ほかの人にはこう見える: 正確な位置は非公開・24時間後にマス目または日付のみで表示" : "Public view: exact coordinates hidden; shown as grid/date after 24h"}</small>
       </div>
-      ${renderRecordLinkSelectorHtml({ lang, hasEventContext: Boolean(eventSessionId || eventCode) })}
       ${renderRecordEffortHtml(lang)}
       <div id="record-submit-panel" class="cf-record-submit" hidden><button type="button" id="record-review-open">${escapeHtml(mediaCopy.save)}</button></div>
       <div id="record-status" class="cf-record-status" role="status" aria-live="polite"></div>
@@ -27821,7 +27856,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const editAndCorrectionHtml = !observationCorrectionOn(env, session) ? "" : renderObservationEditAndCorrectionHtml({
         observationId: detail.visitId,
         lang: recordLang,
-        isOwner: Boolean(session && !session.banned && detail.visibility !== "public"),
+        isOwner: observationFirst.detail.owner,
         currentNote: detail.note ?? null,
         currentTaxon: detail.displayName,
         history: correctionHistory,
@@ -27829,11 +27864,11 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const detailEvidenceHtml = renderObservationDetailEvidenceHtml(
         buildObservationDetailEvidence({
           observationId: detail.visitId,
-          isOwner: Boolean(session && !session.banned && detail.visibility !== "public"),
+          isOwner: observationFirst.detail.owner,
           observedAt: detail.observedAt || null,
           placeId: detail.placeName || null,
           locationPrecision: detail.publicLocation?.label ? "public_label" : "grid",
-          hasScrubbedAsset: media.length > 0,
+          expertConfirmed: expertComments.length > 0,
         }),
         recordLang
       );

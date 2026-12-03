@@ -15,7 +15,7 @@ test("renderObservationDetailEvidenceHtml renders D1/D2 viewer badge and D6 veri
       observedAt: "2026-11-25T10:00:00Z",
       placeId: "place_1",
       locationPrecision: "public_place",
-      hasScrubbedAsset: true,
+      expertConfirmed: true,
     }),
     "ja"
   );
@@ -31,7 +31,7 @@ test("renderObservationDetailEvidenceHtml renders D1/D2 viewer badge and D6 veri
       observedAt: "2026-11-25T10:00:00Z",
       placeId: null,
       locationPrecision: "grid",
-      hasScrubbedAsset: false,
+      expertConfirmed: false,
     }),
     "ja"
   );
@@ -90,7 +90,7 @@ test("GET /api/v1/observations/:id/evidence enforces 401/403 on private records 
   };
   assert.equal(ownerBody.ok, true);
   assert.equal(ownerBody.evidence.isOwner, true);
-  assert.equal(ownerBody.evidence.verificationState, "verified");
+  assert.equal(ownerBody.evidence.verificationState, "pending");
 
   const unauthWorker = await worker.fetch(
     new Request("https://shadow.test/api/v1/observations/nonexistent_obs/evidence"),
