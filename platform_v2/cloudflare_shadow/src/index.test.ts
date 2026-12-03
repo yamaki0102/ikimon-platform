@@ -26504,6 +26504,7 @@ test("staging audio upload route creates a real public audio home card state", a
       observedAt: "2026-07-01T08:10:00.000Z",
       latitude: 34.7108,
       longitude: 137.7261,
+      municipality: "赤池",
       visibility: "public",
       note: "水路の音",
       taxon: { vernacularName: "音の記録", rank: "unknown" },
@@ -26561,7 +26562,8 @@ test("staging audio upload route creates a real public audio home card state", a
   assert.match(homeBody, /prototype-content-icon is-audio/);
   assert.match(homeBody, /aria-label="音"/);
   assert.doesNotMatch(homeBody, /<div class="cf-home-record-media-nav" data-home-record-media-nav/);
-  assert.match(homeBody, /<span>7月1日<\/span>/);
+  assert.match(homeBody, /<span>赤池 · 7月1日<\/span>/);
+  assert.doesNotMatch(homeBody, /<span>7月1日<\/span>/);
   assert.doesNotMatch(homeBody, /<span>2026-07-01T08:10:00\.000Z<\/span>/);
   assert.doesNotMatch(homeBody, /<span>地域の記録 · 7月1日<\/span>/);
   assert.doesNotMatch(homeBody, /近くの記録|近くの公開記録/);
