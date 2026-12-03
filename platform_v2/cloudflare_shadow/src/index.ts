@@ -536,6 +536,10 @@ import {
   loadObservationEvidencePageData,
 } from "./zukanObservationEvidencePage";
 import {
+  handleRecordNamePage,
+  loadRecordNamePageData,
+} from "./zukanRecordNamePage";
+import {
   ZUKAN_RECORD_PLACE_TIME_SCRIPT,
   ZUKAN_RECORD_PLACE_TIME_STYLES,
   handleCreateRecordPlace,
@@ -4968,6 +4972,22 @@ export const worker = {
           data: evidenceData,
           expertConfirmed: expertComments.length > 0,
         });
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
+      const recordNamePageMatch = url.pathname.match(/^\/ja\/observations\/([^/]+)\/name$/);
+      if ((request.method === "GET" || request.method === "HEAD") && recordNamePageMatch) {
+        const nameSession = await readCompatibleSession(request, env).catch(() => null);
+        const nameData = await loadRecordNamePageData(
+          env.OBS_DB,
+          env.CORE_DB,
+          decodeURIComponent(recordNamePageMatch[1] as string),
+          nameSession
+        );
+        if (!nameData) {
+          return new Response("Not Found", { status: 404, headers: { "cache-control": "private, no-store" } });
+        }
+        const response = handleRecordNamePage({ lang: "ja", session: nameSession, data: nameData });
         return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
 

@@ -1659,7 +1659,10 @@ export function renderObservationFirstRecordDetailHtml(
     ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
     : "";
   const readingProposalPanel = summary.reading !== "" ? renderReadingProposalPanel(detail, presentation, lang, copy) : "";
-  const readingInner = `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}${readingProposalPanel}`;
+  const namePageLink = lang === "ja" && detail.visibility === "public"
+    ? `<p class="of-identify-link"><a href="/ja/observations/${encodeURIComponent(detail.recordId)}/name" data-of-link="name-page">名前について（候補・賛成・提案）</a></p>`
+    : "";
+  const readingInner = `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}${readingProposalPanel}${namePageLink}`;
   const reading = readingInner
     ? `<details class="of-reading${canEditNames ? " is-linked" : ""}" id="of-reading"><summary>${escapeHtml(copy.readingDetails)}</summary><div class="of-reading-body" id="of-reading-body">${readingInner}</div></details>`
     : "";
