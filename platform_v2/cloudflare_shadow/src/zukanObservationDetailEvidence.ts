@@ -39,12 +39,12 @@ export function buildObservationDetailEvidence(input: {
   observedAt: string | null;
   placeId: string | null;
   locationPrecision: string | null;
-  hasScrubbedAsset: boolean;
+  expertConfirmed: boolean;
 }): ObservationDetailEvidence {
   return {
     observationId: input.observationId,
     isOwner: input.isOwner,
-    verificationState: input.hasScrubbedAsset ? "verified" : "pending",
+    verificationState: input.expertConfirmed ? "verified" : "pending",
     locationSource: input.placeId ? "registered_place" : "device_or_manual",
     locationPrecision: input.locationPrecision ?? "grid",
     observedAt: input.observedAt,
@@ -141,23 +141,13 @@ export async function handleGetObservationEvidence(
     }
   }
 
-  const assetRow = await obsDb
-    .prepare(
-      `SELECT COUNT(*) AS cnt
-       FROM asset_ledger
-       WHERE observation_id = ?
-         AND (exif_scrub_state = 'scrubbed' OR processing_state = 'uploaded')`
-    )
-    .bind(observationId)
-    .first<{ cnt: number }>();
-
   const evidence = buildObservationDetailEvidence({
     observationId: row.observation_id,
     isOwner,
     observedAt: row.observed_at,
     placeId: row.place_id,
     locationPrecision: row.location_precision,
-    hasScrubbedAsset: Number(assetRow?.cnt ?? 0) > 0,
+    expertConfirmed: false,
   });
 
   return jsonResponse({ ok: true, evidence }, 200);
