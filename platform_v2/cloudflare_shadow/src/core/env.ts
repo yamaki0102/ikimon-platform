@@ -126,6 +126,7 @@ export interface Env extends PrototypeEnvironment {
   MEDIA_QUEUE: Queue<MediaJob>;
   ALERT_QUEUE?: Queue<AlertDeliveryJob>;
   ALERT_EMAIL?: SendEmailBinding;
+  USER_MAIL?: SendEmailBinding;
   ENVIRONMENT: string;
   PUBLIC_LOCATION_CELL_PRECISION: string;
   INTERNAL_AUTH_TOKEN?: string;

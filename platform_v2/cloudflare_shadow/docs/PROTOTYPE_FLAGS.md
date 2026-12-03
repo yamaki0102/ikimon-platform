@@ -25,6 +25,7 @@
 | OBSERVATION_CORRECTION_PROTOTYPE_ENABLED | 記録の訂正と訂正履歴 | zukan_observation_correction | /ja/observations/<自分の記録> |
 | ORG_PAGE_V1_ENABLED | 会社・団体のページv1 | zukan_org | /ja/orgs/renri |
 | PARCEL_LEDGER_ENABLED | 公図の区画ごとの台帳 | zukan_region | /ja/parcels/test |
+| PASSWORD_RESET_ENABLED | パスワード再設定 | zukan_auth | /api/v1/auth/password-reset/request |
 | PLACE_CATEGORIES_ENABLED | 地域ページの目的から探す12の入口（場所の分類） | zukan_region | /ja/regions/jp/shizuoka/hamamatsu |
 | PLACE_CATEGORY_SUBFILTER_ENABLED | 地域・目的別場所一覧の2階層目絞り込み | zukan_region | /ja/regions/jp/shizuoka/hamamatsu/places?cat=play |
 | PLACE_E_V2_ENABLED | 場所ページ再設計 v2（E1/E3/E8） | zukan_place | /ja/places/plc_98aaae2aa4bd02fa |

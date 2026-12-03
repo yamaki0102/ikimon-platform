@@ -7,6 +7,7 @@ import { loadConfig } from "../config.js";
 import { writeLegacyUser } from "../legacy/compatibilityWriter.js";
 import { readJsonArray } from "../legacy/legacyJsonStore.js";
 import { normalizeEmail } from "./authSecurity.js";
+import { hashNewPassword, isValidNewPassword } from "./passwordPolicy.js";
 
 export type AuthenticatedUser = {
   userId: string;
@@ -178,11 +179,11 @@ export async function registerWithPassword(input: {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new Error("invalid_email");
   }
-  if (password.length < 8) {
+  if (!isValidNewPassword(password)) {
     throw new Error("password_too_short");
   }
 
-  const passwordHash = await bcrypt.hash(password, 12);
+  const passwordHash = await hashNewPassword(password);
   const userId = `user_${randomUUID()}`;
   try {
     const result = await getPool().query<{
