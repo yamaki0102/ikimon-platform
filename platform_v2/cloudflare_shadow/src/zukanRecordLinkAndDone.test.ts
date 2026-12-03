@@ -622,7 +622,7 @@ test("C7 safety gate: linking a withheld observation via /api/v1/record/links ne
   }), env);
   assert.equal(linkRes.status, 200);
 
-  const publicPlace = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as any, "plc_higashi", 20);
+  const publicPlace = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as any, "plc_higashi", { limit: 20 });
   assert.equal(publicPlace.records.some((r) => r.observationId === "c7-withheld-check"), false);
   const publicDetailRes = await worker.fetch(new Request("https://zukan.earth/api/v1/observations/c7-withheld-check/public-detail"), env);
   assert.equal(publicDetailRes.status, 404);

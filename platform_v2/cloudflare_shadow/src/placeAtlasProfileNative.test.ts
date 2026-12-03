@@ -9,6 +9,10 @@ import {
   type PlaceAtlasD1Database,
   type PlaceAtlasD1PreparedStatement,
 } from "./placeAtlasProfileNative";
+import {
+  countPlacePublicRecordsAndPhotos,
+  loadPlacePublicRecordsAndPhotos,
+} from "./zukanPlaceRecordsAndPhotos";
 
 type FixtureData = {
   field?: Record<string, unknown> | null;
@@ -56,6 +60,9 @@ class FixtureStatement implements PlaceAtlasD1PreparedStatement {
       return (this.data.area ?? null) as T | null;
     }
     if (this.query.includes("FROM place_source_references ps") && this.query.includes("JOIN places p")) {
+      return (this.data.registeredPlace ?? null) as T | null;
+    }
+    if (this.query.includes("FROM places p") && this.query.includes("p.place_id = ?")) {
       return (this.data.registeredPlace ?? null) as T | null;
     }
     if (this.query.includes("FROM place_boundaries")) {
@@ -1456,4 +1463,139 @@ test("owner record summary counts the viewer's own records of any visibility ins
   const other = await loadOwnerPlaceRecordSummary(db, "plc_x", "someone-else");
   assert.equal(other.count, 0);
   assert.equal(other.latestObservationId, null);
+});
+
+function registeredListFixtures(): FixtureData {
+  const fixtures = tokiwaFixtures(null);
+  fixtures.registeredPlace = {
+    place_id: "plc_list",
+    canonical_name: "一覧テスト公園",
+    locality_label: "静岡県浜松市",
+    place_kind: "park",
+    verification_status: "verified",
+    official_status: "official",
+    public_summary: null,
+    recording_policy: "allowed",
+    public_location_mode: "place",
+    contribution_cta_mode: "record",
+    official_rule_url: null,
+    policy_verification_status: "verified",
+  };
+  fixtures.placeBoundary = {
+    boundary_geojson: JSON.stringify(TOKIWA_GEOMETRY),
+    confidence: 0.9,
+    precision_kind: "exact",
+    bbox_west: 138.376,
+    bbox_south: 34.966,
+    bbox_east: 138.385,
+    bbox_north: 34.975,
+  };
+  fixtures.membershipRecords = ["historic-1", "historic-2", "historic-3"].map((id, index) => ({
+    place_id: "plc_list",
+    occurrence_id: `${id}-a`,
+    visit_id: id,
+    observed_at: `2026-07-${19 - index}T00:00:00Z`,
+    taxon_group: "species",
+    display_name: `過去 ${id}`,
+    is_ai_candidate: 0,
+    is_awaiting_id: 0,
+    photo_url: null,
+    cell_1000: "",
+    asset_count: 1,
+    membership_state: "confirmed",
+    removed_at: null,
+  }));
+  fixtures.snapshots = (fixtures.snapshots ?? []).map((row) =>
+    row.visit_id === "record-2" ? { ...row, photo_url: null } : row
+  );
+  fixtures.excludedMembershipRecordIds = [{ record_id: "record-1" }];
+  fixtures.photos = [
+    { observation_id: "historic-1", public_derivative_key: "derived/historic-1.jpg" },
+    { observation_id: "record-2", public_derivative_key: "derived/record-2.jpg" },
+  ];
+  return fixtures;
+}
+
+async function allPages(db: FixtureDb, kind: "records" | "photos", pageSize: number) {
+  const collected: string[] = [];
+  for (let offset = 0; offset < 1000; offset += pageSize) {
+    const page = await loadPlacePublicRecordsAndPhotos(db, "plc_list", { offset, limit: pageSize, kind });
+    const items = kind === "records" ? page.records : page.photos;
+    if (items.length === 0) break;
+    collected.push(...items.map((item) => item.observationId));
+  }
+  return collected;
+}
+
+test("place list and counts come from the same set as the place page body", async () => {
+  const db = new FixtureDb(registeredListFixtures());
+  const profile = await loadCloudflarePlaceAtlasProfile({
+    db,
+    placeRef: { kind: "registered_place", placeId: "plc_list" },
+    generatedAt: "2026-07-23T00:00:00Z",
+  });
+  assert.ok(profile);
+  const counts = await countPlacePublicRecordsAndPhotos(db, "plc_list");
+  assert.equal(counts.records, profile.summary.recordCount);
+  assert.ok(counts.records > 0);
+
+  const bodyIds = profile.recentRecords.map((record) => record.recordId).sort();
+  const full = await loadPlacePublicRecordsAndPhotos(db, "plc_list");
+  assert.equal(full.records.length, counts.records);
+  assert.equal(full.photos.length, counts.photos);
+  assert.equal(counts.photos, 2);
+  assert.deepEqual(
+    full.records.map((record) => record.observationId).sort().slice(0, bodyIds.length).length,
+    bodyIds.length,
+  );
+  for (const record of profile.recentRecords) {
+    const listed = full.records.find((item) =>
+      record.href !== null && record.href.endsWith(encodeURIComponent(item.observationId))
+    );
+    assert.ok(listed, record.recordId);
+    assert.equal(listed.photoUrl ?? null, record.mediaUrl ?? null);
+  }
+  assert.deepEqual(
+    full.photos.map((photo) => photo.photoUrl).sort(),
+    ["/derived/historic-1.jpg", "/derived/record-2.jpg"],
+  );
+});
+
+test("place list excludes records the place page body excludes", async () => {
+  const fixtures = registeredListFixtures();
+  const db = new FixtureDb(fixtures);
+  const full = await loadPlacePublicRecordsAndPhotos(db, "plc_list");
+  const ids = full.records.map((record) => record.observationId);
+  assert.ok(!ids.some((id) => id.includes("record-1")));
+  const profile = await loadCloudflarePlaceAtlasProfile({
+    db,
+    placeRef: { kind: "registered_place", placeId: "plc_list" },
+    generatedAt: "2026-07-23T00:00:00Z",
+  });
+  assert.ok(profile);
+  assert.ok(!profile.recentRecords.some((record) => record.recordId === "record-1"));
+  fixtures.excludedMembershipRecordIds = [{ record_id: "record-1" }, { record_id: "historic-1" }];
+  const after = await loadPlacePublicRecordsAndPhotos(db, "plc_list");
+  assert.ok(!after.records.some((record) => record.observationId.includes("historic-1")));
+  assert.ok(!after.photos.some((photo) => photo.observationId.includes("historic-1")));
+  assert.equal(after.records.length, full.records.length - 1);
+});
+
+test("place list paging reaches every record and photo exactly once", async () => {
+  const db = new FixtureDb(registeredListFixtures());
+  const counts = await countPlacePublicRecordsAndPhotos(db, "plc_list");
+  for (const pageSize of [1, 2, 3]) {
+    const recordIds = await allPages(db, "records", pageSize);
+    assert.equal(recordIds.length, counts.records);
+    assert.equal(new Set(recordIds).size, counts.records);
+    const photoIds = await allPages(db, "photos", pageSize);
+    assert.equal(photoIds.length, counts.photos);
+    assert.equal(new Set(photoIds).size, counts.photos);
+  }
+});
+
+test("place list is empty and not complete for a place without a registered boundary", async () => {
+  const db = new FixtureDb({ registeredPlace: null });
+  const counts = await countPlacePublicRecordsAndPhotos(db, "plc_missing");
+  assert.deepEqual(counts, { records: 0, photos: 0, complete: false });
 });
