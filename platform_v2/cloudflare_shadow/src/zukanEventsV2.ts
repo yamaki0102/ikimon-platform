@@ -2,6 +2,7 @@ import { isEventWalkinCheckinWindowOpen, isWalkinCheckinEnabled } from "./eventW
 import { renderEventWalkinCheckinSection } from "./eventWalkinCheckinSection";
 import type { SessionSnapshot } from "./core/shared";
 import { loadEventPublicHosts, type EventPublicHostPerson, type EventPublicOrganizerSection } from "./eventHostProfiles";
+import { handleEventFieldNotebooksList, type FieldNotebookEntryView } from "./fieldNotebooks";
 import type { Env } from "./core/env";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { escapeHtml } from "./core/http";
@@ -582,7 +583,53 @@ function renderEventHosts(hosts: EventPublicOrganizerSection | null, en: boolean
   </section>`;
 }
 
-export async function handleEventsV2Detail(eventId: string, lang: Lang, session: SessionSnapshot | null, db: Env["OBS_DB"], coreDb: Env["CORE_DB"], env: Env): Promise<Response> {
+export type EventsV2DetailDeps = {
+  coreDb?: Env["CORE_DB"];
+  env?: Env;
+};
+
+function isD1Db(value: unknown): value is Env["CORE_DB"] {
+  return Boolean(value && typeof value === "object" && typeof (value as { prepare?: unknown }).prepare === "function");
+}
+
+async function loadEventsV2Notebooks(
+  db: Env["OBS_DB"],
+  eventId: string,
+  lang: Lang,
+  session: SessionSnapshot | null,
+  coreDb?: Env["CORE_DB"]
+): Promise<{ count: number; speciesCount: number; entries: FieldNotebookEntryView[] }> {
+  try {
+    const res = await handleEventFieldNotebooksList(
+      new Request(`https://zukan.earth/api/v1/events/${encodeURIComponent(eventId)}/notebooks?lang=${encodeURIComponent(lang)}`),
+      session,
+      db,
+      eventId,
+      coreDb
+    );
+    if (!res.ok) return { count: 0, speciesCount: 0, entries: [] };
+    const data = (await res.json()) as { ok?: boolean; count?: number; speciesCount?: number; entries?: FieldNotebookEntryView[] };
+    if (!data?.ok || !Array.isArray(data.entries)) return { count: 0, speciesCount: 0, entries: [] };
+    return {
+      count: typeof data.count === "number" ? data.count : data.entries.length,
+      speciesCount: typeof data.speciesCount === "number" ? data.speciesCount : 0,
+      entries: data.entries,
+    };
+  } catch {
+    return { count: 0, speciesCount: 0, entries: [] };
+  }
+}
+
+export async function handleEventsV2Detail(
+  eventId: string,
+  lang: Lang,
+  session: SessionSnapshot | null,
+  db: Env["OBS_DB"],
+  coreDbOrDeps?: Env["CORE_DB"] | EventsV2DetailDeps,
+  env?: Env
+): Promise<Response> {
+  const coreDb = isD1Db(coreDbOrDeps) ? coreDbOrDeps : coreDbOrDeps?.coreDb;
+  const resolvedEnv = env ?? (isD1Db(coreDbOrDeps) ? undefined : coreDbOrDeps?.env);
   const ev = await loadEventsV2Event(db, eventId);
   if (!ev) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const prefix = lang === "ja" ? "/ja" : `/${lang}`;
@@ -608,6 +655,16 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
     } catch { /* optional */ }
   }
   const isOrganizer = Boolean(userId && userId === ev.organizerUserId);
+  let isAcceptedHost = isOrganizer;
+  if (userId && !isAcceptedHost) {
+    try {
+      const host = await db
+        .prepare("SELECT 1 AS ok FROM observation_event_hosts WHERE session_id = ? AND user_id = ? AND consent_status = 'accepted' LIMIT 1")
+        .bind(eventId, userId)
+        .first<{ ok: number }>();
+      isAcceptedHost = Boolean(host);
+    } catch {}
+  }
   const member = joined || isOrganizer;
   const recs = phase === "upcoming" ? null : await loadEventsV2Records(db, ev, userId, member);
   const placeHref = ev.fieldId ? `${prefix}/places/${encodeURIComponent(ev.fieldId)}` : null;
@@ -617,7 +674,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
   if (ev.cost) facts.push([t("費用", "Cost"), ev.cost]);
   const ppl = peopleText(ev, phase, en);
   if (ppl && ev.participants > 0) facts.push([t("参加", "Participants"), ppl]);
-  const hostsHtml = renderEventHosts(await loadEventPublicHosts(db, coreDb, eventId, lang), en);
+  const hostsHtml = coreDb ? renderEventHosts(await loadEventPublicHosts(db, coreDb, eventId, lang), en) : "";
   if (!hostsHtml && ev.organizerLabel) facts.push([t("主催", "Organizer"), ev.organizerLabel]);
   const factsHtml = `<dl class="ze-facts" data-event-facts="1">${facts.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`;
   const factsAndHostsHtml = `<section class="zev-sec">${factsHtml}</section>${hostsHtml}`;
@@ -643,7 +700,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
     const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
     const now = Date.now();
     const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : now;
-    const canWalkIn = !member && !session?.banned && isWalkinCheckinEnabled(env, session);
+    const canWalkIn = Boolean(resolvedEnv) && !member && !session?.banned && isWalkinCheckinEnabled(resolvedEnv!, session);
     let controlsAvailable = false;
     let walkinStopped = false;
     try {
@@ -685,11 +742,19 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
     const r = recs!;
     const mine = r.records.filter((x) => x.mine);
     primary = placeHref ? `<a class="ze-btn" data-event-cta="place" href="${escapeHtml(placeHref)}">${en ? `See records at ${escapeHtml(ev.placeName ?? "this place")}` : `${escapeHtml(ev.placeName ?? "この場所")}の記録を見る`}</a>` : "";
-    const next = await loadNextEvent(db, ev);
+    const [next, notebooks] = await Promise.all([
+      loadNextEvent(db, ev),
+      loadEventsV2Notebooks(db, eventId, lang, session, coreDb),
+    ]);
     const nextTiming = next ? eventTiming(next, en ? "en" : "ja") : null;
+    const firstNotebook = notebooks.entries[0];
+    const notebooksHtml = notebooks.count > 0 && firstNotebook
+      ? `<section class="zev-sec" data-event-notebooks="1"><h2>${t("野帳で残された記録", "Field notebook records")}</h2><a class="ze-row" data-event-notebooks-link="1" href="${escapeHtml(`${prefix}/events/${enc}/notebooks`)}"><span class="ze-row-body"><strong>${en ? `See field notebook records (${notebooks.count})` : `野帳で残された記録を見る（${notebooks.count}件）`}</strong><small data-notebook-provenance="1" data-event-notebooks-provenance="1">${escapeHtml(notebooks.count > 1 ? (en ? `${firstNotebook.provenanceLine} (+${notebooks.count - 1} more)` : `${firstNotebook.provenanceLine} ほか${notebooks.count - 1}件`) : firstNotebook.provenanceLine)}</small></span>${CHEV}</a></section>`
+      : "";
     sectionsHtml = `<section class="zev-sec" data-event-after="1"><h2>${t("この日に集まった記録", "Records from this day")}</h2>
         ${r.recordCount > 0 ? `${recordsGrid(r.records, prefix, en)}<p class="ze-note" style="margin-top:10px">${en ? `${r.recordCount} public ${r.recordCount === 1 ? "record" : "records"} and ${r.speciesCount} species found are kept as this day’s record.` : `公開された記録 ${r.recordCount}件 ・ 見つかった生きもの ${r.speciesCount}種が、この日の記録として残っています。`}</p>${r.speciesNames.length > 0 ? `<p class="zev-names">${r.speciesNames.map(escapeHtml).join("・")}</p>` : ""}` : `<p class="ze-empty">${t("この日の公開された記録は、まだありません。", "There are no public records from this day yet.")}</p>`}
       </section>
+      ${notebooksHtml}
       ${member && mine.length > 0 ? `<section class="zev-sec" data-event-mine="1"><h2>${t("あなたの記録", "Your records")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/library`)}"><span class="ze-row-body"><strong>${en ? `${escapeHtml(timing.dateLabel)}: ${mine.length} ${mine.length === 1 ? "record" : "records"}` : `${escapeHtml(timing.dateLabel)}の記録 ${mine.length}件`}</strong><small>${t("参加の記録と、あなたが残した記録は、ライブラリに入っています", "Your attendance and the records you added are in your library")}</small></span>${CHEV}</a></section>` : ""}
       ${factsAndHostsHtml}${summaryHtml}
       ${next && nextTiming ? `<section class="zev-sec" data-event-next="1"><h2>${t("次の行事", "Next event")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(next.sessionId)}/preview`)}"><span class="ze-row-body"><strong>${escapeHtml(next.title)}</strong><small>${escapeHtml(nextTiming.whenLabel)}</small></span>${CHEV}</a></section>` : ""}`;
@@ -697,6 +762,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
 
   const secondary = [
     secondaryExtra,
+    phase === "past" && (member || isAcceptedHost) ? `<a class="ze-btn is-outline" data-event-notebook-add="1" href="${escapeHtml(`${prefix}/events/${enc}/notebooks/new`)}">${t("この日の野帳を足す", "Add a field notebook")}</a>` : "",
     phase === "past" && member ? `<a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${enc}/take`)}">${t("図鑑に載せる", "Add to field guide")}</a>` : "",
     `<a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${enc}/share`)}">${EVENT_ICON_SHARE}${t("共有する", "Share")}</a>`,
   ].join("");
