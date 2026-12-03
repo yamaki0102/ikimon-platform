@@ -32,7 +32,7 @@ export type LinkLedgerRecord = {
 
 const LINK_FLOW_PATHS = ["/library/link", "/library/link/confirm", "/library/link/done"];
 
-export const LINK_TARGETS_ENABLED: LinkTargetKind[] = ["place", "event"];
+export const LINK_TARGETS_ENABLED: LinkTargetKind[] = ["place", "event", "org"];
 
 export const ZUKAN_LINK_FLOW_STYLES = `
 :root{--zk-g:#143f2e;--zk-ink:#17251b;--zk-muted:#5a6a60;--zk-surface:#f6f7f4;--zk-line:#e4e8e2;--zk-red:#b3261e;--zk-fast:120ms;--zk-std:240ms;--zk-slow:360ms;--zk-out:cubic-bezier(.2,0,0,1);--zk-sheet:cubic-bezier(.32,.72,0,1)}
@@ -62,6 +62,7 @@ html body[data-zukan-design],body{margin:0;background:#fff;color:var(--zk-ink);f
 .lk-sum strong{display:block;font-size:18px}
 .lk-sum span{color:var(--zk-muted);font-size:14px}
 .lk-label{margin:22px 0 8px;font-weight:800;font-size:14px;color:#3b4a40}
+.lk-input{width:100%;min-height:48px;border:1px solid #b9c4ba;border-radius:12px;padding:10px 14px;font:inherit;background:#fff;color:var(--zk-ink);margin-bottom:16px}
 .lk-dest{display:flex;gap:12px;align-items:center;padding:14px 16px;border:1.5px solid #5a6a60;border-radius:14px;font-weight:800}
 .lk-done{text-align:center;padding-top:72px}
 .lk-circle{width:76px;height:76px;margin:0 auto 16px;border-radius:50%;background:#e8efe9;display:flex;align-items:center;justify-content:center;color:var(--zk-g)}
@@ -145,6 +146,7 @@ export function renderLinkChooserSheet(options: {
   const subjectName = event?.title ?? group.placeName;
   const rows: Array<{ kind: LinkTargetKind; title: string; hint: string }> = [
     { kind: "place", title: "場所のページ", hint: `${group.placeName} の図鑑に載ります` },
+    { kind: "org", title: "団体のページ", hint: "団体のページに載せるには、許可がいります" },
   ];
   if (event) rows.push({ kind: "event", title: "イベントのページ", hint: `${event.title} のアルバムに入ります` });
   const enabled = rows.filter((row) => LINK_TARGETS_ENABLED.includes(row.kind));
@@ -201,6 +203,29 @@ ${groupRefInputs(group)}
 </fieldset>
 <p class="lk-note">図鑑に載せた記録は、誰でも見られます。載せた後も、「公開先」から取り消せます。写真の場所と日時も一緒に載ります。</p>
 <button class="lk-btn" type="submit">つなぐ</button>
+</form>`
+  );
+}
+
+export function renderOrgLinkRequestFormPage(options: {
+  lang: string;
+  group: TopLibraryGroup;
+}): string {
+  const prefix = `/${options.lang}`;
+  const { group } = options;
+  const dateLabel = groupDateLabel(groupObservedDay(group));
+  const backHref = `${prefix}/library/link?${buildGroupRefQuery(group)}`;
+  return pageDoc(
+    "団体につなぐ",
+    options.lang,
+    `<div class="lk-back"><a href="${escapeHtml(backHref)}" aria-label="戻る">${ICON_BACK}</a>団体につなぐ</div>
+<form class="lk-page" method="post" action="${prefix}/library/link/org-request" data-zukan-link-org-form="j6-form">
+${groupRefInputs(group)}
+<div class="lk-sum">${photoImg(group, 0)}<div><strong>写真 ${group.photos.length}枚</strong><span>${escapeHtml(dateLabel)} ・ ${escapeHtml(group.placeName)}</span></div></div>
+<p class="lk-note">団体のページに載せるには、その団体の許可がいります。お願いを送ると、許可が出るまで写真は載りません。</p>
+<div class="lk-label">団体の名前</div>
+<input class="lk-input" type="text" name="org" maxlength="60" autocomplete="organization" placeholder="団体の名前">
+<button class="lk-btn" type="submit">お願いを送る</button>
 </form>`
   );
 }
@@ -318,6 +343,12 @@ export async function handleZukanLinkFlowRoute(
     const target = parseTarget(param("target"));
     if (!target || (target === "event" && !event)) {
       return new Response(null, { status: 302, headers: { location: `${prefix}/library/link?${refQuery}`, "cache-control": "no-store" } });
+    }
+    if (target === "org") {
+      if (!isPost) {
+        return html(renderOrgLinkRequestFormPage({ lang, group }), 200, headers);
+      }
+      return new Response(null, { status: 302, headers: { location: `${prefix}/library/link/confirm?${refQuery}&target=org`, "cache-control": "no-store" } });
     }
     if (!isPost) {
       return html(renderLinkConfirmPage({ lang, group, target, event, fieldName: session.displayName ?? "" }), 200, headers);
