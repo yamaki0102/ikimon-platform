@@ -93,6 +93,7 @@ export function renderObservationDetailEvidenceHtml(
       .zt-detail-evidence-list div{display:grid;gap:2px}
       .zt-detail-evidence-list dt{font-size:12px;color:#485a4e;font-weight:700}
       .zt-detail-evidence-list dd{margin:0;font-size:14px;font-weight:800;color:#17251b;overflow-wrap:anywhere}
+      .zt-detail-evidence-more{color:#143F2E;font-weight:700;font-size:14px}
       @media (prefers-reduced-motion:reduce){.zt-detail-evidence-card,.zt-detail-evidence-card *{transition:none!important;animation:none!important}}
     </style>
     <div class="zt-detail-evidence-head">
@@ -103,6 +104,7 @@ export function renderObservationDetailEvidenceHtml(
       <div><dt>${escapeHtml(isEn ? "Location basis" : "位置の根拠")}</dt><dd>${escapeHtml(locationLabel)} (${escapeHtml(evidence.locationPrecision)})</dd></div>
       <div><dt>${escapeHtml(isEn ? "Observed time" : "撮影・観察日時")}</dt><dd>${escapeHtml(timeLabel)}</dd></div>
     </dl>
+    <a class="zt-detail-evidence-more" href="/${escapeHtml(lang)}/observations/${escapeHtml(evidence.observationId)}/evidence">${escapeHtml(isEn ? "See the basis and verification state" : "根拠と確認の状態を見る")}</a>
   </section>`;
 }
 
