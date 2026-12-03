@@ -255,6 +255,11 @@
           "allowed_sender_addresses": [
             "notifications@ikimon.co.jp"
           ]
+        },
+          "name": "USER_MAIL",
+          "allowed_sender_addresses": [
+            "notifications@ikimon.co.jp"
+          ]
         }
       ],
       "d1_databases": [
@@ -373,6 +378,11 @@
       "send_email": [
         {
           "name": "ALERT_EMAIL",
+          "allowed_sender_addresses": [
+            "notifications@ikimon.co.jp"
+          ]
+        },
+          "name": "USER_MAIL",
           "allowed_sender_addresses": [
             "notifications@ikimon.co.jp"
           ]
