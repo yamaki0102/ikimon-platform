@@ -1191,6 +1191,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
   </div>
   ${fixedDecbar}
   ${chrome.bottomNavHtml}
+  ${chrome.feedbackUiHtml}
   ${script}
 </body>
 </html>`;

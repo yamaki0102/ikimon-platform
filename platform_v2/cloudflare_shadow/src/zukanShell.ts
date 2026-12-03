@@ -265,6 +265,7 @@ export function renderZukanShellDocument(options: {
   </div>
   ${options.authenticated ? chrome.bottomNavHtml : ""}
   ${options.afterShellHtml ?? ""}
+  ${chrome.feedbackUiHtml}
   ${renderZukanOfflineBanner(options.cspNonce, options.lang)}
 </body>
 </html>`;

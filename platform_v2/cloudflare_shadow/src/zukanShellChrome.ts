@@ -1,4 +1,5 @@
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
+import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
 export type ZukanShellNavKey = "library" | "events" | "places" | "regions" | "profile" | "none";
 type Lang = "ja" | "en" | "es" | "pt-br";
 
@@ -116,6 +117,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   searchHtml: string;
   bottomNavHtml: string;
   feedbackFootHtml: string;
+  feedbackUiHtml: string;
 } {
   const isEn = options.lang !== "ja";
   const prefix = zukanChromePrefix(options.lang);
@@ -172,5 +174,6 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     ? `<script type="speculationrules"${specNonceAttr}>${JSON.stringify({ prerender: [{ source: "list", urls: prefetchUrls.filter((u) => u === `${prefix}/map`), eagerness: "moderate" }], prefetch: [{ source: "list", urls: prefetchUrls, eagerness: "eager" }] }).replace(/</g, "\\u003c")}</script>`
     : "";
   const routerHtml = options.authenticated ? zukanNavRouterScriptHtml(options.nonce) : "";
-  return { sidebarHtml, topbarHtml, searchHtml, bottomNavHtml: `${bottomNavHtml}${avatarScriptHtml}${prefetchHtml}${routerHtml}`, feedbackFootHtml };
+  const feedbackUiHtml = renderZukanFeedbackUi({ lang: options.lang, authenticated: options.authenticated, nonce: options.nonce });
+  return { sidebarHtml, topbarHtml, searchHtml, bottomNavHtml: `${bottomNavHtml}${avatarScriptHtml}${prefetchHtml}${routerHtml}`, feedbackFootHtml, feedbackUiHtml };
 }

@@ -778,6 +778,7 @@ export function renderLibraryV2Page(options: {
       if(closeBtn) closeBtn.addEventListener('click', function(){ setOpen(false); });
     })();
   </script>
+  ${chrome.feedbackUiHtml}
 </body>
 </html>`;
 }
@@ -928,6 +929,7 @@ export function renderLibraryV2VisitDetailPage(
       });
     })();
   </script>
+  ${chrome.feedbackUiHtml}
 </body>
 </html>`;
 }
