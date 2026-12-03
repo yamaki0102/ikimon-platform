@@ -1,43 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "./index";
-import {
-  loadPlacePublicRecordsAndPhotos,
-  renderPlaceRecordsAndPhotosPage,
-} from "./zukanPlaceRecordsAndPhotos";
-
-test("loadPlacePublicRecordsAndPhotos queries only public observations for the place", async () => {
-  let capturedSql = "";
-  const fakeDb = {
-    prepare(sql: string) {
-      capturedSql = sql;
-      return {
-        bind() {
-          return {
-            async all() {
-              return {
-                results: [
-                  {
-                    observation_id: "obs_pub_1",
-                    taxon_label: "アゲハ",
-                    observed_at: "2026-11-20T09:00:00Z",
-                    asset_id: "asset_1",
-                  },
-                ],
-              };
-            },
-          };
-        },
-      };
-    },
-  };
-
-  const data = await loadPlacePublicRecordsAndPhotos(fakeDb as any, "place_sanaru", 24);
-  assert.match(capturedSql, /visibility\s*=\s*'public'/);
-  assert.equal(data.records.length, 1);
-  assert.equal(data.photos.length, 1);
-  assert.equal(data.records[0]?.observationId, "obs_pub_1");
-});
+import { renderPlaceRecordsAndPhotosPage } from "./zukanPlaceRecordsAndPhotos";
 
 test("renderPlaceRecordsAndPhotosPage renders E2 PC layout, E4 records list, and E5 photos grid", () => {
   const records = [

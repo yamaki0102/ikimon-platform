@@ -6291,7 +6291,10 @@ export const worker = {
         const viewLang = (placeSubViewMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const tab = placeSubViewMatch[3] as "records" | "photos";
         const session = await readCompatibleSession(request, env);
-        return handlePlaceRecordsOrPhotosRoute(decodeURIComponent(placeSubViewMatch[2]), tab, viewLang, session, env.OBS_DB);
+        return handlePlaceRecordsOrPhotosRoute(decodeURIComponent(placeSubViewMatch[2]), tab, viewLang, session, env.OBS_DB, {
+          offset: Number(url.searchParams.get("offset") ?? 0),
+          limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+        });
       }
 
       if (request.method === "POST" && url.pathname === "/internal/drain-outbox") {

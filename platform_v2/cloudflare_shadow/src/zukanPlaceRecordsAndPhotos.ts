@@ -1,5 +1,6 @@
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { publicReadmodelGateSql, publicMediaNotWithheldSql } from "./publicSafetyGate";
+import { loadPlaceAtlasRecordSet, type PlaceAtlasD1Database } from "./placeAtlasProfileNative";
+import { dedupePlaceAtlasRecords } from "../../src/services/placeAtlasContract";
 
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
@@ -9,12 +10,14 @@ export type PlaceRecordItem = {
   taxonName: string;
   observedAt: string | null;
   photoAssetId: string | null;
+  photoUrl?: string | null;
 };
 
 export type PlacePhotoItem = {
   observationId: string;
   assetId: string;
   taxonName: string;
+  photoUrl?: string | null;
 };
 
 type ObsDbLike = {
@@ -26,68 +29,66 @@ type ObsDbLike = {
   };
 };
 
+const MAX_PAGE_SIZE = 500;
+
+export type PlaceRecordCounts = { records: number; photos: number; complete: boolean };
+
+type PlaceListSet = {
+  records: PlaceRecordItem[];
+  photos: PlacePhotoItem[];
+  complete: boolean;
+};
+
+async function loadPlaceListSet(db: ObsDbLike, placeId: string): Promise<PlaceListSet | null> {
+  const set = await loadPlaceAtlasRecordSet(db as unknown as PlaceAtlasD1Database, placeId);
+  if (!set) return null;
+  const records: PlaceRecordItem[] = [];
+  const photos: PlacePhotoItem[] = [];
+  for (const record of dedupePlaceAtlasRecords(set.records)) {
+    const observationPrefix = "/observations/";
+    const observationId =
+      record.href && record.href.startsWith(observationPrefix)
+        ? decodeURIComponent(record.href.slice(observationPrefix.length))
+        : record.recordId;
+    const taxonName = (record.displayName ?? "").trim() || "観察記録";
+    records.push({
+      observationId,
+      taxonName,
+      observedAt: record.observedAt,
+      photoAssetId: null,
+      photoUrl: record.mediaUrl ?? null,
+    });
+    if (record.mediaUrl) {
+      photos.push({ observationId, assetId: "", taxonName, photoUrl: record.mediaUrl });
+    }
+  }
+  return { records, photos, complete: set.complete };
+}
+
+export async function countPlacePublicRecordsAndPhotos(
+  db: ObsDbLike,
+  placeId: string
+): Promise<PlaceRecordCounts> {
+  const set = await loadPlaceListSet(db, placeId);
+  return set
+    ? { records: set.records.length, photos: set.photos.length, complete: set.complete }
+    : { records: 0, photos: 0, complete: false };
+}
+
 export async function loadPlacePublicRecordsAndPhotos(
   db: ObsDbLike,
   placeId: string,
-  limit = 40
-): Promise<{ records: PlaceRecordItem[]; photos: PlacePhotoItem[] }> {
-  const safeLimit = Math.max(1, Math.min(80, Math.trunc(limit)));
-  const rows = await db
-    .prepare(
-      `SELECT
-         o.observation_id,
-         o.taxon_label,
-         o.observed_at,
-         a.asset_id
-       FROM record_place_memberships m
-       JOIN observations o
-         ON o.observation_id = m.record_id
-       LEFT JOIN asset_ledger a
-         ON a.observation_id = o.observation_id
-        AND a.exif_scrub_state = 'scrubbed'
-        AND ${publicMediaNotWithheldSql("a.observation_id")}
-WHERE m.place_id = ?
-         AND m.membership_state = 'confirmed'
-         AND m.public_precision = 'place'
-         AND m.removed_at IS NULL
-         AND ${publicReadmodelGateSql("o")}
-         AND COALESCE(o.emergency_hidden, 0) = 0
-       ORDER BY o.observed_at DESC
-       LIMIT ?`
-    )
-    .bind(placeId, safeLimit)
-    .all<{
-      observation_id: string;
-      taxon_label: string | null;
-      observed_at: string | null;
-      asset_id: string | null;
-    }>();
-
-  const records: PlaceRecordItem[] = [];
-  const photos: PlacePhotoItem[] = [];
-  const seenObs = new Set<string>();
-
-  for (const row of rows.results ?? []) {
-    const taxonName = (row.taxon_label ?? "").trim() || "観察記録";
-    if (!seenObs.has(row.observation_id)) {
-      seenObs.add(row.observation_id);
-      records.push({
-        observationId: row.observation_id,
-        taxonName,
-        observedAt: row.observed_at,
-        photoAssetId: row.asset_id,
-      });
-    }
-    if (row.asset_id) {
-      photos.push({
-        observationId: row.observation_id,
-        assetId: row.asset_id,
-        taxonName,
-      });
-    }
-  }
-
-  return { records, photos };
+  options: { offset?: number; limit?: number; kind?: "records" | "photos" } = {}
+): Promise<{ records: PlaceRecordItem[]; photos: PlacePhotoItem[]; counts: PlaceRecordCounts }> {
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0) || 0);
+  const limit = Math.max(1, Math.min(MAX_PAGE_SIZE, Math.trunc(options.limit ?? MAX_PAGE_SIZE) || MAX_PAGE_SIZE));
+  const set = await loadPlaceListSet(db, placeId);
+  if (!set) return { records: [], photos: [], counts: { records: 0, photos: 0, complete: false } };
+  return {
+    records: options.kind === "photos" ? [] : set.records.slice(offset, offset + limit),
+    photos: options.kind === "records" ? [] : set.photos.slice(offset, offset + limit),
+    counts: { records: set.records.length, photos: set.photos.length, complete: set.complete },
+  };
 }
 
 export function renderPlaceRecordsAndPhotosPage(options: {
@@ -99,6 +100,7 @@ export function renderPlaceRecordsAndPhotosPage(options: {
   displayName?: string | null;
   records: PlaceRecordItem[];
   photos: PlacePhotoItem[];
+  totals?: { records: number; photos: number };
 }): string {
   const isEn = options.lang === "en";
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
@@ -109,6 +111,10 @@ export function renderPlaceRecordsAndPhotosPage(options: {
     if (!Number.isFinite(time)) return "";
     return new Intl.DateTimeFormat(isEn ? "en" : "ja", { month: isEn ? "short" : "long", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date(time));
   };
+  const photoCount = options.totals?.photos ?? options.photos.length;
+  const recordCount = options.totals?.records ?? options.records.length;
+  const thumbSrc = (photoUrl: string | null | undefined, assetId: string | null): string =>
+    photoUrl ? photoUrl : `/thumb/400/${encodeURIComponent(assetId ?? "")}`;
   const chevron = '<svg class="zt-pl-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
   const tabsHtml = `<nav class="zt-place-tabs" aria-label="${isEn ? "Place views" : "場所の表示切り替え"}">
     <a class="zt-place-tab" href="${escapeHtml(`${prefix}/places/${encodedPlace}`)}">${isEn ? "Overview" : "概要"}</a>
@@ -123,27 +129,27 @@ export function renderPlaceRecordsAndPhotosPage(options: {
   const mainContent =
     options.tab === "photos"
       ? options.photos.length > 0
-        ? `<p class="zt-pl-count">${isEn ? `${options.photos.length} photos` : `写真 ${options.photos.length}枚`}</p>
+        ? `<p class="zt-pl-count">${isEn ? `${photoCount} photos` : `写真 ${photoCount}枚`}</p>
           <div class="zt-pl-grid" data-place-tab="photos">
             ${options.photos
               .map(
                 (p) =>
                   `<a class="zt-pl-cell" href="${escapeHtml(`${prefix}/observations/${encodeURIComponent(p.observationId)}`)}">
-                    <img src="${escapeHtml(`/thumb/400/${encodeURIComponent(p.assetId)}`)}" alt="${escapeHtml(p.taxonName)}" loading="lazy" decoding="async">
+                    <img src="${escapeHtml(thumbSrc(p.photoUrl, p.assetId))}" alt="${escapeHtml(p.taxonName)}" loading="lazy" decoding="async">
                   </a>`
               )
               .join("")}
           </div>`
         : `<p class="zt-pl-empty" data-place-tab="photos">${isEn ? "No public photos at this place yet." : "この場所の公開写真はまだありません。"}</p>`
       : options.records.length > 0
-        ? `<p class="zt-pl-count">${isEn ? `${options.records.length} records · newest first` : `記録 ${options.records.length}件 ・ 新しい順`}</p>
+        ? `<p class="zt-pl-count">${isEn ? `${recordCount} records · newest first` : `記録 ${recordCount}件 ・ 新しい順`}</p>
           <ul class="zt-place-record-list" data-place-tab="records">
             ${options.records
               .map(
                 (r) =>
                   `<li class="zt-place-record-card">
                     <a href="${escapeHtml(`${prefix}/observations/${encodeURIComponent(r.observationId)}`)}">
-                      <span class="zt-pl-thumb">${r.photoAssetId ? `<img src="${escapeHtml(`/thumb/400/${encodeURIComponent(r.photoAssetId)}`)}" alt="" loading="lazy" decoding="async">` : ""}</span>
+                      <span class="zt-pl-thumb">${r.photoUrl || r.photoAssetId ? `<img src="${escapeHtml(thumbSrc(r.photoUrl, r.photoAssetId))}" alt="" loading="lazy" decoding="async">` : ""}</span>
                       <span class="zt-pl-body"><strong>${escapeHtml(r.taxonName)}</strong><small>${escapeHtml(shortDate(r.observedAt) || "—")}</small></span>
                       ${chevron}
                     </a>
@@ -218,7 +224,8 @@ export async function handlePlaceRecordsOrPhotosRoute(
   tab: "records" | "photos",
   lang: "ja" | "en" | "es" | "pt-br",
   session: { userId: string; displayName?: string | null; banned?: boolean } | null,
-  db: ObsDbLike
+  db: ObsDbLike,
+  paging: { offset?: number; limit?: number } = {}
 ): Promise<Response> {
   const place = await db
     .prepare("SELECT place_id, canonical_name, public_profile_status FROM places WHERE place_id = ?")
@@ -229,7 +236,11 @@ export async function handlePlaceRecordsOrPhotosRoute(
     return new Response("Not found", { status: 404 });
   }
 
-  const { records, photos } = await loadPlacePublicRecordsAndPhotos(db, place.place_id, 40);
+  const { records, photos, counts } = await loadPlacePublicRecordsAndPhotos(db, place.place_id, {
+    offset: paging.offset,
+    limit: paging.limit,
+    kind: tab,
+  });
   const authenticated = Boolean(session && !session.banned);
   const pageHtml = renderPlaceRecordsAndPhotosPage({
     placeId: place.place_id,
@@ -240,6 +251,7 @@ export async function handlePlaceRecordsOrPhotosRoute(
     displayName: session?.displayName ?? null,
     records,
     photos,
+    totals: { records: counts.records, photos: counts.photos },
   });
 
   return new Response(pageHtml, {

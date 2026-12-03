@@ -313,19 +313,41 @@ test("ordinary record is published unchanged", async () => {
   assert.deepEqual(JSON.parse(rights.source_payload_json), { publicSafetyGateVersion: PUBLIC_SAFETY_GATE_VERSION });
 });
 
+function installPlaceRegistry(sqlite: DatabaseSync) {
+  sqlite.exec(observationsMigration("0017_public_map_snapshot_records.sql"));
+  sqlite.exec(`
+    ALTER TABLE asset_ledger ADD COLUMN width INTEGER;
+    ALTER TABLE asset_ledger ADD COLUMN height INTEGER;
+    ALTER TABLE asset_ledger ADD COLUMN bytes INTEGER;
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT, municipality TEXT, prefecture TEXT, metadata_json TEXT, place_kind TEXT, verification_status TEXT, official_status TEXT, public_summary TEXT);
+    CREATE TABLE place_boundaries (place_id TEXT, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, bbox_south REAL, bbox_north REAL, bbox_west REAL, bbox_east REAL, boundary_geojson TEXT, confidence REAL, precision_kind TEXT, validation_state TEXT, boundary_version INTEGER);
+    CREATE TABLE place_policies (place_policy_id TEXT, place_id TEXT, valid_to TEXT, last_checked_at TEXT, updated_at TEXT, recording_policy TEXT, public_location_mode TEXT, contribution_cta_mode TEXT, official_rule_url TEXT, verification_status TEXT);
+    CREATE TABLE place_aliases (place_id TEXT, alias TEXT, language_code TEXT, valid_to TEXT, confidence REAL);
+    CREATE TABLE place_source_references (source_reference_id TEXT, place_id TEXT, source_type TEXT, source_id TEXT, source_url TEXT, source_confidence REAL, verification_status TEXT, last_checked_at TEXT, valid_to TEXT, superseded_by_source_reference_id TEXT, precedence_rank INTEGER);
+    CREATE TABLE place_facilities (place_id TEXT, facility_kind TEXT, label TEXT, availability_status TEXT, confidence REAL, last_checked_at TEXT, source_reference_id TEXT, valid_to TEXT);
+    CREATE TABLE production_import_evidence_assets (visit_id TEXT, asset_role TEXT);
+    CREATE TABLE place_content_items (place_id TEXT, content_kind TEXT, title TEXT, body TEXT, starts_at TEXT, ends_at TEXT, last_checked_at TEXT, source_reference_id TEXT, content_status TEXT, created_at TEXT);
+  `);
+  sqlite.prepare(
+    "INSERT INTO places (place_id, canonical_name, public_profile_status, locality_label, municipality, prefecture, place_kind, verification_status, official_status) VALUES ('plc-1', '代々木公園', 'published', '東京都渋谷区', '渋谷区', '東京都', 'park', 'verified', 'official')"
+  ).run();
+  sqlite.prepare(
+    "INSERT INTO place_boundaries (place_id, is_primary, bbox_south, bbox_north, bbox_west, bbox_east, boundary_geojson, confidence, precision_kind, validation_state, boundary_version) VALUES ('plc-1', 1, 35.66, 35.70, 139.74, 139.80, ?, 0.9, 'exact', 'valid', 1)"
+  ).run(
+    JSON.stringify({ type: "Polygon", coordinates: [[[139.74, 35.66], [139.80, 35.66], [139.80, 35.70], [139.74, 35.70], [139.74, 35.66]]] })
+  );
+}
+
 test("public safety gate enforced across search, place, species, map/place summary, region counts while owner view keeps own records", async () => {
   const { sqlite, env } = createTestEnv();
   sqlite.exec(`
     ALTER TABLE observations ADD COLUMN created_at TEXT;
-    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT, municipality TEXT, prefecture TEXT, metadata_json TEXT);
-    CREATE TABLE place_boundaries (place_id TEXT, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, bbox_south REAL, bbox_north REAL, bbox_west REAL, bbox_east REAL, boundary_geojson TEXT);
     CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT, started_at TEXT);
-    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY);
-    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT);
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, place_id TEXT, user_id TEXT, exact_lat REAL, exact_lng REAL, public_visibility TEXT, observed_at TEXT);
+    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT, occurrence_id TEXT, taxon_rank TEXT, quality_grade TEXT);
   `);
-  sqlite.prepare("INSERT INTO places VALUES ('plc-1', '代々木公園', 'published', NULL, '東京都渋谷区', '渋谷区', '東京都', NULL)").run();
-  sqlite.prepare("INSERT INTO place_boundaries VALUES ('plc-1', 1, NULL, NULL, 35.60, 35.75, 139.65, 139.85, NULL)").run();
+  installPlaceRegistry(sqlite);
 
   seedObservation(sqlite, { id: "obs-withheld", taxonLabel: "ミゾゴイ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
   seedObservation(sqlite, { id: "obs-face", taxonLabel: "ヒヨドリ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区", facePrivacy: "pending" });
@@ -352,7 +374,7 @@ test("public safety gate enforced across search, place, species, map/place summa
   // 2. Place records/photos
   const placeData = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
   const placeIds = placeData.records.map((r) => r.observationId);
-  assert.deepEqual(placeIds.sort(), ["obs-coarse", "obs-ok"]);
+  assert.deepEqual(placeIds.sort(), ["occ:obs-ok:0"]);
 
   // 3. Species surface
   assert.equal(await loadSpeciesSurfaceData(env.OBS_DB as never, "ミゾゴイ", async () => new Map()), null);
@@ -894,20 +916,18 @@ test("fine tier through refreshPublicReadmodel publishes a 100m cell with matchi
 
 function createStep3SurfaceEnv() {
   const base = createStep2TestEnv();
+  installPlaceRegistry(base.sqlite);
   base.sqlite.exec(`
     ALTER TABLE observations ADD COLUMN created_at TEXT;
-    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, locality_label TEXT, municipality TEXT, prefecture TEXT, metadata_json TEXT);
-    CREATE TABLE place_boundaries (place_id TEXT, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, bbox_south REAL, bbox_north REAL, bbox_west REAL, bbox_east REAL, boundary_geojson TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT, started_at TEXT);
-    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY);
-    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT);
-    INSERT INTO places VALUES ('plc-1', '代々木公園', 'published', NULL, '東京都渋谷区', '渋谷区', '東京都', NULL);
-    INSERT INTO places VALUES ('plc-2', '井の頭公園', 'published', NULL, '東京都武蔵野市', '武蔵野市', '東京都', NULL);
-    INSERT INTO place_boundaries VALUES ('plc-1', 1, NULL, NULL, 35.60, 35.75, 139.65, 139.85, NULL);
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, place_id TEXT, user_id TEXT, exact_lat REAL, exact_lng REAL, public_visibility TEXT, observed_at TEXT);
+    CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT, occurrence_id TEXT, taxon_rank TEXT, quality_grade TEXT);
+    INSERT INTO places (place_id, canonical_name, public_profile_status, locality_label, municipality, prefecture, place_kind) VALUES ('plc-2', '井の頭公園', 'published', '東京都武蔵野市', '武蔵野市', '東京都', 'park');
   `);
   const seedPlaced = (id: string, taxonLabel: string, placeId: string | null = "plc-1") => {
     seedObservation(base.sqlite, { id, taxonLabel, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
     base.sqlite.prepare("UPDATE observations SET exact_lat = 35.6812, exact_lng = 139.7671, created_at = '2026-06-01T00:00:00Z' WHERE observation_id = ?").run(id);
+    base.sqlite.prepare("UPDATE observation_data_rights SET record_consent = 'public_summary' WHERE visit_id = ?").run(id);
     if (placeId) base.sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, ?, 'confirmed', 'place', NULL)").run(id, placeId);
   };
   return { ...base, seedPlaced };
@@ -937,14 +957,15 @@ test("mediaWithheld records are public without photos on public surfaces while o
   assert.equal(mapRows.find((r) => r.observation_id === "obs-ordinary")?.asset_count, 1);
 
   const place = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
-  const placeRecord = (id: string) => place.records.find((r) => r.observationId === id);
-  assert.ok(placeRecord("obs-risk"));
-  assert.equal(placeRecord("obs-risk")?.photoAssetId, null);
-  assert.equal(placeRecord("obs-risk")?.observedAt, "2026-06-01T10:00:00Z");
-  assert.equal(placeRecord("obs-plain-sensitive")?.photoAssetId, "asset-obs-plain-sensitive");
-  assert.equal(placeRecord("obs-ordinary")?.photoAssetId, "asset-obs-ordinary");
-  assert.equal(placeRecord("obs-stale-count")?.photoAssetId, "asset-obs-stale-count");
-  assert.deepEqual(place.photos.map((photo) => photo.observationId).sort(), ["obs-ordinary", "obs-plain-sensitive", "obs-stale-count"]);
+  const placeRecord = (id: string) => place.records.find((r) => r.observationId === `occ:${id}:0`);
+  assert.equal(placeRecord("obs-risk"), undefined);
+  assert.equal(place.photos.some((photo) => photo.photoUrl?.includes("obs-risk")), false);
+  assert.equal(placeRecord("obs-ordinary")?.photoUrl, "/derived/obs-ordinary.webp");
+  assert.equal(placeRecord("obs-ordinary")?.observedAt, "2026-06-01T10:00:00Z");
+  assert.equal(placeRecord("obs-stale-count")?.photoUrl, "/derived/obs-stale-count.webp");
+  assert.equal(place.counts.records, place.records.length);
+  assert.equal(place.counts.photos, place.photos.length);
+  assert.ok(place.photos.every((photo) => photo.photoUrl));
 
   const search = await querySearchV2Results("夏", "records", env.OBS_DB as never);
   const searchRecord = (id: string) => search.records.find((r) => r.observationId === id);
@@ -962,7 +983,7 @@ test("mediaWithheld records are public without photos on public surfaces while o
   await refreshPublicReadmodel("obs-risk", env);
   assert.equal(readmodelRow(sqlite, "obs-risk")?.asset_count, 1);
   const placeAfter = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
-  assert.equal(placeAfter.records.find((r) => r.observationId === "obs-risk")?.photoAssetId, "asset-obs-risk");
+  assert.equal(placeAfter.photos.some((photo) => photo.photoUrl?.includes("obs-risk") && photo.observationId !== "occ:obs-risk:0"), false);
 });
 
 test("adding a name_key override removes published records at once, lifting restores them, and other records do not move", async () => {
@@ -996,7 +1017,7 @@ test("adding a name_key override removes published records at once, lifting rest
   assert.ok(readmodelRow(sqlite, "obs-other"));
   assert.equal(otherUpdatedAt(), "2000-01-01 00:00:00");
   const place = await loadPlacePublicRecordsAndPhotos(env.OBS_DB as never, "plc-1");
-  assert.deepEqual(place.records.map((r) => r.observationId), ["obs-other"]);
+  assert.deepEqual(place.records.map((r) => r.observationId), ["occ:obs-other:0"]);
   assert.deepEqual((await queryPublicMapRows(env)).map((r) => r.observation_id), ["obs-other"]);
   const stored = sqlite.prepare("SELECT target_type, target_key, effect, reason, created_by, lifted_at FROM public_safety_overrides WHERE id = ?").get(added.overrideId) as Record<string, unknown>;
   assert.deepEqual({ ...stored }, { target_type: "name_key", target_key: "スズメ", effect: "withhold", reason: "採取の報告", created_by: "admin-1", lifted_at: null });

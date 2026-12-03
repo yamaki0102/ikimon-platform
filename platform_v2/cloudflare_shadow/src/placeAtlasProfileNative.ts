@@ -1954,6 +1954,23 @@ async function loadPublicCellPlaceAtlasProfile(
   });
 }
 
+export async function loadPlaceAtlasRecordSet(
+  db: PlaceAtlasD1Database,
+  placeId: string,
+): Promise<{ records: PlaceAtlasSourceRecord[]; complete: boolean } | null> {
+  const registered = await loadRegisteredPlaceById(db, placeId, new Date().toISOString());
+  const place = registeredResolvedOsmPlace(registered);
+  if (!registered || !place) return null;
+  const result = await buildRecordsForGeometry(
+    { db, placeRef: { kind: "registered_place", placeId: registered.placeId } },
+    place.geometry,
+    place.bbox,
+    undefined,
+    registered.placeId,
+  );
+  return { records: result.records, complete: result.complete };
+}
+
 export async function loadCloudflarePlaceAtlasProfile(
   input: LoadCloudflarePlaceAtlasInput,
 ): Promise<PlaceAtlasProfile | null> {
