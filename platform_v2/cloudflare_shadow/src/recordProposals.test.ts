@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { buildObservationAiDualWritePlan, guardObservationAiMutation } from "./cloudflareObservationAiDualWrite.js";
-import { buildIdentificationClaimDualWritePlan } from "./cloudflareObservationDualWrite.js";
+import { buildIdentificationClaimDualWritePlan, buildIdentificationAcceptancePlan } from "./cloudflareObservationDualWrite.js";
 import type { ObservationAiCandidate } from "./cloudflareObservationAi.js";
 import {
   PROPOSAL_RATE_LIMIT,
@@ -103,7 +103,7 @@ const revisionCount = (fixture: Fixture): number => Number((fixture.db.prepare("
 const go = (fixture: Fixture, user: string | null, body: Record<string, unknown>) => submitReadingProposal(fixture.deps, { recordId: RECORD, actor: user ? { userId: user } : null, body });
 let seq = 0;
 const rid = (): string => `request-${String(++seq).padStart(6, "0")}`;
-const current = (result: { body: Record<string, unknown> }) => result.body.current as { state: string; valueCode: string | null; otherViewCount: number; contested: boolean; disputed: boolean; ownerPinned: boolean; labelJa: string | null };
+const current = (result: { body: Record<string, unknown> }) => result.body.current as { state: string; valueCode: string | null; otherViewCount: number; contested: boolean; disputed: boolean; ownerPinned: boolean; removed: boolean; labelJa: string | null; name?: { vernacular: string | null; scientific: string | null; rank: string | null } | null };
 
 test("another user's proposal is applied at once while the owner is absent, and is shown as proposed", async () => {
   const f = await openFixture();
@@ -386,6 +386,74 @@ test("organism names go through the same handler: shared limit, candidate claim 
   }
   const over = await go(f, "user-z", { requestId: rid(), op: "propose", observationId: organism.observation_id, name: "あふれ" });
   assert.equal(over.status, 429);
+});
+
+test("organism current carries the winning proposal's original name, in the write reply and in history", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const body = { requestId: rid(), op: "propose", observationId: organism.observation_id, name: "アオ　サギ" };
+  const proposed = await go(f, "user-a", body);
+  assert.equal(proposed.status, 200);
+  assert.deepEqual(current(proposed).name, { vernacular: "アオ サギ", scientific: null, rank: "species" }, "the stored spelling, not the normalized value key");
+  const replayed = await go(f, "user-a", body);
+  assert.equal(replayed.body.replayed, true);
+  assert.deepEqual(current(replayed).name, { vernacular: "アオ サギ", scientific: null, rank: "species" });
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  const organismItem = (history.body.items as Array<{ slot: string; current: { name: { vernacular: string | null; scientific: string | null; rank: string | null } | null } }>).find((entry) => entry.slot === "organism")!;
+  assert.deepEqual(organismItem.current.name, { vernacular: "アオ サギ", scientific: null, rank: "species" });
+});
+
+test("organism current falls back to the organism row: accepted identification first, otherwise the AI suggestion", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const historyName = async () => {
+    const result = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+    const item = (result.body.items as Array<{ slot: string; current: { name: { vernacular: string | null; scientific: string | null; rank: string | null } | null } }>).find((entry) => entry.slot === "organism")!;
+    return item.current.name;
+  };
+  assert.deepEqual(await historyName(), { vernacular: "コサギ", scientific: null, rank: "species" }, "AI suggestion while no identification is accepted");
+
+  const claim = await buildIdentificationClaimDualWritePlan({
+    recordId: RECORD, targetObservationId: organism.observation_id, legacyIdentificationId: "claim-accepted-1",
+    actorUserId: "user-a", actorKind: "community_member", proposedName: "ダイサギ", proposedRank: "species", sourcePayload: { source: "test" },
+  });
+  for (const mutation of claim.mutations) f.db.prepare(mutation.sql).run(...mutation.values);
+  const identificationId = (f.db.prepare("SELECT identification_id FROM observation_identification_claims WHERE proposed_name = 'ダイサギ'").get() as { identification_id: string }).identification_id;
+  const accept = await buildIdentificationAcceptancePlan({
+    recordId: RECORD, observationId: organism.observation_id, identificationId, actorUserId: OWNER, actorKind: "owner",
+    acceptedName: "ダイサギ", acceptedRank: "species", operationId: "accept-1",
+  });
+  for (const mutation of accept.mutations) f.db.prepare(mutation.sql).run(...mutation.values);
+
+  assert.deepEqual(await historyName(), { vernacular: "ダイサギ", scientific: null, rank: "species" }, "accepted identification wins over the AI suggestion");
+  const objected = await go(f, "user-a", { requestId: rid(), op: "object", observationId: organism.observation_id });
+  assert.equal(objected.status, 200);
+  assert.deepEqual(current(objected).name, { vernacular: "ダイサギ", scientific: null, rank: "species" });
+});
+
+test("organism current name is null when remove wins", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const removed = await go(f, "user-a", { requestId: rid(), op: "remove", observationId: organism.observation_id });
+  assert.equal(removed.status, 200);
+  assert.equal(current(removed).removed, true);
+  assert.equal(current(removed).name, null);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  const organismItem = (history.body.items as Array<{ slot: string; current: { removed: boolean; name: unknown } }>).find((entry) => entry.slot === "organism")!;
+  assert.equal(organismItem.current.removed, true);
+  assert.equal(organismItem.current.name, null);
+});
+
+test("feature and place_field current keep their shape without a name field", async () => {
+  const f = await openFixture();
+  const place = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: itemId(f, "place_type"), valueCode: "coast" });
+  assert.equal("name" in current(place), false);
+  const feature = await go(f, "user-a", { requestId: rid(), op: "propose", add: { kind: "feature", valueCode: "bridge" } });
+  assert.equal("name" in current(feature), false);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  for (const item of history.body.items as Array<{ kind: string; current: Record<string, unknown> }>) {
+    if (item.kind === "feature" || item.kind === "place_field") assert.equal("name" in item.current, false);
+  }
 });
 
 test("history route: shows every revision with field names, hides private records, never exposes account ids", async () => {
