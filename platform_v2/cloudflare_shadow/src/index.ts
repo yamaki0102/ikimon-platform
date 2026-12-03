@@ -554,6 +554,7 @@ import {
   normalizeExplicitPlaceId,
   normalizeRecordLinkTargets,
   renderRecordDoneCardHtml,
+  renderRecordLinkSelectorHtml,
   upsertObservationPublicationRow,
   type ApplyRecordLinkTargetsResult,
 } from "./zukanRecordLinkAndDone";
@@ -24142,12 +24143,15 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
       lat: "緯度",
       lng: "経度",
       save: "記録を確認",
-      savePrivate: "非公開で保存",
+      savePrivate: "自分のみで保存",
+      reviewSave: "保存する",
       reviewTitle: "記録を確認",
       reviewAudience: "保存後も非公開です。公開はされません。",
       reviewCount: "写真",
       reviewNote: "メモ",
-      reviewLocation: "位置",
+      reviewLocation: "場所",
+      reviewDatetime: "日時",
+      reviewTargets: "つなぐ先",
       reviewUnknown: "未入力",
       reviewBack: "戻って編集",
       emptySelection: "写真をすべて外しました。記録する写真を選んでください。",
@@ -24183,12 +24187,15 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
       lat: "Latitude",
       lng: "Longitude",
       save: "Review record",
-      savePrivate: "Save privately",
+      savePrivate: "Save as mine only",
+      reviewSave: "Save",
       reviewTitle: "Review record",
       reviewAudience: "This record stays private. It will not be published.",
       reviewCount: "Photos",
       reviewNote: "Note",
-      reviewLocation: "Location",
+      reviewLocation: "Place",
+      reviewDatetime: "Date and time",
+      reviewTargets: "Linked to",
       reviewUnknown: "Not entered",
       reviewBack: "Back to edit",
       emptySelection: "All photos were removed. Choose a photo to record.",
@@ -24271,6 +24278,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     .cf-record-confirm p{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;margin:0;padding:12px 0;border-bottom:1px solid var(--line);font-size:16px;overflow-wrap:anywhere}
     .cf-record-confirm p strong{color:var(--muted);font-weight:700}
     .cf-record-confirm p.is-note{display:block;border-bottom:0;color:var(--muted);font-size:15px}
+    .cf-record-confirm p[hidden]{display:none}
     .cf-record-confirm-actions{display:flex;flex-direction:column-reverse;gap:8px;margin-top:16px}
     .cf-record-confirm-actions button{min-height:52px;padding:8px 14px;border:0;border-radius:16px;background:transparent;color:var(--teal);font:inherit;font-size:16px;font-weight:700}
     .cf-record-confirm-actions button[type=submit]{background:var(--teal);color:white;font-size:17px}
@@ -24331,6 +24339,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         </select>
         <small id="record-public-location-preview" data-public-location-preview>${lang === "ja" ? "ほかの人にはこう見える: 正確な位置は非公開・24時間後にマス目または日付のみで表示" : "Public view: exact coordinates hidden; shown as grid/date after 24h"}</small>
       </div>
+      ${renderRecordLinkSelectorHtml({ lang, hasEventContext: Boolean(eventSessionId || eventCode) })}
       ${renderRecordEffortHtml(lang)}
       <div id="record-submit-panel" class="cf-record-submit" hidden><button type="button" id="record-review-open">${escapeHtml(mediaCopy.save)}</button></div>
       <div id="record-status" class="cf-record-status" role="status" aria-live="polite"></div>
@@ -24344,10 +24353,12 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     <p><strong>${escapeHtml(mediaCopy.reviewCount)}:</strong> <span id="record-confirm-count"></span></p>
     <p><strong>${escapeHtml(mediaCopy.reviewNote)}:</strong> <span id="record-confirm-note"></span></p>
     <p><strong>${escapeHtml(mediaCopy.reviewLocation)}:</strong> <span id="record-confirm-location"></span></p>
-    <p class="is-note">${escapeHtml(mediaCopy.reviewAudience)}</p>
+    <p><strong>${escapeHtml(mediaCopy.reviewDatetime)}:</strong> <span id="record-confirm-datetime"></span></p>
+    <p><strong>${escapeHtml(mediaCopy.reviewTargets)}:</strong> <span id="record-confirm-targets"></span></p>
+    <p class="is-note" id="record-confirm-audience" hidden>${escapeHtml(mediaCopy.reviewAudience)}</p>
     <div class="cf-record-confirm-actions">
       <button type="button" id="record-confirm-back">${escapeHtml(mediaCopy.reviewBack)}</button>
-      <button type="submit" form="record-form" id="record-confirm-save">${escapeHtml(mediaCopy.savePrivate)}</button>
+      <button type="submit" form="record-form" id="record-confirm-save">${escapeHtml(mediaCopy.reviewSave)}</button>
     </div>
   </dialog>
   <script type="application/json" id="record-page-config">${JSON.stringify({ copy: mediaCopy, prefix, capture: captureCopy }).replace(/</g, "\\u003c")}</script>

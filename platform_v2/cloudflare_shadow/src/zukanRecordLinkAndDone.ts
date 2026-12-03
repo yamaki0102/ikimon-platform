@@ -341,11 +341,11 @@ export function renderRecordLinkSelectorHtml(options: {
   return `<fieldset class="zt-link-targets" data-record-link-targets="c7">
     <legend class="zt-link-targets-title">${isEn ? "Where to link this record" : "この記録をつなぐ先"}</legend>
     <label class="zt-link-option">
-      <input type="checkbox" name="linkTarget" value="mine_only" checked>
+      <input type="checkbox" name="linkTarget" value="mine_only">
       <span>${isEn ? "Keep in my library (private)" : "自分だけの記録に残す"}</span>
     </label>
     <label class="zt-link-option">
-      <input type="checkbox" name="linkTarget" value="place_zukan">
+      <input type="checkbox" name="linkTarget" value="place_zukan" checked>
       <span>${isEn ? "Link to this place's field guide" : "この場所の図鑑にもつなぐ"}</span>
     </label>
     ${

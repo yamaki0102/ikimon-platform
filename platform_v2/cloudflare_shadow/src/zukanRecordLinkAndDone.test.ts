@@ -153,9 +153,9 @@ function createC7TestEnv() {
 test("zukanRecordLinkAndDone renders C7 link targets and C9 completion container", () => {
   const selector = renderRecordLinkSelectorHtml({ lang: "ja", hasEventContext: true });
   assert.match(selector, /data-record-link-targets="c7"/);
-  assert.match(selector, /value="place_zukan"/);
-  assert.match(selector, /value="event"/);
-  assert.match(selector, /value="mine_only"/);
+  assert.match(selector, /value="place_zukan" checked/);
+  assert.match(selector, /value="event" checked/);
+  assert.match(selector, /value="mine_only">/);
 
   const doneCard = renderRecordDoneCardHtml({ lang: "ja", prefix: "/ja" });
   assert.match(doneCard, /id="record-saved-links"/);
@@ -169,7 +169,7 @@ test("renderCloudflareRecordHtml includes C7-C9 link selector and completion car
     new URL("https://ikimon.life/ja/record"),
     "test-nonce"
   );
-  assert.doesNotMatch(html, /data-record-link-targets="c7"/);
+  assert.match(html, /data-record-link-targets="c7"/);
   assert.match(html, /id="record-saved-links"/);
   assert.match(html, /data-record-saved-links/);
 });
