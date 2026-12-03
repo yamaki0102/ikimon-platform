@@ -1,3 +1,6 @@
+import { buildIdentificationAcceptancePlan, buildIdentificationClaimDualWritePlan, observationIdForRecord } from "./cloudflareObservationDualWrite";
+import { organismNameFromRow, submitReadingProposal, type ProposalDb, type ProposalDeps } from "./recordProposals";
+
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
@@ -129,6 +132,86 @@ export function renderObservationEditAndCorrectionHtml(options: {
   </section>`;
 }
 
+type TaxonCorrectionOutcome =
+  | { ok: true; previousValue: string }
+  | { ok: false; status: number; error: string };
+
+async function composeTaxonNameCorrection(
+  env: EnvLike,
+  recordId: string,
+  userId: string,
+  name: string,
+  correctionId: string
+): Promise<TaxonCorrectionOutcome> {
+  const db = env.OBS_DB as unknown as ProposalDb;
+  const primaryObservationId = await observationIdForRecord(recordId);
+  const active = (await db
+    .prepare("SELECT observation_id FROM record_observations WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND lifecycle_status = 'active' ORDER BY observation_id")
+    .bind(recordId)
+    .all<{ observation_id: string }>()).results.map((row) => row.observation_id);
+  const targetObservationId = active.includes(primaryObservationId) ? primaryObservationId : active.length === 1 ? active[0]! : null;
+  if (!targetObservationId) return { ok: false, status: active.length === 0 ? 404 : 409, error: active.length === 0 ? "target_invalid" : "correction_target_ambiguous" };
+  const accepted = await db
+    .prepare("SELECT accepted_identification_id FROM record_observations WHERE observation_id = ? LIMIT 1")
+    .bind(targetObservationId)
+    .first<{ accepted_identification_id: string | null }>();
+  if (accepted?.accepted_identification_id) return { ok: false, status: 409, error: "accepted_identification_already_set" };
+  const current = await organismNameFromRow(db, targetObservationId);
+  const previousValue = current?.vernacular ?? current?.scientific ?? "";
+  const requestId = correctionId;
+
+  const deps: ProposalDeps = {
+    db,
+    organismClaim: async (input) => (await buildIdentificationClaimDualWritePlan({
+      recordId: input.recordId,
+      targetObservationId: input.observationId,
+      legacyIdentificationId: `record-ui:${input.requestId}`,
+      actorUserId: input.actorUserId,
+      actorKind: input.owner ? "owner" : "community_member",
+      proposedName: input.name,
+      sourcePayload: { source: "observation_first_record_ui", correctionId },
+    })).mutations,
+  };
+  const proposal = await submitReadingProposal(deps, {
+    recordId,
+    actor: { userId },
+    body: { requestId, op: "propose", observationId: targetObservationId, name },
+  });
+  if (proposal.status !== 200) {
+    return { ok: false, status: proposal.status, error: typeof proposal.body.error === "string" ? proposal.body.error : "identification_proposal_failed" };
+  }
+
+  const candidate = await db
+    .prepare(
+      `SELECT identification_id, proposed_name, proposed_rank FROM observation_identification_claims
+        WHERE source_key = ? AND observation_id = ? AND actor_id = ? AND actor_kind = 'owner' AND claim_status = 'candidate' LIMIT 1`
+    )
+    .bind(`legacy_identification:record-ui:${requestId}`, targetObservationId, userId)
+    .first<{ identification_id: string; proposed_name: string; proposed_rank: string | null }>();
+  if (!candidate) return { ok: false, status: 409, error: "correction_candidate_missing" };
+
+  const plan = await buildIdentificationAcceptancePlan({
+    recordId,
+    observationId: targetObservationId,
+    identificationId: candidate.identification_id,
+    actorUserId: userId,
+    actorKind: "owner",
+    acceptedName: candidate.proposed_name,
+    acceptedRank: candidate.proposed_rank,
+    operationId: correctionId,
+  });
+  try {
+    await db.batch(plan.mutations.map((mutation) => db.prepare(mutation.sql).bind(...mutation.values)));
+  } catch {
+    return { ok: false, status: 500, error: "correction_acceptance_failed" };
+  }
+  const after = await organismNameFromRow(db, targetObservationId);
+  if ((after?.vernacular ?? null) !== candidate.proposed_name) {
+    return { ok: false, status: 409, error: "correction_acceptance_not_applied" };
+  }
+  return { ok: true, previousValue };
+}
+
 export async function handlePostObservationCorrection(
   observationId: string,
   request: Request,
@@ -173,7 +256,8 @@ export async function handlePostObservationCorrection(
     return jsonResponse({ ok: false, error: "forbidden" }, 403);
   }
 
-  const previousValue =
+  const correctionId = `corr_${crypto.randomUUID()}`;
+  let previousValue =
     field === "note"
       ? obs.note ?? ""
       : field === "observed_at"
@@ -190,11 +274,15 @@ export async function handlePostObservationCorrection(
       .prepare("UPDATE observations SET observed_at = ? WHERE observation_id = ? AND owner_user_id = ?")
       .bind(nextValue, observationId, session.userId)
       .run();
+  } else {
+    const composed = await composeTaxonNameCorrection(env, observationId, session.userId, nextValue, correctionId);
+    if (!composed.ok) return jsonResponse({ ok: false, error: composed.error }, composed.status);
+    previousValue = composed.previousValue;
   }
 
   const existing = await loadObservationCorrectionHistory(observationId, env);
   const correction: ObservationCorrectionEntry = {
-    correctionId: `corr_${crypto.randomUUID()}`,
+    correctionId,
     observationId,
     editorUserId: session.userId,
     field,
