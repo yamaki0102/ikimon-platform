@@ -1,4 +1,6 @@
-import { isEventWalkinCheckinWindowOpen } from "./eventWalkinCheckin";
+import { isEventWalkinCheckinWindowOpen, isWalkinCheckinEnabled } from "./eventWalkinCheckin";
+import { renderEventWalkinCheckinSection } from "./eventWalkinCheckinSection";
+import type { SessionSnapshot } from "./core/shared";
 import { loadEventPublicHosts, type EventPublicHostPerson, type EventPublicOrganizerSection } from "./eventHostProfiles";
 import type { Env } from "./core/env";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
@@ -580,7 +582,7 @@ function renderEventHosts(hosts: EventPublicOrganizerSection | null, en: boolean
   </section>`;
 }
 
-export async function handleEventsV2Detail(eventId: string, lang: Lang, session: SessionLike, db: Env["OBS_DB"], coreDb: Env["CORE_DB"]): Promise<Response> {
+export async function handleEventsV2Detail(eventId: string, lang: Lang, session: SessionSnapshot | null, db: Env["OBS_DB"], coreDb: Env["CORE_DB"], env: Env): Promise<Response> {
   const ev = await loadEventsV2Event(db, eventId);
   if (!ev) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const prefix = lang === "ja" ? "/ja" : `/${lang}`;
@@ -641,11 +643,16 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
     const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
     const now = Date.now();
     const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : now;
+    const canWalkIn = !member && !session?.banned && isWalkinCheckinEnabled(env, session);
+    let controlsAvailable = false;
     let walkinStopped = false;
     try {
-      const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
-        .bind(eventId).first<{ walkin_stopped: number }>();
-      walkinStopped = controls?.walkin_stopped === 1;
+      if (member || canWalkIn) {
+        const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
+          .bind(eventId).first<{ walkin_stopped: number }>();
+        walkinStopped = controls?.walkin_stopped === 1;
+        controlsAvailable = true;
+      }
     } catch { /* New controls are optional until migration 0108 is applied. */ }
     const windowOpen = isEventWalkinCheckinWindowOpen({ ...ev, walkinStopped }, now);
     const fmt = (ms: number) => new Intl.DateTimeFormat(en ? "en" : "ja", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
@@ -667,6 +674,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
         primary = `<a class="ze-btn" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
       }
     } else {
+      if (canWalkIn && controlsAvailable && windowOpen) checkHtml = renderEventWalkinCheckinSection(eventId, lang);
       primary = joinBtn;
     }
     sectionsHtml = `${meetHtml}${checkHtml}${guideHtml(ev, en)}
