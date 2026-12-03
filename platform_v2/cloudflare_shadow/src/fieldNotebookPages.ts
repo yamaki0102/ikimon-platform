@@ -1,10 +1,14 @@
+import { FACE_PRIVACY_CLIENT_SCRIPT } from "../../src/ui/facePrivacyScript";
 import type { Env } from "./core/env";
 import { escapeHtml } from "./core/http";
 import { isMunicipalWalkMapAdminRole } from "./core/shared";
 import {
   handleEventFieldNotebooksList,
   handleFieldNotebookGet,
+  NOTEBOOK_MAX_PAGE_BYTES,
+  NOTEBOOK_MAX_PAGES_PER_ENTRY,
   type FieldNotebookEntryView,
+  type FieldNotebookPageView,
   type NotebookLang,
   type NotebookSessionLike,
 } from "./fieldNotebooks";
@@ -63,6 +67,17 @@ const NOTEBOOK_CSS = `
 .nb-msg:empty{display:none}
 .nb-msg.is-ok{color:#143F2E}
 .nb-danger{border-color:#a32920;color:#a32920;background:#fff}
+.nb-thumbs{display:flex;flex-wrap:wrap;gap:8px}
+.nb-thumb{display:inline-flex;align-items:center;justify-content:center;width:88px;height:88px;min-width:44px;min-height:44px;border:1px solid #dde2dc;border-radius:10px;overflow:hidden;background:#F7F7F3}
+.nb-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.nb-gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.nb-figure{margin:0;border:1px solid #dde2dc;border-radius:12px;overflow:hidden;background:#F7F7F3}
+.nb-figure a{display:block;min-height:44px}
+.nb-page-preview{width:100%;max-height:240px;object-fit:contain;display:block;background:#F7F7F3}
+.nb-page-manage-list{margin:0;padding:0;list-style:none;display:grid;gap:14px}
+.nb-page-item{padding:14px;border:1px solid #dde2dc;border-radius:12px;background:#fafbf9;display:grid;gap:10px}
+.nb-page-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.nb-badge.is-danger{background:#fee2e2;color:#991b1b}
 .nb :focus-visible{outline:2px solid #143F2E;outline-offset:3px}
 @media(min-width:640px){.nb-row2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 `;
@@ -217,6 +232,57 @@ function stateBadge(entry: FieldNotebookEntryView, en: boolean): string {
   return "";
 }
 
+function pagePrivacyBadge(page: FieldNotebookPageView, en: boolean): string {
+  switch (page.imagePrivacyStatus) {
+    case "no_person_verified":
+      return `<span class="nb-badge">${en ? "Verified (no person)" : "確認済（人物なし）"}</span>`;
+    case "redacted_verified":
+      return `<span class="nb-badge">${en ? "Verified (redacted)" : "確認済（マスク済）"}</span>`;
+    case "flagged":
+      return `<span class="nb-badge is-danger">${en ? "Flagged" : "要確認（検出あり）"}</span>`;
+    case "withheld":
+      return `<span class="nb-badge is-warn">${en ? "Withheld" : "非公開保留"}</span>`;
+    default:
+      return `<span class="nb-badge is-warn">${en ? "Pending check" : "プライバシー確認待ち"}</span>`;
+  }
+}
+
+function pageConsentBadge(page: FieldNotebookPageView, en: boolean): string {
+  return page.publicDisplayConsent
+    ? `<span class="nb-badge">${en ? "Public display: allowed" : "公開面表示：許可"}</span>`
+    : `<span class="nb-badge is-warn">${en ? "Private copy only" : "控えのみ（非公開）"}</span>`;
+}
+
+function renderClientFaceBlurHelper(): string {
+  return `async function prepareScanFile(file, enableBlur) {
+    if (!enableBlur || typeof createImageBitmap !== "function") return { blob: file, name: file.name || "scan.jpg", facePrivacy: "pending" };
+    try {
+      const api = window.ikimonFacePrivacy;
+      if (!api || typeof api.redactCanvasFaces !== "function" || typeof api.summarizeFacePrivacy !== "function") {
+        return { blob: file, name: file.name || "scan.jpg", facePrivacy: "pending" };
+      }
+      const bmp = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      const maxEdge = 2048;
+      const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height, 1));
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return { blob: file, name: file.name || "scan.jpg", facePrivacy: "pending" };
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const summary = api.summarizeFacePrivacy(await api.redactCanvasFaces(canvas, {}));
+      if (summary.status !== "redacted") {
+        return { blob: file, name: file.name || "scan.jpg", facePrivacy: summary.status || "pending" };
+      }
+      const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.88));
+      if (!outBlob) return { blob: file, name: file.name || "scan.jpg", facePrivacy: "pending" };
+      return { blob: outBlob, name: "scan-redacted.webp", facePrivacy: "redacted" };
+    } catch {
+      return { blob: file, name: file.name || "scan.jpg", facePrivacy: "pending" };
+    }
+  }`;
+}
+
 function formatObservedDateLabel(entry: Pick<FieldNotebookEntryView, "observedDate" | "datePrecision">, en: boolean): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.observedDate);
   if (!m) return entry.observedDate;
@@ -296,6 +362,15 @@ export async function handleEventFieldNotebooksPage(
           const bodyHtml = bodySnippet
             ? `<p class="nb-body" data-notebook-body="1">${escapeHtml(bodySnippet)}</p>`
             : "";
+          const publicPages = (entry.pages ?? []).filter((p) => p.publiclyDeliverable);
+          const thumbsHtml = publicPages.length > 0
+            ? `<div class="nb-thumbs" data-notebook-thumbnails="1">${publicPages
+                .map(
+                  (p, idx) =>
+                    `<a class="nb-thumb" data-notebook-thumb-page="${escapeHtml(p.pageAssetId)}" href="${escapeHtml(detailHref)}"><img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(en ? `${entry.notebookTitle} scan ${idx + 1}` : `${entry.notebookTitle} スキャン画像 ${idx + 1}`)}" loading="lazy"></a>`
+                )
+                .join("")}</div>`
+            : "";
           return `<li><article class="nb-card" data-notebook-entry="${escapeHtml(entry.entryId)}">
             <div class="nb-card-head">
               <h3><a data-notebook-detail-link="1" href="${escapeHtml(detailHref)}">${escapeHtml(entry.notebookTitle)}</a></h3>
@@ -303,6 +378,7 @@ export async function handleEventFieldNotebooksPage(
             </div>
             <p class="nb-prov" data-notebook-provenance="1">${escapeHtml(entry.provenanceLine)}</p>
             ${speciesHtml}
+            ${thumbsHtml}
             ${bodyHtml}
             <div class="nb-actions"><a class="nb-link" href="${escapeHtml(detailHref)}">${t("詳しく見る", "View details")}</a></div>
           </article></li>`;
@@ -344,7 +420,11 @@ export async function handleFieldNotebookDetailPage(
   if (!apiRes.ok) {
     return new Response("Not found", { status: 404, headers: { "cache-control": NO_STORE } });
   }
-  const payload = (await apiRes.json().catch(() => null)) as { ok?: boolean; entry?: FieldNotebookEntryView } | null;
+  const payload = (await apiRes.json().catch(() => null)) as {
+    ok?: boolean;
+    entry?: FieldNotebookEntryView;
+    viewerAccess?: { canManage?: boolean; canVisualVerify?: boolean };
+  } | null;
   if (!payload?.ok || !payload.entry) {
     return new Response("Not found", { status: 404, headers: { "cache-control": NO_STORE } });
   }
@@ -358,7 +438,10 @@ export async function handleFieldNotebookDetailPage(
   const access = await resolveViewerEventAccess(obsDb, session, event);
   const userId = activeUserId(session);
   const isOwner = Boolean(userId && entry.ownerUserId === userId);
-  const canManage = isOwner || (Boolean(entry.eventSessionId) && access.isOrganizer) || access.isAdmin;
+  const canManage =
+    payload.viewerAccess?.canManage ??
+    (isOwner || (Boolean(entry.eventSessionId) && access.isOrganizer) || access.isAdmin);
+  const canVisualVerify = payload.viewerAccess?.canVisualVerify ?? false;
   const canPublishPublic = entry.eventSessionId
     ? access.isOrganizer || access.isAdmin || (isOwner && access.isAcceptedHost)
     : isOwner || access.isAdmin;
@@ -419,6 +502,20 @@ export async function handleFieldNotebookDetailPage(
     ? `<section class="nb-card"><h2>${t("メモ", "Notes")}</h2><p class="nb-body" data-notebook-body="1">${escapeHtml(entry.bodyText)}</p></section>`
     : "";
 
+  const allPages = entry.pages ?? [];
+  const publicPages = allPages.filter((p) => p.publiclyDeliverable);
+  const publicPagesHtml = publicPages.length > 0
+    ? `<section class="nb-card" data-notebook-pages="1">
+        <h2>${t("野帳のスキャン画像", "Notebook scan pages")}</h2>
+        <div class="nb-gallery">${publicPages
+          .map(
+            (p, idx) =>
+              `<figure class="nb-figure" data-notebook-page="${escapeHtml(p.pageAssetId)}"><a href="${escapeHtml(p.imageUrl)}" target="_blank" rel="noopener"><img class="nb-page-preview" src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(en ? `${entry.notebookTitle} scan ${idx + 1}` : `${entry.notebookTitle} スキャン画像 ${idx + 1}`)}" loading="lazy"></a></figure>`
+          )
+          .join("")}</div>
+      </section>`
+    : "";
+
   let manageHtml = "";
   if (canManage) {
     const scopeOptions: Array<{ value: string; label: string }> = [
@@ -456,14 +553,104 @@ export async function handleFieldNotebookDetailPage(
       pii: t("連絡先・個人情報の可能性があるため公開できません。", "Cannot publish: personal information detected."),
       sensitive: t("希少種保護のため一般公開できません。", "Cannot publish publicly: sensitive species protection."),
       hold: t("安全確認の判定待ちのため一般公開できません。", "Cannot publish publicly: safety gate hold."),
+      imagePrivacy: t("公開表示が許可された画像に未確認のものがあります。先に画像のプライバシー確認を完了してください。", "Publicly consented scan images must pass privacy verification first."),
       forbidden: t("この公開範囲に変更する権限がありません。", "You do not have permission for this visibility."),
       failed: t("公開設定を更新できませんでした。", "Could not update visibility."),
       confirmWithdraw: t("この野帳を取り下げますか？取り下げると一覧・詳細から非表示になります。", "Withdraw this notebook entry? It will be hidden immediately."),
       withdrawn: t("取り下げました。", "Withdrawn."),
       withdrawFailed: t("取り下げできませんでした。", "Could not withdraw."),
+      selectFile: t("画像ファイルを選んでください。", "Select an image file."),
+      unsupportedType: t("JPEG / PNG / WebP の画像のみ添付できます。", "Only JPEG, PNG, or WebP images are supported."),
+      fileTooLarge: t("1枚あたり 10MB 以下の画像を選んでください。", "Each image must be 10MB or smaller."),
+      maxPages: t("1つの野帳に添付できる画像は最大 8 枚です。", "Up to 8 images can be attached per notebook."),
+      uploading: t("位置情報・EXIFを除去してアップロードしています…", "Stripping EXIF/GPS and uploading..."),
+      uploaded: t("スキャン画像を添付しました。", "Scan image attached."),
+      uploadFailed: t("画像の添付に失敗しました。形式とサイズを確認してください。", "Could not attach image. Check format and size."),
+      confirmChecksRequired: t("写り込み確認と公開権利確認の両方にチェックしてください。", "Check both privacy and rights confirmations."),
+      verifying: t("プライバシー確認と公開用画像の生成を実行しています…", "Verifying privacy and generating WebP derivative..."),
+      verified: t("プライバシー確認を保存しました。", "Privacy verification saved."),
+      flagged: t("人物または個人情報の写り込みが検出されたため公開できません。", "Flagged for person or personal information; cannot publish."),
+      screeningUnavailable: t("自動検査が現在利用できません。目視確認または時間をおいて再試行してください。", "Automatic screening is currently unavailable. Use visual verification or try again later."),
+      verifyFailed: t("プライバシー確認に失敗しました。", "Privacy verification failed."),
+      confirmRemovePage: t("このスキャン画像を野帳から削除しますか？", "Remove this scan image from the notebook?"),
+      removedPage: t("スキャン画像を削除しました。", "Scan image removed."),
+      removePageFailed: t("スキャン画像を削除できませんでした。", "Could not remove scan image."),
     };
     const encEntry = encodeURIComponent(entry.entryId);
-    manageHtml = `<section class="nb-card" data-notebook-manage="1">
+    const remainingSlots = Math.max(0, NOTEBOOK_MAX_PAGES_PER_ENTRY - allPages.length);
+    const managePagesListHtml = allPages.length > 0
+      ? `<ul class="nb-page-manage-list" data-notebook-manage-page-list="1">${allPages
+          .map((p, idx) => {
+            const pId = escapeHtml(p.pageAssetId);
+            const visualControls = canVisualVerify
+              ? `<div class="nb-field">
+                  <label for="nb-status-${pId}">${t("確認区分", "Verification status")}</label>
+                  <select id="nb-status-${pId}" name="status">
+                    <option value="no_person_verified"${p.imagePrivacyStatus === "no_person_verified" ? " selected" : ""}>${t("人物・個人情報の写り込みなし", "No person or personal info")}</option>
+                    <option value="redacted_verified"${p.imagePrivacyStatus === "redacted_verified" ? " selected" : ""}>${t("顔・個人情報をマスク済み", "Faces/personal info redacted")}</option>
+                  </select>
+                </div>
+                <label class="nb-check">
+                  <input type="checkbox" name="privacyConfirmed" value="1">
+                  <span>${t("顔・人物・本名・連絡先の写り込みなし／マスク済みを確認", "Confirmed no unmasked people, real names, or contact info")}</span>
+                </label>
+                <label class="nb-check">
+                  <input type="checkbox" name="rightsConfirmed" value="1">
+                  <span>${t("このスキャン画像を公開する権利を確認", "Confirmed rights to display this scan")}</span>
+                </label>`
+              : "";
+            return `<li class="nb-page-item" data-manage-page-asset="${pId}">
+              <div class="nb-page-badges">
+                <strong>${escapeHtml(en ? `Page ${idx + 1}` : `スキャン ${idx + 1}`)}</strong>
+                ${pagePrivacyBadge(p, en)}
+                ${pageConsentBadge(p, en)}
+              </div>
+              <a href="${escapeHtml(p.imageUrl)}" target="_blank" rel="noopener">
+                <img class="nb-page-preview" src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(en ? `Scan preview ${idx + 1}` : `スキャンプレビュー ${idx + 1}`)}" loading="lazy">
+              </a>
+              <form class="nb-form nb-verify-form" data-notebook-privacy-verify-form="${pId}">
+                <label class="nb-check">
+                  <input type="checkbox" name="publicDisplayConsent" value="1"${p.publicDisplayConsent ? " checked" : ""}>
+                  <span>${t("プライバシー確認通過後に公開面へ表示する", "Show on public pages after privacy verification")}</span>
+                </label>
+                ${visualControls}
+                <div class="nb-actions">
+                  ${canVisualVerify ? `<button type="button" class="ze-btn" data-verify-action="visual">${t("目視確認を保存", "Save visual verification")}</button>` : ""}
+                  <button type="button" class="ze-btn is-outline" data-verify-action="auto">${t("自動プライバシー検査を実行", "Run automatic privacy check")}</button>
+                  <button type="button" class="ze-btn is-outline nb-danger" data-remove-page="${pId}">${t("削除", "Remove")}</button>
+                </div>
+                <p class="nb-msg" data-page-msg="1" role="status"></p>
+              </form>
+            </li>`;
+          })
+          .join("")}</ul>`
+      : `<p class="nb-meta" data-notebook-manage-pages-empty="1">${t("添付されたスキャン画像はまだありません。", "No scan images attached yet.")}</p>`;
+
+    const uploadFormHtml = remainingSlots > 0
+      ? `<form class="nb-form" id="nb-page-upload-form" data-notebook-page-upload-form="1">
+          <div class="nb-field">
+            <label for="nb-page-files">${t("スキャン画像を追加（JPEG / PNG / WebP）", "Add scan images (JPEG / PNG / WebP)")}</label>
+            <input id="nb-page-files" name="file" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+            <small>${escapeHtml(en ? `Up to 10MB each · ${remainingSlots} of ${NOTEBOOK_MAX_PAGES_PER_ENTRY} slots remaining.` : `1枚 10MB まで ・ 残り ${remainingSlots} 枚（最大 ${NOTEBOOK_MAX_PAGES_PER_ENTRY} 枚）`)}</small>
+          </div>
+          <label class="nb-check">
+            <input type="checkbox" id="nb-page-face-blur" checked>
+            <span>${t("端末上で顔検出・ぼかしを試してから送信する", "Try on-device face blur before upload")}</span>
+          </label>
+          <div class="nb-actions">
+            <button type="submit" class="ze-btn" id="nb-page-upload-btn">${t("スキャン画像を添付する", "Attach scan images")}</button>
+          </div>
+          <p class="nb-msg" id="nb-page-upload-msg" role="status"></p>
+        </form>`
+      : `<p class="nb-meta">${escapeHtml(en ? `Maximum of ${NOTEBOOK_MAX_PAGES_PER_ENTRY} scan images reached.` : `添付上限（最大 ${NOTEBOOK_MAX_PAGES_PER_ENTRY} 枚）に達しています。`)}</p>`;
+
+    manageHtml = `<section class="nb-card" data-notebook-manage-pages="1">
+      <h2>${t("スキャン画像の添付・プライバシー確認", "Scan pages & privacy check")}</h2>
+      <p class="nb-meta">${t("アップロード時に位置情報・EXIFを自動で除去して非公開保存します。未確認の画像はテキストが公開中でも公開面には出ません。", "EXIF/GPS metadata is stripped on upload and stored privately. Unverified images are never shown publicly even when text is published.")}</p>
+      ${managePagesListHtml}
+      ${uploadFormHtml}
+    </section>
+    <section class="nb-card" data-notebook-manage="1">
       <h2>${t("公開設定", "Visibility")}</h2>
       ${notices.map((n) => `<p class="nb-msg">${escapeHtml(n)}</p>`).join("")}
       <form class="nb-form" id="nb-pub-form" data-notebook-publication-form="1">
@@ -483,14 +670,25 @@ export async function handleFieldNotebookDetailPage(
         <p class="nb-msg" id="nb-pub-msg" role="status"></p>
       </form>
     </section>
+    <script>window.ikimonFacePrivacyAssetBase = "/assets/face-privacy";</script>
+    <script>${FACE_PRIVACY_CLIENT_SCRIPT}</script>
     <script>(() => {
       const form = document.getElementById("nb-pub-form");
       const sel = document.getElementById("nb-scope");
       const msg = document.getElementById("nb-pub-msg");
       const withdrawBtn = document.getElementById("nb-withdraw-btn");
-      const m = ${JSON.stringify(pubMessages)};
-      const apiBase = ${JSON.stringify(`/api/v1/notebooks/${encEntry}`)};
-      const backHref = ${JSON.stringify(backHref)};
+      const uploadForm = document.getElementById("nb-page-upload-form");
+      const fileInput = document.getElementById("nb-page-files");
+      const blurToggle = document.getElementById("nb-page-face-blur");
+      const uploadBtn = document.getElementById("nb-page-upload-btn");
+      const uploadMsg = document.getElementById("nb-page-upload-msg");
+      const m = ${JSON.stringify(pubMessages).replace(/</g, "\\u003c")};
+      const apiBase = ${JSON.stringify(`/api/v1/notebooks/${encEntry}`).replace(/</g, "\\u003c")};
+      const backHref = ${JSON.stringify(backHref).replace(/</g, "\\u003c")};
+      const maxBytes = ${NOTEBOOK_MAX_PAGE_BYTES};
+      const remainingSlots = ${remainingSlots};
+      const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      ${renderClientFaceBlurHelper()}
       if (form) {
         form.addEventListener("submit", async (ev) => {
           ev.preventDefault();
@@ -517,6 +715,7 @@ export async function handleFieldNotebookDetailPage(
             if (err === "pii_detected_in_notebook") msg.textContent = m.pii;
             else if (err === "sensitive_species_public_blocked") msg.textContent = m.sensitive;
             else if (err === "safety_gate_hold") msg.textContent = m.hold;
+            else if (err === "image_privacy_verification_required") msg.textContent = m.imagePrivacy;
             else if (res.status === 403) msg.textContent = m.forbidden;
             else msg.textContent = m.failed;
           } catch {
@@ -552,6 +751,130 @@ export async function handleFieldNotebookDetailPage(
           }
         });
       }
+      if (uploadForm && fileInput && uploadBtn && uploadMsg) {
+        uploadForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const files = Array.from(fileInput.files || []);
+          uploadMsg.className = "nb-msg";
+          if (files.length === 0) { uploadMsg.textContent = m.selectFile; return; }
+          if (files.length > remainingSlots) { uploadMsg.textContent = m.maxPages; return; }
+          for (const f of files) {
+            if (!allowedMimes.has((f.type || "").toLowerCase())) { uploadMsg.textContent = m.unsupportedType; return; }
+            if (f.size <= 0 || f.size > maxBytes) { uploadMsg.textContent = m.fileTooLarge; return; }
+          }
+          uploadBtn.disabled = true;
+          uploadMsg.textContent = m.uploading;
+          try {
+            const enableBlur = Boolean(blurToggle && blurToggle.checked);
+            for (const f of files) {
+              const prepared = await prepareScanFile(f, enableBlur);
+              const body = new FormData();
+              body.append("file", prepared.blob, prepared.name);
+              const res = await fetch(apiBase + "/pages", {
+                method: "POST",
+                credentials: "same-origin",
+                body
+              });
+              const data = await res.json().catch(() => null);
+              if (!res.ok || !data?.ok) {
+                const err = data?.error || "";
+                if (err === "file_too_large") uploadMsg.textContent = m.fileTooLarge;
+                else if (err === "max_pages_exceeded") uploadMsg.textContent = m.maxPages;
+                else if (err === "unsupported_media_type") uploadMsg.textContent = m.unsupportedType;
+                else uploadMsg.textContent = m.uploadFailed;
+                return;
+              }
+            }
+            uploadMsg.className = "nb-msg is-ok";
+            uploadMsg.textContent = m.uploaded;
+            location.reload();
+          } catch {
+            uploadMsg.textContent = m.uploadFailed;
+          } finally {
+            uploadBtn.disabled = false;
+          }
+        });
+      }
+      for (const vf of document.querySelectorAll("form.nb-verify-form")) {
+        const pageId = vf.getAttribute("data-notebook-privacy-verify-form") || "";
+        const pageMsg = vf.querySelector("[data-page-msg]");
+        const buttons = vf.querySelectorAll("button");
+        const setDisabled = (v) => buttons.forEach((b) => { b.disabled = v; });
+        for (const actionBtn of vf.querySelectorAll("button[data-verify-action]")) {
+          actionBtn.addEventListener("click", async () => {
+            const mode = actionBtn.getAttribute("data-verify-action") || "auto";
+            const consentEl = vf.querySelector("input[name=publicDisplayConsent]");
+            const statusEl = vf.querySelector("select[name=status]");
+            const privEl = vf.querySelector("input[name=privacyConfirmed]");
+            const rightsEl = vf.querySelector("input[name=rightsConfirmed]");
+            const payload = {
+              mode,
+              publicDisplayConsent: Boolean(consentEl && consentEl.checked),
+            };
+            if (statusEl && statusEl.value) payload.status = statusEl.value;
+            if (mode === "visual") {
+              payload.privacyConfirmed = Boolean(privEl && privEl.checked);
+              payload.rightsConfirmed = Boolean(rightsEl && rightsEl.checked);
+              if (!payload.privacyConfirmed || !payload.rightsConfirmed) {
+                if (pageMsg) { pageMsg.className = "nb-msg"; pageMsg.textContent = m.confirmChecksRequired; }
+                return;
+              }
+            }
+            setDisabled(true);
+            if (pageMsg) { pageMsg.className = "nb-msg"; pageMsg.textContent = m.verifying; }
+            try {
+              const res = await fetch(apiBase + "/pages/" + encodeURIComponent(pageId) + "/privacy-verify", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(payload)
+              });
+              const data = await res.json().catch(() => null);
+              if (res.ok && data?.ok) {
+                if (pageMsg) { pageMsg.className = "nb-msg is-ok"; pageMsg.textContent = m.verified; }
+                location.reload();
+                return;
+              }
+              const err = data?.error || "";
+              if (pageMsg) {
+                if (err === "image_privacy_flagged") pageMsg.textContent = m.flagged;
+                else if (err === "privacy_screening_unavailable") pageMsg.textContent = m.screeningUnavailable;
+                else if (err === "rights_and_visual_privacy_confirmation_required") pageMsg.textContent = m.confirmChecksRequired;
+                else pageMsg.textContent = m.verifyFailed;
+              }
+            } catch {
+              if (pageMsg) pageMsg.textContent = m.verifyFailed;
+            } finally {
+              setDisabled(false);
+            }
+          });
+        }
+        const removeBtn = vf.querySelector("button[data-remove-page]");
+        if (removeBtn) {
+          removeBtn.addEventListener("click", async () => {
+            if (!confirm(m.confirmRemovePage)) return;
+            setDisabled(true);
+            if (pageMsg) { pageMsg.className = "nb-msg"; pageMsg.textContent = ""; }
+            try {
+              const res = await fetch(apiBase + "/pages/" + encodeURIComponent(pageId), {
+                method: "DELETE",
+                credentials: "same-origin",
+                headers: { "content-type": "application/json" }
+              });
+              if (res.ok) {
+                if (pageMsg) { pageMsg.className = "nb-msg is-ok"; pageMsg.textContent = m.removedPage; }
+                location.reload();
+                return;
+              }
+              if (pageMsg) pageMsg.textContent = m.removePageFailed;
+            } catch {
+              if (pageMsg) pageMsg.textContent = m.removePageFailed;
+            } finally {
+              setDisabled(false);
+            }
+          });
+        }
+      }
     })();</script>`;
   }
 
@@ -570,6 +893,7 @@ export async function handleFieldNotebookDetailPage(
     </section>
     ${linksHtml}
     ${speciesHtml}
+    ${publicPagesHtml}
     ${bodySectionHtml}
     ${manageHtml}
   </div>`;
@@ -676,12 +1000,16 @@ export async function handleFieldNotebookNewPage(
   }
 
   const clientMessages = {
-    contentRequired: t("確認された生きもの、またはメモ本文を入力してください。", "Enter at least one species or a note."),
+    contentRequired: t("確認された生きもの、メモ本文、またはスキャン画像のいずれかを入力してください。", "Enter at least one species, a note, or attach a scan image."),
     pii: t("連絡先・個人情報に該当する表現があります。修正してから公開してください。", "Personal contact information was detected. Edit before publishing."),
     sensitive: t("希少種が含まれるため一般公開できません。下書きとして保存しました。", "Public publishing is blocked for sensitive species. Saved as draft."),
     hold: t("安全確認の判定待ちのため一般公開できません。下書きとして保存しました。", "Public publishing is on hold by the safety gate. Saved as draft."),
     failed: t("保存できませんでした。入力内容を確認してください。", "Could not save. Please check your input."),
     publishFailed: t("下書きは保存しましたが、公開設定の反映に失敗しました。", "Saved as draft, but publishing failed."),
+    tooManyFiles: t("添付できるスキャン画像は最大 8 枚です。", "Up to 8 scan images can be attached."),
+    unsupportedType: t("JPEG / PNG / WebP の画像のみ添付できます。", "Only JPEG, PNG, or WebP images are supported."),
+    fileTooLarge: t("1枚あたり 10MB 以下の画像を選んでください。", "Each image must be 10MB or smaller."),
+    uploadFailed: t("下書きは保存しましたが、スキャン画像の添付に失敗しました。詳細画面から再試行してください。", "Saved as draft, but attaching scan images failed. Retry on the detail page."),
     openDraft: t("保存した下書きを開く", "Open saved draft"),
   };
 
@@ -743,6 +1071,15 @@ export async function handleFieldNotebookNewPage(
         <label for="nb-body">${t("メモ本文", "Notes")}</label>
         <textarea id="nb-body" name="bodyText" maxlength="10000"></textarea>
       </div>
+      <div class="nb-field" data-notebook-new-pages="1">
+        <label for="nb-new-files">${t("野帳のスキャン画像（任意・最大8枚）", "Scan images (optional, up to 8)")}</label>
+        <input id="nb-new-files" name="scanFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+        <small>${t("JPEG / PNG / WebP、1枚10MBまで。位置情報・EXIFを除去して非公開保存し、詳細画面でプライバシー確認後に公開できます。", "JPEG / PNG / WebP, up to 10MB each. EXIF/GPS is stripped on upload and stored privately until verified on the detail page.")}</small>
+        <label class="nb-check">
+          <input type="checkbox" id="nb-new-face-blur" checked>
+          <span>${t("端末上で顔検出・ぼかしを試してから送信する", "Try on-device face blur before upload")}</span>
+        </label>
+      </div>
       <div class="nb-row2">
         <div class="nb-field">
           <label for="nb-participants">${t("参加人数（任意）", "Participants (optional)")}</label>
@@ -764,14 +1101,22 @@ export async function handleFieldNotebookNewPage(
       <button type="submit" class="ze-btn" id="nb-submit-btn">${t("野帳を保存する", "Save notebook")}</button>
     </form>
   </div>
+  <script>window.ikimonFacePrivacyAssetBase = "/assets/face-privacy";</script>
+  <script>${FACE_PRIVACY_CLIENT_SCRIPT}</script>
   <script>(() => {
     const form = document.getElementById("nb-new-form");
     const msg = document.getElementById("nb-new-msg");
     const btn = document.getElementById("nb-submit-btn");
     const draftWrap = document.getElementById("nb-draft-link-wrap");
     const draftLink = document.getElementById("nb-draft-link");
-    const m = ${JSON.stringify(clientMessages)};
-    const prefix = ${JSON.stringify(prefix)};
+    const fileInput = document.getElementById("nb-new-files");
+    const blurToggle = document.getElementById("nb-new-face-blur");
+    const m = ${JSON.stringify(clientMessages).replace(/</g, "\\u003c")};
+    const prefix = ${JSON.stringify(prefix).replace(/</g, "\\u003c")};
+    const maxPages = ${NOTEBOOK_MAX_PAGES_PER_ENTRY};
+    const maxBytes = ${NOTEBOOK_MAX_PAGE_BYTES};
+    const allowedMimes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    ${renderClientFaceBlurHelper()}
     if (!form) return;
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -779,9 +1124,18 @@ export async function handleFieldNotebookNewPage(
       const rawSpecies = String(fd.get("speciesList") || "");
       const speciesList = rawSpecies.split(/[\\r\\n,、]+/).map((s) => s.trim()).filter(Boolean);
       const bodyText = String(fd.get("bodyText") || "").trim();
-      if (speciesList.length === 0 && !bodyText) {
+      const files = Array.from((fileInput && fileInput.files) || []);
+      if (speciesList.length === 0 && !bodyText && files.length === 0) {
         msg.textContent = m.contentRequired;
         return;
+      }
+      if (files.length > maxPages) {
+        msg.textContent = m.tooManyFiles;
+        return;
+      }
+      for (const f of files) {
+        if (!allowedMimes.has((f.type || "").toLowerCase())) { msg.textContent = m.unsupportedType; return; }
+        if (f.size <= 0 || f.size > maxBytes) { msg.textContent = m.fileTooLarge; return; }
       }
       const pRaw = String(fd.get("participantCount") || "").trim();
       const participantCount = pRaw === "" ? null : Number(pRaw);
@@ -798,7 +1152,7 @@ export async function handleFieldNotebookNewPage(
         bodyText,
         participantCount: Number.isInteger(participantCount) ? participantCount : null,
         sensitiveSpeciesFlag: fd.get("sensitiveSpeciesFlag") === "1",
-        intakeChannel: "manual_form",
+        intakeChannel: files.length > 0 ? "scan_upload" : "manual_form",
       };
       const eventSessionId = String(fd.get("eventSessionId") || "").trim();
       if (eventSessionId) payload.eventSessionId = eventSessionId;
@@ -824,6 +1178,27 @@ export async function handleFieldNotebookNewPage(
         }
         const entryId = data.entry.entryId;
         const detailHref = prefix + "/notebooks/" + encodeURIComponent(entryId);
+        if (files.length > 0) {
+          const enableBlur = Boolean(blurToggle && blurToggle.checked);
+          for (const f of files) {
+            const prepared = await prepareScanFile(f, enableBlur);
+            const uploadBody = new FormData();
+            uploadBody.append("file", prepared.blob, prepared.name);
+            const upRes = await fetch("/api/v1/notebooks/" + encodeURIComponent(entryId) + "/pages", {
+              method: "POST",
+              credentials: "same-origin",
+              body: uploadBody
+            });
+            const upData = await upRes.json().catch(() => null);
+            if (!upRes.ok || !upData?.ok) {
+              msg.textContent = m.uploadFailed;
+              draftLink.href = detailHref;
+              draftLink.textContent = m.openDraft;
+              draftWrap.hidden = false;
+              return;
+            }
+          }
+        }
         const scopeChoice = String(fd.get("initialScope") || "draft:private");
         if (scopeChoice !== "draft:private") {
           const [publicationState, visibilityScope] = scopeChoice.split(":");

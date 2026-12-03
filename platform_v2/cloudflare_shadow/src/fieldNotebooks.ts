@@ -1,8 +1,15 @@
 import type { D1PreparedStatement, Env } from "./core/env";
 import { json, newId } from "./core/http";
 import { isMunicipalWalkMapAdminRole, type SessionSnapshot } from "./core/shared";
-import { containsDiscoveryPersonalInformation } from "./eventDiscoveryPrivacy";
+import { removePhotoMetadata } from "./biosecurityMedia";
+import {
+  containsDiscoveryPersonalInformation,
+  DISCOVERY_AUTO_PRIVACY_METHOD,
+  screenDiscoveryPhoto,
+} from "./eventDiscoveryPrivacy";
 import { nameKeyOf } from "./gbifTaxonMatch";
+import { inspectPublicDerivativeMetadata } from "./publicDerivativeMetadata";
+import { isCurrentPublicImageDerivativeMetadata } from "./publicMediaRepair";
 import {
   evaluatePublicSafetyGate,
   loadActiveSensitiveListVersion,
@@ -56,6 +63,34 @@ export type NotebookSafetyGateResult = {
   reason: string | null;
 };
 
+export type NotebookImagePrivacyStatus =
+  | "pending"
+  | "no_person_verified"
+  | "redacted_verified"
+  | "flagged"
+  | "withheld";
+
+export type FieldNotebookPageView = {
+  pageAssetId: string;
+  entryId: string;
+  pageOrder: number;
+  mime: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  sha256: string;
+  exifScrubState: "scrubbed";
+  imagePrivacyStatus: NotebookImagePrivacyStatus;
+  imagePrivacyMethod: string | null;
+  imagePrivacyVerifiedBy: string | null;
+  imagePrivacyVerifiedAt: string | null;
+  publicDisplayConsent: boolean;
+  hasPublicDerivative: boolean;
+  publiclyDeliverable: boolean;
+  imageUrl: string;
+  createdAt: string;
+};
+
 export type FieldNotebookEntryView = {
   entryId: string;
   ownerUserId: string;
@@ -94,6 +129,52 @@ export type FieldNotebookEntryView = {
   correctionCount: number;
   createdAt: string;
   updatedAt: string;
+  pages?: FieldNotebookPageView[];
+};
+
+export type FieldNotebookPageRow = {
+  page_asset_id: string;
+  entry_id: string;
+  page_order: number;
+  original_object_key: string;
+  public_derivative_key: string | null;
+  mime: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  sha256: string;
+  exif_scrub_state: "scrubbed";
+  image_privacy_status: NotebookImagePrivacyStatus;
+  image_privacy_method: string | null;
+  image_privacy_verified_by: string | null;
+  image_privacy_verified_at: string | null;
+  public_display_consent: number;
+  created_at: string;
+  deleted_at: string | null;
+};
+
+export type NotebookPageImageDelivery =
+  | { allowed: false }
+  | {
+      allowed: true;
+      variant: "original" | "public_derivative";
+      objectKey: string;
+      contentType: string;
+      cacheControl: string;
+    };
+
+export type NotebookEntryAccess = {
+  userId: string | null;
+  isOwner: boolean;
+  isAdmin: boolean;
+  isEventOrganizer: boolean;
+  isAcceptedEventHost: boolean;
+  isEventMember: boolean;
+  isPlaceSteward: boolean;
+  canViewEntry: boolean;
+  canManageEntry: boolean;
+  isPrivilegedImageViewer: boolean;
+  canVisualVerify: boolean;
 };
 
 type FieldNotebookEntryRow = {
@@ -186,6 +267,27 @@ const MAX_SPECIES_ITEMS = 200;
 const MAX_SPECIES_LENGTH = 100;
 const MAX_PARTICIPANT_COUNT = 100_000;
 const SPECIES_QUERY_CHUNK = 80;
+export const NOTEBOOK_MAX_PAGES_PER_ENTRY = 8;
+export const NOTEBOOK_MAX_PAGE_BYTES = 10 * 1024 * 1024;
+export const NOTEBOOK_DERIVATIVE_MAX_LONG_EDGE = 1600;
+export const NOTEBOOK_ORGANIZER_VISUAL_PRIVACY_METHOD = "metadata-scrub+organizer-visual/v1";
+export const NOTEBOOK_OWNER_VISUAL_PRIVACY_METHOD = "metadata-scrub+owner-visual/v1";
+export const NOTEBOOK_MEDIAPIPE_GEMINI_PRIVACY_METHOD = "mediapipe-redact+gemini-privacy/v1";
+export const NOTEBOOK_WITHHOLD_PRIVACY_METHOD = "manual-withhold/v1";
+
+const ALLOWED_PAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+const PAGE_SELECT_COLUMNS = `
+  page_asset_id, entry_id, page_order, original_object_key, public_derivative_key,
+  mime, bytes, width, height, sha256, exif_scrub_state,
+  image_privacy_status, image_privacy_method, image_privacy_verified_by, image_privacy_verified_at,
+  public_display_consent, created_at, deleted_at
+`;
 
 const TIER_RANK: Record<PublicSafetySpeciesTier, number> = {
   none: 0,
@@ -899,7 +1001,7 @@ export async function handleFieldNotebookCreate(
     return json({ ok: false, error: "invalid_sensitive_species_flag" }, 400, NO_STORE);
   }
 
-  if (speciesList.length === 0 && bodyText.length === 0) {
+  if (speciesList.length === 0 && bodyText.length === 0 && intakeChannel !== "scan_upload") {
     return json({ ok: false, error: "content_required" }, 400, NO_STORE);
   }
 
@@ -1346,6 +1448,12 @@ export async function handleFieldNotebookPublicationUpdate(
   }
 
   const speciesList = parseSpeciesJson(existing.species_json);
+  if (publicationState === "published" && speciesList.length === 0 && existing.body_text.trim().length === 0) {
+    const activePages = await countActivePages(obsDb, entryId);
+    if (activePages === 0) {
+      return json({ ok: false, error: "content_required" }, 400, NO_STORE);
+    }
+  }
   const pii = evaluateNotebookPii({
     notebookTitle: existing.notebook_title,
     notebookPageRef: existing.notebook_page_ref,
@@ -1548,33 +1656,26 @@ export async function handleFieldNotebookGet(
     return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
   }
 
-  const userId = activeUserId(session);
-  const event = row.event_session_id ? await loadEventSession(obsDb, row.event_session_id) : null;
-  const roles = await resolveEventRoles(obsDb, session, event);
-  const isOwner = Boolean(userId && row.owner_user_id === userId);
-
-  const isPubliclyVisible =
-    row.publication_state === "published" &&
-    row.visibility_scope === "public" &&
-    row.safety_gate_status === "pass";
-  const isParticipantVisible =
-    row.publication_state === "published" &&
-    row.visibility_scope === "event_participants" &&
-    (row.safety_gate_status === "pass" || row.safety_gate_status === "restrict_event_only") &&
-    (isOwner || roles.isEventMember);
-  const isPrivilegedVisible =
-    isOwner || (Boolean(row.event_session_id) && roles.isEventOrganizer) || roles.isAdmin;
-
-  if (!isPubliclyVisible && !isParticipantVisible && !isPrivilegedVisible) {
+  const access = await resolveEntryAccess(obsDb, session, row);
+  if (!access.canViewEntry) {
     return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
   }
 
   const lang = resolveLang(request);
   const profiles = row.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [row.owner_user_id]);
+  const rawPages = await loadActivePagesForEntry(obsDb, row.entry_id);
+  const pages = filterPagesForViewer(row, rawPages, access);
   return json(
     {
       ok: true,
-      entry: toEntryView(row, lang, profiles.get(row.owner_user_id) ?? ""),
+      entry: {
+        ...toEntryView(row, lang, profiles.get(row.owner_user_id) ?? ""),
+        pages,
+      },
+      viewerAccess: {
+        canManage: access.canManageEntry,
+        canVisualVerify: access.canVisualVerify,
+      },
     },
     200,
     NO_STORE
@@ -1677,7 +1778,14 @@ export async function handleEventFieldNotebooksList(
   const lang = resolveLang(request);
   const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
   const profiles = await resolveProfileDisplayNames(coreDb, needsProfile);
-  const entries = rows.map((row) => toEntryView(row, lang, profiles.get(row.owner_user_id) ?? ""));
+  const pagesByEntry = await loadActivePagesForEntries(obsDb, rows.map((r) => r.entry_id));
+  const entries = rows.map((row) => {
+    const publicPages = filterPublicSurfacePages(row, pagesByEntry.get(row.entry_id) ?? []);
+    return {
+      ...toEntryView(row, lang, profiles.get(row.owner_user_id) ?? ""),
+      pages: publicPages,
+    };
+  });
 
   const distinctSpecies = new Set<string>();
   for (const entry of entries) {
@@ -1698,4 +1806,1043 @@ export async function handleEventFieldNotebooksList(
     200,
     NO_STORE
   );
+}
+
+// ---------------------------------------------------------------------------
+// Scan page image pipeline (PR3: attach, remove, privacy-verify, gated image)
+
+export function notebookPrivatePageKey(entryId: string, pageAssetId: string, ext: string): string {
+  return `notebooks/private/${entryId}/${pageAssetId}.${ext}`;
+}
+
+export function notebookPublicDerivativeKey(entryId: string, pageAssetId: string): string {
+  return `notebooks/public/${entryId}/${pageAssetId}.webp`;
+}
+
+export function notebookPageImageUrl(entryId: string, pageAssetId: string): string {
+  return `/api/v1/notebooks/${encodeURIComponent(entryId)}/pages/${encodeURIComponent(pageAssetId)}/image`;
+}
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function readImageDimensions(buffer: ArrayBuffer, mime: string): { width: number | null; height: number | null } {
+  const b = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  try {
+    if (mime === "image/png" && b.length >= 24) {
+      const width = view.getUint32(16, false);
+      const height = view.getUint32(20, false);
+      return width > 0 && height > 0 ? { width, height } : { width: null, height: null };
+    }
+    if (mime === "image/jpeg" && b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 4 <= b.length) {
+        if (b[offset] !== 0xff) break;
+        while (offset < b.length && b[offset] === 0xff) offset++;
+        if (offset >= b.length) break;
+        const marker = b[offset++]!;
+        if (marker === 0xd9 || marker === 0xda) break;
+        if (offset + 2 > b.length) break;
+        const length = view.getUint16(offset, false);
+        if (length < 2 || offset + length > b.length) break;
+        if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && length >= 7) {
+          const height = view.getUint16(offset + 3, false);
+          const width = view.getUint16(offset + 5, false);
+          return width > 0 && height > 0 ? { width, height } : { width: null, height: null };
+        }
+        offset += length;
+      }
+      return { width: null, height: null };
+    }
+    if (mime === "image/webp" && b.length >= 20) {
+      let offset = 12;
+      while (offset + 8 <= b.length) {
+        const kind = String.fromCharCode(b[offset]!, b[offset + 1]!, b[offset + 2]!, b[offset + 3]!);
+        const size = view.getUint32(offset + 4, true);
+        const end = offset + 8 + size + (size % 2);
+        if (end > b.length) break;
+        if (kind === "VP8 " && size >= 10) {
+          const width = view.getUint16(offset + 14, true) & 0x3fff;
+          const height = view.getUint16(offset + 16, true) & 0x3fff;
+          return width > 0 && height > 0 ? { width, height } : { width: null, height: null };
+        }
+        if (kind === "VP8L" && size >= 5) {
+          const bits = view.getUint32(offset + 9, true);
+          const width = (bits & 0x3fff) + 1;
+          const height = ((bits >>> 14) & 0x3fff) + 1;
+          return width > 0 && height > 0 ? { width, height } : { width: null, height: null };
+        }
+        if (kind === "VP8X" && size === 10) {
+          const width = 1 + b[offset + 12]! + (b[offset + 13]! << 8) + (b[offset + 14]! << 16);
+          const height = 1 + b[offset + 15]! + (b[offset + 16]! << 8) + (b[offset + 17]! << 16);
+          return width > 0 && height > 0 ? { width, height } : { width: null, height: null };
+        }
+        offset = end;
+      }
+    }
+  } catch {
+    return { width: null, height: null };
+  }
+  return { width: null, height: null };
+}
+
+async function isPlaceOwnerOrSteward(obsDb: ObsDb, placeId: string | null, userId: string | null): Promise<boolean> {
+  if (!placeId || !userId) return false;
+  try {
+    const row = await obsDb
+      .prepare(
+        `SELECT role
+           FROM field_managers
+          WHERE field_id = ?
+            AND user_id = ?
+            AND role IN ('owner', 'steward')
+            AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+          LIMIT 1`
+      )
+      .bind(placeId, userId)
+      .first<{ role: string }>();
+    return Boolean(row);
+  } catch (error) {
+    if (isMissingSchemaError(error)) return false;
+    throw error;
+  }
+}
+
+async function resolveEntryAccess(
+  obsDb: ObsDb,
+  session: NotebookSessionLike,
+  entry: FieldNotebookEntryRow
+): Promise<NotebookEntryAccess> {
+  const userId = activeUserId(session);
+  const event = entry.event_session_id ? await loadEventSession(obsDb, entry.event_session_id) : null;
+  const roles = await resolveEventRoles(obsDb, session, event);
+  const isOwner = Boolean(userId && entry.owner_user_id === userId);
+  const isPlaceSteward = await isPlaceOwnerOrSteward(obsDb, entry.place_id, userId);
+
+  const withdrawn = entry.publication_state === "withdrawn";
+  const isPubliclyVisible =
+    !withdrawn &&
+    entry.publication_state === "published" &&
+    entry.visibility_scope === "public" &&
+    entry.safety_gate_status === "pass";
+  const isParticipantVisible =
+    !withdrawn &&
+    entry.publication_state === "published" &&
+    entry.visibility_scope === "event_participants" &&
+    (entry.safety_gate_status === "pass" || entry.safety_gate_status === "restrict_event_only") &&
+    (isOwner || roles.isEventMember);
+  const isPrivileged =
+    !withdrawn &&
+    (isOwner || (Boolean(entry.event_session_id) && roles.isEventOrganizer) || roles.isAdmin);
+
+  const canVisualVerify =
+    !withdrawn &&
+    ((Boolean(entry.event_session_id) && roles.isEventOrganizer) ||
+      roles.isAdmin ||
+      isPlaceSteward ||
+      (!entry.event_session_id && isOwner));
+
+  return {
+    userId,
+    isOwner,
+    isAdmin: roles.isAdmin,
+    isEventOrganizer: roles.isEventOrganizer,
+    isAcceptedEventHost: roles.isAcceptedEventHost,
+    isEventMember: roles.isEventMember,
+    isPlaceSteward,
+    canViewEntry: isPubliclyVisible || isParticipantVisible || isPrivileged,
+    canManageEntry: isPrivileged,
+    isPrivilegedImageViewer: isPrivileged,
+    canVisualVerify,
+  };
+}
+
+function isValidPrivateOriginalKey(entryId: string, pageAssetId: string, key: string): boolean {
+  const prefix = `notebooks/private/${entryId}/${pageAssetId}.`;
+  return key.startsWith(prefix) && ["jpg", "png", "webp"].includes(key.slice(prefix.length));
+}
+
+export function isFieldNotebookPagePubliclyDeliverable(
+  page: Pick<
+    FieldNotebookPageRow,
+    | "entry_id"
+    | "page_asset_id"
+    | "deleted_at"
+    | "public_display_consent"
+    | "image_privacy_status"
+    | "image_privacy_method"
+    | "image_privacy_verified_at"
+    | "public_derivative_key"
+  >
+): boolean {
+  if (page.deleted_at !== null) return false;
+  if (Number(page.public_display_consent) !== 1) return false;
+  if (page.image_privacy_status !== "no_person_verified" && page.image_privacy_status !== "redacted_verified") {
+    return false;
+  }
+  if (!page.image_privacy_method || !page.image_privacy_verified_at) return false;
+  if (!page.public_derivative_key) return false;
+  return page.public_derivative_key === notebookPublicDerivativeKey(page.entry_id, page.page_asset_id);
+}
+
+/**
+ * Single source of truth for notebook scan image delivery and thumbnail visibility.
+ * - Withdrawn entry or deleted page -> denied (404) for ALL subjects.
+ * - Privileged viewer (entry owner, event organizer, global admin) -> original with `private, no-store`.
+ * - General / participant viewer -> public WebP derivative ONLY when entry is viewable AND
+ *   public_display_consent=1 AND verified status AND public_derivative_key present; otherwise 404.
+ */
+export function resolveFieldNotebookPageImageAccess(
+  entry: Pick<FieldNotebookEntryRow, "entry_id" | "publication_state" | "visibility_scope">,
+  page: FieldNotebookPageRow,
+  access: Pick<NotebookEntryAccess, "canViewEntry" | "isPrivilegedImageViewer">
+): NotebookPageImageDelivery {
+  if (entry.publication_state === "withdrawn") return { allowed: false };
+  if (page.deleted_at !== null || page.entry_id !== entry.entry_id) return { allowed: false };
+  if (!access.canViewEntry) return { allowed: false };
+
+  if (access.isPrivilegedImageViewer) {
+    if (!page.original_object_key || !isValidPrivateOriginalKey(entry.entry_id, page.page_asset_id, page.original_object_key)) {
+      return { allowed: false };
+    }
+    return {
+      allowed: true,
+      variant: "original",
+      objectKey: page.original_object_key,
+      contentType: ALLOWED_PAGE_MIMES.has(page.mime) ? page.mime : "application/octet-stream",
+      cacheControl: "private, no-store",
+    };
+  }
+
+  if (!isFieldNotebookPagePubliclyDeliverable(page)) {
+    return { allowed: false };
+  }
+  return {
+    allowed: true,
+    variant: "public_derivative",
+    objectKey: page.public_derivative_key!,
+    contentType: "image/webp",
+    cacheControl: "private, no-store",
+  };
+}
+
+function toPageView(
+  entry: Pick<FieldNotebookEntryRow, "entry_id" | "publication_state" | "visibility_scope">,
+  page: FieldNotebookPageRow
+): FieldNotebookPageView {
+  const publicDelivery = resolveFieldNotebookPageImageAccess(entry, page, {
+    canViewEntry: entry.publication_state !== "withdrawn",
+    isPrivilegedImageViewer: false,
+  });
+  return {
+    pageAssetId: page.page_asset_id,
+    entryId: page.entry_id,
+    pageOrder: Number(page.page_order),
+    mime: page.mime,
+    bytes: Number(page.bytes),
+    width: page.width === null || page.width === undefined ? null : Number(page.width),
+    height: page.height === null || page.height === undefined ? null : Number(page.height),
+    sha256: page.sha256,
+    exifScrubState: page.exif_scrub_state,
+    imagePrivacyStatus: page.image_privacy_status,
+    imagePrivacyMethod: page.image_privacy_method,
+    imagePrivacyVerifiedBy: page.image_privacy_verified_by,
+    imagePrivacyVerifiedAt: page.image_privacy_verified_at,
+    publicDisplayConsent: Number(page.public_display_consent) === 1,
+    hasPublicDerivative: Boolean(page.public_derivative_key),
+    publiclyDeliverable: publicDelivery.allowed,
+    imageUrl: notebookPageImageUrl(page.entry_id, page.page_asset_id),
+    createdAt: page.created_at,
+  };
+}
+
+function filterPagesForViewer(
+  entry: Pick<FieldNotebookEntryRow, "entry_id" | "publication_state" | "visibility_scope">,
+  pages: readonly FieldNotebookPageRow[],
+  access: Pick<NotebookEntryAccess, "canViewEntry" | "isPrivilegedImageViewer">
+): FieldNotebookPageView[] {
+  const out: FieldNotebookPageView[] = [];
+  for (const page of pages) {
+    const delivery = resolveFieldNotebookPageImageAccess(entry, page, access);
+    if (delivery.allowed) {
+      out.push(toPageView(entry, page));
+    }
+  }
+  return out;
+}
+
+function filterPublicSurfacePages(
+  entry: Pick<FieldNotebookEntryRow, "entry_id" | "publication_state" | "visibility_scope">,
+  pages: readonly FieldNotebookPageRow[]
+): FieldNotebookPageView[] {
+  return filterPagesForViewer(entry, pages, {
+    canViewEntry: entry.publication_state !== "withdrawn",
+    isPrivilegedImageViewer: false,
+  });
+}
+
+async function loadActivePageRow(
+  obsDb: ObsDb,
+  entryId: string,
+  pageAssetId: string
+): Promise<FieldNotebookPageRow | null> {
+  return obsDb
+    .prepare(
+      `SELECT ${PAGE_SELECT_COLUMNS}
+         FROM field_notebook_pages
+        WHERE entry_id = ? AND page_asset_id = ? AND deleted_at IS NULL
+        LIMIT 1`
+    )
+    .bind(entryId, pageAssetId)
+    .first<FieldNotebookPageRow>();
+}
+
+async function loadActivePagesForEntry(obsDb: ObsDb, entryId: string): Promise<FieldNotebookPageRow[]> {
+  try {
+    const res = await obsDb
+      .prepare(
+        `SELECT ${PAGE_SELECT_COLUMNS}
+           FROM field_notebook_pages
+          WHERE entry_id = ? AND deleted_at IS NULL
+          ORDER BY page_order ASC, created_at ASC, page_asset_id ASC`
+      )
+      .bind(entryId)
+      .all<FieldNotebookPageRow>();
+    return res.results ?? [];
+  } catch (error) {
+    if (isMissingSchemaError(error)) return [];
+    throw error;
+  }
+}
+
+async function loadActivePagesForEntries(
+  obsDb: ObsDb,
+  entryIds: readonly string[]
+): Promise<Map<string, FieldNotebookPageRow[]>> {
+  const map = new Map<string, FieldNotebookPageRow[]>();
+  const uniqueIds = Array.from(new Set(entryIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return map;
+  try {
+    for (let offset = 0; offset < uniqueIds.length; offset += SPECIES_QUERY_CHUNK) {
+      const chunk = uniqueIds.slice(offset, offset + SPECIES_QUERY_CHUNK);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const res = await obsDb
+        .prepare(
+          `SELECT ${PAGE_SELECT_COLUMNS}
+             FROM field_notebook_pages
+            WHERE entry_id IN (${placeholders}) AND deleted_at IS NULL
+            ORDER BY entry_id ASC, page_order ASC, created_at ASC, page_asset_id ASC`
+        )
+        .bind(...chunk)
+        .all<FieldNotebookPageRow>();
+      for (const row of res.results ?? []) {
+        const list = map.get(row.entry_id) ?? [];
+        list.push(row);
+        map.set(row.entry_id, list);
+      }
+    }
+  } catch (error) {
+    if (isMissingSchemaError(error)) return map;
+    throw error;
+  }
+  return map;
+}
+
+export async function handleFieldNotebookPageAttach(
+  request: Request,
+  session: NotebookSessionLike,
+  env: Pick<Env, "OBS_DB" | "ASSET_BUCKET">,
+  entryId: string
+): Promise<Response> {
+  const userId = activeUserId(session);
+  if (!userId) return unauthorized(session);
+
+  const entry = await loadEntryRow(env.OBS_DB, entryId);
+  if (!entry || entry.publication_state === "withdrawn") {
+    return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
+  }
+
+  const access = await resolveEntryAccess(env.OBS_DB, session, entry);
+  if (!access.canManageEntry) {
+    return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+  }
+
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (!contentType.includes("multipart/form-data")) {
+    return json({ ok: false, error: "multipart_required" }, 400, NO_STORE);
+  }
+
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return json({ ok: false, error: "invalid_multipart" }, 400, NO_STORE);
+  }
+
+  const uploadedBlobs: Blob[] = [];
+  for (const fieldName of ["file", "files", "image"]) {
+    for (const item of formData.getAll(fieldName)) {
+      if (item && typeof item === "object" && typeof (item as Blob).arrayBuffer === "function") {
+        uploadedBlobs.push(item as Blob);
+      }
+    }
+  }
+  if (uploadedBlobs.length === 0) {
+    return json({ ok: false, error: "file_required" }, 400, NO_STORE);
+  }
+
+  const existingPages = await loadActivePagesForEntry(env.OBS_DB, entryId);
+  if (existingPages.length + uploadedBlobs.length > NOTEBOOK_MAX_PAGES_PER_ENTRY) {
+    return json(
+      { ok: false, error: "max_pages_exceeded", maxPages: NOTEBOOK_MAX_PAGES_PER_ENTRY },
+      400,
+      NO_STORE
+    );
+  }
+
+  let basePageOrder = existingPages.reduce((max, row) => Math.max(max, Number(row.page_order) + 1), 0);
+  const rawPageOrder = formData.get("pageOrder");
+  if (uploadedBlobs.length === 1 && typeof rawPageOrder === "string" && rawPageOrder.trim() !== "") {
+    const parsedOrder = Number(rawPageOrder.trim());
+    if (!Number.isInteger(parsedOrder) || parsedOrder < 0) {
+      return json({ ok: false, error: "invalid_page_order" }, 400, NO_STORE);
+    }
+    basePageOrder = parsedOrder;
+  }
+
+  type PreparedPage = {
+    pageAssetId: string;
+    pageOrder: number;
+    originalObjectKey: string;
+    mime: string;
+    bytes: ArrayBuffer;
+    width: number | null;
+    height: number | null;
+    sha256: string;
+  };
+
+  // Validate and strip metadata for ALL files before writing anything to R2 or D1 (no partial saves).
+  const prepared: PreparedPage[] = [];
+  for (let i = 0; i < uploadedBlobs.length; i++) {
+    const blob = uploadedBlobs[i]!;
+    const declaredMime = (blob.type || "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    if (!ALLOWED_PAGE_MIMES.has(declaredMime)) {
+      return json({ ok: false, error: "unsupported_media_type" }, 400, NO_STORE);
+    }
+    if (blob.size <= 0) {
+      return json({ ok: false, error: "empty_file" }, 400, NO_STORE);
+    }
+    if (blob.size > NOTEBOOK_MAX_PAGE_BYTES) {
+      return json(
+        { ok: false, error: "file_too_large", maxBytes: NOTEBOOK_MAX_PAGE_BYTES },
+        400,
+        NO_STORE
+      );
+    }
+
+    const rawBytes = await blob.arrayBuffer();
+    if (rawBytes.byteLength <= 0) {
+      return json({ ok: false, error: "empty_file" }, 400, NO_STORE);
+    }
+    if (rawBytes.byteLength > NOTEBOOK_MAX_PAGE_BYTES) {
+      return json(
+        { ok: false, error: "file_too_large", maxBytes: NOTEBOOK_MAX_PAGE_BYTES },
+        400,
+        NO_STORE
+      );
+    }
+
+    let scrubbed: { bytes: ArrayBuffer; mime: string };
+    try {
+      scrubbed = removePhotoMetadata(rawBytes, declaredMime);
+    } catch {
+      return json({ ok: false, error: "photo_format_invalid" }, 400, NO_STORE);
+    }
+    if (!ALLOWED_PAGE_MIMES.has(scrubbed.mime) || scrubbed.bytes.byteLength <= 0 || scrubbed.bytes.byteLength > NOTEBOOK_MAX_PAGE_BYTES) {
+      return json({ ok: false, error: "photo_format_invalid" }, 400, NO_STORE);
+    }
+
+    const ext = MIME_TO_EXT[scrubbed.mime];
+    if (!ext) {
+      return json({ ok: false, error: "photo_format_invalid" }, 400, NO_STORE);
+    }
+    const pageAssetId = newId("nbp");
+    const sha256 = await sha256Hex(scrubbed.bytes);
+    const dims = readImageDimensions(scrubbed.bytes, scrubbed.mime);
+    prepared.push({
+      pageAssetId,
+      pageOrder: basePageOrder + i,
+      originalObjectKey: notebookPrivatePageKey(entryId, pageAssetId, ext),
+      mime: scrubbed.mime,
+      bytes: scrubbed.bytes,
+      width: dims.width,
+      height: dims.height,
+      sha256,
+    });
+  }
+
+  const uploadedKeys: string[] = [];
+  const cleanupR2 = async () => {
+    for (const key of uploadedKeys) {
+      await env.ASSET_BUCKET.delete(key).catch(() => undefined);
+    }
+  };
+
+  try {
+    for (const item of prepared) {
+      await env.ASSET_BUCKET.put(item.originalObjectKey, item.bytes, {
+        httpMetadata: {
+          contentType: item.mime,
+          cacheControl: "private, no-store",
+        },
+        customMetadata: {
+          entryId,
+          pageAssetId: item.pageAssetId,
+          exifScrubState: "scrubbed",
+          sha256: item.sha256,
+        },
+      });
+      uploadedKeys.push(item.originalObjectKey);
+    }
+  } catch {
+    await cleanupR2();
+    return json({ ok: false, error: "storage_unavailable" }, 503, NO_STORE);
+  }
+
+  const actorLabel = (session?.displayName ?? "").trim();
+  const statements: D1PreparedStatement[] = [];
+  for (const item of prepared) {
+    statements.push(
+      env.OBS_DB
+        .prepare(
+          `INSERT INTO field_notebook_pages (
+             page_asset_id, entry_id, page_order, original_object_key, public_derivative_key,
+             mime, bytes, width, height, sha256,
+             exif_scrub_state, image_privacy_status, public_display_consent
+           )
+           SELECT ?, ?, ?, ?, NULL,
+                  ?, ?, ?, ?, ?,
+                  'scrubbed', 'pending', 0
+            WHERE (SELECT COUNT(*) FROM field_notebook_pages WHERE entry_id = ? AND deleted_at IS NULL) < ?
+              AND EXISTS (SELECT 1 FROM field_notebook_entries WHERE entry_id = ? AND publication_state <> 'withdrawn')`
+        )
+        .bind(
+          item.pageAssetId,
+          entryId,
+          item.pageOrder,
+          item.originalObjectKey,
+          item.mime,
+          item.bytes.byteLength,
+          item.width,
+          item.height,
+          item.sha256,
+          entryId,
+          NOTEBOOK_MAX_PAGES_PER_ENTRY,
+          entryId
+        )
+    );
+  }
+
+  try {
+    await env.OBS_DB.batch(statements);
+  } catch {
+    await cleanupR2();
+    return json({ ok: false, error: "page_save_failed" }, 500, NO_STORE);
+  }
+
+  const savedRows: FieldNotebookPageRow[] = [];
+  for (const item of prepared) {
+    const saved = await loadActivePageRow(env.OBS_DB, entryId, item.pageAssetId);
+    if (saved) savedRows.push(saved);
+  }
+  if (savedRows.length !== prepared.length) {
+    // Concurrent limit hit or entry withdrawn in flight: clean up any partial inserts and R2 objects.
+    const rollbackStmts = savedRows.map((row) =>
+      env.OBS_DB
+        .prepare("DELETE FROM field_notebook_pages WHERE entry_id = ? AND page_asset_id = ?")
+        .bind(entryId, row.page_asset_id)
+    );
+    if (rollbackStmts.length > 0) {
+      await env.OBS_DB.batch(rollbackStmts).catch(() => undefined);
+    }
+    await cleanupR2();
+    const currentEntry = await loadEntryRow(env.OBS_DB, entryId);
+    if (!currentEntry || currentEntry.publication_state === "withdrawn") {
+      return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
+    }
+    return json(
+      { ok: false, error: "max_pages_exceeded", maxPages: NOTEBOOK_MAX_PAGES_PER_ENTRY },
+      400,
+      NO_STORE
+    );
+  }
+
+  const auditStmts = savedRows.map((row) =>
+    auditStatement(env.OBS_DB, entryId, userId, actorLabel, "attach_page", {
+      pageAssetId: row.page_asset_id,
+      pageOrder: Number(row.page_order),
+      mime: row.mime,
+      bytes: Number(row.bytes),
+      width: row.width,
+      height: row.height,
+      sha256: row.sha256,
+      exifScrubState: row.exif_scrub_state,
+    })
+  );
+  await env.OBS_DB.batch(auditStmts);
+
+  const views = savedRows.map((row) => toPageView(entry, row));
+  return json(
+    {
+      ok: true,
+      page: views[0],
+      pages: views,
+    },
+    201,
+    NO_STORE
+  );
+}
+
+export async function handleFieldNotebookPageRemove(
+  _request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  entryId: string,
+  pageAssetId: string
+): Promise<Response> {
+  const userId = activeUserId(session);
+  if (!userId) return unauthorized(session);
+
+  const entry = await loadEntryRow(obsDb, entryId);
+  if (!entry || entry.publication_state === "withdrawn") {
+    return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
+  }
+
+  const access = await resolveEntryAccess(obsDb, session, entry);
+  if (!access.canManageEntry) {
+    return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+  }
+
+  const page = await loadActivePageRow(obsDb, entryId, pageAssetId);
+  if (!page) {
+    return json({ ok: false, error: "page_not_found" }, 404, NO_STORE);
+  }
+
+  const actorLabel = (session?.displayName ?? "").trim();
+  // Logical delete only; never physically delete R2 objects.
+  await obsDb.batch([
+    obsDb
+      .prepare(
+        `UPDATE field_notebook_pages
+            SET deleted_at = CURRENT_TIMESTAMP
+          WHERE entry_id = ? AND page_asset_id = ? AND deleted_at IS NULL`
+      )
+      .bind(entryId, pageAssetId),
+    auditStatement(obsDb, entryId, userId, actorLabel, "remove_page", {
+      pageAssetId,
+      pageOrder: Number(page.page_order),
+      hadPublicDerivative: Boolean(page.public_derivative_key),
+    }),
+  ]);
+
+  return json({ ok: true, entryId, pageAssetId, deleted: true }, 200, NO_STORE);
+}
+
+async function renderVerifiedPublicWebpDerivative(
+  env: Pick<Env, "ASSET_BUCKET"> & Partial<Pick<Env, "IMAGES">>,
+  page: FieldNotebookPageRow
+): Promise<
+  | { ok: true; bytes: ArrayBuffer; inspectionVersion: string }
+  | { ok: false; status: number; error: string }
+> {
+  const images = env.IMAGES;
+  if (!images) {
+    return { ok: false, status: 503, error: "images_binding_unavailable" };
+  }
+  const original = await env.ASSET_BUCKET.get(page.original_object_key);
+  if (!original?.body) {
+    return { ok: false, status: 422, error: "private_media_unavailable" };
+  }
+  const originalBytes = await new Response(original.body).arrayBuffer();
+  if (originalBytes.byteLength <= 0 || originalBytes.byteLength > NOTEBOOK_MAX_PAGE_BYTES) {
+    return { ok: false, status: 422, error: "private_media_invalid" };
+  }
+  if ((await sha256Hex(originalBytes)) !== page.sha256) {
+    return { ok: false, status: 409, error: "source_media_changed" };
+  }
+
+  let outputResponse: Response;
+  try {
+    const output = await images
+      .input(new Response(originalBytes.slice(0)).body!)
+      .transform({
+        width: NOTEBOOK_DERIVATIVE_MAX_LONG_EDGE,
+        height: NOTEBOOK_DERIVATIVE_MAX_LONG_EDGE,
+        fit: "scale-down",
+      })
+      .output({ format: "image/webp", quality: 82, anim: false });
+    outputResponse = output.response();
+  } catch {
+    return { ok: false, status: 503, error: "image_transform_failed" };
+  }
+
+  const contentType = ((outputResponse.headers.get("content-type") ?? "").split(";", 1)[0] ?? "")
+    .trim()
+    .toLowerCase();
+  if (!outputResponse.ok || contentType !== "image/webp") {
+    return { ok: false, status: 502, error: "image_transform_invalid_response" };
+  }
+
+  const derivativeBytes = await outputResponse.arrayBuffer();
+  if (derivativeBytes.byteLength <= 0 || derivativeBytes.byteLength > NOTEBOOK_MAX_PAGE_BYTES) {
+    return { ok: false, status: 502, error: "image_transform_empty_output" };
+  }
+
+  const inspection = inspectPublicDerivativeMetadata(derivativeBytes, contentType);
+  const verifiedMeta = {
+    ...inspection,
+    tool: "cloudflare-images-public-derivative-v1",
+  };
+  if (
+    !isCurrentPublicImageDerivativeMetadata(verifiedMeta) ||
+    inspection.gpsExifPresent ||
+    inspection.exifPresent ||
+    inspection.gpsPresent ||
+    inspection.xmpPresent ||
+    inspection.exactCoordinateLiteralPresent
+  ) {
+    return { ok: false, status: 422, error: "derivative_privacy_check_failed" };
+  }
+
+  return { ok: true, bytes: derivativeBytes, inspectionVersion: inspection.inspectionVersion };
+}
+
+export async function handleFieldNotebookPagePrivacyVerify(
+  request: Request,
+  session: NotebookSessionLike,
+  env: Pick<Env, "OBS_DB" | "ASSET_BUCKET"> & Partial<Pick<Env, "IMAGES" | "GEMINI_API_KEY">>,
+  entryId: string,
+  pageAssetId: string,
+  options: { fetcher?: typeof fetch } = {}
+): Promise<Response> {
+  const userId = activeUserId(session);
+  if (!userId) return unauthorized(session);
+
+  const entry = await loadEntryRow(env.OBS_DB, entryId);
+  if (!entry || entry.publication_state === "withdrawn") {
+    return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
+  }
+
+  const access = await resolveEntryAccess(env.OBS_DB, session, entry);
+  if (!access.canManageEntry && !access.isPlaceSteward) {
+    return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+  }
+
+  const body = await readBody(request);
+  if (!body) return json({ ok: false, error: "invalid_json" }, 400, NO_STORE);
+
+  const rawMode = body.mode;
+  let mode: "auto" | "visual" | "withhold";
+  if (rawMode === undefined || rawMode === null || rawMode === "") {
+    mode = body.privacyConfirmed !== undefined || body.rightsConfirmed !== undefined ? "visual" : "auto";
+  } else if (rawMode === "auto" || rawMode === "visual" || rawMode === "withhold") {
+    mode = rawMode;
+  } else {
+    return json({ ok: false, error: "invalid_verification_mode" }, 400, NO_STORE);
+  }
+
+  if (body.publicDisplayConsent !== undefined && typeof body.publicDisplayConsent !== "boolean") {
+    return json({ ok: false, error: "invalid_public_display_consent" }, 400, NO_STORE);
+  }
+
+  if (
+    body.status !== undefined &&
+    body.status !== "no_person_verified" &&
+    body.status !== "redacted_verified"
+  ) {
+    return json({ ok: false, error: "invalid_privacy_status" }, 400, NO_STORE);
+  }
+
+  const clientFacePrivacy =
+    typeof body.clientFacePrivacy === "string" ? body.clientFacePrivacy.trim() : "";
+  const targetStatus: "no_person_verified" | "redacted_verified" =
+    body.status === "no_person_verified" || body.status === "redacted_verified"
+      ? body.status
+      : clientFacePrivacy === "redacted"
+        ? "redacted_verified"
+        : "no_person_verified";
+
+  const note = cleanOptionalString(body.note, 500);
+  if (note === null) {
+    return json({ ok: false, error: "invalid_note" }, 400, NO_STORE);
+  }
+
+  const page = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+  if (!page) {
+    return json({ ok: false, error: "page_not_found" }, 404, NO_STORE);
+  }
+
+  const actorLabel = (session?.displayName ?? "").trim();
+
+  if (mode === "withhold") {
+    await env.OBS_DB.batch([
+      env.OBS_DB
+        .prepare(
+          `UPDATE field_notebook_pages
+              SET image_privacy_status = 'withheld',
+                  image_privacy_method = ?,
+                  image_privacy_verified_by = ?,
+                  image_privacy_verified_at = CURRENT_TIMESTAMP,
+                  public_derivative_key = NULL,
+                  public_display_consent = 0
+            WHERE entry_id = ? AND page_asset_id = ? AND deleted_at IS NULL`
+        )
+        .bind(NOTEBOOK_WITHHOLD_PRIVACY_METHOD, userId, entryId, pageAssetId),
+      auditStatement(env.OBS_DB, entryId, userId, actorLabel, "verify_image_privacy", {
+        pageAssetId,
+        mode: "withhold",
+        status: "withheld",
+        method: NOTEBOOK_WITHHOLD_PRIVACY_METHOD,
+        verifiedBy: userId,
+        publicDisplayConsent: false,
+        ...(note ? { note } : {}),
+      }),
+    ]);
+    const updated = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+    if (!updated) return json({ ok: false, error: "page_not_found" }, 404, NO_STORE);
+    return json({ ok: true, page: toPageView(entry, updated) }, 200, NO_STORE);
+  }
+
+  let method: string;
+  if (mode === "visual") {
+    if (!access.canVisualVerify) {
+      return json(
+        { ok: false, error: access.isOwner ? "organizer_approval_required" : "forbidden" },
+        403,
+        NO_STORE
+      );
+    }
+    if (body.privacyConfirmed !== true || body.rightsConfirmed !== true) {
+      return json(
+        { ok: false, error: "rights_and_visual_privacy_confirmation_required" },
+        400,
+        NO_STORE
+      );
+    }
+    const isOrganizerOrAdminOrSteward =
+      (Boolean(entry.event_session_id) && access.isEventOrganizer) ||
+      access.isAdmin ||
+      access.isPlaceSteward;
+    method = isOrganizerOrAdminOrSteward
+      ? NOTEBOOK_ORGANIZER_VISUAL_PRIVACY_METHOD
+      : NOTEBOOK_OWNER_VISUAL_PRIVACY_METHOD;
+  } else {
+    if (!access.canManageEntry) {
+      return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+    }
+    method =
+      targetStatus === "redacted_verified"
+        ? NOTEBOOK_MEDIAPIPE_GEMINI_PRIVACY_METHOD
+        : DISCOVERY_AUTO_PRIVACY_METHOD;
+  }
+
+  // Generate and inspect WebP derivative in memory BEFORE persisting anything to R2 or DB.
+  const derivative = await renderVerifiedPublicWebpDerivative(env, page);
+  if (!derivative.ok) {
+    return json({ ok: false, error: derivative.error }, derivative.status, NO_STORE);
+  }
+
+  if (mode === "auto") {
+    const verdict = await screenDiscoveryPhoto(
+      env.GEMINI_API_KEY,
+      derivative.bytes,
+      "",
+      options.fetcher
+    );
+    if (!verdict.clear || verdict.reason !== "clear") {
+      if (verdict.reason === "unavailable") {
+        return json(
+          { ok: false, error: "privacy_screening_unavailable", reason: verdict.reason },
+          503,
+          NO_STORE
+        );
+      }
+      if (verdict.reason === "uncertain") {
+        return json(
+          { ok: false, error: "privacy_screening_uncertain", reason: verdict.reason },
+          409,
+          NO_STORE
+        );
+      }
+      await env.OBS_DB.batch([
+        env.OBS_DB
+          .prepare(
+            `UPDATE field_notebook_pages
+                SET image_privacy_status = 'flagged',
+                    image_privacy_method = ?,
+                    image_privacy_verified_by = ?,
+                    image_privacy_verified_at = CURRENT_TIMESTAMP,
+                    public_derivative_key = NULL,
+                    public_display_consent = 0
+              WHERE entry_id = ? AND page_asset_id = ? AND deleted_at IS NULL`
+          )
+          .bind(method, userId, entryId, pageAssetId),
+        auditStatement(env.OBS_DB, entryId, userId, actorLabel, "verify_image_privacy", {
+          pageAssetId,
+          mode: "auto",
+          status: "flagged",
+          reason: verdict.reason,
+          method,
+          verifiedBy: userId,
+          publicDisplayConsent: false,
+          ...(note ? { note } : {}),
+        }),
+      ]);
+      const flaggedRow = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+      return json(
+        {
+          ok: false,
+          error: "image_privacy_flagged",
+          reason: verdict.reason,
+          ...(flaggedRow ? { page: toPageView(entry, flaggedRow) } : {}),
+        },
+        422,
+        NO_STORE
+      );
+    }
+  }
+
+  const publicDerivativeKey = notebookPublicDerivativeKey(entryId, pageAssetId);
+  const derivativeSha256 = await sha256Hex(derivative.bytes);
+  try {
+    await env.ASSET_BUCKET.put(publicDerivativeKey, derivative.bytes, {
+      httpMetadata: {
+        contentType: "image/webp",
+        cacheControl: "private, no-store",
+      },
+      customMetadata: {
+        entryId,
+        pageAssetId,
+        tool: "cloudflare-images-public-derivative-v1",
+        inspectionVersion: derivative.inspectionVersion,
+        scannedContainer: "webp",
+        privacyStatus: targetStatus,
+        privacyMethod: method,
+        sha256: derivativeSha256,
+      },
+    });
+  } catch {
+    return json({ ok: false, error: "storage_unavailable" }, 503, NO_STORE);
+  }
+
+  const nextConsent =
+    typeof body.publicDisplayConsent === "boolean"
+      ? body.publicDisplayConsent
+        ? 1
+        : 0
+      : Number(page.public_display_consent) === 1
+        ? 1
+        : 0;
+
+  try {
+    await env.OBS_DB.batch([
+      env.OBS_DB
+        .prepare(
+          `UPDATE field_notebook_pages
+              SET image_privacy_status = ?,
+                  image_privacy_method = ?,
+                  image_privacy_verified_by = ?,
+                  image_privacy_verified_at = CURRENT_TIMESTAMP,
+                  public_derivative_key = ?,
+                  public_display_consent = ?
+            WHERE entry_id = ? AND page_asset_id = ? AND deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM field_notebook_entries WHERE entry_id = ? AND publication_state <> 'withdrawn')`
+        )
+        .bind(
+          targetStatus,
+          method,
+          userId,
+          publicDerivativeKey,
+          nextConsent,
+          entryId,
+          pageAssetId,
+          entryId
+        ),
+      auditStatement(env.OBS_DB, entryId, userId, actorLabel, "verify_image_privacy", {
+        pageAssetId,
+        mode,
+        status: targetStatus,
+        method,
+        verifiedBy: userId,
+        publicDisplayConsent: nextConsent === 1,
+        publicDerivativeKey,
+        derivativeBytes: derivative.bytes.byteLength,
+        derivativeSha256,
+        inspectionVersion: derivative.inspectionVersion,
+        ...(note ? { note } : {}),
+      }),
+    ]);
+  } catch {
+    await env.ASSET_BUCKET.delete(publicDerivativeKey).catch(() => undefined);
+    return json({ ok: false, error: "privacy_verify_save_failed" }, 500, NO_STORE);
+  }
+
+  const updated = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+  const currentEntry = await loadEntryRow(env.OBS_DB, entryId);
+  if (
+    !updated ||
+    !currentEntry ||
+    currentEntry.publication_state === "withdrawn" ||
+    updated.public_derivative_key !== publicDerivativeKey
+  ) {
+    await env.ASSET_BUCKET.delete(publicDerivativeKey).catch(() => undefined);
+    return json({ ok: false, error: "page_state_changed" }, 409, NO_STORE);
+  }
+
+  return json({ ok: true, page: toPageView(currentEntry, updated) }, 200, NO_STORE);
+}
+
+export async function handleFieldNotebookPageImageGet(
+  _request: Request,
+  session: NotebookSessionLike,
+  env: Pick<Env, "OBS_DB" | "ASSET_BUCKET">,
+  entryId: string,
+  pageAssetId: string
+): Promise<Response> {
+  const notFound = () => new Response(null, { status: 404, headers: { "cache-control": "private, no-store" } });
+
+  const entry = await loadEntryRow(env.OBS_DB, entryId);
+  if (!entry || entry.publication_state === "withdrawn") return notFound();
+
+  const page = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+  if (!page || page.deleted_at !== null) return notFound();
+
+  const access = await resolveEntryAccess(env.OBS_DB, session, entry);
+  const delivery = resolveFieldNotebookPageImageAccess(entry, page, access);
+  if (!delivery.allowed) return notFound();
+
+  const object = await env.ASSET_BUCKET.get(delivery.objectKey);
+  if (!object?.body) return notFound();
+
+  // Re-check entry/page state after R2 retrieval to prevent stale delivery on concurrent withdraw/delete.
+  const latestEntry = await loadEntryRow(env.OBS_DB, entryId);
+  const latestPage = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
+  if (!latestEntry || !latestPage) return notFound();
+  const latestDelivery = resolveFieldNotebookPageImageAccess(latestEntry, latestPage, access);
+  if (!latestDelivery.allowed || latestDelivery.objectKey !== delivery.objectKey) {
+    return notFound();
+  }
+
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "content-type": delivery.contentType,
+      "cache-control": delivery.cacheControl,
+      "x-content-type-options": "nosniff",
+      "x-notebook-image-variant": delivery.variant,
+    },
+  });
 }
