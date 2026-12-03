@@ -7,7 +7,7 @@ import {
   renderObservationEditAndCorrectionHtml,
 } from "./zukanObservationEditAndCorrection";
 
-test("renderObservationEditAndCorrectionHtml renders D3 edit, D4 irreversible delete confirm, and D7 correction history", () => {
+test("renderObservationEditAndCorrectionHtml renders D3 edit and D7 correction history with a corrected marker", () => {
   const html = renderObservationEditAndCorrectionHtml({
     observationId: "obs_1",
     lang: "ja",
@@ -29,9 +29,11 @@ test("renderObservationEditAndCorrectionHtml renders D3 edit, D4 irreversible de
   });
   assert.match(html, /data-detail-edit="d3-d4-d7"/);
   assert.match(html, /id="obs-edit-form"/);
-  assert.match(html, /元に戻せません/);
   assert.match(html, /id="obs-correction-history"/);
   assert.match(html, /アゲハ/);
+  assert.match(html, /訂正あり/);
+  assert.match(html, /<strong>名前<\/strong>: チョウ → アゲハ/);
+  assert.doesNotMatch(html, /obs-delete-confirm-btn/);
 });
 
 test("POST /api/v1/observations/:id/corrections enforces 401/403 and saves correction history", async () => {

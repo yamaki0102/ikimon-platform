@@ -85,26 +85,20 @@ export function renderObservationEditAndCorrectionHtml(options: {
           </label>
           <button type="submit" class="zt-edit-save-btn">${isEn ? "Save correction" : "訂正を保存"}</button>
         </form>
-        <details class="zt-delete-confirm">
-          <summary>${isEn ? "Delete this record" : "この記録を削除する"}</summary>
-          <p class="zt-delete-warning">${
-            isEn
-              ? "This action cannot be undone. This record will be removed from public views."
-              : "この操作は元に戻せません。公開一覧からも外れます。"
-          }</p>
-          <button type="button" id="obs-delete-confirm-btn" class="zt-delete-btn" data-observation-id="${escapeHtml(options.observationId)}">${
-            isEn ? "Confirm delete" : "確認して削除する"
-          }</button>
-        </details>
       </details>`
     : "";
+
+  const fieldLabel = (field: ObservationCorrectionEntry["field"]): string =>
+    isEn
+      ? { note: "Note", taxon_name: "Name", observed_at: "Date and time" }[field]
+      : { note: "メモ", taxon_name: "名前", observed_at: "日時" }[field];
 
   const historyItems =
     options.history.length > 0
       ? options.history
           .map(
             (item) =>
-              `<li><strong>${escapeHtml(item.field)}</strong>: ${escapeHtml(item.previousValue || "—")} → ${escapeHtml(
+              `<li><strong>${escapeHtml(fieldLabel(item.field))}</strong>: ${escapeHtml(item.previousValue || "—")} → ${escapeHtml(
                 item.nextValue
               )}${item.reason ? ` (${escapeHtml(item.reason)})` : ""}</li>`
           )
@@ -118,15 +112,13 @@ export function renderObservationEditAndCorrectionHtml(options: {
       .zt-edit-form label{display:grid;gap:4px;font-size:14px;font-weight:700}
       .zt-edit-form textarea,.zt-edit-form input{width:100%;min-height:44px;padding:8px 10px;border:1px solid #dce3dd;border-radius:8px;font:inherit}
       .zt-edit-save-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #245c3a;background:#245c3a;color:#fff;font:inherit;font-weight:800;cursor:pointer}
-      .zt-delete-confirm{margin-top:10px;padding-top:10px;border-top:1px dashed #dce3dd}
-      .zt-delete-warning{margin:6px 0;color:#b42318;font-size:14px;font-weight:700}
-      .zt-delete-btn{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid #b42318;background:#fff;color:#b42318;font:inherit;font-weight:800;cursor:pointer}
+      .zt-corrected-badge{display:inline-flex;align-items:center;min-height:28px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:800;background:#245c3a;border:1px solid #245c3a;color:#fff}
       .zt-correction-list{margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px}
       @media (prefers-reduced-motion:reduce){.zt-edit-correct-card,.zt-edit-correct-card *{transition:none!important;animation:none!important}}
     </style>
     ${editBlock}
     <div>
-      <h3 style="margin:0 0 6px;font-size:15px">${escapeHtml(isEn ? "Correction history" : "訂正履歴")}</h3>
+      <h3 style="margin:0 0 6px;font-size:15px">${escapeHtml(isEn ? "Correction history" : "訂正履歴")}${options.history.length > 0 ? ` <span class="zt-corrected-badge">${escapeHtml(isEn ? "Corrected" : "訂正あり")}</span>` : ""}</h3>
       <ul id="obs-correction-history" class="zt-correction-list">${historyItems}</ul>
     </div>
   </section>`;
