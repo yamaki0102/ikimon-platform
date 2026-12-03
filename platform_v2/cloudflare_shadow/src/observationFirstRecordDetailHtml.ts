@@ -950,7 +950,7 @@ const readingProposalScript = `<script data-of-rp-script>
     }).catch(function(){say(fail(null,null),true);});
   }
   function btn(text,fn,primary){var b=document.createElement('button');b.type='button';b.textContent=text;if(primary)b.className='is-primary';b.addEventListener('click',function(){b.disabled=true;fn();});return b;}
-  function when(v){return v?String(v).slice(0,16):'';}
+  function when(v){if(!v)return '';var s=String(v).replace(/Z$/,'').replace(' ','T');var d=new Date(s+'Z');if(isNaN(d.getTime()))return String(v).slice(0,16);return d.toLocaleString('ja-JP',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}
   function render(data){
     list.textContent='';
     var items=(data.items||[]).filter(function(i){return (i.revisions||[]).some(function(r){return r.actorKind!=='ai';});});
