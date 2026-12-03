@@ -531,6 +531,10 @@ import {
   renderObservationDetailEvidenceHtml,
 } from "./zukanObservationDetailEvidence";
 import {
+  handleObservationEvidencePage,
+  loadObservationEvidencePageData,
+} from "./zukanObservationEvidencePage";
+import {
   ZUKAN_RECORD_PLACE_TIME_SCRIPT,
   ZUKAN_RECORD_PLACE_TIME_STYLES,
   handleCreateRecordPlace,
@@ -4942,6 +4946,28 @@ export const worker = {
             isAdmin: Boolean(session && !session.banned && isSpecialistAuthorityAdminRole(session)),
           }
         );
+      }
+
+      const observationEvidencePageMatch = url.pathname.match(/^\/(ja|en)\/observations\/([^/]+)\/evidence$/);
+      if ((request.method === "GET" || request.method === "HEAD") && observationEvidencePageMatch) {
+        const pageLang = observationEvidencePageMatch[1] === "en" ? "en" : "ja";
+        const evidenceSession = await readCompatibleSession(request, env).catch(() => null);
+        const evidenceData = await loadObservationEvidencePageData(
+          env.OBS_DB,
+          decodeURIComponent(observationEvidencePageMatch[2] as string),
+          evidenceSession
+        );
+        if (!evidenceData) {
+          return new Response("Not Found", { status: 404, headers: { "cache-control": "private, no-store" } });
+        }
+        const expertComments = await listHumanExpertCommentsForRecord(env, evidenceData.observationId).catch(() => []);
+        const response = handleObservationEvidencePage({
+          lang: pageLang,
+          session: evidenceSession,
+          data: evidenceData,
+          expertConfirmed: expertComments.length > 0,
+        });
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
 
       const passwordResetPageMatch = url.pathname.match(/^\/(ja|en)\/auth\/(password-reset-request|password-reset)$/);
