@@ -127,12 +127,30 @@ export async function handleSaveAccountSettingsDetail(
     .bind(session.userId, displayName, bio, notifyComments, notifyEvents, new Date().toISOString())
     .run();
 
-  if (coreDb && section === "profile" && typeof payload?.displayName === "string" && displayName) {
-    await coreDb.batch([
-      coreDb.prepare("UPDATE auth_users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(displayName, session.userId),
-      coreDb.prepare("UPDATE auth_sessions SET display_name = ? WHERE user_id = ?").bind(displayName, session.userId),
-      coreDb.prepare("UPDATE user_profiles SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(displayName, session.userId),
-    ]);
+  const syncDisplayName = typeof payload?.displayName === "string" && Boolean(displayName);
+  const syncBio = typeof payload?.bio === "string";
+  if (coreDb && section === "profile" && (syncDisplayName || syncBio)) {
+    const statements = [];
+    if (syncDisplayName) {
+      statements.push(
+        coreDb.prepare("UPDATE auth_users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(displayName, session.userId),
+        coreDb.prepare("UPDATE auth_sessions SET display_name = ? WHERE user_id = ?").bind(displayName, session.userId),
+        coreDb.prepare("UPDATE user_profiles SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(displayName, session.userId)
+      );
+    }
+    if (syncBio) {
+      // Single source for the event-page "ひとこと": keep CORE_DB.user_profiles.profile_bio in step with the settings bio.
+      statements.push(
+        coreDb
+          .prepare(
+            `INSERT INTO user_profiles (user_id, display_name, profile_bio, updated_at)
+             VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(user_id) DO UPDATE SET profile_bio = excluded.profile_bio, updated_at = CURRENT_TIMESTAMP`
+          )
+          .bind(session.userId, displayName || session.displayName || "", bio)
+      );
+    }
+    await coreDb.batch(statements);
   }
 
   return json({ ok: true, section, saved: true });
