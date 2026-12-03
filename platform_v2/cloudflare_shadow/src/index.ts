@@ -546,7 +546,6 @@ import {
   ZUKAN_RECORD_LINK_DONE_STYLES,
   handleSaveRecordLinks,
   renderRecordDoneCardHtml,
-  renderRecordLinkSelectorHtml,
 } from "./zukanRecordLinkAndDone";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { ZUKAN_RECORD_MEMO_ONLY_STYLES, renderRecordMemoOnlyHtml } from "./zukanRecordMemoOnly";
@@ -24282,7 +24281,6 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
         </select>
         <small id="record-public-location-preview" data-public-location-preview>${lang === "ja" ? "ほかの人にはこう見える: 正確な位置は非公開・24時間後にマス目または日付のみで表示" : "Public view: exact coordinates hidden; shown as grid/date after 24h"}</small>
       </div>
-      ${renderRecordLinkSelectorHtml({ lang, hasEventContext: Boolean(eventSessionId || eventCode) })}
       ${renderRecordEffortHtml(lang)}
       <div id="record-submit-panel" class="cf-record-submit" hidden><button type="button" id="record-review-open">${escapeHtml(mediaCopy.save)}</button></div>
       <div id="record-status" class="cf-record-status" role="status" aria-live="polite"></div>
