@@ -1,3 +1,4 @@
+import { handlePasswordResetPage } from "./passwordResetPages";
 import { handleEventCheckinClaimPage } from "./eventCheckinClaimPage";
 import { handleEventDayCheckin, handleEventCheckinReissueCode, handleClaimEventCheckin, handleWalkinStop } from "./eventWalkinCheckin";
 import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
@@ -4916,6 +4917,14 @@ export const worker = {
             isAdmin: Boolean(session && !session.banned && isSpecialistAuthorityAdminRole(session)),
           }
         );
+      }
+
+      const passwordResetPageMatch = url.pathname.match(/^\/(ja|en)\/auth\/(password-reset-request|password-reset)$/);
+      if ((request.method === "GET" || request.method === "HEAD") && passwordResetPageMatch) {
+        const lang = passwordResetPageMatch[1] === "en" ? "en" : "ja";
+        const mode = passwordResetPageMatch[2] === "password-reset-request" ? "request" : "complete";
+        const response = handlePasswordResetPage(url, lang, mode, env);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
 
       const eventCheckinClaimPageMatch = url.pathname.match(/^\/(ja|en)\/event-checkins\/claim$/);
