@@ -143,13 +143,23 @@ export async function handleGetObservationEvidence(
     }
   }
 
+  const specialistApproval = await obsDb
+    .prepare(
+      `SELECT review_id
+       FROM observation_specialist_reviews
+       WHERE occurrence_id = ? AND decision = 'approve'
+       LIMIT 1`
+    )
+    .bind(observationId)
+    .first<{ review_id: string }>();
+
   const evidence = buildObservationDetailEvidence({
     observationId: row.observation_id,
     isOwner,
     observedAt: row.observed_at,
     placeId: row.place_id,
     locationPrecision: row.location_precision,
-    expertConfirmed: false,
+    expertConfirmed: Boolean(specialistApproval),
   });
 
   return jsonResponse({ ok: true, evidence }, 200);
