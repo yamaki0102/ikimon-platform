@@ -75,9 +75,9 @@
   "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
  },
  "POST /api/v1/auth/register": {
-  "status": 403,
+  "status": 400,
   "contentType": "application/json; charset=utf-8",
-  "sha256": "7410565be3e74969c1adebcfc7d2b5a3e6527886dde88abd6b2ffa9ff2ffcd62"
+  "sha256": "784b4d94a5406d047520756ea63e1a1ad4a7a50dcc156bee534d74e0ae48b45f"
  },
  "POST /api/v1/saved-items": {
   "status": 404,
@@ -195,9 +195,9 @@
   "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /register": {
-  "status": 200,
-  "contentType": "text/html; charset=utf-8",
-  "sha256": "cb3aae66badce58a18b6975c8c1bf398044e287716fe7d9cbaaed947cad6b88b"
+  "status": 404,
+  "contentType": "application/json; charset=utf-8",
+  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
  },
  "GET /about": {
   "status": 404,

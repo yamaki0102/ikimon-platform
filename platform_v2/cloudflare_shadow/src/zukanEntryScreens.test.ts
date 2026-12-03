@@ -38,10 +38,48 @@ test("entry screens render login, field-name register without real-name input, a
   const waitlist = renderZukanEntryScreen({ mode: "waitlist", lang: "ja" });
 
   assert.match(login, /data-entry-login-form/);
+  assert.doesNotMatch(login, /\/waitlist/);
   assert.match(register, /data-entry-register-form/);
+  assert.doesNotMatch(register, /\/waitlist/);
   assert.match(register, /name="fieldName"/);
   assert.doesNotMatch(register, /本名|fullName|realName/i);
   assert.match(waitlist, /data-entry-waitlist-form/);
+});
+
+test("field name duplicate check inspects auth_users when users table has no display_name column", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE users (user_id TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE auth_users (
+      user_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT,
+      display_name TEXT NOT NULL,
+      role_name TEXT NOT NULL DEFAULT 'Observer',
+      rank_label TEXT,
+      banned INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  sqlite.prepare("INSERT INTO users (user_id) VALUES (?)").run("u-auth-1");
+  sqlite.prepare("INSERT INTO auth_users (user_id, email, password_hash, display_name) VALUES (?, ?, ?, ?)").run(
+    "u-auth-1",
+    "aosagi@example.com",
+    null,
+    "アオサギ太郎"
+  );
+  const db = sqliteD1(sqlite);
+
+  assert.deepEqual(await checkFieldNameAvailability(db, " アオサギ太郎 "), {
+    ok: true,
+    available: false,
+    normalizedName: "アオサギ太郎"
+  });
+  assert.deepEqual(await checkFieldNameAvailability(db, "カワセミ花子"), {
+    ok: true,
+    available: true,
+    normalizedName: "カワセミ花子"
+  });
 });
 
 test("field name duplicate check and waitlist status retrieval enforce validation and lookup", async (t) => {

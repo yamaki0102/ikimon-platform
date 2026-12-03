@@ -14,7 +14,8 @@ import { findYearAgoSamePlaceObservations } from "./zukanLibraryComparisonAndSel
 import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolveInviteTarget } from "./zukanInviteAndWelcome";
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
-import { checkFieldNameAvailability, getWaitlistStatusForEmail } from "./zukanEntryScreens";
+import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName } from "./zukanEntryScreens";
+import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
@@ -184,7 +185,7 @@ import {
   renderPaperArchiveTimelineHtml,
   setPaperArchivePublishStatus
 } from "./paperArchiveIngest";
-import { normalizeWaitlistLang, renderZukanWaitlistPage } from "./waitlistPage";
+import { normalizeWaitlistLang } from "./waitlistPage";
 import {
   compute25mGridCell,
   isEventActiveWindow,
@@ -1061,6 +1062,7 @@ interface AuthLoginInput {
 
 interface AuthRegisterInput extends AuthLoginInput {
   displayName?: unknown;
+  fieldName?: unknown;
 }
 
 interface AuthUserRow {
@@ -3746,8 +3748,8 @@ export const worker = {
         if (barePathRedirect) return barePathRedirect;
       }
 
-      if ((request.method === "GET" || request.method === "HEAD") && (nativePathname === "/register" || nativePathname === "/waitlist")) {
-        return getZukanWaitlistHtml(request, url, env);
+      if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/waitlist") {
+        return redirectWaitlistToRegister(url);
       }
 
       const liveMapPageMatch = nativePathname.match(/^\/events\/([^/]+)\/live-map$/);
@@ -29284,53 +29286,39 @@ CREATE TABLE IF NOT EXISTS zukan_waitlist (
 )
 `.trim();
 
-function getZukanWaitlistHtml(request: Request, url: URL, env: Env): Response {
+const AUTH_REGISTER_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+const AUTH_REGISTER_EMAIL_LIMIT = 5;
+const AUTH_REGISTER_SOURCE_LIMIT = 20;
+const AUTH_REGISTER_USAGE_CREATE_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS auth_register_request_usage (
+  window_start INTEGER NOT NULL,
+  scope TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (window_start, scope)
+)
+`.trim();
+
+function redirectWaitlistToRegister(url: URL): Response {
   const langMatch = url.pathname.match(/^\/(ja|en|es|pt-br)(?:\/|$)/);
   const lang = normalizeWaitlistLang(langMatch?.[1] ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja");
-  const cspNonce = createHtmlCspNonce();
-  const body = request.method === "HEAD"
-    ? null
-    : renderZukanWaitlistPage(lang, { cspNonce, sourcePath: url.pathname });
-  return new Response(body, {
-    status: 200,
-    headers: {
-      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "x-robots-tag": "noindex, nofollow",
-      "x-ikimon-cloudflare-native": "zukan-waitlist",
-      ...releaseIdentityHeaders(env)
-    }
-  });
+  return redirect303(`/${lang}/register`, { "cache-control": "no-store" });
 }
 
-async function handleZukanWaitlistSubmit(request: Request, env: Env): Promise<Response> {
+async function handleZukanWaitlistSubmit(request: Request, _env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
 
-  const input = await readJson<{ email?: unknown; locale?: unknown; sourcePath?: unknown; website?: unknown }>(request);
-  if (typeof input.website === "string" && input.website.trim().length > 0) {
-    return json({ ok: true, alreadyRegistered: false }, 200, { "cache-control": "no-store" });
-  }
-
-  const email = normalizeEmail(input.email);
-  if (email.length > 320 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return json({ ok: false, error: "invalid_email" }, 400, { "cache-control": "no-store" });
-  }
-
+  const input: { locale?: unknown } = await readJson<{ locale?: unknown }>(request).catch(() => ({}));
   const locale = normalizeWaitlistLang(typeof input.locale === "string" ? input.locale : "ja");
-  const sourcePath = typeof input.sourcePath === "string" ? input.sourcePath.trim().slice(0, 160) : "";
-
-  try {
-    await env.CORE_DB.prepare(ZUKAN_WAITLIST_CREATE_TABLE_SQL).run();
-    const result = await env.CORE_DB.prepare(
-      "INSERT OR IGNORE INTO zukan_waitlist (id, email, locale, source_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
-    ).bind(`wl_${crypto.randomUUID()}`, email, locale, sourcePath, Date.now()).run();
-    const changes = Number((result as { meta?: { changes?: number } } | null)?.meta?.changes ?? 1);
-    return json({ ok: true, alreadyRegistered: changes === 0 }, 200, { "cache-control": "no-store" });
-  } catch {
-    return json({ ok: false, error: "waitlist_store_unavailable" }, 503, { "cache-control": "no-store" });
-  }
+  return json(
+    {
+      ok: false,
+      error: "waitlist_closed",
+      registerUrl: `/${locale}/register`
+    },
+    410,
+    { "cache-control": "no-store" }
+  );
 }
 
 async function getZukanWaitlistSummaryAdmin(request: Request, env: Env): Promise<Response> {
@@ -29340,19 +29328,147 @@ async function getZukanWaitlistSummaryAdmin(request: Request, env: Env): Promise
   return json({ ok: true, count: Number(row?.count ?? 0) }, 200, { "cache-control": "no-store" });
 }
 
-async function registerWithPasswordNative(request: Request, _env: Env): Promise<Response> {
+async function readAuthRegisterInput(request: Request): Promise<AuthRegisterInput> {
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(await request.text());
+    return {
+      displayName: params.get("displayName") ?? undefined,
+      fieldName: params.get("fieldName") ?? undefined,
+      email: params.get("email") ?? undefined,
+      password: params.get("password") ?? undefined,
+      redirect: params.get("redirect") ?? undefined
+    };
+  }
+  return readJson<AuthRegisterInput>(request);
+}
+
+async function reserveAuthRegisterRequest(db: Env["CORE_DB"], now: number, emailHash: string, sourceHash: string): Promise<boolean> {
+  await db.prepare(AUTH_REGISTER_USAGE_CREATE_TABLE_SQL).run();
+  const windowStart = Math.floor(now / AUTH_REGISTER_RATE_LIMIT_WINDOW_MS) * AUTH_REGISTER_RATE_LIMIT_WINDOW_MS;
+  const emailScope = `email:${emailHash}`;
+  const sourceScope = `source:${sourceHash}`;
+  const [reservation] = await db.batch([
+    db.prepare(
+      `INSERT INTO auth_register_request_usage (window_start, scope, count)
+       SELECT ?1, ?2, 1
+        WHERE COALESCE((SELECT count FROM auth_register_request_usage WHERE window_start = ?1 AND scope = ?3), 0) < ?4
+       ON CONFLICT(window_start, scope) DO UPDATE SET count = count + 1 WHERE count < ?5 AND COALESCE((SELECT count FROM auth_register_request_usage WHERE window_start = ?1 AND scope = ?3), 0) < ?4`
+    ).bind(windowStart, emailScope, sourceScope, AUTH_REGISTER_SOURCE_LIMIT, AUTH_REGISTER_EMAIL_LIMIT),
+    db.prepare(
+      `INSERT INTO auth_register_request_usage (window_start, scope, count)
+       SELECT ?, ?, 1 WHERE changes() = 1
+       ON CONFLICT(window_start, scope) DO UPDATE SET count = count + 1`
+    ).bind(windowStart, sourceScope),
+    db.prepare("DELETE FROM auth_register_request_usage WHERE window_start < ?").bind(windowStart)
+  ]);
+  return Number((reservation as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) === 1;
+}
+
+async function registerWithPasswordNative(request: Request, env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
 
-  return json(
-    {
-      ok: false,
-      error: "registration_closed_waitlist_only",
-      waitlistUrl: "/ja/waitlist"
-    },
-    403,
-    { "cache-control": "no-store" }
-  );
+  const input = await readAuthRegisterInput(request);
+  const email = normalizeEmail(input.email);
+  const source = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
+  const [emailHash, sourceHash] = await Promise.all([
+    sha256Hex(textToArrayBuffer(`auth-register-email:${email || "blank"}`)),
+    sha256Hex(textToArrayBuffer(`auth-register-source:${source}`))
+  ]);
+  try {
+    const allowed = await reserveAuthRegisterRequest(env.CORE_DB, Date.now(), emailHash, sourceHash);
+    if (!allowed) {
+      return json({ ok: false, error: "rate_limited" }, 429, { "cache-control": "no-store" });
+    }
+  } catch {
+    return json({ ok: false, error: "auth_store_unavailable" }, 503, { "cache-control": "no-store" });
+  }
+
+  if (email.length > 320 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    return json({ ok: false, error: "invalid_email" }, 400, { "cache-control": "no-store" });
+  }
+
+  const rawDisplayName = input.displayName ?? input.fieldName;
+  const fieldNameCheck = await checkFieldNameAvailability(env.CORE_DB, rawDisplayName);
+  if (!fieldNameCheck.ok) {
+    const isEmpty = normalizeFieldName(rawDisplayName).length === 0;
+    return json({ ok: false, error: isEmpty ? "display_name_required" : "invalid_field_name" }, 400, { "cache-control": "no-store" });
+  }
+  if (!fieldNameCheck.available) {
+    return json({ ok: false, error: "field_name_taken" }, 409, { "cache-control": "no-store" });
+  }
+  const displayName = fieldNameCheck.normalizedName;
+
+  const password = typeof input.password === "string" ? input.password : "";
+  if (!isValidNewPassword(password)) {
+    return json({ ok: false, error: "password_too_short" }, 400, { "cache-control": "no-store" });
+  }
+
+  try {
+    const existing = await findAuthUserByEmail(email, env);
+    if (existing) {
+      return json({ ok: false, error: "email_already_registered" }, 409, { "cache-control": "no-store" });
+    }
+    const existingOAuth = await env.CORE_DB.prepare(
+      `SELECT user_id, provider, provider_user_id, provider_email, display_name, role_name, rank_label, banned
+       FROM oauth_accounts
+       WHERE lower(provider_email) = lower(?)
+       LIMIT 1`
+    ).bind(email).first<OAuthAccountRow>();
+    if (existingOAuth) {
+      return json({ ok: false, error: "email_already_registered" }, 409, { "cache-control": "no-store" });
+    }
+  } catch {
+    return json({ ok: false, error: "auth_store_unavailable" }, 503, { "cache-control": "no-store" });
+  }
+
+  const userId = `user_${crypto.randomUUID()}`;
+  const passwordHash = await hashNewPassword(password);
+  const user: AuthUserRow = {
+    user_id: userId,
+    email,
+    password_hash: passwordHash,
+    display_name: displayName,
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0
+  };
+
+  try {
+    await env.CORE_DB.batch([
+      env.CORE_DB.prepare("INSERT OR IGNORE INTO users (user_id) VALUES (?)").bind(userId),
+      env.CORE_DB.prepare(
+        `INSERT INTO auth_users
+         (user_id, email, password_hash, display_name, role_name, rank_label, banned, created_at, updated_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      ).bind(
+        user.user_id,
+        user.email,
+        user.password_hash,
+        user.display_name,
+        user.role_name,
+        user.rank_label,
+        user.banned
+      )
+    ]);
+    const session = await issueSessionForAuthUser(request, env, user);
+    await env.CORE_DB.prepare("UPDATE auth_users SET last_login_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(userId).run();
+    return json({
+      ok: true,
+      redirect: postAuthRedirect(input.redirect),
+      session: session.session
+    }, 200, {
+      "cache-control": "no-store",
+      "set-cookie": session.cookie
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/unique|constraint|already/i.test(message)) {
+      return json({ ok: false, error: "email_already_registered" }, 409, { "cache-control": "no-store" });
+    }
+    return json({ ok: false, error: "auth_register_failed" }, 500, { "cache-control": "no-store" });
+  }
 }
 
 async function loginWithPassword(request: Request, env: Env): Promise<Response> {
@@ -29794,18 +29910,92 @@ async function getJson(url: string, accessToken: string): Promise<Record<string,
   return await response.json().catch(() => ({})) as Record<string, unknown>;
 }
 
+async function resolveInitialOAuthDisplayName(profile: OAuthProfile, email: string, userId: string, env: Env): Promise<string> {
+  const suffix = userId.replace(/^user_/, "").slice(0, 8);
+  const emailLocal = email ? normalizeFieldName(email.split("@", 1)[0] ?? "").slice(0, 32).trim() : "";
+  const profileName = normalizeFieldName(profile.name).slice(0, 32).trim();
+  const candidates = [
+    profileName,
+    emailLocal,
+    emailLocal ? `${emailLocal.slice(0, 23).trim()}-${suffix}` : "",
+    `observer-${suffix}`
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const checked = await checkFieldNameAvailability(env.CORE_DB, candidate);
+    if (checked.ok && checked.available) {
+      return checked.normalizedName;
+    }
+  }
+  return `observer-${suffix}`;
+}
+
 async function findOrCreateOAuthUser(profile: OAuthProfile, env: Env): Promise<AuthUserRow> {
   if (!profile.providerUserId.trim()) throw new Error("oauth_profile_invalid");
   const existing = await findOAuthAccount(profile.provider, profile.providerUserId, env);
   if (existing) {
-    if (existing.banned) throw new Error("account_disabled");
+    const existingAuth = await getAuthUserByUserId(env, existing.user_id);
+    if (existing.banned || existingAuth?.banned) throw new Error("account_disabled");
     await upsertOAuthAccount(existing.user_id, profile, existing.display_name, existing.role_name, existing.rank_label, existing.banned, env);
     return oauthAccountToAuthUser(existing);
   }
 
   const email = normalizeEmail(profile.email);
   if (email && await findAuthUserByEmail(email, env)) throw new OAuthEmailConflictError();
-  throw new OAuthRegistrationClosedError("registration_closed_waitlist_only");
+
+  const userId = `user_${crypto.randomUUID()}`;
+  const authEmail = email || `${userId}@users.ikimon.local`;
+  const displayName = await resolveInitialOAuthDisplayName(profile, email, userId, env);
+  try {
+    await env.CORE_DB.batch([
+      env.CORE_DB.prepare("INSERT OR IGNORE INTO users (user_id) VALUES (?)").bind(userId),
+      env.CORE_DB.prepare(
+        `INSERT INTO auth_users
+         (user_id, email, password_hash, display_name, role_name, rank_label, banned, created_at, updated_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      ).bind(userId, authEmail, null, displayName, "Observer", "観察者", 0),
+      env.CORE_DB.prepare(
+        `INSERT INTO oauth_accounts
+         (user_id, provider, provider_user_id, provider_email, display_name, role_name, rank_label, banned, profile_json, linked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(provider, provider_user_id) DO UPDATE SET
+           user_id = excluded.user_id,
+           provider_email = excluded.provider_email,
+           display_name = excluded.display_name,
+           role_name = excluded.role_name,
+           rank_label = excluded.rank_label,
+           banned = excluded.banned,
+           profile_json = excluded.profile_json,
+           linked_at = CURRENT_TIMESTAMP`
+      ).bind(
+        userId,
+        profile.provider,
+        profile.providerUserId,
+        profile.email,
+        displayName,
+        "Observer",
+        "観察者",
+        0,
+        JSON.stringify(profile.rawProfile)
+      )
+    ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/unique|constraint|already/i.test(message)) {
+      throw new OAuthEmailConflictError();
+    }
+    throw error;
+  }
+
+  return {
+    user_id: userId,
+    email,
+    password_hash: null,
+    display_name: displayName,
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0
+  };
 }
 
 async function findOAuthAccount(provider: OAuthProvider, providerUserId: string, env: Env): Promise<OAuthAccountRow | null> {

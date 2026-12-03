@@ -28,6 +28,15 @@ export async function checkFieldNameAvailability(
     return { ok: false, available: false, error: "invalid_field_name" };
   }
   try {
+    const existingAuthUser = await db.prepare(
+      "SELECT user_id FROM auth_users WHERE LOWER(TRIM(COALESCE(display_name, ''))) = LOWER(?) LIMIT 1"
+    ).bind(normalizedName).first<{ user_id: string }>();
+    if (existingAuthUser) {
+      return { ok: true, available: false, normalizedName };
+    }
+  } catch {
+  }
+  try {
     const existingUser = await db.prepare(
       "SELECT user_id FROM users WHERE LOWER(TRIM(COALESCE(display_name, ''))) = LOWER(?) LIMIT 1"
     ).bind(normalizedName).first<{ user_id: string }>();
@@ -35,7 +44,6 @@ export async function checkFieldNameAvailability(
       return { ok: true, available: false, normalizedName };
     }
   } catch {
-    // Ignore if users.display_name column is absent in minimal fixtures
   }
   return { ok: true, available: true, normalizedName };
 }
@@ -80,7 +88,7 @@ export function renderZukanEntryScreen(options: {
         <label><span>${lang === "en" ? "Password" : "パスワード"}</span><input type="password" name="password" required autocomplete="current-password"></label>
         <button type="submit">${lang === "en" ? "Sign in" : "ログインする"}</button>
       </form>
-      <p class="ze-links"><a href="${prefix}/register">${lang === "en" ? "Create account" : "新規登録"}</a> · <a href="${prefix}/waitlist">${lang === "en" ? "Waitlist" : "順番待ち"}</a></p>`,
+      <p class="ze-links"><a href="${prefix}/register">${lang === "en" ? "Create account" : "新規登録"}</a></p>`,
     register: `<form class="ze-form" method="post" action="/api/v1/auth/register" data-entry-register-form>
         <label><span>${lang === "en" ? "Field name (public nickname)" : "フィールドネーム（公開名・ニックネーム）"}</span>
           <input type="text" name="fieldName" required maxlength="32" autocomplete="nickname" data-field-name-input>
@@ -90,7 +98,7 @@ export function renderZukanEntryScreen(options: {
         <label><span>${lang === "en" ? "Password" : "パスワード"}</span><input type="password" name="password" required autocomplete="new-password"></label>
         <button type="submit">${lang === "en" ? "Register" : "このフィールドネームで登録"}</button>
       </form>
-      <p class="ze-links"><a href="${prefix}/login">${lang === "en" ? "Sign in" : "すでにアカウントをお持ちの方"}</a> · <a href="${prefix}/waitlist">${lang === "en" ? "Waitlist" : "順番待ち"}</a></p>`,
+      <p class="ze-links"><a href="${prefix}/login">${lang === "en" ? "Sign in" : "すでにアカウントをお持ちの方"}</a></p>`,
     waitlist: `<form class="ze-form" method="post" action="/api/v1/waitlist" data-entry-waitlist-form>
         <label><span>${lang === "en" ? "Email" : "メールアドレス"}</span><input type="email" name="email" required autocomplete="email"></label>
         <button type="submit">${lang === "en" ? "Join waitlist" : "順番待ちに登録する"}</button>
