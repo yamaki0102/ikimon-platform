@@ -61,9 +61,45 @@ test("resolveRecordPlaceLink picks the smaller shape when shapes overlap", async
   assert.equal(link?.placeId, "plc_small");
 });
 
-test("resolveRecordPlaceLink returns null when only an approximate shape matches", async () => {
+test("resolveRecordPlaceLink matches an approximate shape the same way the place page body does", async () => {
   const link = await resolveRecordPlaceLink(
     fakeDb(POINT, [boundaryRow("plc_approx", "みなと通り", 0.001, "approximate")]),
+    "record-1",
+  );
+  assert.equal(link?.placeId, "plc_approx");
+});
+
+test("resolveRecordPlaceLink still resolves a boundary whose stored bbox is missing", async () => {
+  const row: Record<string, unknown> = {
+    ...boundaryRow("plc_nobbox", "連理の木の下で", 0.001),
+    bbox_west: null,
+    bbox_south: null,
+    bbox_east: null,
+    bbox_north: null,
+  };
+  const link = await resolveRecordPlaceLink(fakeDb(POINT, [row]), "record-1");
+  assert.deepEqual(link, { placeId: "plc_nobbox", name: "連理の木の下で" });
+});
+
+test("resolveRecordPlaceLink follows the place page body's near-boundary inclusion", async () => {
+  const row = boundaryRow("plc_small", "連理の木の下で", 0.001);
+  const nearPoint = { lat: POINT.lat + 0.001 + 0.00018, lng: POINT.lng };
+  const near = await resolveRecordPlaceLink(fakeDb(nearPoint, [row]), "record-1");
+  assert.equal(near?.placeId, "plc_small");
+  const farPoint = { lat: POINT.lat + 0.001 + 0.0009, lng: POINT.lng };
+  const far = await resolveRecordPlaceLink(fakeDb(farPoint, [row]), "record-1");
+  assert.equal(far, null);
+});
+
+test("resolveRecordPlaceLink uses one boundary per place, the first one returned", async () => {
+  const far = boundaryRow("plc_dup", "都田町", 0.05);
+  far.boundary_geojson = squareGeojson(POINT.lng + 1, POINT.lat + 1, POINT.lng + 1.01, POINT.lat + 1.01);
+  far.bbox_west = POINT.lng + 1;
+  far.bbox_south = POINT.lat + 1;
+  far.bbox_east = POINT.lng + 1.01;
+  far.bbox_north = POINT.lat + 1.01;
+  const link = await resolveRecordPlaceLink(
+    fakeDb(POINT, [far, boundaryRow("plc_dup", "都田町", 0.001)]),
     "record-1",
   );
   assert.equal(link, null);
