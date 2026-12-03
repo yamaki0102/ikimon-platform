@@ -543,6 +543,10 @@ import {
   loadObservationEvidencePageData,
 } from "./zukanObservationEvidencePage";
 import {
+  handleRecordNamePage,
+  loadRecordNamePageData,
+} from "./zukanRecordNamePage";
+import {
   ZUKAN_RECORD_PLACE_TIME_SCRIPT,
   ZUKAN_RECORD_PLACE_TIME_STYLES,
   handleCreateRecordPlace,
@@ -4980,6 +4984,22 @@ export const worker = {
         return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
 
+      const recordNamePageMatch = url.pathname.match(/^\/ja\/observations\/([^/]+)\/name$/);
+      if ((request.method === "GET" || request.method === "HEAD") && recordNamePageMatch) {
+        const nameSession = await readCompatibleSession(request, env).catch(() => null);
+        const nameData = await loadRecordNamePageData(
+          env.OBS_DB,
+          env.CORE_DB,
+          decodeURIComponent(recordNamePageMatch[1] as string),
+          nameSession
+        );
+        if (!nameData) {
+          return new Response("Not Found", { status: 404, headers: { "cache-control": "private, no-store" } });
+        }
+        const response = handleRecordNamePage({ lang: "ja", session: nameSession, data: nameData });
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
+      }
+
       const passwordResetPageMatch = url.pathname.match(/^\/(ja|en)\/auth\/(password-reset-request|password-reset)$/);
       if ((request.method === "GET" || request.method === "HEAD") && passwordResetPageMatch) {
         const lang = passwordResetPageMatch[1] === "en" ? "en" : "ja";
@@ -5761,6 +5781,10 @@ export const worker = {
       const accountWriteResponse = await handleAccountWriteApi(request, url, env);
       if (accountWriteResponse) {
         return accountWriteResponse;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/contact/proof") {
+        return issueContactProofNative(env);
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/monitoring/packages") {
@@ -11501,6 +11525,17 @@ function isAccountWritePath(request: Request, url: URL): boolean {
     || url.pathname === "/api/v1/auth/remember-tokens/revoke";
 }
 
+async function issueContactProofNative(env: Env): Promise<Response> {
+  try {
+    const issuedAt = Date.now();
+    const nonce = crypto.randomUUID().replace(/-/g, "");
+    const signature = await hmacSha256Base64Url(contactProofSecret(env), `v1.${issuedAt}.${nonce}`);
+    return json({ ok: true, proof: `v1.${issuedAt}.${nonce}.${signature}` }, 200, { "cache-control": "no-store" });
+  } catch {
+    return json({ ok: false, error: "proof_unavailable" }, 500, { "cache-control": "no-store" });
+  }
+}
+
 async function submitContactNative(request: Request, env: Env): Promise<Response> {
   const input = await readJson<Record<string, unknown>>(request);
   if (normalizeOptionalText(input.website) || normalizeOptionalText(input.spamTrap)) {
@@ -11523,6 +11558,8 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json({ ok: false, error: "invalid_email" }, 400, { "cache-control": "no-store" });
   }
+  const contextLabel = normalizeOptionalText(input.contextLabel)?.slice(0, 120) ?? null;
+  const sourceUrl = normalizeOptionalText(input.sourceUrl) ?? request.headers.get("referer");
   const session = await readCompatibleSession(request, env).catch(() => null);
   const ipHash = await contactIpHash(request, env);
   const createdAt = new Date().toISOString();
@@ -11550,7 +11587,7 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
     email,
     normalizeOptionalText(input.organization),
     message.slice(0, 4000),
-    normalizeOptionalText(input.sourceUrl) ?? request.headers.get("referer"),
+    sourceUrl,
     request.headers.get("user-agent"),
     ipHash,
     session?.userId ?? null,
@@ -11563,7 +11600,9 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
     name: normalizeOptionalText(input.name),
     email,
     organization: normalizeOptionalText(input.organization),
-    message
+    message,
+    sourceUrl,
+    contextLabel
   });
   await env.CORE_DB.prepare(
     `UPDATE contact_submissions
@@ -11575,7 +11614,7 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
 
 async function sendContactEmailsBestEffort(
   env: Env,
-  input: { submissionId: string; category: string; name: string | null; email: string | null; organization: string | null; message: string }
+  input: { submissionId: string; category: string; name: string | null; email: string | null; organization: string | null; message: string; sourceUrl: string | null; contextLabel: string | null }
 ): Promise<{ notificationSent: boolean; autoReplySent: boolean; error: string | null }> {
   if (!env.ALERT_EMAIL) return { notificationSent: false, autoReplySent: false, error: "email_binding_unconfigured" };
   let notificationSent = false;
@@ -11591,6 +11630,8 @@ async function sendContactEmailsBestEffort(
         `name: ${input.name ?? ""}`,
         `email: ${input.email ?? ""}`,
         `organization: ${input.organization ?? ""}`,
+        ...(input.contextLabel ? [`page: ${input.contextLabel}`] : []),
+        ...(input.sourceUrl ? [`url: ${input.sourceUrl}`] : []),
         "",
         input.message
       ].join("\n")

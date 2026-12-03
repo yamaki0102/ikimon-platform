@@ -143,9 +143,12 @@ test("J1: 無効な組と未対応のつなぎ先はライブラリ・選択画�
   const noGroup = await worker.fetch(new Request(`${base}/ja/library/link?group=nope`, { headers: { cookie } }), env);
   assert.equal(noGroup.status, 302);
   assert.match(noGroup.headers.get("location") ?? "", /\/ja\/library$/);
-  const badTarget = await worker.fetch(new Request(`${base}/ja/library/link/confirm?obs=o1&target=org`, { headers: { cookie } }), env);
+  const badTarget = await worker.fetch(new Request(`${base}/ja/library/link/confirm?obs=o1&target=link`, { headers: { cookie } }), env);
   assert.equal(badTarget.status, 302);
   assert.match(badTarget.headers.get("location") ?? "", /\/ja\/library\/link\?obs=o1$/);
+  const orgTarget = await worker.fetch(new Request(`${base}/ja/library/link/confirm?obs=o1&target=org`, { headers: { cookie } }), env);
+  assert.equal(orgTarget.status, 200);
+  assert.match(await orgTarget.text(), /data-zukan-link-org-form="j6-form"/);
 });
 
 test("ライブラリの未公開の束から J1 へ入れる", async () => {

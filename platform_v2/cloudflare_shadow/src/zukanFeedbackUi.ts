@@ -1,0 +1,139 @@
+type Lang = "ja" | "en" | "es" | "pt-br";
+
+const esc = (value: string): string =>
+  value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
+
+const FEEDBACK_CSS = `
+.zt-fb-pill{position:fixed;right:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;display:inline-flex;align-items:center;gap:6px;background:#fff;color:#143F2E;border:1.5px solid #143F2E;border-radius:999px;padding:9px 14px;font:inherit;font-weight:800;font-size:13px;box-shadow:0 4px 14px rgba(23,33,27,.18);cursor:pointer}
+.zt-fb-back{position:fixed;inset:0;z-index:70;background:rgba(23,33,27,.45)}
+.zt-fb-sheet{position:fixed;left:0;right:0;bottom:0;z-index:71;background:#fff;border-radius:22px 22px 0 0;padding:10px 20px calc(24px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
+@media (min-width:760px){.zt-fb-sheet{left:auto;right:18px;bottom:18px;width:420px;border-radius:22px}}
+.zt-fb-grab{width:44px;height:5px;border-radius:3px;background:#cfd6cf;margin:2px auto 14px}
+.zt-fb-sheet h2{font-size:19px;margin:0 0 12px;color:#17211B}
+.zt-fb-ctx{background:#F7F7F3;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.6;margin-bottom:14px;color:#17211B}
+.zt-fb-ctx small{color:#55615A;display:block}
+.zt-fb-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.zt-fb-chip{border:1.5px solid #dde2dc;background:#fff;border-radius:999px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;color:#17211B;cursor:pointer}
+.zt-fb-chip[aria-pressed="true"]{background:#143F2E;border-color:#143F2E;color:#fff}
+.zt-fb-msg{width:100%;min-height:110px;border:1px solid #b9c4ba;border-radius:12px;padding:12px;font:inherit;font-size:15px;resize:vertical;color:#17211B;background:#fff}
+.zt-fb-email{width:100%;min-height:48px;border:1px solid #b9c4ba;border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;margin-top:12px;color:#17211B;background:#fff}
+.zt-fb-send{width:100%;min-height:52px;border:0;border-radius:16px;background:#143F2E;color:#fff;font:inherit;font-weight:800;font-size:16px;margin-top:16px;cursor:pointer}
+.zt-fb-send:disabled{opacity:.55}
+.zt-fb-fine{color:#55615A;font-size:12px;line-height:1.6;margin-top:10px;text-align:center}
+.zt-fb-error{color:#a32920;font-size:13px;line-height:1.6;margin-top:10px}
+.zt-fb-done{text-align:center;padding:10px 0 4px}
+.zt-fb-circle{width:64px;height:64px;border-radius:50%;background:#143F2E;color:#fff;display:grid;place-items:center;font-size:30px;margin:0 auto 14px}
+.zt-fb-done h2{margin-bottom:8px}
+.zt-fb-done p{font-size:14px;line-height:1.7;color:#17211B}
+.zt-fb-done .sub{color:#55615A;font-size:13px;margin-top:6px}
+.zt-fb-close{margin-top:18px;width:100%;min-height:52px;border-radius:16px;border:1.5px solid #143F2E;background:#fff;color:#143F2E;font:inherit;font-weight:800;cursor:pointer}
+`;
+
+export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: boolean; nonce?: string }): string {
+  const isEn = options.lang !== "ja";
+  const nonceAttr = options.nonce ? ` nonce="${esc(options.nonce)}"` : "";
+  const t = {
+    pill: isEn ? "Report / Request" : "報告・要望",
+    title: isEn ? "Send a report or request" : "報告・要望を送る",
+    ctxLabel: isEn ? "This page (attached automatically)" : "いまのページ（自動で付きます）",
+    cats: (isEn
+      ? [["bug", "Problem"], ["improvement", "Request"], ["question", "Question"], ["other", "Other"]]
+      : [["bug", "不具合"], ["improvement", "要望"], ["question", "質問"], ["other", "その他"]]) as Array<[string, string]>,
+    placeholder: isEn
+      ? "Short is fine. What happened, or what would you like?"
+      : "短くて大丈夫です。何が起きたか、何がほしいかを書いてください。",
+    emailPlaceholder: isEn ? "Email (only if you want a reply)" : "返信がほしい場合だけ、メールアドレス",
+    send: isEn ? "Send" : "送る",
+    fine: options.authenticated
+      ? isEn
+        ? "A receipt goes to your account email."
+        : "ログイン中は、受付の控えがアカウントのメールに届きます。"
+      : isEn
+        ? "We read everything sent here."
+        : "送られた内容はすべて確認します。",
+    tooShort: isEn ? "Please write a little more (5 characters or more)." : "もう少しだけ書いてください（5文字以上）。",
+    rateLimited: isEn ? "Many reports in a short time. Please wait a while and send again." : "短い間にたくさん送られました。少し待ってから送ってください。",
+    failed: isEn ? "It did not send. Please try again." : "送れませんでした。もう一度試してください。",
+    doneTitle: isEn ? "Sent" : "送りました",
+    doneBody: isEn ? "Thank you. We will read it." : "ありがとうございます。内容を確認します。",
+    doneSub: isEn
+      ? "This page's information was sent with it."
+      : "いまのページの情報も一緒に届いています。",
+    close: isEn ? "Close" : "閉じる",
+  } as const;
+  const chips = t.cats
+    .map(
+      ([value, label], index) =>
+        `<button type="button" class="zt-fb-chip" data-fb-cat="${value}" aria-pressed="${index === 0 ? "true" : "false"}">${esc(label)}</button>`,
+    )
+    .join("");
+  const emailHtml = options.authenticated
+    ? ""
+    : `<input class="zt-fb-email" data-fb-email type="email" autocomplete="email" placeholder="${esc(t.emailPlaceholder)}">`;
+  const script = `
+(function(){
+  var root=document.querySelector("[data-fb-root]");if(!root||root.dataset.fbReady)return;root.dataset.fbReady="1";
+  var pill=root.querySelector("[data-fb-open]"),back=root.querySelector("[data-fb-back]"),sheet=root.querySelector("[data-fb-sheet]"),
+      formView=root.querySelector("[data-fb-form]"),doneView=root.querySelector("[data-fb-done]"),
+      msg=root.querySelector("[data-fb-msg]"),email=root.querySelector("[data-fb-email]"),
+      send=root.querySelector("[data-fb-send]"),err=root.querySelector("[data-fb-error]"),
+      ctxName=root.querySelector("[data-fb-ctx-name]"),cat="bug",proof=null,proofAt=0,busy=false;
+  var ctx=(document.title||"").replace(/\\s*[—–-]\\s*ZUKAN\\s*$/,"").trim()||document.title||"";
+  if(ctxName)ctxName.textContent=ctx;
+  function show(el,on){if(el)el.hidden=!on;}
+  function openSheet(){show(back,true);show(sheet,true);show(formView,true);show(doneView,false);err.hidden=true;
+    if(!proof){fetch("/api/v1/contact/proof",{headers:{accept:"application/json"}}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok&&d.proof){proof=d.proof;proofAt=Date.now();}}).catch(function(){});}}
+  function closeSheet(){show(back,false);show(sheet,false);}
+  pill.addEventListener("click",openSheet);back.addEventListener("click",closeSheet);
+  root.querySelectorAll("[data-fb-cat]").forEach(function(chip){chip.addEventListener("click",function(){
+    cat=chip.getAttribute("data-fb-cat");root.querySelectorAll("[data-fb-cat]").forEach(function(c){c.setAttribute("aria-pressed",c===chip?"true":"false");});});});
+  root.querySelectorAll("[data-fb-close]").forEach(function(btn){btn.addEventListener("click",closeSheet);});
+  var T={tooShort:${JSON.stringify(t.tooShort)},rateLimited:${JSON.stringify(t.rateLimited)},failed:${JSON.stringify(t.failed)}};
+  send.addEventListener("click",function(){
+    if(busy)return;var text=(msg.value||"").trim();
+    if(text.length<5){err.textContent=T.tooShort;err.hidden=false;return;}
+    busy=true;send.disabled=true;err.hidden=true;
+    var wait=Math.max(0,2800-(Date.now()-proofAt));
+    var attempt=function(){
+      if(!proof){err.textContent=T.failed;err.hidden=false;busy=false;send.disabled=false;return;}
+      var body={category:cat,message:text,sourceUrl:location.pathname,contextLabel:ctx,contactProof:proof};
+      var em=email?(email.value||"").trim():"";if(em)body.email=em;
+      fetch("/api/v1/contact/submit",{method:"POST",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify(body)})
+      .then(function(r){return r.json().then(function(d){return{status:r.status,data:d};});})
+      .then(function(res){
+        busy=false;send.disabled=false;
+        if(res.data&&res.data.ok){show(formView,false);show(doneView,true);msg.value="";proof=null;return;}
+        err.textContent=(res.data&&res.data.error==="rate_limited")?T.rateLimited:T.failed;err.hidden=false;
+        if(res.data&&res.data.error==="contact_antispam_failed"){proof=null;openSheet();}
+      }).catch(function(){busy=false;send.disabled=false;err.textContent=T.failed;err.hidden=false;});
+    };
+    if(wait>0){setTimeout(attempt,wait);}else{attempt();}
+  });
+})();`;
+  return `<style>${FEEDBACK_CSS}</style>
+<div data-fb-root>
+  <button type="button" class="zt-fb-pill" data-fb-open aria-haspopup="dialog">？ ${esc(t.pill)}</button>
+  <div class="zt-fb-back" data-fb-back hidden></div>
+  <section class="zt-fb-sheet" data-fb-sheet hidden role="dialog" aria-modal="true" aria-label="${esc(t.title)}">
+    <div data-fb-form>
+      <div class="zt-fb-grab"></div>
+      <h2>${esc(t.title)}</h2>
+      <p class="zt-fb-ctx"><small>${esc(t.ctxLabel)}</small><span data-fb-ctx-name></span></p>
+      <div class="zt-fb-chips">${chips}</div>
+      <textarea class="zt-fb-msg" data-fb-msg placeholder="${esc(t.placeholder)}"></textarea>
+      ${emailHtml}
+      <button type="button" class="zt-fb-send" data-fb-send>${esc(t.send)}</button>
+      <p class="zt-fb-error" data-fb-error hidden></p>
+      <p class="zt-fb-fine">${esc(t.fine)}</p>
+    </div>
+    <div class="zt-fb-done" data-fb-done hidden>
+      <div class="zt-fb-circle" aria-hidden="true">✓</div>
+      <h2>${esc(t.doneTitle)}</h2>
+      <p>${esc(t.doneBody)}</p>
+      <p class="sub">${esc(t.doneSub)}</p>
+      <button type="button" class="zt-fb-close" data-fb-close>${esc(t.close)}</button>
+    </div>
+  </section>
+</div>
+<script${nonceAttr}>${script}</script>`;
+}

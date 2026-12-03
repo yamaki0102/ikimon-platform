@@ -403,7 +403,8 @@ export function shell(options: {
       <main class="zt-main" data-invasive-map-v1="1">${options.body}${chrome.feedbackFootHtml}</main>
     </div>
   </div>
-  ${chrome.bottomNavHtml}${options.script ? `\n  <script${nonceAttr}>${options.script}</script>` : ""}
+  ${chrome.bottomNavHtml}
+  ${chrome.feedbackUiHtml}${options.script ? `\n  <script${nonceAttr}>${options.script}</script>` : ""}
 </body>
 </html>`;
 }
