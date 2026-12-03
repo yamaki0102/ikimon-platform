@@ -73,18 +73,68 @@ WHERE record_proposer_standing.status <> 'suspended'`;
 type ItemRow = { item_id: string; kind: ReadingKind; slot: string; observation_id: string | null; anchor_asset_id: string | null; anchor_locator_key: string; anchor_locator_json: string; status: string };
 
 type Prepared = {
-  item: { itemId: string; kind: ReadingKind; slot: string };
+  item: { itemId: string; kind: ReadingKind; slot: string; observationId: string | null };
   ensureItem: ProposalMutation | null;
 };
 
-async function loadRevisions(db: ProposalDb, itemId: string): Promise<Array<{ like: ReadingRevisionLike; row: Record<string, unknown> }>> {
+type CurrentName = { vernacular: string | null; scientific: string | null; rank: string | null };
+type RevisionEntry = { like: ReadingRevisionLike; rawName: string | null };
+
+const rawNameOf = (valueJson: unknown): string | null => {
+  if (typeof valueJson !== "string") return null;
+  try {
+    const parsed = JSON.parse(valueJson) as Record<string, unknown> | null;
+    return parsed && typeof parsed.name === "string" ? parsed.name : null;
+  } catch {
+    return null;
+  }
+};
+
+function winningCommunityName(revisions: readonly RevisionEntry[], valueKey: string | null): string | null {
+  if (!valueKey) return null;
+  let best: { seq: number; name: string } | null = null;
+  for (const { like, rawName } of revisions) {
+    if (!rawName || like.voided || like.actorKind !== "community") continue;
+    if (!["propose", "agree", "set", "revert"].includes(like.action)) continue;
+    if (normalizeReadingName(rawName) !== valueKey) continue;
+    if (!best || like.seq > best.seq) best = { seq: like.seq, name: rawName };
+  }
+  return best?.name ?? null;
+}
+
+async function organismNameFromRow(db: ProposalDb, observationId: string): Promise<CurrentName | null> {
+  const row = await db.prepare(
+    `SELECT ro.lifecycle_status, ro.accepted_identification_id,
+            s.proposed_name AS ai_name, s.proposed_scientific_name AS ai_scientific, s.proposed_rank AS ai_rank,
+            c.accepted_name, c.proposed_scientific_name AS accepted_scientific, c.accepted_rank
+       FROM record_observations ro
+       LEFT JOIN observation_ai_suggestions s ON s.observation_id = ro.observation_id AND s.suggestion_status = 'active'
+       LEFT JOIN observation_identification_claims c ON c.observation_id = ro.observation_id AND c.identification_id = ro.accepted_identification_id
+      WHERE ro.record_runtime = 'cloudflare_d1' AND ro.observation_id = ?
+      LIMIT 1`,
+  ).bind(observationId).first<Record<string, unknown>>();
+  if (!row || str(row.lifecycle_status) !== "active") return null;
+  return str(row.accepted_identification_id) !== null
+    ? { vernacular: str(row.accepted_name), scientific: str(row.accepted_scientific), rank: str(row.accepted_rank) }
+    : { vernacular: str(row.ai_name), scientific: str(row.ai_scientific), rank: str(row.ai_rank) };
+}
+
+async function resolveCurrentName(db: ProposalDb, observationId: string | null, computed: ReadingComputed, revisions: readonly RevisionEntry[]): Promise<CurrentName | null> {
+  if (computed.removed || !observationId) return null;
+  const rowName = await organismNameFromRow(db, observationId);
+  const proposed = winningCommunityName(revisions, computed.valueKey);
+  if (proposed) return { vernacular: proposed, scientific: rowName?.scientific ?? null, rank: rowName?.rank ?? null };
+  return rowName;
+}
+
+async function loadRevisions(db: ProposalDb, itemId: string): Promise<Array<{ like: ReadingRevisionLike; row: Record<string, unknown>; rawName: string | null }>> {
   const rows = (await db.prepare(
     `SELECT r.revision_id, r.item_id, r.seq, r.action, r.actor_kind, r.actor_id, r.value_code, r.value_json, r.reverts_revision_id, r.reason_code, r.created_at,
             (v.revision_id IS NOT NULL) AS voided
        FROM record_reading_revisions r LEFT JOIN record_reading_revision_voids v ON v.revision_id = r.revision_id
       WHERE r.item_id = ? ORDER BY r.seq`,
   ).bind(itemId).all<Record<string, unknown>>()).results;
-  return rows.map((row) => ({ like: revisionLikeFromRow(row), row }));
+  return rows.map((row) => ({ like: revisionLikeFromRow(row), row, rawName: rawNameOf(row.value_json) }));
 }
 
 async function suspendedSet(db: ProposalDb): Promise<Set<string>> {
@@ -92,13 +142,19 @@ async function suspendedSet(db: ProposalDb): Promise<Set<string>> {
   return new Set(rows.map((row) => row.user_id));
 }
 
-function describe(kind: ReadingKind, slot: string, computed: ReadingComputed) {
+function describe(kind: ReadingKind, slot: string, computed: ReadingComputed, name: CurrentName | null = null) {
   const code = computed.valueCode;
   const labelJa = kind === "feature" ? (code ? featureLabelJa(code) : null) : kind === "place_field" && isPlaceSlot(slot) && code ? placeLabelJa(slot, code) : null;
   return {
     state: computed.state, valueCode: code, labelJa, removed: computed.removed, ownerPinned: computed.ownerPinned,
     otherViewCount: computed.otherViewCount, contested: computed.contested, disputed: computed.disputed,
+    ...(kind === "organism" ? { name } : {}),
   };
+}
+
+async function describeWithName(db: ProposalDb, kind: ReadingKind, slot: string, computed: ReadingComputed, observationId: string | null, revisions: readonly RevisionEntry[]) {
+  const name = kind === "organism" ? await resolveCurrentName(db, observationId, computed, revisions) : null;
+  return describe(kind, slot, computed, name);
 }
 
 async function vocabAllows(db: ProposalDb, version: string, slot: string, code: string): Promise<boolean> {
@@ -155,7 +211,7 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
         WHERE item_id = ? AND record_runtime = 'cloudflare_d1' AND record_id = ? LIMIT 1`,
     ).bind(itemIdInput, recordId).first<ItemRow>();
     if (!item || item.status !== "active") return fail(404, "item_not_found");
-    prepared = { item: { itemId: item.item_id, kind: item.kind, slot: item.slot }, ensureItem: null };
+    prepared = { item: { itemId: item.item_id, kind: item.kind, slot: item.slot, observationId: item.observation_id }, ensureItem: null };
   } else if (observationIdInput) {
     const organism = await db.prepare(
       `SELECT observation_id FROM record_observations WHERE observation_id = ? AND record_runtime = 'cloudflare_d1' AND record_id = ? AND lifecycle_status = 'active' LIMIT 1`,
@@ -164,7 +220,7 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
     const sourceKey = `organism:${observationIdInput}`;
     const itemId = await deterministicUuid(`record-reading-item:${recordId}:${sourceKey}`);
     prepared = {
-      item: { itemId, kind: "organism", slot: ORGANISM_SLOT },
+      item: { itemId, kind: "organism", slot: ORGANISM_SLOT, observationId: observationIdInput },
       ensureItem: {
         sql: `INSERT INTO record_reading_items (item_id, record_runtime, record_id, kind, slot, source_key, observation_id, anchor_locator_key, anchor_locator_json, display_order, status)
               VALUES (?, 'cloudflare_d1', ?, 'organism', 'organism', ?, ?, 'record', '{}', 0, 'active') ON CONFLICT(record_runtime, record_id, source_key) DO NOTHING`,
@@ -193,7 +249,7 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
     const sourceKey = `added:${actor.userId}:${clientRequestId}`;
     const itemId = await deterministicUuid(`record-reading-item:${recordId}:${sourceKey}`);
     prepared = {
-      item: { itemId, kind: "feature", slot: FEATURE_SLOT },
+      item: { itemId, kind: "feature", slot: FEATURE_SLOT, observationId: null },
       ensureItem: {
         sql: `INSERT INTO record_reading_items (item_id, record_runtime, record_id, kind, slot, source_key, anchor_asset_id, anchor_locator_key, anchor_locator_json, display_order, status)
               VALUES (?, 'cloudflare_d1', ?, 'feature', 'feature_kind', ?, ?, ?, ?, (SELECT COALESCE(MAX(display_order), 0) + 1 FROM record_reading_items WHERE record_runtime = 'cloudflare_d1' AND record_id = ?), 'active')
@@ -210,7 +266,11 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
 
   // 同じ要求番号の再送は、書き込まず・回数に数えず、同じ結果を返す
   const existing = await db.prepare("SELECT revision_id FROM record_reading_revisions WHERE item_id = ? AND request_id = ? LIMIT 1").bind(item.itemId, requestId).first<{ revision_id: string }>();
-  if (existing) return { status: 200, body: { ok: true, replayed: true, itemId: item.itemId, revisionId: existing.revision_id, current: describe(itemKind, item.slot, compute(history.map((entry) => entry.like))) } };
+  if (existing) {
+    const replayedComputed = compute(history.map((entry) => entry.like));
+    const replayedCurrent = await describeWithName(db, itemKind, item.slot, replayedComputed, item.observationId, history);
+    return { status: 200, body: { ok: true, replayed: true, itemId: item.itemId, revisionId: existing.revision_id, current: replayedCurrent } };
+  }
 
   // 回数制限はここだけ。他人の記録への書き込みだけを数える
   if (!owner) {
@@ -303,12 +363,16 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
   }
   if (!applied) {
     const raced = await db.prepare("SELECT revision_id FROM record_reading_revisions WHERE item_id = ? AND request_id = ? LIMIT 1").bind(item.itemId, requestId).first<{ revision_id: string }>();
-    if (raced) return { status: 200, body: { ok: true, replayed: true, itemId: item.itemId, revisionId: raced.revision_id, current: describe(itemKind, item.slot, compute((await loadRevisions(db, item.itemId)).map((entry) => entry.like))) } };
+    if (raced) {
+      const racedHistory = await loadRevisions(db, item.itemId);
+      const racedCurrent = await describeWithName(db, itemKind, item.slot, compute(racedHistory.map((entry) => entry.like)), item.observationId, racedHistory);
+      return { status: 200, body: { ok: true, replayed: true, itemId: item.itemId, revisionId: raced.revision_id, current: racedCurrent } };
+    }
     return rateLimited(null, now);
   }
   const after = await loadRevisions(db, item.itemId);
   const suspendedAfter = await suspendedSet(db);
-  const current = describe(itemKind, item.slot, computeReadingState(after.map((entry) => entry.like), { kind: itemKind, suspendedActors: suspendedAfter }));
+  const current = await describeWithName(db, itemKind, item.slot, computeReadingState(after.map((entry) => entry.like), { kind: itemKind, suspendedActors: suspendedAfter }), item.observationId, after);
   return { status: 200, body: { ok: true, replayed: false, itemId: item.itemId, revisionId, op, current, proposerSuspended: revertTargetActor ? suspendedAfter.has(revertTargetActor) : undefined } };
 }
 
@@ -356,11 +420,13 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
     list.push(row);
     byItem.set(String(row.item_id), list);
   }
-  const out = items.map((row) => {
+  const out = await Promise.all(items.map(async (row) => {
     const kind = String(row.kind) as ReadingKind;
     const slot = String(row.slot);
     const rows = byItem.get(String(row.item_id)) ?? [];
-    const current = describe(kind, slot, computeReadingState(rows.map(revisionLikeFromRow), { kind, suspendedActors: suspended }));
+    const entries = rows.map((revision) => ({ like: revisionLikeFromRow(revision), rawName: rawNameOf(revision.value_json) }));
+    const computed = computeReadingState(entries.map((entry) => entry.like), { kind, suspendedActors: suspended });
+    const current = await describeWithName(db, kind, slot, computed, str(row.observation_id), entries);
     return {
       itemId: String(row.item_id), kind, slot, observationId: str(row.observation_id), anchorAssetId: str(row.anchor_asset_id), anchorLocatorKey: str(row.anchor_locator_key),
       current,
@@ -381,7 +447,7 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
         };
       }),
     };
-  });
+  }));
   return { status: 200, body: { ok: true, recordId, owner, items: out } };
 }
 

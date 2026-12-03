@@ -1,3 +1,4 @@
+import { handleEventCheckinClaimPage } from "./eventCheckinClaimPage";
 import { handleEventDayCheckin, handleEventCheckinReissueCode, handleClaimEventCheckin, handleWalkinStop } from "./eventWalkinCheckin";
 import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
 import {
@@ -383,6 +384,7 @@ import { isJapaneseLearnHtmlKey, isJapaneseLearnHtmlPath } from "../../src/learn
 import { APP_EXPERIENCE_STYLES, renderAppExperienceHeader, renderAppExperienceNavigation, renderAppExperienceQuickCamera } from "../../src/ui/appExperience";
 import { DiscoveryError, type DiscoveryCaptureInput } from "./eventDiscovery";
 import * as bcrypt from "bcryptjs";
+import { completePasswordReset, requestPasswordReset } from "./passwordReset";
 import {
   renderCloudflareRecordRecoveryGuestHtml,
   renderCloudflareRecordRecoverySignedHtml,
@@ -4907,11 +4909,18 @@ export const worker = {
         );
       }
 
+      const eventCheckinClaimPageMatch = url.pathname.match(/^\/(ja|en)\/event-checkins\/claim$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventCheckinClaimPageMatch?.[1]) {
+        const lang = eventCheckinClaimPageMatch[1] === "en" ? "en" : "ja";
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        return handleEventCheckinClaimPage(lang, session, env);
+      }
+
       const eventPreMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/preview$/);
       if ((request.method === "GET" || request.method === "HEAD") && eventPreMatch?.[2]) {
         const viewLang = (eventPreMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
         return handleEventPreAndPcRoute(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB);
       }
 
@@ -4926,7 +4935,7 @@ export const worker = {
         const viewLang = (eventDayAlbumTakeMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const view = eventDayAlbumTakeMatch[3] as "day" | "album" | "take";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB);
+        if (view !== "take" && eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDayAlbumTakeMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
         return handleEventDayAlbumTakeRoute(decodeURIComponent(eventDayAlbumTakeMatch[2]), view, viewLang, session, env.OBS_DB);
       }
 
@@ -5214,7 +5223,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventDetailsMatch?.[2]) {
         const viewLang = (eventDetailsMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB);
+        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB, env);
         return handleEventDetailsRoute(decodeURIComponent(eventDetailsMatch[2]), viewLang, session, env.OBS_DB);
       }
 
@@ -5560,6 +5569,14 @@ export const worker = {
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/login") {
         return loginWithPassword(request, env);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/auth/password-reset/request") {
+        return requestPasswordReset(request, env, ctx);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/auth/password-reset/complete") {
+        return completePasswordReset(request, env);
       }
 
       const placeExpertsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/experts$/);

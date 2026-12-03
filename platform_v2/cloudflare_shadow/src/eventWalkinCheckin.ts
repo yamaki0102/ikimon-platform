@@ -1,7 +1,6 @@
 /**
  * Event page #31 item 2: walk-in (no-account) day-of check-in and the 8-character claim code.
  *
- * - Independent of GUEST_POSTING_ENABLED: gated only by EVENTS_V2_WALKIN_CHECKIN_ENABLED.
  * - A claim code moves exactly one observation_event_participants row of one event. It never
  *   reaches guest_passes or private photos (those use guestHandoff.ts, a different threat model).
  * - Only a keyed hash of a code is stored; the plain code is returned once at issue / reissue.
@@ -162,6 +161,10 @@ async function releaseSlots(db: ObsDb, slots: CounterSlot[]): Promise<void> {
 export function isWalkinCheckinEnabled(env: Env, session: SessionSnapshot | null): boolean {
   const viewer = viewerFromSession(session);
   return prototypeEnabledForViewer(env, EVENTS_V2_WALKIN_CHECKIN_FLAG, viewer.principalId, viewer.role);
+}
+
+export function isWalkinClaimEnabled(env: Env): boolean {
+  return env.EVENTS_V2_WALKIN_CLAIM_DISABLED !== "true";
 }
 
 function notFound(): Response {
@@ -430,7 +433,7 @@ export async function handleEventCheckinReissueCode(request: Request, env: Env, 
 export async function handleClaimEventCheckin(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405, { ...NO_STORE, allow: "POST" });
   const auth = await readCompatibleSession(request, env).catch(() => null);
-  if (!isWalkinCheckinEnabled(env, auth)) return notFound();
+  if (!isWalkinClaimEnabled(env)) return notFound();
   const sameOriginError = assertSameOriginRequest(request, true);
   if (sameOriginError) return sameOriginError;
   if (!auth || auth.banned) return json({ ok: false, error: "login_required" }, 401, NO_STORE);

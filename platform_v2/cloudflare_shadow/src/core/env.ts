@@ -126,6 +126,7 @@ export interface Env extends PrototypeEnvironment {
   MEDIA_QUEUE: Queue<MediaJob>;
   ALERT_QUEUE?: Queue<AlertDeliveryJob>;
   ALERT_EMAIL?: SendEmailBinding;
+  USER_MAIL?: SendEmailBinding;
   ENVIRONMENT: string;
   PUBLIC_LOCATION_CELL_PRECISION: string;
   INTERNAL_AUTH_TOKEN?: string;
@@ -138,6 +139,7 @@ export interface Env extends PrototypeEnvironment {
   BIOSECURITY_PHOTO_HINTS_ENABLED?: string;
   GUEST_POSTING_ENABLED?: string;
   EVENTS_V2_WALKIN_CHECKIN_ENABLED?: string;
+  EVENTS_V2_WALKIN_CLAIM_DISABLED?: string;
   EVENT_CHECKIN_CODE_PEPPER?: string;
   BIOSECURITY_PHOTO_HINT_DAILY_TOKENS?: string;
   OBSERVATION_DB_NAME?: string;

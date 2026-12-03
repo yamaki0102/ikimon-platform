@@ -2276,6 +2276,7 @@ test("reading panel wires proposals, agree/object, owner revert and history only
   assert.match(visitor, /\/reading-proposals/);
   assert.match(visitor, /\/reading-history/);
   assert.match(visitor, /body\.messageJa/);
+  assert.match(visitor, /item\.current\.name\.vernacular/, "history rows show the current organism name from the history response");
   assert.doesNotMatch(visitor, /少し時間をおいてからもう一度どうぞ/, "rate-limit wording comes from the route, not a client-made sentence");
   const guest = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, viewerAuthenticated: false });
   assert.match(guest, /data-accepts="0"/);

@@ -1,4 +1,7 @@
-import { isEventWalkinCheckinWindowOpen } from "./eventWalkinCheckin";
+import { isEventWalkinCheckinWindowOpen, isWalkinCheckinEnabled } from "./eventWalkinCheckin";
+import { renderEventWalkinCheckinSection } from "./eventWalkinCheckinSection";
+import type { SessionSnapshot } from "./core/shared";
+import { loadEventPublicHosts, type EventPublicHostPerson, type EventPublicOrganizerSection } from "./eventHostProfiles";
 import type { Env } from "./core/env";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { escapeHtml } from "./core/http";
@@ -347,6 +350,21 @@ const V2_CSS = `
 .zev{max-width:720px}
 .zev h1.zev-title{margin:0;font-size:1.5rem;line-height:1.4}
 .zev-sec h2{margin:0 0 8px;font-size:1.125rem}
+.zev-hosts{display:grid;gap:4px;padding:16px 18px 6px;border:1px solid #dde2dc;border-radius:16px;background:#F7F7F3;color:#17211B;overflow-wrap:anywhere}
+.zev-hosts h2,.zev-hosts p{margin:0}
+.zev-hosts h2{font-size:1rem}
+.zev-hosts .zev-host-guides{color:#55615A;font-size:.875rem;font-weight:500}
+.zev-host-name a,.zev-host-qualification-title{color:#143F2E}
+.zev-host-list,.zev-host-qualifications{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.zev-host{display:grid;grid-template-columns:46px minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1px solid #dde2dc}
+.zev-host-avatar{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;object-fit:cover;background:#143F2E;color:#F7F7F3;font-size:1.25rem;font-weight:700}
+.zev-host-body{display:grid;gap:4px}
+.zev-host-name{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
+.zev-host-name a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline}
+.zev-host-name a:focus-visible{outline:2px solid #143F2E;outline-offset:2px}
+.zev-host-role,.zev-host-qualification-title,.zev-host-qualification-meta,.zev-host-bio{font-size:.875rem}
+.zev-host-role,.zev-host-qualification-meta,.zev-host-bio{color:#55615A}
+.zev-host-qualification-meta{display:block}
 .zev .ze-btn{white-space:nowrap}
 .zev .ze-row-body small{overflow-wrap:anywhere}
 .zev-chip{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#e8f0ea;color:#143F2E;font-size:.8125rem;font-weight:700;white-space:nowrap}
@@ -537,7 +555,34 @@ async function loadNextEvent(db: Env["OBS_DB"], ev: EventsV2Event): Promise<{ se
   }
 }
 
-export async function handleEventsV2Detail(eventId: string, lang: Lang, session: SessionLike, db: Env["OBS_DB"]): Promise<Response> {
+function renderHostPerson(person: EventPublicHostPerson, en: boolean): string {
+  const name = escapeHtml(person.fieldName);
+  const nameHtml = person.publicProfileHref ? `<a href="${escapeHtml(person.publicProfileHref)}">${name}</a>` : name;
+  const avatar = person.avatarUrl
+    ? `<img class="zev-host-avatar" src="${escapeHtml(person.avatarUrl)}" alt="" width="46" height="46" loading="lazy">`
+    : `<span class="zev-host-avatar" aria-hidden="true">${escapeHtml(Array.from(person.fieldName)[0] ?? "")}</span>`;
+  const role = person.roleLabel ? `<small class="zev-host-role">${escapeHtml(person.roleLabel)}</small>` : "";
+  const qualifications = person.qualifications.map(({ title, issuerName }) => {
+    const verification = en ? "Verified" : "確認済み";
+    const metadata = issuerName ? `${issuerName}${en ? " · " : " ・ "}${verification}` : verification;
+    return `<li><strong class="zev-host-qualification-title"><span aria-hidden="true">✓</span> ${escapeHtml(title)}</strong><small class="zev-host-qualification-meta">${escapeHtml(metadata)}</small></li>`;
+  }).join("");
+  const bio = person.bio ? `<p class="zev-host-bio">${escapeHtml(person.bio)}</p>` : "";
+  return `<li class="zev-host">${avatar}<div class="zev-host-body"><div class="zev-host-name"><strong>${nameHtml}</strong>${role}</div>${qualifications ? `<ul class="zev-host-qualifications">${qualifications}</ul>` : ""}${bio}</div></li>`;
+}
+
+function renderEventHosts(hosts: EventPublicOrganizerSection | null, en: boolean): string {
+  if (!hosts || (!hosts.organizerName && !hosts.organizers.length && !hosts.guides.length)) return "";
+  const { organizerName, organizers, guides } = hosts;
+  const list = (people: EventPublicHostPerson[]) => `<ul class="zev-host-list">${people.map((person) => renderHostPerson(person, en)).join("")}</ul>`;
+  return `<section class="zev-sec zev-hosts" data-event-hosts="1">
+    ${organizerName ? `<h2>${en ? "Organizer: " : "主催："}${escapeHtml(organizerName)}</h2>` : ""}
+    ${organizers.length ? list(organizers) : ""}
+    ${guides.length ? `<h2 class="zev-host-guides">${en ? "Guides" : "案内する人"}</h2>${list(guides)}` : ""}
+  </section>`;
+}
+
+export async function handleEventsV2Detail(eventId: string, lang: Lang, session: SessionSnapshot | null, db: Env["OBS_DB"], coreDb: Env["CORE_DB"], env: Env): Promise<Response> {
   const ev = await loadEventsV2Event(db, eventId);
   if (!ev) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const prefix = lang === "ja" ? "/ja" : `/${lang}`;
@@ -572,8 +617,10 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
   if (ev.cost) facts.push([t("費用", "Cost"), ev.cost]);
   const ppl = peopleText(ev, phase, en);
   if (ppl && ev.participants > 0) facts.push([t("参加", "Participants"), ppl]);
-  if (ev.organizerLabel) facts.push([t("主催", "Organizer"), ev.organizerLabel]);
+  const hostsHtml = renderEventHosts(await loadEventPublicHosts(db, coreDb, eventId, lang), en);
+  if (!hostsHtml && ev.organizerLabel) facts.push([t("主催", "Organizer"), ev.organizerLabel]);
   const factsHtml = `<dl class="ze-facts" data-event-facts="1">${facts.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`;
+  const factsAndHostsHtml = `<section class="zev-sec">${factsHtml}</section>${hostsHtml}`;
   const flowHtml = ev.schedule.length > 0
     ? `<section class="zev-sec" data-event-flow="1"><h2>${t("当日の流れ", "Schedule")}</h2><ol class="zev-flow">${ev.schedule.map((s) => `<li>${s.time ? `<time>${escapeHtml(s.time)}</time>` : "<span></span>"}<span>${escapeHtml(s.title)}</span></li>`).join("")}</ol></section>`
     : "";
@@ -590,17 +637,22 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
 
   if (phase === "upcoming") {
     primary = member ? "" : joinBtn;
-    sectionsHtml = `<section class="zev-sec">${factsHtml}</section>${guideHtml(ev, en)}${flowHtml}${summaryHtml}`;
+    sectionsHtml = `${factsAndHostsHtml}${guideHtml(ev, en)}${flowHtml}${summaryHtml}`;
   } else if (phase === "today") {
     const startMs = Date.parse(ev.startedAt);
     const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
     const now = Date.now();
     const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : now;
+    const canWalkIn = !member && !session?.banned && isWalkinCheckinEnabled(env, session);
+    let controlsAvailable = false;
     let walkinStopped = false;
     try {
-      const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
-        .bind(eventId).first<{ walkin_stopped: number }>();
-      walkinStopped = controls?.walkin_stopped === 1;
+      if (member || canWalkIn) {
+        const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
+          .bind(eventId).first<{ walkin_stopped: number }>();
+        walkinStopped = controls?.walkin_stopped === 1;
+        controlsAvailable = true;
+      }
     } catch { /* New controls are optional until migration 0108 is applied. */ }
     const windowOpen = isEventWalkinCheckinWindowOpen({ ...ev, walkinStopped }, now);
     const fmt = (ms: number) => new Intl.DateTimeFormat(en ? "en" : "ja", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
@@ -622,11 +674,12 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
         primary = `<a class="ze-btn" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
       }
     } else {
+      if (canWalkIn && controlsAvailable && windowOpen) checkHtml = renderEventWalkinCheckinSection(eventId, lang);
       primary = joinBtn;
     }
     sectionsHtml = `${meetHtml}${checkHtml}${guideHtml(ev, en)}
       <section class="zev-sec" data-event-day="1"><h2>${t("みんなの記録", "Everyone’s records")}</h2>${r.recordCount > 0 ? `<p class="ze-note">${en ? `${r.recordCount} ${r.recordCount === 1 ? "record" : "records"} · ${r.speciesCount} species` : `記録 ${r.recordCount}件・${r.speciesCount}種`}</p>${recordsGrid(r.records, prefix, en)}` : `<p class="ze-empty">${t("まだ記録はありません。最初の1枚を加えてみましょう。", "No records yet. Add the first photo.")}</p>`}</section>
-      <section class="zev-sec">${factsHtml}</section>${flowHtml}${summaryHtml}`;
+      ${factsAndHostsHtml}${flowHtml}${summaryHtml}`;
     footNote = "";
   } else {
     const r = recs!;
@@ -638,7 +691,7 @@ export async function handleEventsV2Detail(eventId: string, lang: Lang, session:
         ${r.recordCount > 0 ? `${recordsGrid(r.records, prefix, en)}<p class="ze-note" style="margin-top:10px">${en ? `${r.recordCount} public ${r.recordCount === 1 ? "record" : "records"} and ${r.speciesCount} species found are kept as this day’s record.` : `公開された記録 ${r.recordCount}件 ・ 見つかった生きもの ${r.speciesCount}種が、この日の記録として残っています。`}</p>${r.speciesNames.length > 0 ? `<p class="zev-names">${r.speciesNames.map(escapeHtml).join("・")}</p>` : ""}` : `<p class="ze-empty">${t("この日の公開された記録は、まだありません。", "There are no public records from this day yet.")}</p>`}
       </section>
       ${member && mine.length > 0 ? `<section class="zev-sec" data-event-mine="1"><h2>${t("あなたの記録", "Your records")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/library`)}"><span class="ze-row-body"><strong>${en ? `${escapeHtml(timing.dateLabel)}: ${mine.length} ${mine.length === 1 ? "record" : "records"}` : `${escapeHtml(timing.dateLabel)}の記録 ${mine.length}件`}</strong><small>${t("参加の記録と、あなたが残した記録は、ライブラリに入っています", "Your attendance and the records you added are in your library")}</small></span>${CHEV}</a></section>` : ""}
-      <section class="zev-sec">${factsHtml}</section>${summaryHtml}
+      ${factsAndHostsHtml}${summaryHtml}
       ${next && nextTiming ? `<section class="zev-sec" data-event-next="1"><h2>${t("次の行事", "Next event")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(next.sessionId)}/preview`)}"><span class="ze-row-body"><strong>${escapeHtml(next.title)}</strong><small>${escapeHtml(nextTiming.whenLabel)}</small></span>${CHEV}</a></section>` : ""}`;
   }
 
