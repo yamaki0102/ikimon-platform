@@ -112,6 +112,8 @@ const AUTH_STYLES = `
   .auth-field span { font-weight: 850; color: #0f172a; font-size: 13px; }
   .auth-field input { width: 100%; min-height: 48px; border-radius: 14px; border: 1px solid rgba(15,23,42,.12); padding: 0 14px; font: inherit; background: #fff; }
   .auth-status { min-height: 22px; color: #b91c1c; font-weight: 800; font-size: 13px; }
+  .auth-forgot { margin: -6px 0 0; text-align: right; font-size: 13px; }
+  .auth-forgot a { color: #143f2e; font-weight: 700; }
   .auth-submit { width: 100%; justify-content: center; }
   .auth-social { display: grid; gap: 10px; margin-top: 18px; padding-top: 18px; border-top: 1px solid rgba(15,23,42,.08); }
   .auth-social a, .auth-social .auth-social-disabled { display: flex; align-items: center; justify-content: center; min-height: 46px; border-radius: 14px; border: 1px solid rgba(15,23,42,.12); background: #fff; font-weight: 850; }
@@ -180,6 +182,7 @@ type AuthPageCopy = {
   recordHeroLead: string;
   footerNote: string;
   statusChecking: string;
+  forgotPassword: string;
   fallbackError: string;
   errors: Record<string, string>;
 };
@@ -229,6 +232,7 @@ function authPageCopy(lang: SiteLang): AuthPageCopy {
       recordHeroLead: "足もとの発見を、自分の記録として残すための入口です。",
       footerNote: "ログイン後は、開こうとしていた画面へ戻ります。",
       statusChecking: "確認中...",
+      forgotPassword: "パスワードを忘れた方",
       fallbackError: "認証に失敗しました。",
       errors: {
         invalid_credentials: "メールアドレスまたはパスワードが違います。",
@@ -284,6 +288,7 @@ function authPageCopy(lang: SiteLang): AuthPageCopy {
       recordHeroLead: "The entrance for saving what you found underfoot as your own record.",
       footerNote: "After authentication, you will return to the recording flow.",
       statusChecking: "Checking...",
+      forgotPassword: "Forgot your password?",
       fallbackError: "Authentication failed.",
       errors: {
         invalid_credentials: "The email address or password is incorrect.",
@@ -339,6 +344,7 @@ function authPageCopy(lang: SiteLang): AuthPageCopy {
       recordHeroLead: "La entrada para guardar lo que encontraste como tu propio registro.",
       footerNote: "Despues de autenticarte, volveras al flujo de registro.",
       statusChecking: "Comprobando...",
+      forgotPassword: "¿Olvidaste tu contraseña?",
       fallbackError: "No se pudo autenticar.",
       errors: {
         invalid_credentials: "El correo o la contrasena no son correctos.",
@@ -394,6 +400,7 @@ function authPageCopy(lang: SiteLang): AuthPageCopy {
       recordHeroLead: "A entrada para salvar o que voce encontrou como seu proprio registro.",
       footerNote: "Depois da autenticacao, voce volta ao fluxo de registro.",
       statusChecking: "Verificando...",
+      forgotPassword: "Esqueceu sua senha?",
       fallbackError: "Falha na autenticacao.",
       errors: {
         invalid_credentials: "O e-mail ou a senha esta incorreto.",
@@ -441,6 +448,10 @@ function renderAuthPage(options: {
     `${isLogin ? "/register" : "/login"}?redirect=${encodeURIComponent(options.redirect)}`,
     options.lang,
   );
+  const resetHref = `/${options.lang === "ja" ? "ja" : "en"}/auth/password-reset-request`;
+  const forgotPasswordLink = isLogin
+    ? `<p class="auth-forgot"><a href="${escapeHtml(resetHref)}">${escapeHtml(copy.forgotPassword)}</a></p>`
+    : "";
   const loginHref = localizedAuthHref(options.basePath, `/login?redirect=${encodeURIComponent(options.redirect)}`, options.lang);
   const registerHref = localizedAuthHref(options.basePath, `/register?redirect=${encodeURIComponent(options.redirect)}`, options.lang);
   const displayNameField = isLogin
@@ -463,6 +474,7 @@ function renderAuthPage(options: {
         ${displayNameField}
         <label class="auth-field"><span>${escapeHtml(copy.email)}</span><input name="email" type="email" autocomplete="email" required /></label>
         <label class="auth-field"><span>${escapeHtml(copy.password)}</span><input name="password" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" minlength="8" required /></label>
+        ${forgotPasswordLink}
         <button class="btn btn-solid auth-submit" type="submit">${escapeHtml(plainJaLogin ? "ログイン" : isProfileRedirect ? (isLogin ? copy.profileLoginSubmit : copy.profileRegisterSubmit) : (isLogin ? copy.recordLoginSubmit : copy.recordRegisterSubmit))}</button>
         <div class="auth-status" data-auth-status aria-live="polite"></div>
       </form>
@@ -487,6 +499,8 @@ function renderAuthPage(options: {
   const status = form.querySelector('[data-auth-status]');
   const messages = ${JSON.stringify(copy.errors)};
   const checkingMessage = ${JSON.stringify(copy.statusChecking)};
+  const resetHref = ${JSON.stringify(resetHref)};
+  const resetLabel = ${JSON.stringify(copy.forgotPassword)};
   const fallbackErrorMessage = ${JSON.stringify(copy.fallbackError)};
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -513,6 +527,14 @@ function renderAuthPage(options: {
     } catch (error) {
       const key = error && error.message ? error.message : 'invalid_credentials';
       if (status) status.textContent = messages[key] || fallbackErrorMessage;
+      if (status && key === 'invalid_credentials' && !status.querySelector('[data-reset-link]')) {
+        status.appendChild(document.createElement('br'));
+        const resetLink = document.createElement('a');
+        resetLink.href = resetHref;
+        resetLink.textContent = resetLabel;
+        resetLink.setAttribute('data-reset-link', '');
+        status.appendChild(resetLink);
+      }
     }
   });
 })();
