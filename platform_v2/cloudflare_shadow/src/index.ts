@@ -115,6 +115,10 @@ import {
   handleEventFieldNotebooksList,
   handleFieldNotebookCreate,
   handleFieldNotebookGet,
+  handleFieldNotebookPageAttach,
+  handleFieldNotebookPageImageGet,
+  handleFieldNotebookPagePrivacyVerify,
+  handleFieldNotebookPageRemove,
   handleFieldNotebookPublicationUpdate,
   handleFieldNotebooksMineList,
   handleFieldNotebookUpdate,
@@ -5230,6 +5234,59 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/notebooks/mine") {
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleFieldNotebooksMineList(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
+      const notebookPagePrivacyVerifyMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/pages\/([^/]+)\/privacy-verify$/);
+      if (request.method === "POST" && notebookPagePrivacyVerifyMatch?.[1] && notebookPagePrivacyVerifyMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookPagePrivacyVerify(
+          request,
+          session,
+          env,
+          decodeURIComponent(notebookPagePrivacyVerifyMatch[1]),
+          decodeURIComponent(notebookPagePrivacyVerifyMatch[2])
+        );
+      }
+
+      const notebookPageImageMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/pages\/([^/]+)\/image$/);
+      if (request.method === "GET" && notebookPageImageMatch?.[1] && notebookPageImageMatch?.[2]) {
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookPageImageGet(
+          request,
+          session,
+          env,
+          decodeURIComponent(notebookPageImageMatch[1]),
+          decodeURIComponent(notebookPageImageMatch[2])
+        );
+      }
+
+      const notebookPageItemMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/pages\/([^/]+)$/);
+      if (request.method === "DELETE" && notebookPageItemMatch?.[1] && notebookPageItemMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookPageRemove(
+          request,
+          session,
+          env.OBS_DB,
+          decodeURIComponent(notebookPageItemMatch[1]),
+          decodeURIComponent(notebookPageItemMatch[2])
+        );
+      }
+
+      const notebookPagesMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/pages$/);
+      if (request.method === "POST" && notebookPagesMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebookPageAttach(
+          request,
+          session,
+          env,
+          decodeURIComponent(notebookPagesMatch[1])
+        );
       }
 
       const notebookPublicationMatch = url.pathname.match(/^\/api\/v1\/notebooks\/([^/]+)\/publication$/);
