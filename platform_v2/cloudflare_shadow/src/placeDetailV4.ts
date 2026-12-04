@@ -2,6 +2,7 @@ import { escapeHtml } from "../../src/ui/siteShell";
 import { sizedImageUrl, sizedImgAttrs } from "./derivedImageUrl";
 import { renderPlaceMapV4Svg, type PlaceBoundaryGeometry } from "./placeBoundary";
 import type { PlaceEEvent } from "./placeDetailE";
+import { placeMembershipReviewPath } from "./placeMembershipReviewPage";
 import type { PlaceV4Data, PlaceV4Facility } from "./placeDetailV4Data";
 import { placeV4MyProposalsPath, placeV4ProposePath, placeV4ReviewPath } from "./placeV4ProposePage";
 
@@ -196,10 +197,13 @@ export function renderPlaceV4(input: PlaceV4Input): string {
   const reviewButton = input.proposalEntry?.isManager
     ? `<a class="pv4-btn-line" href="${e(placeV4ReviewPath(input.placeId, input.prefix))}" data-pv4-review-entry>${e(input.proposalEntry.pendingCount > 0 ? `確認待ちの提案を見る（${input.proposalEntry.pendingCount}件）` : "確認待ちの提案を見る")}</a>`
     : "";
+  const membershipReviewButton = input.proposalEntry?.isManager && data.membershipReviewCount != null
+    ? `<a class="pv4-btn-line" href="${e(placeMembershipReviewPath(input.placeId, "ja"))}" data-pv4-membership-review-entry>所属の候補を審査する（${data.membershipReviewCount}件）</a>`
+    : "";
   const myProposalsButton = input.proposalEntry
     ? `<a class="pv4-btn-line" href="${e(placeV4MyProposalsPath(input.placeId, input.prefix))}" data-pv4-my-proposals-entry>${e(input.proposalEntry.ownProposalCount > 0 ? `あなたの提案を見る（${input.proposalEntry.ownProposalCount}件）` : "あなたの提案を見る")}</a>`
     : "";
-  const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}${myProposalsButton}${reviewButton}`);
+  const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}${myProposalsButton}${reviewButton}${membershipReviewButton}`);
 
   const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${seasons}`;
   const rail = `${mapSection}${eventSection}${rules}`;

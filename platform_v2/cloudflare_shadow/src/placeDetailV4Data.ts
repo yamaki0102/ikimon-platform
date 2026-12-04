@@ -29,6 +29,7 @@ export type PlaceV4FixedPoint = { seq: number; label: string; lat: number; lng: 
 export type PlaceV4ExternalMap = { googleHref: string; appleHref: string };
 export type PlaceV4Data = {
   counts: PlaceV4Counts | null;
+  membershipReviewCount?: number | null;
   category: PlaceV4Category | null;
   children: PlaceV4Child[];
   facilities: PlaceV4Facility[];
@@ -266,6 +267,25 @@ function resolveCategory(stored: string | undefined, name: string, kind: string)
   return { id, label: placeCategoryDef(id).label };
 }
 
+async function loadMembershipReviewCount(db: Db, placeId: string, session: ViewerIdentity | null | undefined): Promise<number | null> {
+  if (!session?.userId || session.banned) return null;
+  try {
+    const row = await db.prepare(
+      `SELECT (
+         SELECT COUNT(*) FROM record_place_memberships
+          WHERE place_id = ? AND reviewed_state = 'unreviewed' AND removed_at IS NULL
+       ) AS count
+         FROM field_managers
+        WHERE field_id = ? AND user_id = ?
+          AND role IN ('owner', 'steward') AND (expires_at IS NULL OR expires_at > ?)
+        LIMIT 1`,
+    ).bind(placeId, placeId, session.userId, new Date().toISOString()).first<{ count: number }>();
+    return row?.count ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadPlaceV4Data(input: {
   env: Pick<Env, "OBS_DB" | "ZUKAN_FEATURE_ROLLOUTS">;
   placeId: string;
@@ -279,10 +299,11 @@ export async function loadPlaceV4Data(input: {
   lang: string;
 }): Promise<PlaceV4Data> {
   const db = input.env.OBS_DB;
-  const [counts, facilityRows, childResults] = await Promise.all([
+  const [counts, facilityRows, childResults, membershipReviewCount] = await Promise.all([
     input.suppressed ? Promise.resolve(null) : loadPlaceV4Counts(db, input.placeId),
     loadFacilityRows(db, input.placeId),
     listD1PublicPlaceChildren({ db, parentPlaceId: input.placeId, limit: 20 }).catch(() => []),
+    loadMembershipReviewCount(db, input.placeId, input.session),
   ]);
   const childList = childResults.filter((c, i, all) => c.canonicalPlaceId !== input.placeId && all.findIndex((x) => x.canonicalPlaceId === c.canonicalPlaceId) === i);
   const stored = await loadCategories(db, [input.placeId, ...childList.map((c) => c.canonicalPlaceId)]);
@@ -305,6 +326,7 @@ export async function loadPlaceV4Data(input: {
     : [];
   return {
     counts,
+    membershipReviewCount,
     category: own === "hidden" ? null : own,
     children,
     facilities,
