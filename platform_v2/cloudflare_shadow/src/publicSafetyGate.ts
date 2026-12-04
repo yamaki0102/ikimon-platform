@@ -752,6 +752,54 @@ export async function reevaluatePublicSafetyOverrideTarget(
   return { processed, remaining, nextCursor: remaining > 0 ? lastId : null };
 }
 
+export async function removePublicSafetyOverrideScopeFromMapSurfaces(
+  db: PublicSafetyGateDb,
+  target: PublicSafetyOverrideTarget
+): Promise<void> {
+  const normalized = normalizeOverrideTarget(target);
+  const scope = await overrideTargetScope(db, normalized);
+  const scopeIds = `SELECT o.observation_id FROM observations o WHERE ${scope.where}`;
+  const runDelete = async (sql: string) => {
+    try {
+      const stmt = db.prepare(sql).bind(...scope.binds);
+      if (stmt.run) await stmt.run();
+    } catch (error) {
+      if (!isMissingSchemaError(error)) throw error;
+    }
+  };
+  await runDelete(
+    `DELETE FROM public_map_snapshot_records_v1
+      WHERE snapshot_key = 'public-map:v1:global'
+        AND occurrence_id IN (SELECT 'occ:' || o.observation_id || ':0' FROM observations o WHERE ${scope.where})`
+  );
+  await runDelete(
+    `DELETE FROM readmodel_public_observations WHERE observation_id IN (${scopeIds})`
+  );
+  try {
+    const stmt = db.prepare(
+      `INSERT INTO public_map_snapshot_meta (
+         snapshot_key, generated_at, source_sample_size, public_record_count, refreshed_by, policy_json
+       )
+       VALUES (
+         'public-map:v1:global',
+         CURRENT_TIMESTAMP,
+         (SELECT COUNT(*) FROM readmodel_public_observations),
+         (SELECT COUNT(*) FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global'),
+         'public_safety_override',
+         '{"minCellRecords":3,"sensitiveMinCellMeters":5000,"municipalityMinCellMeters":20000,"bboxScope":"fixed_public_cell_cover","policy":"k_anonymous_cell_aggregate","exposesSuppressedCounts":false}'
+       )
+       ON CONFLICT(snapshot_key) DO UPDATE SET
+         generated_at = excluded.generated_at,
+         source_sample_size = excluded.source_sample_size,
+         public_record_count = excluded.public_record_count,
+         refreshed_by = excluded.refreshed_by`
+    ).bind();
+    if (stmt.run) await stmt.run();
+  } catch (error) {
+    if (!isMissingSchemaError(error)) throw error;
+  }
+}
+
 export async function addPublicSafetyOverride(
   db: PublicSafetyGateDb,
   input: PublicSafetyOverrideTarget & { reason: string; createdBy: string; nowSec?: number; overrideId?: string },
@@ -780,6 +828,7 @@ export async function addPublicSafetyOverride(
     if (!stmt.run) throw new Error("public_safety_override_write_unavailable");
     await stmt.run();
   }
+  await removePublicSafetyOverrideScopeFromMapSurfaces(db, target);
   const batch = await reevaluatePublicSafetyOverrideTarget(db, target, refreshFn, options);
   return { ...batch, overrideId, created };
 }

@@ -252,7 +252,7 @@ test("a place override over the route is bounded by limit and the reevaluate rou
   const overrideId = addedBody.override?.id ?? "";
   assert.equal(isPublic("obs-p1-a"), false);
   assert.equal(isPublic("obs-p1-b"), false);
-  assert.equal(isPublic("obs-p1-c"), true);
+  assert.equal(isPublic("obs-p1-c"), false);
 
   const rest = await post(`/${overrideId}/reevaluate`, { limit: 2, cursor: addedBody.reevaluation?.nextCursor }, adminCookie);
   const restBody = await rest.json() as OverrideResponse;
