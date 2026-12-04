@@ -162,8 +162,9 @@ test("PR2: new record defaults to public with readmodel row, CC0/CC-BY licenses,
   assert.equal(obs?.visibility, "public");
   const rm = obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("pr2-new-public") as { observation_id: string } | undefined;
   assert.equal(rm?.observation_id, "pr2-new-public");
-  const rights = obsSqlite.prepare("SELECT dataset_license, media_license, research_use_consent, enterprise_report_consent, external_export_allowed FROM observation_data_rights WHERE visit_id = ?").get("pr2-new-public") as Record<string, unknown> | undefined;
+  const rights = obsSqlite.prepare("SELECT record_consent, dataset_license, media_license, research_use_consent, enterprise_report_consent, external_export_allowed FROM observation_data_rights WHERE visit_id = ?").get("pr2-new-public") as Record<string, unknown> | undefined;
   assert.equal(rights?.dataset_license, "CC0-1.0");
+  assert.equal(rights?.record_consent, "public_summary");
   assert.equal(rights?.media_license, "CC-BY-4.0");
   assert.equal(rights?.research_use_consent, "none");
   assert.equal(rights?.enterprise_report_consent, "none");
@@ -181,8 +182,9 @@ test("PR2: new record defaults to public with readmodel row, CC0/CC-BY licenses,
   assert.equal(existingObs?.visibility, "private");
   const existingRm = obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("existing-priv");
   assert.equal(existingRm, undefined);
-  const existingRights = obsSqlite.prepare("SELECT dataset_license, media_license FROM observation_data_rights WHERE visit_id = ?").get("existing-priv") as { dataset_license: string | null; media_license: string | null } | undefined;
+  const existingRights = obsSqlite.prepare("SELECT record_consent, dataset_license, media_license FROM observation_data_rights WHERE visit_id = ?").get("existing-priv") as { record_consent: string; dataset_license: string | null; media_license: string | null } | undefined;
   assert.equal(existingRights?.dataset_license, null);
+  assert.equal(existingRights?.record_consent, "private");
   assert.equal(existingRights?.media_license, null);
 });
 
@@ -271,8 +273,9 @@ test("PR2: locationUnset stays visibility private and publicOutcome 'private'", 
   const obs = obsSqlite.prepare("SELECT visibility FROM observations WHERE observation_id = ?").get("pr2-no-loc") as { visibility: string } | undefined;
   assert.equal(obs?.visibility, "private");
   assert.equal(obsSqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("pr2-no-loc"), undefined);
-  const rights = obsSqlite.prepare("SELECT dataset_license, media_license FROM observation_data_rights WHERE visit_id = ?").get("pr2-no-loc") as { dataset_license: string | null; media_license: string | null } | undefined;
+  const rights = obsSqlite.prepare("SELECT record_consent, dataset_license, media_license FROM observation_data_rights WHERE visit_id = ?").get("pr2-no-loc") as { record_consent: string; dataset_license: string | null; media_license: string | null } | undefined;
   assert.equal(rights?.dataset_license, null);
+  assert.equal(rights?.record_consent, "private");
   assert.equal(rights?.media_license, null);
 });
 
