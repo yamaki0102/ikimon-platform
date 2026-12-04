@@ -343,6 +343,117 @@ async function extractHcf(html: string, sourceId: string, fetchedAt: string): Pr
   return facts;
 }
 
+const ASAHIDENSO_URL = "https://recruit.ad-asahidenso.co.jp/guide/";
+
+async function extractAsahidenso(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const heading = textOf(html, /<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const year = heading ? /(\d{4})年/u.exec(heading)?.[1] : undefined;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const re = /<div[^>]*class=["'][^"']*cms_text[^"']*["'][^>]*>\s*<h4[^>]*>([\s\S]*?)<\/h4>\s*<table[^>]*>([\s\S]*?)<\/table>/gi;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    const role = stripTags(m[1]!);
+    const table = m[2]!;
+    const location = labeledValue(table, "勤務地");
+    if (!role || !includeHamamatsu(location) || seen.has(role)) continue;
+    seen.add(role);
+    const ref = `${pathOf(ASAHIDENSO_URL, ASAHIDENSO_URL)}#${role}`;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: ref, url: ASAHIDENSO_URL,
+      title: year ? `${role}（新卒採用・${year}年卒業）` : role,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "朝日電装株式会社", venue_address: location, lat: null, lng: null,
+      organizer_name: "朝日電装株式会社", category: labeledValue(table, "募集職種"), employment_type: "新卒採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const HAMAMATSU_IWATA_URL = "https://hamamatsu-iwata-recruit.jp/recruit/outline/";
+
+async function extractHamamatsuIwata(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const item = (label: string): string | null => {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`<p[^>]*class=["'][^"']*outlineList__item__title[^"']*["'][^>]*>\\s*${escaped}\\s*</p>\\s*<p[^>]*class=["'][^"']*outlineList__item__text[^"']*["'][^>]*>([\\s\\S]*?)</p>`, "i");
+    const m = re.exec(html);
+    return m?.[1] ? decodeEntities(m[1]) : null;
+  };
+  const location = item("勤務地");
+  const rolesRaw = item("職種");
+  if (!includeHamamatsu(location ? stripTags(location) : null) || !rolesRaw) return [];
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const chunk of rolesRaw.split(/<br\s*\/?>/i)) {
+    const role = stripTags(chunk);
+    if (!role || seen.has(role)) continue;
+    seen.add(role);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(HAMAMATSU_IWATA_URL, HAMAMATSU_IWATA_URL)}#${role}`, url: HAMAMATSU_IWATA_URL,
+      title: `${role}（新卒採用）`, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "浜松いわた信用金庫", venue_address: stripTags(location!), lat: null, lng: null,
+      organizer_name: "浜松いわた信用金庫", category: role, employment_type: "新卒採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SEKISUI_HEIM_URL = "https://sekisuiheim.saiyo.jp/tokai/recruit/";
+
+async function extractSekisuiHeim(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const location = textOf(html, /<dt[^>]*class=["'][^"']*info_item_ttl[^"']*["'][^>]*>\s*<span>\s*勤務地\s*<\/span>\s*<\/dt>\s*<dd[^>]*class=["'][^"']*info_item_contents[^"']*["'][^>]*>([\s\S]*?)<\/dd>/i);
+  if (!location || !location.includes("浜松")) return [];
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const re = /<li[^>]*class=["'][^"']*job_item[^"']*["'][^>]*data-job=["']([^"']+)["']/gi;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    const role = decodeEntities(m[1]!).trim();
+    if (!role || seen.has(role)) continue;
+    seen.add(role);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(SEKISUI_HEIM_URL, SEKISUI_HEIM_URL)}#${role}`, url: SEKISUI_HEIM_URL,
+      title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "セキスイハイム東海株式会社", venue_address: "静岡県浜松市", lat: null, lng: null,
+      organizer_name: "セキスイハイム東海株式会社", category: role, employment_type: "正社員",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SHUNKADO_URL = "https://hr-hacker.com/shunkado/job-offers";
+const SHUNKADO_ORIGIN = "https://hr-hacker.com";
+
+async function extractShunkado(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const chunk of html.split(/<div[^>]*class=["'][^"']*joboffers-index-card[^"']*["'][^>]*>/i).slice(1)) {
+    const title = textOf(chunk, /<h3[^>]*>([\s\S]*?)<\/h3>/i);
+    const id = attr(chunk, /<a[^>]*href=["'][^"']*\/job-offers\/show\/(\d+)["']/i);
+    const location = textOf(chunk, /\[勤務地\]([\s\S]*?)<\/li>/i);
+    if (!title || !id || seen.has(id) || !includeHamamatsu(location)) continue;
+    seen.add(id);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: id, url: `${SHUNKADO_ORIGIN}/shunkado/job-offers/show/${id}`,
+      title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "春華堂", venue_address: location, lat: null, lng: null,
+      organizer_name: "有限会社春華堂", category: textOf(chunk, /\[職種\]([\s\S]*?)<\/li>/i),
+      employment_type: textOf(chunk, /\[雇用形態\]([\s\S]*?)<\/li>/i), pay_text: textOf(chunk, /\[給与\]([\s\S]*?)<\/li>/i),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const jsonLdJobsInHamamatsu = async (html: string, sourceId: string, pageUrl: string, fetchedAt: string): Promise<ExtractedFact[]> =>
+  (await extractJsonLd(html, sourceId, pageUrl, fetchedAt)).filter(f => f.kind === "job" && (f.venue_address ?? "").includes("浜松市"));
+
+const FUKUSENKAI_URL = "https://wagasyade-saiyo.jp/fukusenkai/recruitment/detail/4277974/";
+const KURETAKE_URL = "https://wagasyade-saiyo.jp/kuretakeso-hd/recruitment/detail/4261730/";
+const SUZUKAKU_URL = "https://recruit.fuerubo.com/suzukaku-recruit/job-offer/detail/1434384";
+const HMI_URL = "https://wagasyade-saiyo.jp/hmi/recruitment/detail/2156108/";
+
 export type J2Extractor = (body: string, sourceId: string, fetchedAt: string) => Promise<ExtractedFact[]>;
 
 export const J2_SOURCE_ADAPTERS: Record<string, { url: string; extract: J2Extractor }> = {
@@ -358,4 +469,12 @@ export const J2_SOURCE_ADAPTERS: Record<string, { url: string; extract: J2Extrac
   "J2-14": { url: JRC_URL, extract: extractJrc },
   "J2-15": { url: SYAKYOU_URL, extract: extractSyakyou },
   "J2-16": { url: HCF_URL, extract: extractHcf },
+  "J2-102": { url: ASAHIDENSO_URL, extract: extractAsahidenso },
+  "J2-112": { url: SHUNKADO_URL, extract: extractShunkado },
+  "J2-117": { url: FUKUSENKAI_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, FUKUSENKAI_URL, fetchedAt) },
+  "J2-122": { url: KURETAKE_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, KURETAKE_URL, fetchedAt) },
+  "J2-123": { url: SUZUKAKU_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, SUZUKAKU_URL, fetchedAt) },
+  "J2-148": { url: HAMAMATSU_IWATA_URL, extract: extractHamamatsuIwata },
+  "J2-156": { url: SEKISUI_HEIM_URL, extract: extractSekisuiHeim },
+  "J2-185": { url: HMI_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, HMI_URL, fetchedAt) },
 };
