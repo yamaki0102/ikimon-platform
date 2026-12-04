@@ -76,7 +76,7 @@ export async function extractJsonLd(html: string, sourceId: string, baseUrl: str
   const jobs: Obj[] = [];
   const re = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   for (let m = re.exec(html); m; m = re.exec(html)) {
-    try { collect(JSON.parse(m[1]!.trim()), events, jobs); } catch { continue; }
+    try { collect(JSON.parse(m[1]!.trim().replace(/[\u0000-\u001f]+/g, " ")), events, jobs); } catch { continue; }
   }
   const facts: ExtractedFact[] = [];
   const seen = new Set<string>();
