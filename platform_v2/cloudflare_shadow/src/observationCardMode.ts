@@ -67,6 +67,40 @@ const AREA_SLOTS: Record<string, GeminiEnvironmentEvidence["cues"][number]["slot
   human_influence_candidates: "human_influence",
   moisture_regime_candidates: "moisture",
   management_hint_candidates: "management_signs",
+  substrate_candidates: "substrate",
+};
+type AreaField = Exclude<keyof GeminiEnvironmentEvidence["fields"], "place_type">;
+const AREA_FIELD_TERMS: Record<AreaField, { keys: string[]; terms: Array<[string, string]> }> = {
+  surrounding_cover: {
+    keys: ["vegetation_structure_candidates", "succession_stage_candidates"],
+    terms: [["低い草", "low_grass"], ["草地", "low_grass"], ["草原", "low_grass"], ["樹木", "trees_shrubs"], ["低木", "trees_shrubs"], ["林", "trees_shrubs"], ["森", "trees_shrubs"], ["木", "trees_shrubs"], ["裸地", "bare_ground"], ["畝", "bare_ground"], ["耕作地", "bare_ground"], ["畑", "bare_ground"], ["水面", "water"], ["池", "water"], ["川", "water"], ["湖", "water"], ["雪", "snow"], ["舗装", "built_surface"], ["構造物", "built_surface"], ["コンクリート", "built_surface"]],
+  },
+  environment_condition: {
+    keys: ["moisture_regime_candidates"],
+    terms: [["湿", "wet"], ["乾", "open_dry"], ["流れ", "flowing"], ["日陰", "shaded"], ["陰", "shaded"], ["日当", "sunny"], ["風", "windy"]],
+  },
+  human_change: {
+    keys: ["human_influence_candidates", "management_hint_candidates"],
+    terms: [["草刈り", "mowing"], ["踏", "trampling"], ["植栽", "planting"], ["管理", "planting"], ["造成", "construction"], ["工事", "construction"], ["放流", "release"], ["放逐", "release"], ["変化なし", "none_visible"], ["目立つ変化はな", "none_visible"]],
+  },
+  contact_surface: {
+    keys: ["substrate_candidates"],
+    terms: [["土・礫", "soil_gravel_litter"], ["礫", "soil_gravel_litter"], ["土", "soil"], ["植物", "plant"], ["水面", "water"], ["水中", "water"], ["岩", "rock"], ["石", "rock"], ["人工", "artificial"]],
+  },
+};
+const areaFieldChoice = <K extends AreaField>(area: Json, field: K): GeminiEnvironmentEvidence["fields"][K] => {
+  const { keys, terms } = AREA_FIELD_TERMS[field];
+  const candidates = keys.flatMap((key) => objects(area[key]))
+    .filter((c) => str(c.label, 120) && (Number(c.confidence) || 0) >= 0.5)
+    .sort((a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0));
+  const picked: string[] = [];
+  for (const c of candidates) {
+    const label = str(c.label, 120);
+    const choice = terms.find(([keyword]) => label.includes(keyword))?.[1];
+    if (choice && !picked.includes(choice)) picked.push(choice);
+    if (picked.length >= 2) break;
+  }
+  return (picked.length ? picked.join(",") : "unknown") as GeminiEnvironmentEvidence["fields"][K];
 };
 const PLACE_TYPES: Record<string, GeminiEnvironmentEvidence["fields"]["place_type"]> = {
   落葉広葉樹林: "woodland", 常緑広葉樹林: "woodland", "スギ・ヒノキ人工林": "woodland", 竹林: "woodland", 社寺林: "woodland",
@@ -405,7 +439,13 @@ export function buildCardMergedObservation(id: Json, subjects: Json[], cards: Ar
     detectionState: candidates.length > 0 ? "detected" : "not_detected",
     environment: {
       assessment_state: cues.length > 0 ? "informative" : "not_informative",
-      fields: { place_type: PLACE_TYPES[str(id.habitat_type)] ?? "unknown", contact_surface: "unknown", surrounding_cover: "unknown", environment_condition: "unknown", human_change: "unknown" },
+      fields: {
+        place_type: PLACE_TYPES[str(id.habitat_type)] ?? "unknown",
+        contact_surface: areaFieldChoice(area, "contact_surface"),
+        surrounding_cover: areaFieldChoice(area, "surrounding_cover"),
+        environment_condition: areaFieldChoice(area, "environment_condition"),
+        human_change: areaFieldChoice(area, "human_change"),
+      },
       cues,
       uncertain_cues: [],
       photos: parseGeminiPhotoReadings(id.photos),
