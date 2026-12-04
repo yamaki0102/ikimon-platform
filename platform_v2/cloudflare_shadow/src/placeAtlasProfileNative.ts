@@ -631,8 +631,8 @@ async function loadExcludedPlaceMembershipRecordIds(
            ON rights.visit_id = v.visit_id
         WHERE m.place_id = ?
           AND (
-            m.membership_state <> 'confirmed'
-            OR m.removed_at IS NOT NULL
+            m.removed_at IS NOT NULL
+            OR m.reviewed_state = 'rejected'
             OR COALESCE(v.public_visibility, 'private') <> 'public'
             OR rights.visit_id IS NULL
             OR rights.withdrawal_status <> 'active'

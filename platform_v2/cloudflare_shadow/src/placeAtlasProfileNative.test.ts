@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import {
   loadCloudflarePlaceAtlasProfile,
   loadOwnerPlaceRecordSummary,
@@ -24,6 +25,7 @@ type FixtureData = {
   themes?: Array<Record<string, unknown>>;
   membershipRecords?: Array<Record<string, unknown>>;
   excludedMembershipRecordIds?: Array<Record<string, unknown>>;
+  membershipLedger?: DatabaseSync;
   registeredPlace?: Record<string, unknown> | null;
   placeBoundary?: Record<string, unknown> | null;
   placeAliases?: Array<Record<string, unknown>>;
@@ -102,12 +104,18 @@ class FixtureStatement implements PlaceAtlasD1PreparedStatement {
       };
     }
     if (this.query.includes("SELECT DISTINCT m.record_id") && this.query.includes("record_place_memberships")) {
-      assert.match(this.query, /membership_state <> 'confirmed'/);
+      assert.doesNotMatch(this.query, /membership_state/);
       assert.match(this.query, /removed_at IS NOT NULL/);
+      assert.match(this.query, /reviewed_state = 'rejected'/);
       assert.match(this.query, /LEFT JOIN observation_data_rights/);
       assert.match(this.query, /rights\.visit_id IS NULL/);
       assert.match(this.query, /rights\.withdrawal_status <> 'active'/);
       assert.match(this.query, /public_visibility[^]*<> 'public'/);
+      if (this.data.membershipLedger) {
+        return {
+          results: this.data.membershipLedger.prepare(this.query).all(...this.values) as T[],
+        };
+      }
       return {
         results: (this.data.excludedMembershipRecordIds ?? []) as T[],
       };
@@ -1580,6 +1588,63 @@ test("place list excludes records the place page body excludes", async () => {
   assert.ok(!after.photos.some((photo) => photo.observationId.includes("historic-1")));
   assert.equal(after.records.length, full.records.length - 1);
 });
+
+function membershipLedger(row: {
+  membershipState: string;
+  reviewedState: string;
+  removedAt: string | null;
+}): DatabaseSync {
+  const ledger = new DatabaseSync(":memory:");
+  ledger.exec(`
+    CREATE TABLE record_place_memberships (
+      record_id TEXT NOT NULL,
+      place_id TEXT NOT NULL,
+      membership_state TEXT NOT NULL,
+      reviewed_state TEXT NOT NULL,
+      removed_at TEXT
+    );
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, public_visibility TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
+    INSERT INTO production_import_visits VALUES ('record-2', 'public');
+    INSERT INTO observation_data_rights VALUES ('record-2', 'active', 'public_summary');
+  `);
+  ledger.prepare("INSERT INTO record_place_memberships VALUES ('record-2', 'plc_list', ?, ?, ?)")
+    .run(row.membershipState, row.reviewedState, row.removedAt);
+  return ledger;
+}
+
+for (const { name, row, visible } of [
+  {
+    name: "an unreviewed candidate keeps the record in the place set",
+    row: { membershipState: "candidate", reviewedState: "unreviewed", removedAt: null },
+    visible: true,
+  },
+  {
+    name: "a rejected membership removes the record from the place set",
+    row: { membershipState: "candidate", reviewedState: "rejected", removedAt: null },
+    visible: false,
+  },
+  {
+    name: "a removed membership removes the record from the place set",
+    row: { membershipState: "candidate", reviewedState: "unreviewed", removedAt: "2026-07-22T00:00:00Z" },
+    visible: false,
+  },
+]) {
+  test(name, async () => {
+    const fixtures = registeredListFixtures();
+    fixtures.membershipLedger = membershipLedger(row);
+    const db = new FixtureDb(fixtures);
+    const list = await loadPlacePublicRecordsAndPhotos(db, "plc_list");
+    assert.equal(list.records.some((record) => record.observationId.includes("record-2")), visible);
+    const profile = await loadCloudflarePlaceAtlasProfile({
+      db,
+      placeRef: { kind: "registered_place", placeId: "plc_list" },
+      generatedAt: "2026-07-23T00:00:00Z",
+    });
+    assert.ok(profile);
+    assert.equal(profile.recentRecords.some((record) => record.recordId === "record-2"), visible);
+  });
+}
 
 test("place list paging reaches every record and photo exactly once", async () => {
   const db = new FixtureDb(registeredListFixtures());
