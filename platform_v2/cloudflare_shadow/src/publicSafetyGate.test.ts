@@ -1046,6 +1046,29 @@ test("adding a name_key override removes published records at once, lifting rest
   await assert.rejects(() => addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", reason: " ", createdBy: "admin-1" }));
 });
 
+test("recording an override clears the whole scope from the map surfaces before the batch finishes", async () => {
+  const { sqlite, env, seedPlaced } = createStep3SurfaceEnv();
+  seedPlaced("obs-m1", "スズメ");
+  seedPlaced("obs-m2", "スズメ");
+  seedPlaced("obs-m3", "スズメ");
+  seedPlaced("obs-keep", "ヒヨドリ");
+  for (const id of ["obs-m1", "obs-m2", "obs-m3", "obs-keep"]) await refreshPublicReadmodel(id, env);
+  const snapshotCount = (id: string) =>
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM public_map_snapshot_records_v1 WHERE visit_id = ?").get(id) as { n: number }).n;
+  for (const id of ["obs-m1", "obs-m2", "obs-m3", "obs-keep"]) assert.equal(snapshotCount(id), 1);
+
+  const added = await addPublicSafetyOverrideAndReevaluate(env, { targetType: "name_key", targetKey: "スズメ", reason: "採取の報告", createdBy: "admin-1" }, { limit: 1 });
+  assert.equal(added.processed, 1);
+  assert.equal(added.remaining, 2);
+  for (const id of ["obs-m1", "obs-m2", "obs-m3"]) {
+    assert.equal(readmodelRow(sqlite, id), undefined);
+    assert.equal(snapshotCount(id), 0);
+  }
+  assert.ok(readmodelRow(sqlite, "obs-keep"));
+  assert.equal(snapshotCount("obs-keep"), 1);
+  assert.deepEqual((await queryPublicMapRows(env)).map((r) => r.observation_id), ["obs-keep"]);
+});
+
 test("a place override re-evaluates only that place in bounded batches and reports what remains", async () => {
   const { sqlite, env, db, seedPlaced } = createStep3SurfaceEnv();
   seedPlaced("obs-p1-a", "スズメ", "plc-1");
@@ -1061,7 +1084,7 @@ test("a place override re-evaluates only that place in bounded batches and repor
   assert.equal(first.nextCursor, "obs-p1-b");
   assert.equal(readmodelRow(sqlite, "obs-p1-a"), undefined);
   assert.equal(readmodelRow(sqlite, "obs-p1-b"), undefined);
-  assert.ok(readmodelRow(sqlite, "obs-p1-c"));
+  assert.equal(readmodelRow(sqlite, "obs-p1-c"), undefined);
 
   const refresh = (id: string) => refreshPublicReadmodel(id, env);
   const second = await reevaluatePublicSafetyOverrideTarget(db, { targetType: "place", targetKey: "plc-1" }, refresh, { limit: 2, cursor: first.nextCursor });

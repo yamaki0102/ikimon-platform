@@ -342,7 +342,7 @@ import { handleJourneySession, journeyReadOnlyGuard, JOURNEY_PATH, isReadOnlyPri
 import { getSavedItem, handleSavedItemsRequest, listSavedItems, savedRecordStates, type SavedItem } from "./savedItems";
 import { isBrowserRunEphemeralStagingAccount } from "./browserRunStagingAccountNative";
 import { normalizeSafePublicAreaLabelCandidate, publicSafetyDecisionForContext, publicStreamAllowsLocationPrecision, resolveSafePublicAreaLabel, type PublicSafetyContextRow } from "./publicAreaLabel";
-import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, reevaluatePublicSafetyOverrideTarget, resolvePublicLocationPolicyVersion, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
+import { PUBLIC_MEDIA_WITHHELD_ASSET_COUNT, addPublicSafetyOverride, applyCoarsenedPublicCell, backfillPublicSafetyGateBatch, coarsenPublicAreaLabelForSafety, generalizationForPublishedCell, liftPublicSafetyOverride, markPublicSafetyGateEvaluated, publicMediaNotWithheldSql, reevaluatePublicSafetyOverrideTarget, removePublicSafetyOverrideScopeFromMapSurfaces, resolvePublicLocationPolicyVersion, resolvePublicSafetyGateForObservation, type PublicSafetyGateDb, type PublicSafetyGeneralization, type PublicSafetyOverrideBatchOptions, type PublicSafetyOverrideTarget } from "./publicSafetyGate";
 import { disclosePublicLocation, publicDateJst, type PublicLocationDisclosure } from "./recordPublicLocation";
 import { addDisplayRotation, exifCorrectionRotation, normalizeDisplayRotation, planDerivativeOrientation, readJpegDimensions, readJpegExifOrientation, type DisplayRotation } from "./imageOrientation";
 import { backfillRecordHealthGaps, listRecordHealthHistory, runRecordHealthCheck } from "./recordHealthCheck";
@@ -35515,6 +35515,12 @@ async function reevaluatePublicSafetyOverrideAdmin(request: Request, rawOverride
   const options = publicSafetyOverrideBatchOptionsFromBody(await readPublicSafetyOverrideAdminBody(request, false));
   return runPublicSafetyOverrideAdminAction(async () => {
     const row = await loadPublicSafetyOverrideAdminRow(env, decodePublicSafetyOverrideIdParam(rawOverrideId));
+    if (row.lifted_at === null) {
+      await removePublicSafetyOverrideScopeFromMapSurfaces(
+        env.OBS_DB as unknown as PublicSafetyGateDb,
+        { targetType: row.target_type as PublicSafetyOverrideTarget["targetType"], targetKey: row.target_key }
+      );
+    }
     const result = await reevaluatePublicSafetyOverrideTarget(
       env.OBS_DB as unknown as PublicSafetyGateDb,
       { targetType: row.target_type as PublicSafetyOverrideTarget["targetType"], targetKey: row.target_key },
