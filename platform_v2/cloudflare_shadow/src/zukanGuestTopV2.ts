@@ -118,7 +118,7 @@ export const GUEST_TOP_V2_CSS = `
     .zg2-hero{display:grid;gap:18px;padding-top:20px}
     .zg2-hero-copy{display:grid;gap:12px;align-content:center}
     .zg2 .zg2-hero h1{font-size:30px;line-height:1.4;font-weight:800;letter-spacing:.01em}.zg2 .zg2-hero h1 span{display:inline-block}
-    .zg2-lead{font-size:16px;line-height:1.7}
+    .zg2-lead{font-size:16px;line-height:1.7;text-wrap:balance}
     .zg2-cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:4px}
     .zg2-cta>a{flex:1 1 auto;min-width:120px;padding:0 14px;white-space:nowrap}
     .zg2-note{font-size:14px;color:var(--muted)}
