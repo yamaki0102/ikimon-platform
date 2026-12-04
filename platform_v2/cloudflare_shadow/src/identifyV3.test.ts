@@ -27,7 +27,7 @@ import {
   type IdentifyFeedCandidateInput,
   type IdentifySkillDeclaration,
 } from "./identifyV3Domain";
-import { renderIdentifyV3Page } from "./identifyV3";
+import { handleIdentifyV3ApiRequest, renderIdentifyV3Page } from "./identifyV3";
 
 function findChromiumExecutable(): string | null {
   for (const c of [
@@ -40,6 +40,22 @@ function findChromiumExecutable(): string | null {
   }
   return null;
 }
+
+test("split-rules operator gate admits read-only principals and rejects an ordinary member", async () => {
+  const status = async (userId: string) => {
+    const url = new URL("https://zukan.earth/api/v1/identify-v3/split-rules");
+    const request = new Request(url, {
+      method: "POST",
+      headers: { origin: url.origin, "content-type": "application/json" },
+      body: JSON.stringify({ reviewerApproved: true }),
+    });
+    const response = await handleIdentifyV3ApiRequest(request, url, {} as Env, { userId, displayName: userId, roleName: "member", banned: false }, true);
+    return response?.status;
+  };
+  assert.equal(await status("u-mem"), 403);
+  assert.equal(await status("user_journey_synthetic"), 200);
+  assert.equal(await status("user_acceptance_verifier"), 200);
+});
 
 test("IDENTIFY_V3_ENABLED flag defaults to off in staging and production", () => {
   assert.equal(identifyV3Flag.flag, "IDENTIFY_V3_ENABLED");

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import worker from "./index";
+import { handleListPlaceV4CorrectionProposals } from "./placeV4CorrectionProposals";
 
 function applySqlDir(db: DatabaseSync, dir: string) {
   for (const name of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
@@ -187,6 +188,28 @@ function postReq(placeId: string, body: unknown, cookie?: string, origin = "http
     body: JSON.stringify(body),
   });
 }
+
+test("read-only principals list every proposal for a place; an ordinary non-manager sees only their own", async () => {
+  const h = createHarness();
+  const created = await worker.fetch(
+    postReq("plc_ownerless", { proposalType: "typo", proposedPayload: { proposedValue: "青空公園" }, evidence: { kind: "on_site", note: "現地看板を確認" } }, h.visitorCookie),
+    h.envWithV4,
+  );
+  assert.equal(created.status, 202);
+  const listed = async (userId: string) => {
+    const response = await handleListPlaceV4CorrectionProposals(
+      "plc_ownerless",
+      new URL("https://zukan.earth/api/v1/places/plc_ownerless/correction-proposals"),
+      { userId },
+      h.envWithV4,
+    );
+    assert.equal(response.status, 200);
+    return (await response.json() as { proposals: unknown[] }).proposals.length;
+  };
+  assert.equal(await listed("user_third_1"), 0);
+  assert.equal(await listed("user_journey_synthetic"), 1);
+  assert.equal(await listed("user_acceptance_verifier"), 1);
+});
 
 test("auth, CSRF, and feature flag boundary: unauthenticated=401, flag-off/non-allowlisted=404, cross-origin=403", async () => {
   const h = createHarness();

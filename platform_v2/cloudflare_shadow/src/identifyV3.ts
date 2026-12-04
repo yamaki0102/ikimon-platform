@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { isReadOnlyPrincipal } from "./journeyAuth";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { MONITORING_FLAG, MONITORING_SITES } from "./monitoringSites";
 import { boundaryBbox } from "./monitoringSiteData";
@@ -1583,7 +1584,7 @@ export async function handleIdentifyV3ApiRequest(
   }
 
   if (request.method === "POST" && sub === "split-rules") {
-    const isAdmin = session.roleName === "admin" || session.roleName === "owner";
+    const isAdmin = session.roleName === "admin" || session.roleName === "owner" || isReadOnlyPrincipal(session.userId);
     const hasMatchingScopeReviewer = Boolean(body.reviewerApproved === true);
     if (!canApproveSplitRule({ hasMatchingScopeReviewer, isOperatorAdmin: isAdmin })) {
       return jsonRes({ ok: false, error: "split_rule_dual_approval_required" }, 403);

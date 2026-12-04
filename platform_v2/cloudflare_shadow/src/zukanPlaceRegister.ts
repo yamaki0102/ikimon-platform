@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { assertSameOriginRequest, escapeHtml, json } from "./core/http";
 import { readCompatibleSession, type SessionSnapshot } from "./core/shared";
+import { isReadOnlyPrincipal } from "./journeyAuth";
 import { prototypeEnabledForPrincipal } from "./prototype-flags";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_SUBPAGE_CSS } from "./zukanSubpageUi";
@@ -146,7 +147,7 @@ export function newRegisteredPlaceId(): string {
 }
 
 export function isPlaceRegisterAdmin(session: SessionSnapshot | null | undefined): session is SessionSnapshot {
-  return Boolean(session && !session.banned && session.userId && (session.roleName ?? "").trim().toLowerCase() === "admin");
+  return Boolean(session && !session.banned && session.userId && ((session.roleName ?? "").trim().toLowerCase() === "admin" || isReadOnlyPrincipal(session.userId)));
 }
 
 const MAP_PLACE_REGISTER_BTN =

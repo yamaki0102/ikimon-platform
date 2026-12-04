@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createHmac, randomBytes, createHash } from "node:crypto";
 import * as bcryptModule from "bcryptjs";
 const bcrypt = ((bcryptModule as unknown as { default?: typeof bcryptModule }).default ?? bcryptModule) as typeof bcryptModule;
-import { worker } from "./index";
+import { assertObservationOwnedByUser, worker } from "./index";
 import { handleJourneySession, journeyReadOnlyGuard, ACCEPTANCE_DISPLAY_NAME, ACCEPTANCE_EMAIL, ACCEPTANCE_IDENTITY, ACCEPTANCE_USER_ID, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
 
 const secret = randomBytes(32).toString("base64url");
@@ -407,6 +407,28 @@ test("revoke SQL kills issued acceptance cookies and blocks new mints", async t 
   const page = await worker.fetch(new Request("https://zukan.earth/library", { headers: { cookie } }), env);
   assert.ok(!(await page.text()).includes(ACCEPTANCE_DISPLAY_NAME));
   assert.equal((await worker.fetch(signed(acceptanceOptions), env)).status, 403);
+});
+
+test("read-only principals pass the specialist admin read gate; an ordinary Observer does not", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  Object.assign(env, { OBS_DB: { prepare: () => ({ async all() { return { results: [] }; } }) } });
+  const audit = (cookie: string) => worker.fetch(new Request("https://zukan.earth/api/v1/specialist/authorities/audit", { headers: { cookie } }), env);
+  let cookie = "";
+  for (const options of [{}, acceptanceOptions]) {
+    cookie = (await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+    assert.equal((await audit(cookie)).status, 200);
+  }
+  sqlite.exec("UPDATE auth_sessions SET user_id='ordinary-user'");
+  const denied = await audit(cookie);
+  assert.equal(denied.status, 403);
+  assert.match(await denied.text(), /specialist_admin_required/);
+});
+
+test("read-only principals pass the observation ownership gate; a non-owner still fails", async () => {
+  const env = { OBS_DB: { prepare: () => ({ bind: () => ({ async first() { return { draft_id: "d", owner_user_id: "owner-user" }; } }) }) } } as unknown as Parameters<typeof assertObservationOwnedByUser>[2];
+  for (const userId of [JOURNEY_USER_ID, ACCEPTANCE_USER_ID, "owner-user"]) await assertObservationOwnedByUser("obs", userId, env);
+  await assert.rejects(assertObservationOwnedByUser("obs", "ordinary-user", env), /forbidden/);
 });
 
 test("signature for journey-synthetic cannot be replayed under the acceptance identity", async t => {
