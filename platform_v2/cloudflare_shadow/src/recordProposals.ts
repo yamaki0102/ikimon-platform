@@ -459,7 +459,7 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
   ).bind(recordId).all<Record<string, unknown>>()).results;
   const revisionRows = (await db.prepare(
     `SELECT r.revision_id, r.item_id, r.seq, r.action, r.actor_kind, r.actor_id, r.value_code, r.value_json, r.reverts_revision_id, r.reason_code, r.created_at,
-            (v.revision_id IS NOT NULL) AS voided
+            (v.revision_id IS NOT NULL) AS voided, v.reason AS void_reason
        FROM record_reading_revisions r JOIN record_reading_items i ON i.item_id = r.item_id
        LEFT JOIN record_reading_revision_voids v ON v.revision_id = r.revision_id
       WHERE i.record_runtime = 'cloudflare_d1' AND i.record_id = ? ORDER BY r.item_id, r.seq`,
@@ -496,7 +496,7 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
           labelJa: kind === "feature" ? (code ? featureLabelJa(code) : null) : kind === "place_field" && isPlaceSlot(slot) && code ? placeLabelJa(slot, code) : null,
           name: typeof valueJson.name === "string" ? valueJson.name : null,
           reasonCode: str(revision.reason_code), revertsRevisionId: str(revision.reverts_revision_id),
-          voided: num(revision.voided) === 1, suspendedProposer: Boolean(actorId && suspended.has(actorId)), createdAt: str(revision.created_at),
+          voided: num(revision.voided) === 1, voidReason: str(revision.void_reason), suspendedProposer: Boolean(actorId && suspended.has(actorId)), createdAt: str(revision.created_at),
         };
       }),
     };
