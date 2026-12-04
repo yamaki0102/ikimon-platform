@@ -1377,7 +1377,7 @@ export const GLOBAL_RECORD_SHEET_STYLES = `
       line-height: 1.5;
       font-weight: 850;
     }
-    .global-record-memo { display: grid; gap: 4px; color: #55615A; font-size: 13px; font-weight: 850; }
+    .global-record-memo { display: grid; gap: 4px; color: #55615A; font-size: 14px; font-weight: 850; }
     .global-record-memo textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(15,23,42,.16); background: #fff; color: #17211B; font: inherit; font-size: 16px; font-weight: 600; resize: vertical; }
     .global-record-memo-voice { justify-self: start; min-height: 44px; padding: 7px 14px; border-radius: 999px; border: 1px solid #143F2E; background: #fff; color: #143F2E; font-size: 14px; font-weight: 950; white-space: nowrap; cursor: pointer; }
     .global-record-memo-voice[hidden] { display: none; }

@@ -41186,8 +41186,12 @@ async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): 
     ).bind(session.userId).first<{ total: number | null; public_total: number | null }>();
     observationCount = toSafeCount(counts?.total);
     publicObservationCount = toSafeCount(counts?.public_total);
-  } catch {
-    // Ignore when observation tables are absent in minimal test fixtures
+  } catch (error) {
+    // A database without the observations table holds no records; every other failure must surface.
+    if (!(error instanceof Error && /no such table: observations\b/i.test(error.message))) {
+      console.error(JSON.stringify({ event: "account_withdraw_preview_failed", error: String(error) }));
+      return json({ ok: false, error: "withdraw_preview_failed" }, 500, { "cache-control": "no-store" });
+    }
   }
 
   return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
@@ -41223,17 +41227,21 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
       const rows = ownRows.results ?? [];
       for (const row of rows) {
         if (!row.observation_id) continue;
-        const hidden = await applyEmergencyHide(row.observation_id, env).then(() => true, () => false);
-        await env.OBS_DB.prepare(
-          "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?"
-        ).bind(row.observation_id).run().catch(() => {});
-        if (hidden) hiddenObservationCount += 1;
+        await applyEmergencyHide(row.observation_id, env);
+        hiddenObservationCount += 1;
       }
       if (rows.length < ACCOUNT_WITHDRAW_PAGE_SIZE) break;
       cursor = rows[rows.length - 1]!.observation_id;
     }
-  } catch {
-    // Ignore when observation tables are absent in minimal test fixtures
+    // Rights rows change only after every record is hidden, in one statement so they never change partially.
+    if (hiddenObservationCount > 0) {
+      await env.OBS_DB.prepare(
+        "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+      ).bind(session.userId).run();
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ event: "account_withdraw_hide_failed", error: String(error) }));
+    return json({ ok: false, error: "withdraw_hide_failed" }, 500, { "cache-control": "no-store" });
   }
 
   await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run().catch(() => {});
