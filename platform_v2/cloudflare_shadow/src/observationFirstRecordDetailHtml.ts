@@ -1067,6 +1067,36 @@ function renderPlaceFieldRows(fields: readonly RecordPagePlaceField[], copy: Obs
   return `<dl class="of-place-fields">${fields.map((field) => `<div data-place-slot="${field.slot}"><dt>${escapeHtml(labelOf(field.slot))}</dt><dd><span class="of-place-value">${escapeHtml(field.label)}</span><span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span></dd></div>`).join("")}</dl>`;
 }
 
+function renderPlaceFieldRowsEditable(
+  fields: readonly RecordPagePlaceField[],
+  environment: Record<string, string>,
+  copy: ObservationFirstRecordDetailCopy,
+  ie: InlineEditCtx,
+  sectionIndex: number,
+): string {
+  const labelOf = (slot: RecordPagePlaceField["slot"]): string => slot === "place_type" ? copy.placeTypeField : copy.environmentFields[slot];
+  const aiDraft = environment.environment_record_status === "auto_draft";
+  const rows = fields.map((field) => {
+    const fieldDef = (ie.envEdit?.fields ?? []).find((f) => f.field === field.slot);
+    if (!fieldDef) {
+      return `<div data-place-slot="${field.slot}"><dt>${escapeHtml(labelOf(field.slot))}</dt><dd><span class="of-place-value">${escapeHtml(field.label)}</span><span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span></dd></div>`;
+    }
+    const labels = environmentFieldDisplayLabels(fieldDef, environment);
+    const displayLabel = labels.length > 0 ? labels.join("、") : field.label;
+    const badge = aiDraft ? `<span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span>` : "";
+    const tap = renderInlineEdit(ie, {
+      key: `place-media-${sectionIndex}-${field.slot}`,
+      label: fieldDef.label,
+      display: `<span class="of-place-value">${escapeHtml(displayLabel)}</span>${badge}`,
+      json: { url: `/api/v1/occurrences/${encodeURIComponent(ie.recordId)}/environment-field`, kind: "environment-field", field: field.slot },
+      control: inlineEditEnvironmentField(fieldDef, environment),
+      className: "of-ie-place-media",
+    });
+    return `<div data-place-slot="${field.slot}"><dt>${escapeHtml(labelOf(field.slot))}</dt><dd>${tap}</dd></div>`;
+  }).join("");
+  return `<dl class="of-place-fields">${rows}</dl>`;
+}
+
 function renderPerMediaPlace(
   sections: readonly RecordPageMediaSection[],
   environment: Record<string, string> | null | undefined,
@@ -1080,11 +1110,17 @@ function renderPerMediaPlace(
       return fallback ? fallback.replace('<section class="of-environment" aria-labelledby="of-environment-title">', `<section class="of-environment" aria-labelledby="${id}" ${panelAttrs(index)}>`).replace('id="of-environment-title"', `id="${id}"`) : "";
     }
     const inferred = section.place.some((field) => field.state === "ai_read");
-    return `<section class="of-environment" aria-labelledby="${id}" ${panelAttrs(index)}><h2 id="${id}">${escapeHtml(copy.placeSummary)}</h2>${renderPlaceFieldRows(section.place, copy)}${inferred ? `<p class="of-ai-note">${escapeHtml(copy.aiGeneratedEnvironmentNote)}</p>` : ""}</section>`;
+    const editable = Boolean(ie?.envEdit && environment);
+    const aiDraft = environment?.environment_record_status === "auto_draft";
+    const rows = editable
+      ? renderPlaceFieldRowsEditable(section.place, environment as Record<string, string>, copy, ie as InlineEditCtx, index)
+      : renderPlaceFieldRows(section.place, copy);
+    const showNote = editable ? aiDraft && inferred : inferred;
+    return `<section class="of-environment" aria-labelledby="${id}" ${panelAttrs(index)}><h2 id="${id}">${escapeHtml(copy.placeSummary)}</h2>${rows}${showNote ? `<p class="of-ai-note">${escapeHtml(copy.aiGeneratedEnvironmentNote)}</p>` : ""}</section>`;
   }).join("");
 }
 
-const PER_MEDIA_STYLES = `.of-place-fields{display:grid;gap:8px;margin:10px 0 0}.of-place-fields>div{display:grid;grid-template-columns:minmax(0,9em) 1fr;gap:4px 12px;align-items:baseline}.of-place-fields dt{margin:0;font-size:13px;color:var(--muted)}.of-place-fields dd{margin:0;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}.of-found-time{font-size:12px;color:var(--muted)}.of-found-list li.of-has-why{display:block;padding:0}.of-found-status.is-ai{font-size:0;line-height:0}.of-found-status.is-ai::after{content:"AI";display:inline-block;font-size:11px;line-height:1;font-weight:800;letter-spacing:.06em;color:#4F5B53;background:#EEF1EC;border-radius:6px;padding:4px 7px}.of-place-fields{grid-template-columns:max-content minmax(0,1fr);column-gap:14px}.of-place-fields>div{display:contents}.of-place-fields dt{white-space:nowrap;align-self:center}.of-place-fields dd{align-self:center}.of-place-fields dd{flex-wrap:nowrap;justify-content:space-between;gap:10px}.of-place-value{flex:1;min-width:0}.of-why-row{display:flex;align-items:center;gap:12px;padding:11px 0 4px}.of-why>summary{display:block;min-height:44px;box-sizing:border-box;padding:0 0 10px;list-style:none;cursor:pointer;font-size:12.5px;line-height:1.6;color:var(--muted)}.of-why>summary::-webkit-details-marker{display:none}.of-why-peek{display:block;max-height:2.4em;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}.of-why-more,.of-why-less{display:inline-block;margin-top:2px;font-weight:700;color:#0b5cad}.of-why-less{display:none}.of-why[open]>summary .of-why-peek,.of-why[open]>summary .of-why-more{display:none}.of-why[open]>summary .of-why-less{display:inline-block}.of-why[open]>summary{padding-bottom:4px}.of-why-body{display:none}.of-why[open]>summary .of-why-body{display:block}.of-why-label{display:block;margin:2px 0;font-weight:700;color:var(--ink)}.of-why-item{display:block;position:relative;padding-left:1em}.of-why-item::before{content:"・";position:absolute;left:0}.of-why-item+.of-why-label{margin-top:8px}`;
+const PER_MEDIA_STYLES = `.of-place-fields{display:grid;gap:8px;margin:10px 0 0}.of-place-fields>div{display:grid;grid-template-columns:minmax(0,9em) 1fr;gap:4px 12px;align-items:baseline}.of-place-fields dt{margin:0;font-size:13px;color:var(--muted)}.of-place-fields dd{margin:0;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}.of-found-time{font-size:12px;color:var(--muted)}.of-found-list li.of-has-why{display:block;padding:0}.of-found-status.is-ai{font-size:0;line-height:0}.of-found-status.is-ai::after{content:"AI";display:inline-block;font-size:11px;line-height:1;font-weight:800;letter-spacing:.06em;color:#4F5B53;background:#EEF1EC;border-radius:6px;padding:4px 7px}.of-place-fields{grid-template-columns:max-content minmax(0,1fr);column-gap:14px}.of-place-fields>div{display:contents}.of-place-fields dt{white-space:nowrap;align-self:center}.of-place-fields dd{align-self:center}.of-place-fields dd{flex-wrap:nowrap;justify-content:space-between;gap:10px}.of-place-value{flex:1;min-width:0}.of-place-fields .of-ie-place-media{flex:1;min-width:0}.of-place-fields .of-ie-place-media .of-ie-tap{display:inline-flex;align-items:center;gap:8px;min-height:44px}.of-why-row{display:flex;align-items:center;gap:12px;padding:11px 0 4px}.of-why>summary{display:block;min-height:44px;box-sizing:border-box;padding:0 0 10px;list-style:none;cursor:pointer;font-size:12.5px;line-height:1.6;color:var(--muted)}.of-why>summary::-webkit-details-marker{display:none}.of-why-peek{display:block;max-height:2.4em;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}.of-why-more,.of-why-less{display:inline-block;margin-top:2px;font-weight:700;color:#0b5cad}.of-why-less{display:none}.of-why[open]>summary .of-why-peek,.of-why[open]>summary .of-why-more{display:none}.of-why[open]>summary .of-why-less{display:inline-block}.of-why[open]>summary{padding-bottom:4px}.of-why-body{display:none}.of-why[open]>summary .of-why-body{display:block}.of-why-label{display:block;margin:2px 0;font-weight:700;color:var(--ink)}.of-why-item{display:block;position:relative;padding-left:1em}.of-why-item::before{content:"・";position:absolute;left:0}.of-why-item+.of-why-label{margin-top:8px}`;
 
 function renderComparison(comparison: ObservationFirstComparisonPresentation | null | undefined, lang: ObservationRecordLang, copy: ObservationFirstRecordDetailCopy): string {
   if (!comparison?.summary.trim() || !comparison.comparedObservedLabel.trim() || !/^[A-Za-z0-9:_-]{1,180}$/u.test(comparison.comparedRecordId)) return "";

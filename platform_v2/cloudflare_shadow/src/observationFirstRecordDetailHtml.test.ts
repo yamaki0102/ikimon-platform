@@ -2353,3 +2353,33 @@ test("FB25: an owner record without a location shows the missing-place state and
   const notOwner = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, recordNoLocation: true });
   assert.doesNotMatch(notOwner, /data-of-no-location/);
 });
+
+test("per-media place rows are tappable for the owner, with the AI badge only while the environment is an AI draft", () => {
+  const reading = readingOf([
+    readingMedia("a1", { place: { ...emptyReadingPlace(), place_type: readingPlace("place_type", "urban", "まちなか"), surrounding_cover: readingPlace("surrounding_cover", "low_grass", "低い草") }, placeRead: true }),
+  ]);
+  const base = {
+    ...perMediaBase,
+    media: photoMedia("a1"),
+    recordPage: { reading, protectedRecord: false },
+    inlineEdit: true,
+    inlineEditCorrection: false,
+    inlineEditEnvironment: inlineEditEnv,
+  };
+  const ownerDetail: ObservationFirstRecordDetail = { ...detail, owner: true };
+  const draft = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "water_edge", surrounding_cover: "low_grass", environment_record_status: "auto_draft" } });
+  assert.match(draft, /data-of-ie="place-media-0-place_type"/);
+  assert.match(draft, /data-of-ie-json="environment-field" data-of-ie-field="place_type"/);
+  assert.match(draft, /of-ie-pen/);
+  assert.match(draft, /水辺/);
+  assert.match(draft, /この場所のようすはAIが読み取りました|AIが読み取/);
+  const edited = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "water_edge", surrounding_cover: "low_grass", environment_record_status: "user_edited" } });
+  assert.match(edited, /data-of-ie="place-media-0-place_type"/);
+  const editedEnv = edited.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.doesNotMatch(editedEnv, /of-ai-note/);
+  const draftEnv = draft.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.match(draftEnv, /of-ai-note/);
+  const guest = renderObservationFirstRecordDetailHtml(perMediaOwnerless, { ...base, environment: { place_type: "water_edge", surrounding_cover: "low_grass", environment_record_status: "auto_draft" } });
+  assert.doesNotMatch(guest, /data-of-ie="place-media-0-place_type"/);
+  assert.match(guest, /<span class="of-place-value">まちなか<\/span>/);
+});
