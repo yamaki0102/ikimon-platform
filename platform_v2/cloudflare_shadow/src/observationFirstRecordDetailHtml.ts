@@ -700,10 +700,10 @@ const jstLocalInput = (iso: string | null | undefined): string => {
 };
 const INLINE_EDIT_PEN = `<svg class="of-ie-pen" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg>`;
 
-function renderInlineEdit(ctx: InlineEditCtx, spec: { key: string; id?: string; label: string; display: string; op?: string; hiddenFields?: string; control: string; wrap?: (tap: string) => string; trail?: string; className?: string; json?: { url: string; kind: string }; extraActions?: string; extraForms?: string }): string {
+function renderInlineEdit(ctx: InlineEditCtx, spec: { key: string; id?: string; label: string; display: string; op?: string; hiddenFields?: string; control: string; wrap?: (tap: string) => string; trail?: string; className?: string; json?: { url: string; kind: string; field?: string }; extraActions?: string; extraForms?: string }): string {
   const tap = `<button type="button" class="of-ie-tap" data-of-ie-open aria-label="${escapeHtml(spec.label)}を編集" aria-expanded="false"><span class="of-ie-text">${spec.display}</span>${INLINE_EDIT_PEN}</button>`;
   const lead = spec.json ? "" : `${hidden("action", spec.op ?? "")}${hidden("return_lang", ctx.lang)}${spec.hiddenFields ?? ""}`;
-  const form = `<form class="of-ie-form" method="post" action="${escapeHtml(spec.json ? spec.json.url : ctx.action)}"${spec.json ? ` data-of-ie-json="${escapeHtml(spec.json.kind)}"` : ""} hidden>${lead}${spec.control}<div class="of-ie-actions"><button type="submit" class="of-ie-save">保存</button><button type="button" class="of-ie-cancel" data-of-ie-cancel>やめる</button>${spec.extraActions ?? ""}</div>${spec.json ? `<p class="of-ie-msg" role="status" aria-live="polite" hidden></p>` : ""}</form>`;
+  const form = `<form class="of-ie-form" method="post" action="${escapeHtml(spec.json ? spec.json.url : ctx.action)}"${spec.json ? ` data-of-ie-json="${escapeHtml(spec.json.kind)}"${spec.json.field ? ` data-of-ie-field="${escapeHtml(spec.json.field)}"` : ""}` : ""} hidden>${lead}${spec.control}<div class="of-ie-actions"><button type="submit" class="of-ie-save">保存</button><button type="button" class="of-ie-cancel" data-of-ie-cancel>やめる</button>${spec.extraActions ?? ""}</div>${spec.json ? `<p class="of-ie-msg" role="status" aria-live="polite" hidden></p>` : ""}</form>`;
   return `<div class="of-ie${spec.className ? ` ${spec.className}` : ""}" data-of-ie="${escapeHtml(spec.key)}"${spec.id ? ` id="${escapeHtml(spec.id)}"` : ""}>${spec.wrap ? spec.wrap(tap) : tap}${spec.trail ?? ""}${form}${spec.extraForms ?? ""}</div>`;
 }
 
@@ -723,16 +723,37 @@ function inlineEditEnvironmentField(field: { field: string; label: string; optio
   return `<fieldset class="of-ie-group" data-of-ie-group="${escapeHtml(field.field)}" data-of-ie-pick="${multi ? "many" : "one"}"><legend>${escapeHtml(field.label)}</legend><div class="of-ie-opts">${options}</div></fieldset>`;
 }
 
+function environmentFieldDisplayLabels(field: { field: string; label: string; options: Array<{ value: string; label: string }> }, environment: Record<string, string>): string[] {
+  const multi = isCompatibleEnvironmentRecordMultiField(field.field);
+  if (!multi && field.field !== "place_type") {
+    const current = environment[field.field];
+    const selected = field.options.find((option) => option.value === current) ?? field.options.find((option) => option.value === "unknown");
+    return selected ? [selected.label] : [];
+  }
+  const valid = new Map(field.options.map((option) => [option.value, option.label]));
+  const picked = compatibleEnvironmentRecordRawValues(environment, field.field).filter((value) => valid.has(value));
+  const labels = (picked.length > 0 ? picked : ["unknown"]).map((value) => valid.get(value) ?? value);
+  return labels;
+}
+
 function inlineEditPlace(ctx: InlineEditCtx, environment: Record<string, string>, chips: readonly string[]): string {
-  const groups = (ctx.envEdit?.fields ?? []).map((field) => inlineEditEnvironmentField(field, environment)).join("");
-  return renderInlineEdit(ctx, {
-    key: "place",
-    label: "この場所のようす",
-    display: `<span class="of-ie-chips">${chips.map((label) => `<span class="of-ie-chip">${escapeHtml(label)}</span>`).join("")}</span>`,
-    json: { url: `/api/v1/occurrences/${encodeURIComponent(ctx.recordId)}/environment-record`, kind: "environment-record" },
-    control: `<div class="of-ie-fields">${groups}</div>`,
-    className: "of-ie-place",
-  });
+  const fields = ctx.envEdit?.fields ?? [];
+  if (fields.length === 0) {
+    return `<span class="of-ie-chips">${chips.map((label) => `<span class="of-ie-chip">${escapeHtml(label)}</span>`).join("")}</span>`;
+  }
+  const rows = fields.map((field) => {
+    const labels = environmentFieldDisplayLabels(field, environment);
+    return renderInlineEdit(ctx, {
+      key: `place-${field.field}`,
+      label: field.label,
+      display: `<span class="of-ie-chips">${labels.map((label) => `<span class="of-ie-chip">${escapeHtml(label)}</span>`).join("")}</span>`,
+      json: { url: `/api/v1/occurrences/${encodeURIComponent(ctx.recordId)}/environment-field`, kind: "environment-field", field: field.field },
+      control: inlineEditEnvironmentField(field, environment),
+      wrap: (tap) => `<div class="of-env-row"><span class="of-env-label">${escapeHtml(field.label)}</span>${tap}</div>`,
+      className: "of-ie-env-field",
+    });
+  }).join("");
+  return `<div class="of-env-fields">${rows}</div>`;
 }
 
 function inlineEditNameRow(ctx: InlineEditCtx, observationId: string, name: string, trail: string): string {
@@ -1152,18 +1173,39 @@ function renderOwnerManagement(
   return `<details class="of-manage is-linked" id="manage"><summary>${escapeHtml(copy.manage)}</summary><p class="of-manage-lead">${escapeHtml(copy.manageLead)}</p><div class="of-manage-body" id="of-manage-body">${noLocation}${visibilitySettings}${titleSection}${add}${cards}${mediaAssignment}${orientation}${policy}${renderObservationOwnerDeletePanel({basePath:"",visitId:detail.recordId,isOwner:detail.owner,lang:presentation.lang === "pt-br" ? "pt-BR" : presentation.lang ?? "ja"})}</div></details>`;
 }
 
+function renderCapturePlaceEdit(detail: ObservationFirstRecordDetail, placeLabel: string): string {
+  return `<div class="of-place-edit" data-of-place-edit data-record="${escapeHtml(detail.recordId)}"><button type="button" class="of-ie-tap" data-of-place-open aria-label="場所を編集" aria-expanded="false"><span class="of-ie-text">${escapeHtml(placeLabel)}</span>${INLINE_EDIT_PEN}</button><div class="of-place-picker" data-of-place-picker hidden><button type="button" class="of-place-current" data-of-use-current>現在地を使う</button><label class="of-place-search">名前で探す<input type="search" data-of-place-q autocomplete="off"></label><ul class="of-place-results" data-of-place-results></ul><p class="of-place-status" data-of-place-status role="status" aria-live="polite"></p></div></div>`;
+}
+
+function renderPlaceEditScript(): string {
+  return `<script>(()=>{const root=document.querySelector("[data-of-place-edit]");if(!root)return;const recordId=root.getAttribute("data-record")||"";const status=root.querySelector("[data-of-place-status]");const say=(m)=>{if(status)status.textContent=m;};const post=async(lat,lng)=>{say("場所を入れています。");try{const res=await fetch("/api/v1/occurrences/"+encodeURIComponent(recordId)+"/location",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({latitude:lat,longitude:lng})});if(!res.ok)throw new Error("failed");location.reload();}catch{say("場所を入れられませんでした。もう一度試してください。");}};const open=root.querySelector("[data-of-place-open]");const picker=root.querySelector("[data-of-place-picker]");if(open&&picker)open.addEventListener("click",()=>{picker.hidden=!picker.hidden;open.setAttribute("aria-expanded",picker.hidden?"false":"true");});const cur=root.querySelector("[data-of-use-current]");if(cur)cur.addEventListener("click",()=>{if(!navigator.geolocation){say("この端末では現在地が使えません。");return;}say("現在地を取っています。");navigator.geolocation.getCurrentPosition((pos)=>{void post(pos.coords.latitude,pos.coords.longitude);},()=>{say("現在地が取れませんでした。");},{timeout:10000});});const q=root.querySelector("[data-of-place-q]");const list=root.querySelector("[data-of-place-results]");let timer=null;if(q&&list){q.addEventListener("input",()=>{if(timer)clearTimeout(timer);timer=setTimeout(async()=>{const word=q.value.trim();list.innerHTML="";if(!word)return;try{const res=await fetch("/api/v1/record/places/nearby?q="+encodeURIComponent(word),{credentials:"same-origin"});const data=await res.json();(data.places||[]).forEach((place)=>{if(typeof place.centerLat!=="number"||typeof place.centerLng!=="number")return;const li=document.createElement("li");const b=document.createElement("button");b.type="button";b.textContent=place.name+(place.localityLabel?"（"+place.localityLabel+"）":"");b.addEventListener("click",()=>{void post(place.centerLat,place.centerLng);});li.appendChild(b);list.appendChild(li);});if(!list.children.length)say("見つかりませんでした。");}catch{say("探せませんでした。");}},350);});}})();</script>`;
+}
+
 function renderCaptureInfo(
   detail: ObservationFirstRecordDetail,
   presentation: ObservationFirstRecordPresentation,
   media: ObservationFirstMediaPresentation[],
   copy: ObservationFirstRecordDetailCopy,
+  ie: InlineEditCtx | null = null,
 ): string {
   const observedLabel = presentation.observedLabel.trim() || (presentation.lang === "ja" || !presentation.lang ? "日時不明" : presentation.lang === "es" ? "Fecha desconocida" : presentation.lang === "pt-br" ? "Data desconhecida" : "Date unknown");
   const counts = (["photo", "video", "audio"] as const).flatMap((kind) => {
     const count = media.filter((item) => item.mediaKind === kind).length;
     return count > 0 ? [`${copy[kind]} ${count}`] : [];
   }).join(" · ");
-  return `<details class="of-capture" open><summary>${escapeHtml(copy.captureInfo)}</summary><dl><div><dt>${escapeHtml(copy.capturedAt)}</dt><dd>${escapeHtml(observedLabel)}</dd></div><div><dt>${escapeHtml(copy.place)}</dt><dd>${escapeHtml(presentation.publicLocationLabel ?? detail.privacy.publicLocationLabel)}</dd></div><div><dt>${escapeHtml(copy.scope)}</dt><dd>${escapeHtml(copy.visibility[detail.visibility])}</dd></div>${counts ? `<div><dt>${escapeHtml(copy.mediaCount)}</dt><dd>${escapeHtml(counts)}</dd></div>` : ""}</dl></details>`;
+  const placeLabel = presentation.publicLocationLabel ?? detail.privacy.publicLocationLabel;
+  const observedCell = ie
+    ? renderInlineEdit(ie, {
+        key: "observed-at-capture",
+        label: "撮影日時",
+        display: escapeHtml(observedLabel),
+        json: { url: `/api/v1/occurrences/${encodeURIComponent(detail.recordId)}/observed-at`, kind: "observed-at" },
+        control: `<input type="datetime-local" name="observedAtLocal" value="${escapeHtml(jstLocalInput(ie.observedAtIso))}" required aria-label="撮影日時（日本時間）">`,
+        className: "of-ie-capture",
+      })
+    : escapeHtml(observedLabel);
+  const placeCell = ie ? renderCapturePlaceEdit(detail, placeLabel) : escapeHtml(placeLabel);
+  return `<details class="of-capture" open><summary>${escapeHtml(copy.captureInfo)}</summary><dl><div><dt>${escapeHtml(copy.capturedAt)}</dt><dd>${observedCell}</dd></div><div><dt>${escapeHtml(copy.place)}</dt><dd>${placeCell}</dd></div><div><dt>${escapeHtml(copy.scope)}</dt><dd>${escapeHtml(copy.visibility[detail.visibility])}</dd></div>${counts ? `<div><dt>${escapeHtml(copy.mediaCount)}</dt><dd>${escapeHtml(counts)}</dd></div>` : ""}</dl></details>`;
 }
 
 function publicationReviewLabel(state: OwnerPublicationReviewState, copy: ObservationFirstRecordDetailCopy): string {
@@ -1435,6 +1477,19 @@ const INLINE_EDIT_STYLES = `
   .of-ie-reset{min-height:44px;padding:0 8px;border:0;background:none;color:var(--muted);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}
   .of-ie-saved{display:block;margin:2px 0;font-size:13px;font-weight:700;color:var(--green)}
   .of-ie-meta-date .of-ie-tap{display:inline-block;width:auto;min-height:0;padding:10px 0;margin:-10px 0}
+  .of-env-fields{display:grid;gap:2px}
+  .of-env-row{display:flex;align-items:center;gap:10px;min-height:44px}
+  .of-env-label{flex:0 0 112px;color:var(--muted);font-size:14px}
+  .of-env-row .of-ie-tap{display:inline-flex;align-items:center;min-height:44px}
+  .of-ie-capture .of-ie-tap{display:inline-flex;align-items:center;min-height:44px;font-weight:750}
+  .of-place-edit .of-ie-tap{display:inline-flex;align-items:center;min-height:44px;font-weight:750}
+  .of-place-picker{display:grid;gap:8px;margin-top:8px}
+  .of-place-current{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-weight:700;cursor:pointer;justify-self:start}
+  .of-place-search{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+  .of-place-search input{min-height:44px;padding:8px 12px;border:1px solid #aebfb5;border-radius:10px;background:#fff;color:var(--ink);font:inherit}
+  .of-place-results{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+  .of-place-results button{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-weight:700;text-align:left;cursor:pointer}
+  .of-place-status{margin:0;font-size:13px;color:var(--muted)}
   .of-ie-note .of-ie-tap{min-height:44px}
   .of-ie-note .of-ie-text{white-space:pre-wrap}
   .of-ie-placeholder{color:var(--muted)}
@@ -1461,6 +1516,7 @@ const INLINE_EDIT_SCRIPT = `
     function say(t,bad){if(!m)return;m.textContent=t;m.hidden=false;m.className='of-ie-msg'+(bad?' is-error':'');}
     if(k==='note'){body={field:'note',nextValue:String(f.elements.nextValue.value||'').trim()};if(!body.nextValue){say('メモを入れてください。',1);return;}}
     else if(k==='observed-at'){var s=String(f.elements.observedAtLocal.value||'');if(s.length===16)s+=':00';var d=new Date(s+'+09:00');if(!s||isNaN(d.getTime())){say('日時を入れてください。',1);return;}body={observedAt:d.toISOString()};}
+    else if(k==='environment-field'){var fn=f.getAttribute('data-of-ie-field')||'';var sel=f.querySelector('select[name="'+fn+'"]');if(sel){body={field:fn,value:sel.value};}else{var g=f.querySelector('[data-of-ie-group]');var ck=g?g.querySelectorAll('input:checked'):[],ar=[];for(var z2=0;z2<ck.length;z2++)ar.push(ck[z2].value);body={field:fn,value:g&&g.getAttribute('data-of-ie-pick')==='many'?(ar.length?ar:['unknown']):(ar.length?ar[0]:'unknown')};}}
     else{var vals={},gs=f.querySelectorAll('[data-of-ie-group]'),sel=f.querySelectorAll('select[name]');for(var q=0;q<gs.length;q++){var ck=gs[q].querySelectorAll('input:checked'),ar=[];for(var z=0;z<ck.length;z++)ar.push(ck[z].value);vals[gs[q].getAttribute('data-of-ie-group')]=gs[q].getAttribute('data-of-ie-pick')==='many'?(ar.length?ar:['unknown']):(ar.length?ar[0]:'unknown');}for(q=0;q<sel.length;q++)vals[sel[q].name]=sel[q].value;body={values:vals};}
     if(b)b.disabled=true;say('保存しています…',0);
     fetch(f.getAttribute('action')||'',{method:'POST',headers:{'content-type':'application/json',accept:'application/json'},credentials:'same-origin',body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(p){if(!r.ok||!p||!p.ok){var er=p&&p.error?String(p.error):'';throw new Error(r.status===401?'ログインが必要です。':r.status===403?'この記録の持ち主だけが変えられます。':er==='invalid_observed_at'?'この日時は保存できません。未来の日時は選べません。':er==='occurrence_location_required'?'位置の情報がない記録では保存できません。':'保存できませんでした。もう一度ためしてください。');}try{sessionStorage.setItem('of-ie-return',w.getAttribute('data-of-ie')||'');sessionStorage.setItem('of-ie-saved','1');}catch(x){}location.reload();});}).catch(function(err){if(b)b.disabled=false;say(err&&err.message?err.message:'保存できませんでした。',1);});}
@@ -1606,7 +1662,7 @@ export function renderObservationFirstRecordDetailHtml(
     : presentation.note?.trim() ? `<section class="of-note of-photo-note" aria-labelledby="of-note-title"><h2 id="of-note-title">${escapeHtml(copy.note)}</h2><p>${escapeHtml(presentation.note.trim())}</p></section>` : "";
   const publicationReturn = renderOwnerPublicationReturn(detail, { ...presentation, lang }, copy);
   const management = renderOwnerManagement(detail, { ...presentation, lang }, media, action, copy, ie ? "" : titleSection);
-  const capture = renderCaptureInfo(detail, presentation, media, copy);
+  const capture = renderCaptureInfo(detail, presentation, media, copy, ie);
   const related = renderRelated(presentation.related, lang, copy);
   const observedLabel = presentation.observedLabel.trim() || (lang === "ja" ? "日時不明" : lang === "es" ? "Fecha desconocida" : lang === "pt-br" ? "Data desconhecida" : "Date unknown");
   const readingHasNames = summary.reading !== "";
@@ -1729,5 +1785,5 @@ export function renderObservationFirstRecordDetailHtml(
   .of-other-head{display:grid;gap:10px;margin:12px 0}.of-poster{display:flex;align-items:center;gap:10px;margin:0}.of-poster-avatar{width:32px;height:32px;border-radius:50%;background:#143F2E;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:14px}.of-place-card{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border:1px solid #dfe4dd;border-radius:12px;background:#F7F7F3;color:#17211B;text-decoration:none}.of-place-card small{display:block;color:#55615A;font-size:12px}.of-place-card strong{font-size:14px}
   .of-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}.of-links a,.of-links a:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid #dfe4dd;border-radius:999px;background:#F7F7F3;color:#143F2E;font-size:14px;text-decoration:none;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
   .of-delete-entry{margin:20px 0 8px;text-align:center}.of-delete-open{min-height:44px;padding:0 16px;border:0;background:none;color:#a32920;font-size:14px;text-decoration:underline;cursor:pointer;white-space:nowrap}.of-delete-dialog[hidden]{display:none}.of-delete-dialog{position:fixed;inset:0;z-index:130;background:rgba(8,12,20,.6);display:flex;align-items:flex-end;justify-content:center;padding:16px}.of-delete-card{width:100%;max-width:420px;background:#fff;color:#17211B;border-radius:16px;padding:20px;display:grid;gap:12px}.of-delete-card h2{margin:0;font-size:18px}.of-delete-card p{margin:0;font-size:14px;color:#55615A;line-height:1.7}.of-delete-go,.of-delete-cancel{min-height:48px;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}.of-delete-go{border:0;background:#a32920;color:#fff}.of-delete-cancel{border:1px solid #cfd6cf;background:#fff;color:#17211B}.of-delete-go:disabled{opacity:.6}
-  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${presentation.humanExpertCommentsHtml ?? ""}${renderCountBand(presentation.countBand)}${presentation.placeFactsHtml ?? ""}${environment}${capture}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readingProposalPanel ? readingProposalScript : ""}${readerModesScript}${detail.owner && presentation.recordNoLocation && lang === "ja" ? renderNoLocationScript(detail.recordId) : ""}${renderZukanFeedbackUi({ lang, authenticated: Boolean(presentation.viewerAuthenticated) || detail.owner })}</body></html>`;
+  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${presentation.humanExpertCommentsHtml ?? ""}${renderCountBand(presentation.countBand)}${presentation.placeFactsHtml ?? ""}${environment}${capture}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readingProposalPanel ? readingProposalScript : ""}${readerModesScript}${detail.owner && presentation.recordNoLocation && lang === "ja" ? renderNoLocationScript(detail.recordId) : ""}${ie ? renderPlaceEditScript() : ""}${renderZukanFeedbackUi({ lang, authenticated: Boolean(presentation.viewerAuthenticated) || detail.owner })}</body></html>`;
 }
