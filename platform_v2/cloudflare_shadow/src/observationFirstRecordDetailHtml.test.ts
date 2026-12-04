@@ -2383,3 +2383,22 @@ test("per-media place rows are tappable for the owner, with the AI badge only wh
   assert.doesNotMatch(guest, /data-of-ie="place-media-0-place_type"/);
   assert.match(guest, /<span class="of-place-value">まちなか<\/span>/);
 });
+
+test("per-media place rows fall back to the reading label while the environment draft has no value for the field", () => {
+  const reading = readingOf([
+    readingMedia("a1", { place: { ...emptyReadingPlace(), place_type: readingPlace("place_type", "urban", "まちなか"), surrounding_cover: readingPlace("surrounding_cover", "low_grass", "低い草") }, placeRead: true }),
+  ]);
+  const base = {
+    ...perMediaBase,
+    media: photoMedia("a1"),
+    recordPage: { reading, protectedRecord: false },
+    inlineEdit: true,
+    inlineEditCorrection: false,
+    inlineEditEnvironment: inlineEditEnv,
+  };
+  const ownerDetail: ObservationFirstRecordDetail = { ...detail, owner: true };
+  const draftUnknown = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "urban", surrounding_cover: "unknown", environment_record_status: "auto_draft" } });
+  assert.match(draftUnknown, /<span class="of-place-value">低い草<\/span>/);
+  const editedUnknown = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "urban", surrounding_cover: "unknown", environment_record_status: "user_edited" } });
+  assert.match(editedUnknown, /<span class="of-place-value">不明<\/span>/);
+});
