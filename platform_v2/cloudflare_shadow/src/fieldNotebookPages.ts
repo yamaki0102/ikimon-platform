@@ -1239,3 +1239,27 @@ export async function handleFieldNotebookNewPage(
     activeNav: event ? "events" : "library",
   });
 }
+
+export function renderPlaceFieldNotebookTimelineHtml(entries: readonly FieldNotebookEntryView[], lang: NotebookLang): string {
+  if (!entries || entries.length === 0) return "";
+  const en = lang !== "ja";
+  const prefix = langPrefix(lang);
+  const heading = en ? "Field notebooks for this place" : "野帳で残された記録（場所×年）";
+  return `<section class="pnb-timeline" data-place-notebook-timeline="1" aria-labelledby="pnb-heading">
+    <style>
+      .pnb-timeline{margin-top:24px;padding:18px;border:1px solid #d7dfd8;border-radius:16px;background:#fff;display:grid;gap:14px}
+      .pnb-timeline h2{margin:0;font-size:1.2rem}
+      .pnb-item{display:grid;gap:6px;padding:12px;border-radius:12px;background:#f7faf7;border:1px solid #e1e9e2;color:inherit;text-decoration:none}
+    </style>
+    <h2 id="pnb-heading">${escapeHtml(heading)}</h2>
+    ${entries
+      .map(
+        (entry) => `<a class="pnb-item" data-place-notebook-entry="${escapeHtml(entry.entryId)}" href="${escapeHtml(`${prefix}/notebooks/${encodeURIComponent(entry.entryId)}`)}">
+        <strong>${escapeHtml(formatObservedDateLabel(entry, en))} · ${escapeHtml(entry.notebookTitle)}</strong>
+        <small data-notebook-provenance="1">${escapeHtml(entry.provenanceLine)}</small>
+        ${entry.speciesList.length > 0 ? `<div>${escapeHtml(en ? `Species: ${entry.speciesList.join(", ")}` : `生きもの: ${entry.speciesList.join("、")}`)}</div>` : ""}
+      </a>`
+      )
+      .join("")}
+  </section>`;
+}

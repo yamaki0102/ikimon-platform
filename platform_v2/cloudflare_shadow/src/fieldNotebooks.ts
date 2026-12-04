@@ -923,6 +923,20 @@ async function hasUnverifiedPublicConsentedPages(obsDb: ObsDb, entryId: string):
   }
 }
 
+type NotebookCreateOutcome = { status: number; payload: Record<string, unknown> };
+
+type NotebookCreateScopeCheck = (context: {
+  userId: string;
+  event: EventSessionRow | null;
+  roles: EventRoles | null;
+  requestedPlaceId: string | null;
+  placeId: string | null;
+}) => Promise<{ status: number; error: string } | null>;
+
+function createFailure(status: number, error: string): NotebookCreateOutcome {
+  return { status, payload: { ok: false, error } };
+}
+
 export async function handleFieldNotebookCreate(
   request: Request,
   session: NotebookSessionLike,
@@ -933,79 +947,99 @@ export async function handleFieldNotebookCreate(
   if (!userId) return unauthorized(session);
   const body = await readBody(request);
   if (!body) return json({ ok: false, error: "invalid_json" }, 400, NO_STORE);
+  const outcome = await createFieldNotebookFromBody(body, session, userId, obsDb, coreDb, resolveLang(request));
+  return json(outcome.payload, outcome.status, NO_STORE);
+}
 
+async function createFieldNotebookFromBody(
+  body: Record<string, unknown>,
+  session: NotebookSessionLike,
+  userId: string,
+  obsDb: ObsDb,
+  coreDb: CoreDb | undefined,
+  lang: NotebookLang,
+  options: { defaultIntakeChannel?: NotebookIntakeChannel; scopeCheck?: NotebookCreateScopeCheck } = {}
+): Promise<NotebookCreateOutcome> {
   const eventSessionId = cleanNullableId(body.eventSessionId);
-  if (eventSessionId === "invalid") return json({ ok: false, error: "invalid_event_session_id" }, 400, NO_STORE);
+  if (eventSessionId === "invalid") return createFailure(400, "invalid_event_session_id");
   const requestedPlaceId = cleanNullableId(body.placeId);
-  if (requestedPlaceId === "invalid") return json({ ok: false, error: "invalid_place_id" }, 400, NO_STORE);
+  if (requestedPlaceId === "invalid") return createFailure(400, "invalid_place_id");
 
   let event: EventSessionRow | null = null;
+  let roles: EventRoles | null = null;
   if (eventSessionId) {
     event = await loadEventSession(obsDb, eventSessionId);
-    if (!event) return json({ ok: false, error: "event_not_found" }, 404, NO_STORE);
-    const roles = await resolveEventRoles(obsDb, session, event);
+    if (!event) return createFailure(404, "event_not_found");
+    roles = await resolveEventRoles(obsDb, session, event);
     if (!roles.isEventMember) {
-      return json({ ok: false, error: "forbidden_event_scope" }, 403, NO_STORE);
+      return createFailure(403, "forbidden_event_scope");
     }
   }
 
   const datePrecision = parseDatePrecision(body.datePrecision);
-  if (!datePrecision) return json({ ok: false, error: "invalid_date_precision" }, 400, NO_STORE);
+  if (!datePrecision) return createFailure(400, "invalid_date_precision");
   if (body.observedDate === undefined || body.observedDate === null || body.observedDate === "") {
-    return json({ ok: false, error: "observed_date_required" }, 400, NO_STORE);
+    return createFailure(400, "observed_date_required");
   }
   const parsedDate = parseObservedDate(body.observedDate, datePrecision);
-  if (!parsedDate) return json({ ok: false, error: "invalid_observed_date" }, 400, NO_STORE);
+  if (!parsedDate) return createFailure(400, "invalid_observed_date");
 
   if (typeof body.notebookTitle !== "string" || body.notebookTitle.trim() === "") {
-    return json({ ok: false, error: "notebook_title_required" }, 400, NO_STORE);
+    return createFailure(400, "notebook_title_required");
   }
   const notebookTitle = body.notebookTitle.trim();
   if (notebookTitle.length > MAX_TITLE) {
-    return json({ ok: false, error: "notebook_title_too_long" }, 400, NO_STORE);
+    return createFailure(400, "notebook_title_too_long");
   }
 
   const notebookPageRef = cleanOptionalString(body.notebookPageRef, MAX_PAGE_REF);
-  if (notebookPageRef === null) return json({ ok: false, error: "invalid_notebook_page_ref" }, 400, NO_STORE);
+  if (notebookPageRef === null) return createFailure(400, "invalid_notebook_page_ref");
   const sourceRecordedOn = cleanOptionalString(body.sourceRecordedOn, MAX_RECORDED_ON);
-  if (sourceRecordedOn === null) return json({ ok: false, error: "invalid_source_recorded_on" }, 400, NO_STORE);
+  if (sourceRecordedOn === null) return createFailure(400, "invalid_source_recorded_on");
   const recorderLabel = cleanOptionalString(body.recorderLabel, MAX_RECORDER_LABEL);
-  if (recorderLabel === null) return json({ ok: false, error: "invalid_recorder_label" }, 400, NO_STORE);
+  if (recorderLabel === null) return createFailure(400, "invalid_recorder_label");
   const sourceProvenanceText = cleanOptionalString(body.sourceProvenanceText, MAX_PROVENANCE_TEXT);
-  if (sourceProvenanceText === null) return json({ ok: false, error: "invalid_source_provenance_text" }, 400, NO_STORE);
+  if (sourceProvenanceText === null) return createFailure(400, "invalid_source_provenance_text");
   const placeNameSnapshot = cleanOptionalString(body.placeNameSnapshot, MAX_PLACE_NAME);
-  if (placeNameSnapshot === null) return json({ ok: false, error: "invalid_place_name_snapshot" }, 400, NO_STORE);
+  if (placeNameSnapshot === null) return createFailure(400, "invalid_place_name_snapshot");
   const observedTimeLabel = cleanOptionalString(body.observedTimeLabel, MAX_TIME_LABEL);
-  if (observedTimeLabel === null) return json({ ok: false, error: "invalid_observed_time_label" }, 400, NO_STORE);
+  if (observedTimeLabel === null) return createFailure(400, "invalid_observed_time_label");
   const visitHintKey = cleanNullableId(body.visitHintKey, MAX_VISIT_HINT_KEY);
-  if (visitHintKey === "invalid") return json({ ok: false, error: "invalid_visit_hint_key" }, 400, NO_STORE);
+  if (visitHintKey === "invalid") return createFailure(400, "invalid_visit_hint_key");
   const weatherNote = cleanOptionalString(body.weatherNote, MAX_WEATHER_NOTE);
-  if (weatherNote === null) return json({ ok: false, error: "invalid_weather_note" }, 400, NO_STORE);
+  if (weatherNote === null) return createFailure(400, "invalid_weather_note");
   const bodyText = cleanOptionalString(body.bodyText, MAX_BODY_TEXT);
-  if (bodyText === null) return json({ ok: false, error: "invalid_body_text" }, 400, NO_STORE);
+  if (bodyText === null) return createFailure(400, "invalid_body_text");
   const rawOcrText =
     body.rawOcrText === undefined || body.rawOcrText === null
       ? null
       : cleanOptionalString(body.rawOcrText, MAX_RAW_OCR_TEXT);
   if (body.rawOcrText !== undefined && body.rawOcrText !== null && rawOcrText === null) {
-    return json({ ok: false, error: "invalid_raw_ocr_text" }, 400, NO_STORE);
+    return createFailure(400, "invalid_raw_ocr_text");
   }
-  const intakeChannel = parseIntakeChannel(body.intakeChannel);
-  if (!intakeChannel) return json({ ok: false, error: "invalid_intake_channel" }, 400, NO_STORE);
+  const intakeChannel =
+    options.defaultIntakeChannel && (body.intakeChannel === undefined || body.intakeChannel === null || body.intakeChannel === "")
+      ? options.defaultIntakeChannel
+      : parseIntakeChannel(body.intakeChannel);
+  if (!intakeChannel) return createFailure(400, "invalid_intake_channel");
   const speciesList = parseSpeciesList(body.speciesList);
-  if (speciesList === null) return json({ ok: false, error: "invalid_species_list" }, 400, NO_STORE);
+  if (speciesList === null) return createFailure(400, "invalid_species_list");
   const participantCount = parseParticipantCount(body.participantCount);
-  if (participantCount === "invalid") return json({ ok: false, error: "invalid_participant_count" }, 400, NO_STORE);
+  if (participantCount === "invalid") return createFailure(400, "invalid_participant_count");
   const sensitiveSpeciesFlag = parseSensitiveFlag(body.sensitiveSpeciesFlag);
   if (sensitiveSpeciesFlag === "invalid") {
-    return json({ ok: false, error: "invalid_sensitive_species_flag" }, 400, NO_STORE);
+    return createFailure(400, "invalid_sensitive_species_flag");
   }
 
   if (speciesList.length === 0 && bodyText.length === 0 && intakeChannel !== "scan_upload") {
-    return json({ ok: false, error: "content_required" }, 400, NO_STORE);
+    return createFailure(400, "content_required");
   }
 
   const placeId = requestedPlaceId ?? (event?.field_id?.trim() || null);
+  if (options.scopeCheck) {
+    const denied = await options.scopeCheck({ userId, event, roles, requestedPlaceId, placeId });
+    if (denied) return createFailure(denied.status, denied.error);
+  }
   const pii = evaluateNotebookPii({
     notebookTitle,
     notebookPageRef,
@@ -1090,18 +1124,16 @@ export async function handleFieldNotebookCreate(
   ]);
 
   const saved = await loadEntryRow(obsDb, entryId);
-  if (!saved) return json({ ok: false, error: "notebook_unavailable" }, 500, NO_STORE);
-  const lang = resolveLang(request);
+  if (!saved) return createFailure(500, "notebook_unavailable");
   const profiles = saved.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [saved.owner_user_id]);
-  return json(
-    {
+  return {
+    status: 201,
+    payload: {
       ok: true,
       entry: toEntryView(saved, lang, profiles.get(saved.owner_user_id) ?? ""),
       piiFlaggedFields: pii.flaggedFields,
     },
-    201,
-    NO_STORE
-  );
+  };
 }
 
 export async function handleFieldNotebookUpdate(
@@ -1682,6 +1714,46 @@ export async function handleFieldNotebookGet(
   );
 }
 
+export async function loadOwnFieldNotebookEntries(
+  obsDb: ObsDb,
+  userId: string,
+  options: {
+    lang?: NotebookLang;
+    coreDb?: CoreDb;
+    eventSessionId?: string | null;
+    placeId?: string | null;
+    limit?: number;
+  } = {}
+): Promise<FieldNotebookEntryView[]> {
+  const where: string[] = ["owner_user_id = ?", "publication_state <> 'withdrawn'"];
+  const binds: Array<string | number> = [userId];
+  if (options.eventSessionId) {
+    where.push("event_session_id = ?");
+    binds.push(options.eventSessionId);
+  }
+  if (options.placeId) {
+    where.push("place_id = ?");
+    binds.push(options.placeId);
+  }
+  const limit = options.limit ?? 100;
+
+  const res = await obsDb
+    .prepare(
+      `SELECT ${ENTRY_SELECT_COLUMNS}
+         FROM field_notebook_entries
+        WHERE ${where.join(" AND ")}
+        ORDER BY observed_date DESC, created_at DESC
+        LIMIT ?`
+    )
+    .bind(...binds, limit)
+    .all<FieldNotebookEntryRow>();
+
+  const rows = res.results ?? [];
+  const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
+  const profiles = await resolveProfileDisplayNames(options.coreDb, needsProfile);
+  return rows.map((row) => toEntryView(row, options.lang ?? "ja", profiles.get(row.owner_user_id) ?? ""));
+}
+
 export async function handleFieldNotebooksMineList(
   request: Request,
   session: NotebookSessionLike,
@@ -1697,34 +1769,113 @@ export async function handleFieldNotebooksMineList(
   const limitRaw = Number(url.searchParams.get("limit") ?? "100");
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 200) : 100;
 
-  const where: string[] = ["owner_user_id = ?", "publication_state <> 'withdrawn'"];
-  const binds: Array<string | number> = [userId];
-  if (eventSessionId) {
-    where.push("event_session_id = ?");
-    binds.push(eventSessionId);
-  }
-  if (placeId) {
-    where.push("place_id = ?");
-    binds.push(placeId);
-  }
-
-  const res = await obsDb
-    .prepare(
-      `SELECT ${ENTRY_SELECT_COLUMNS}
-         FROM field_notebook_entries
-        WHERE ${where.join(" AND ")}
-        ORDER BY observed_date DESC, created_at DESC
-        LIMIT ?`
-    )
-    .bind(...binds, limit)
-    .all<FieldNotebookEntryRow>();
-
-  const rows = res.results ?? [];
-  const lang = resolveLang(request);
-  const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
-  const profiles = await resolveProfileDisplayNames(coreDb, needsProfile);
-  const entries = rows.map((row) => toEntryView(row, lang, profiles.get(row.owner_user_id) ?? ""));
+  const entries = await loadOwnFieldNotebookEntries(obsDb, userId, {
+    lang: resolveLang(request),
+    coreDb,
+    eventSessionId,
+    placeId,
+    limit,
+  });
   return json({ ok: true, count: entries.length, entries }, 200, NO_STORE);
+}
+
+const PLACE_TIMELINE_LIMIT = 200;
+
+export async function listPublicFieldNotebooksForPlace(
+  obsDb: ObsDb,
+  placeId: string,
+  options: { lang?: NotebookLang; coreDb?: CoreDb; limit?: number } = {}
+): Promise<FieldNotebookEntryView[]> {
+  const trimmed = placeId.trim();
+  if (!trimmed) return [];
+  let rows: FieldNotebookEntryRow[] = [];
+  try {
+    const res = await obsDb
+      .prepare(
+        `SELECT ${ENTRY_SELECT_COLUMNS}
+           FROM field_notebook_entries
+          WHERE place_id = ?
+            AND publication_state = 'published'
+            AND visibility_scope = 'public'
+            AND safety_gate_status = 'pass'
+            AND EXISTS (
+              SELECT 1 FROM places p
+               WHERE p.place_id = field_notebook_entries.place_id
+                 AND p.public_profile_status = 'published'
+            )
+          ORDER BY observed_year DESC, observed_date DESC, created_at DESC
+          LIMIT ?`
+      )
+      .bind(trimmed, Math.min(Math.max(Math.trunc(options.limit ?? PLACE_TIMELINE_LIMIT), 1), PLACE_TIMELINE_LIMIT))
+      .all<FieldNotebookEntryRow>();
+    rows = res.results ?? [];
+  } catch (error) {
+    if (isMissingSchemaError(error)) return [];
+    throw error;
+  }
+  const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
+  const profiles = await resolveProfileDisplayNames(options.coreDb, needsProfile);
+  const pagesByEntry = await loadActivePagesForEntries(obsDb, rows.map((r) => r.entry_id));
+  return rows.map((row) => ({
+    ...toEntryView(row, options.lang ?? "ja", profiles.get(row.owner_user_id) ?? ""),
+    pages: filterPublicSurfacePages(row, pagesByEntry.get(row.entry_id) ?? []),
+  }));
+}
+
+export function toPublicNotebookTimelineItem(entry: FieldNotebookEntryView): Record<string, unknown> {
+  return {
+    entryId: entry.entryId,
+    eventSessionId: entry.eventSessionId,
+    placeId: entry.placeId,
+    placeNameSnapshot: entry.placeNameSnapshot,
+    observedDate: entry.observedDate,
+    datePrecision: entry.datePrecision,
+    observedYear: entry.observedYear,
+    observedTimeLabel: entry.observedTimeLabel,
+    notebookTitle: entry.notebookTitle,
+    notebookPageRef: entry.notebookPageRef,
+    recorderLabel: entry.recorderLabel,
+    sourceProvenanceText: entry.sourceProvenanceText,
+    provenanceLine: entry.provenanceLine,
+    bodyText: entry.bodyText,
+    weatherNote: entry.weatherNote,
+    speciesList: entry.speciesList,
+    participantCount: entry.participantCount,
+    publishedAt: entry.publishedAt,
+    pages: entry.pages ?? [],
+  };
+}
+
+export async function handlePlaceFieldNotebooksList(
+  request: Request,
+  obsDb: ObsDb,
+  placeId: string,
+  coreDb?: CoreDb
+): Promise<Response> {
+  const entries = await listPublicFieldNotebooksForPlace(obsDb, placeId, { lang: resolveLang(request), coreDb });
+  const years = new Map<number, number>();
+  const distinctSpecies = new Set<string>();
+  for (const entry of entries) {
+    years.set(entry.observedYear, (years.get(entry.observedYear) ?? 0) + 1);
+    for (const species of entry.speciesList) {
+      const key = nameKeyOf(species);
+      if (key) distinctSpecies.add(key);
+    }
+  }
+  return json(
+    {
+      ok: true,
+      placeId,
+      count: entries.length,
+      speciesCount: distinctSpecies.size,
+      years: Array.from(years.entries())
+        .sort((a, b) => b[0] - a[0])
+        .map(([year, count]) => ({ year, count })),
+      entries: entries.map(toPublicNotebookTimelineItem),
+    },
+    200,
+    NO_STORE
+  );
 }
 
 export async function handleEventFieldNotebooksList(
@@ -2845,4 +2996,291 @@ export async function handleFieldNotebookPageImageGet(
       "x-notebook-image-variant": delivery.variant,
     },
   });
+}
+
+export const NOTEBOOK_IMPORT_MAX_ENTRIES = 50;
+
+export async function handleFieldNotebooksImport(
+  request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  coreDb?: CoreDb
+): Promise<Response> {
+  const userId = activeUserId(session);
+  if (!userId) return unauthorized(session);
+  const body = await readBody(request);
+  if (!body) return json({ ok: false, error: "invalid_json" }, 400, NO_STORE);
+  const items = body.entries;
+  if (!Array.isArray(items) || items.length === 0) {
+    return json({ ok: false, error: "entries_required" }, 400, NO_STORE);
+  }
+  if (items.length > NOTEBOOK_IMPORT_MAX_ENTRIES) {
+    return json(
+      { ok: false, error: "too_many_entries", maxEntries: NOTEBOOK_IMPORT_MAX_ENTRIES },
+      400,
+      NO_STORE
+    );
+  }
+
+  const lang = resolveLang(request);
+  const isAdmin = isGlobalAdmin(session);
+  const stewardCache = new Map<string, boolean>();
+  const scopeCheck: NotebookCreateScopeCheck = async ({ event, roles, requestedPlaceId }) => {
+    if (isAdmin) return null;
+    if (event && !roles?.isEventOrganizer) {
+      return { status: 403, error: "forbidden_event_scope" };
+    }
+    if (requestedPlaceId && requestedPlaceId !== (event?.field_id?.trim() || null)) {
+      let allowed = stewardCache.get(requestedPlaceId);
+      if (allowed === undefined) {
+        allowed = await isPlaceOwnerOrSteward(obsDb, requestedPlaceId, userId);
+        stewardCache.set(requestedPlaceId, allowed);
+      }
+      if (!allowed) return { status: 403, error: "forbidden_place_scope" };
+    }
+    return null;
+  };
+
+  const results: Array<Record<string, unknown>> = [];
+  let created = 0;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      results.push({ index, ok: false, status: 400, error: "invalid_entry" });
+      continue;
+    }
+    let outcome: NotebookCreateOutcome;
+    try {
+      outcome = await createFieldNotebookFromBody(item as Record<string, unknown>, session, userId, obsDb, coreDb, lang, {
+        defaultIntakeChannel: "json_api",
+        scopeCheck,
+      });
+    } catch {
+      outcome = createFailure(500, "notebook_unavailable");
+    }
+    if (outcome.status === 201) {
+      created += 1;
+      const entry = outcome.payload.entry as FieldNotebookEntryView;
+      results.push({
+        index,
+        ok: true,
+        status: 201,
+        entryId: entry.entryId,
+        entry,
+        piiFlaggedFields: outcome.payload.piiFlaggedFields,
+      });
+    } else {
+      results.push({ index, ok: false, status: outcome.status, error: outcome.payload.error });
+    }
+  }
+
+  return json(
+    {
+      ok: true,
+      summary: { total: items.length, created, failed: items.length - created },
+      results,
+    },
+    200,
+    NO_STORE
+  );
+}
+
+export type FieldNotebookObservationLinkKind = "promoted_observation" | "co_recorded_observation";
+
+export type FieldNotebookObservationLinkView = {
+  linkId: string;
+  entryId: string;
+  observationId: string;
+  linkKind: FieldNotebookObservationLinkKind;
+  speciesName: string;
+  createdByUserId: string;
+  createdAt: string;
+};
+
+type FieldNotebookObservationLinkRow = {
+  link_id: string;
+  entry_id: string;
+  observation_id: string;
+  link_kind: FieldNotebookObservationLinkKind;
+  species_name: string;
+  created_by_user_id: string;
+  created_at: string;
+};
+
+const MAX_LINK_SPECIES_NAME = MAX_SPECIES_LENGTH;
+
+function toLinkView(row: FieldNotebookObservationLinkRow): FieldNotebookObservationLinkView {
+  return {
+    linkId: row.link_id,
+    entryId: row.entry_id,
+    observationId: row.observation_id,
+    linkKind: row.link_kind,
+    speciesName: row.species_name,
+    createdByUserId: row.created_by_user_id,
+    createdAt: row.created_at,
+  };
+}
+
+async function resolveLinkManager(
+  obsDb: ObsDb,
+  session: NotebookSessionLike,
+  entryId: string
+): Promise<{ ok: true; userId: string; entry: FieldNotebookEntryRow } | { ok: false; response: Response }> {
+  const userId = activeUserId(session);
+  if (!userId) return { ok: false, response: unauthorized(session) };
+  const entry = await loadEntryRow(obsDb, entryId);
+  if (!entry || entry.publication_state === "withdrawn") {
+    return { ok: false, response: json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE) };
+  }
+  if (entry.owner_user_id === userId) return { ok: true, userId, entry };
+  if (entry.event_session_id) {
+    const event = await loadEventSession(obsDb, entry.event_session_id);
+    const roles = await resolveEventRoles(obsDb, session, event);
+    if (roles.isEventOrganizer) return { ok: true, userId, entry };
+  }
+  const access = await resolveEntryAccess(obsDb, session, entry);
+  return {
+    ok: false,
+    response: access.canViewEntry
+      ? json({ ok: false, error: "forbidden" }, 403, NO_STORE)
+      : json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE),
+  };
+}
+
+async function listObservationLinks(obsDb: ObsDb, entryId: string): Promise<FieldNotebookObservationLinkView[]> {
+  const res = await obsDb
+    .prepare(
+      `SELECT link_id, entry_id, observation_id, link_kind, species_name, created_by_user_id, created_at
+         FROM field_notebook_observation_links
+        WHERE entry_id = ?
+        ORDER BY created_at ASC, link_id ASC`
+    )
+    .bind(entryId)
+    .all<FieldNotebookObservationLinkRow>();
+  return (res.results ?? []).map(toLinkView);
+}
+
+export async function handleFieldNotebookObservationLinksList(
+  _request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  entryId: string
+): Promise<Response> {
+  const manager = await resolveLinkManager(obsDb, session, entryId);
+  if (!manager.ok) return manager.response;
+  const links = await listObservationLinks(obsDb, entryId);
+  return json({ ok: true, entryId, count: links.length, links }, 200, NO_STORE);
+}
+
+export async function handleFieldNotebookObservationLinkCreate(
+  request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  entryId: string
+): Promise<Response> {
+  const manager = await resolveLinkManager(obsDb, session, entryId);
+  if (!manager.ok) return manager.response;
+  const body = await readBody(request);
+  if (!body) return json({ ok: false, error: "invalid_json" }, 400, NO_STORE);
+
+  const observationId = cleanNullableId(body.observationId);
+  if (!observationId || observationId === "invalid") {
+    return json({ ok: false, error: "invalid_observation_id" }, 400, NO_STORE);
+  }
+  const rawKind = body.linkKind ?? "co_recorded_observation";
+  if (rawKind !== "co_recorded_observation" && rawKind !== "promoted_observation") {
+    return json({ ok: false, error: "invalid_link_kind" }, 400, NO_STORE);
+  }
+  const linkKind: FieldNotebookObservationLinkKind = rawKind;
+  const speciesName = cleanOptionalString(body.speciesName, MAX_LINK_SPECIES_NAME);
+  if (speciesName === null) return json({ ok: false, error: "invalid_species_name" }, 400, NO_STORE);
+
+  const observation = await obsDb
+    .prepare("SELECT observation_id, owner_user_id FROM observations WHERE observation_id = ? LIMIT 1")
+    .bind(observationId)
+    .first<{ observation_id: string; owner_user_id: string | null }>();
+  if (!observation) return json({ ok: false, error: "observation_not_found" }, 404, NO_STORE);
+  const observationOwner = observation.owner_user_id ?? "";
+  if (observationOwner !== manager.entry.owner_user_id && observationOwner !== manager.userId) {
+    return json({ ok: false, error: "forbidden_observation_scope" }, 403, NO_STORE);
+  }
+
+  const existing = await obsDb
+    .prepare(
+      `SELECT link_id FROM field_notebook_observation_links
+        WHERE entry_id = ? AND observation_id = ? AND link_kind = ?
+        LIMIT 1`
+    )
+    .bind(entryId, observationId, linkKind)
+    .first<{ link_id: string }>();
+  if (existing) {
+    return json({ ok: false, error: "link_already_exists", linkId: existing.link_id }, 409, NO_STORE);
+  }
+
+  const linkId = newId("nbl");
+  const actorLabel = (session?.displayName ?? "").trim();
+  await obsDb.batch([
+    obsDb
+      .prepare(
+        `INSERT INTO field_notebook_observation_links
+           (link_id, entry_id, observation_id, link_kind, species_name, created_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(linkId, entryId, observationId, linkKind, speciesName, manager.userId),
+    auditStatement(obsDb, entryId, manager.userId, actorLabel, "edit", {
+      operation: "link_observation",
+      linkId,
+      observationId,
+      linkKind,
+    }),
+  ]);
+
+  const saved = await obsDb
+    .prepare(
+      `SELECT link_id, entry_id, observation_id, link_kind, species_name, created_by_user_id, created_at
+         FROM field_notebook_observation_links
+        WHERE link_id = ?
+        LIMIT 1`
+    )
+    .bind(linkId)
+    .first<FieldNotebookObservationLinkRow>();
+  if (!saved) return json({ ok: false, error: "link_unavailable" }, 500, NO_STORE);
+  return json({ ok: true, link: toLinkView(saved) }, 201, NO_STORE);
+}
+
+export async function handleFieldNotebookObservationLinkRemove(
+  _request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  entryId: string,
+  linkId: string
+): Promise<Response> {
+  const manager = await resolveLinkManager(obsDb, session, entryId);
+  if (!manager.ok) return manager.response;
+  const link = await obsDb
+    .prepare(
+      `SELECT link_id, entry_id, observation_id, link_kind, species_name, created_by_user_id, created_at
+         FROM field_notebook_observation_links
+        WHERE link_id = ? AND entry_id = ?
+        LIMIT 1`
+    )
+    .bind(linkId, entryId)
+    .first<FieldNotebookObservationLinkRow>();
+  if (!link) return json({ ok: false, error: "link_not_found" }, 404, NO_STORE);
+
+  const actorLabel = (session?.displayName ?? "").trim();
+  await obsDb.batch([
+    obsDb
+      .prepare("DELETE FROM field_notebook_observation_links WHERE link_id = ? AND entry_id = ?")
+      .bind(linkId, entryId),
+    auditStatement(obsDb, entryId, manager.userId, actorLabel, "edit", {
+      operation: "unlink_observation",
+      linkId,
+      observationId: link.observation_id,
+      linkKind: link.link_kind,
+      speciesName: link.species_name,
+      linkCreatedByUserId: link.created_by_user_id,
+    }),
+  ]);
+  return json({ ok: true, entryId, linkId, removed: true }, 200, NO_STORE);
 }
