@@ -1,4 +1,5 @@
 import { handlePasswordResetPage } from "./passwordResetPages";
+import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 import { handleEventCheckinClaimPage } from "./eventCheckinClaimPage";
 import { handleEventDayCheckin, handleEventCheckinReissueCode, handleClaimEventCheckin, handleWalkinStop } from "./eventWalkinCheckin";
 import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
@@ -247,6 +248,7 @@ import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterI
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
 import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
+import { handleContactAttachmentApi } from "./zukanContactAttachment";
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
@@ -5792,6 +5794,18 @@ export const worker = {
 
       if (request.method === "GET" && url.pathname === "/api/v1/contact/proof") {
         return issueContactProofNative(env);
+      }
+
+      const contactAttachmentResponse = await handleContactAttachmentApi(request, url, env, {
+        verifyProof: (proof) => verifyContactProofNative(proof, env),
+        consumeProof: (proof, ipHash) => consumeContactProofNonce(env, proof, ipHash),
+        ipHash: (req) => contactIpHash(req, env),
+        isRateLimited: (input) => isContactSubmitRateLimited(env, input),
+        sessionUserId: async (req) => (await readCompatibleSession(req, env))?.userId ?? null,
+        validatePhoto: validateObservationPhotoUpload
+      });
+      if (contactAttachmentResponse) {
+        return contactAttachmentResponse;
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/monitoring/packages") {
@@ -32671,7 +32685,7 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   if (body.byteLength === 0) {
     throw new HttpError(400, "decoded image is empty");
   }
-  if (body.byteLength > 10 * 1024 * 1024) {
+  if (body.byteLength > OBSERVATION_PHOTO_MAX_BYTES) {
     throw new HttpError(400, "image exceeds 10MB limit after normalization");
   }
   if (requiresStrictPhotoUploadValidation(request, env)) {
