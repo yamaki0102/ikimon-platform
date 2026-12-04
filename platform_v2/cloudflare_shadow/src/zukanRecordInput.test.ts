@@ -95,7 +95,7 @@ test("renderCloudflareRecordHtml puts the memo and voice mic in the capture stag
     "test-nonce"
   ) + recordPageScriptAsset().content.toString("utf8");
   assert.match(html, /data-zt-memo-open/);
-  assert.doesNotMatch(html, /data-record-mode-bar=/);
+  assert.match(html, /data-record-mode-bar="c3-c11-c12"/);
   assert.match(html, /data-voice-mic-target/);
   assert.match(html, /\/api\/v1\/record\/voice-transcribe/);
   assert.match(html, /id="record-form"[^>]*hidden/);

@@ -562,7 +562,9 @@ import {
   ZUKAN_RECORD_INPUT_SCRIPT,
   ZUKAN_RECORD_INPUT_STYLES,
   handleRecordVoiceTranscribe,
+  renderRecordModeBarHtml,
   renderRecordVoiceButtonHtml,
+  resolveRecordInputMode,
 } from "./zukanRecordInput";
 import {
   handleCreateObservationShareLink,
@@ -24664,6 +24666,7 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
 <body class="zt-capturing" data-zukan-app-experience="v1" data-record-start="${escapeHtml(startMode)}" data-event-code="${escapeHtml(eventCode)}" data-event-session-id="${escapeHtml(eventSessionId)}" data-event-team-id="${escapeHtml(eventTeamId)}" data-event-participant-role="${escapeHtml(eventParticipantRole)}">
   ${renderAppExperienceHeader(lang, 2, true)}
   <main id="main-content" tabindex="-1" class="cf-record-shell">
+    ${renderRecordModeBarHtml({ lang, prefix, activeMode: resolveRecordInputMode(url) })}
     ${renderRecordEntryStageHtml({
       lang,
       prefix,
