@@ -60,6 +60,7 @@ import {
   renderShopPlacePerkSectionHtml,
 } from "./shopPhotoPerk";
 import {
+  handleCancelEventParticipation,
   handleConfirmEventParticipation,
   handleEventConfirmOrJoinedRoute,
 } from "./zukanEventConfirmAndJoined";
@@ -5127,6 +5128,11 @@ export const worker = {
       if (request.method === "POST" && eventConfirmApiMatch?.[1]) {
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handleConfirmEventParticipation(decodeURIComponent(eventConfirmApiMatch[1]), request, session, env.OBS_DB);
+      }
+      const eventCancelApiMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/cancel-participation$/);
+      if (request.method === "POST" && eventCancelApiMatch?.[1]) {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        return handleCancelEventParticipation(decodeURIComponent(eventCancelApiMatch[1]), request, session, env.OBS_DB);
       }
 
       const eventConfirmJoinedMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/(confirm|joined)$/);

@@ -96,6 +96,38 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       status.textContent = message;
       status.style.color = error ? "#b42318" : "";
     }
+    let progressBar = null;
+    let progressFill = null;
+    let progressAnim = null;
+    function showProgress() {
+      if (!status) return;
+      if (progressBar && progressBar.parentNode === status) return;
+      if (!progressBar) {
+        progressBar = document.createElement("div");
+        progressBar.setAttribute("role", "progressbar");
+        progressBar.setAttribute("aria-label", recordPrefix === "/en" ? "Working" : "処理中");
+        progressBar.style.cssText = "height:4px;border-radius:999px;background:#dde2dc;overflow:hidden;margin:8px 0;max-width:480px";
+        progressFill = document.createElement("span");
+        progressFill.style.cssText = "display:block;height:100%;width:40%;border-radius:999px;background:#143F2E";
+        progressBar.appendChild(progressFill);
+        if (progressFill.animate) {
+          progressAnim = progressFill.animate([{ transform: "translateX(-110%)" }, { transform: "translateX(260%)" }], { duration: 1100, iterations: Infinity, easing: "ease-in-out" });
+        }
+      }
+      status.appendChild(progressBar);
+    }
+    function setProgressFraction(done, total) {
+      if (!progressFill || !total) return;
+      if (progressAnim) { progressAnim.cancel(); progressAnim = null; }
+      progressFill.style.width = Math.max(4, Math.round((done / total) * 100)) + "%";
+    }
+    function hideProgress() {
+      if (progressAnim) { progressAnim.cancel(); progressAnim = null; }
+      if (progressBar && progressBar.parentNode) progressBar.parentNode.removeChild(progressBar);
+      progressBar = null;
+      progressFill = null;
+    }
+
     let selectedPhotos = [];
     let photoPreviewUrls = [];
     let capturedVideoFile = null;
@@ -525,6 +557,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       let observationStored = false;
       let visitId = "";
       setStatus(copy.saving, false);
+      showProgress();
       void eventMetric("event_observation_submit_started");
       try {
         await persistRecordDraftProgress(formData, {
@@ -580,12 +613,12 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         }
         if (mediaKind === "photo") {
           let earlySavedShown = false;
-          let shownPublicOutcome = publicOutcome;
-          const showSavedDisplay = () => {
+          const showSavedDisplay = (final = false) => {
             earlySavedShown = true;
-            shownPublicOutcome = publicOutcome;
             showSavedRecordLinks(visitId, resolvedPlaceId, publicOutcome);
+            if (final) hideProgress();
             setStatus(savedOutcomeMessage(publicOutcome), false);
+            if (!final) showProgress();
           };
           const photoTasks = files.map(async (file, index) => {
             if (completedPhotoIndexes.has(index)) {
@@ -613,6 +646,8 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
             publicOutcome = mergePublicOutcome(publicOutcome, photoRes && photoRes.publicOutcome);
             preparedPhotoUploads[index] = null;
             completedPhotoIndexes.add(index);
+            showProgress();
+            setProgressFraction(completedPhotoIndexes.size, files.length);
             await persistRecordDraftProgress(formData, {
               pendingMediaRetryVisitId: visitId,
               completedPhotoIndexes: Array.from(completedPhotoIndexes).sort((a, b) => a - b)
@@ -630,9 +665,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           serverSaved = true;
           submitting = false;
           volatileDraft = false;
-          if (!earlySavedShown || shownPublicOutcome !== publicOutcome) {
-            showSavedDisplay();
-          }
+          showSavedDisplay(true);
           return;
         }
       const file = files[0];
@@ -656,6 +689,8 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           pendingMediaRetryVideoBodyUploaded: false,
           pendingMediaRetryVideoIdempotencyKey: pendingVideoIdempotencyKey
         });
+        setStatus(recordPrefix === "/en" ? "Sending the video" : "動画を送っています", false);
+        showProgress();
         const bodyResponse = await fetch(String(direct.uploadUrl || ""), {
           method: "PUT",
           credentials: "same-origin",
@@ -686,8 +721,10 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
           submitting = false;
           volatileDraft = false;
         showSavedRecordLinks(visitId, (observation && observation.placeId) || initialPlaceId, publicOutcome);
+        hideProgress();
         setStatus(savedOutcomeMessage(publicOutcome), false);
       } catch (error) {
+        hideProgress();
         submitting = false;
         if (savedLinks) savedLinks.hidden = true;
         document.querySelectorAll(".cf-record-picker input, #record-form input, #record-form textarea, #record-use-location").forEach(el => el.disabled = false);

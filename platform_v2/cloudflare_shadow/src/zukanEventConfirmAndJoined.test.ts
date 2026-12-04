@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import {
+  handleCancelEventParticipation,
   handleConfirmEventParticipation,
   handleEventConfirmOrJoinedRoute,
 } from "./zukanEventConfirmAndJoined";
@@ -124,6 +125,7 @@ test("confirm never sets a check-in timestamp and preserves an actual check-in",
   assert.equal(row.checked_in_at, "2026-12-03 10:00:00");
 });
 
+<<<<<<< HEAD
 test("joined view offers cancel for a registered participant, and explains the checked-in state", async (t) => {
   const { sqlite, db } = setupDb(t);
   sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-1', 'evt-1', 'u-1', 'カワセミ太郎', 'registered')").run();
@@ -143,4 +145,63 @@ test("joined view offers cancel for a registered participant, and explains the c
   const confirm = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-2", displayName: "別の人", banned: false }, db);
   const confirmHtml = await confirm.text();
   assert.doesNotMatch(confirmHtml, /data-ev-cancel-open/);
+=======
+test("cancel removes a registered row and allows confirming again", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const session = { userId: "u-1", displayName: "カワセミ太郎", banned: false };
+  const request = () => new Request("https://zukan.earth/api/v1/events/evt-1/cancel-participation", { method: "POST" });
+  await handleConfirmEventParticipation("evt-1", request(), session, db);
+  const res = await handleCancelEventParticipation("evt-1", request(), session, db);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, eventId: "evt-1", status: "cancelled" });
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 0);
+  const again = await handleConfirmEventParticipation("evt-1", request(), session, db);
+  assert.equal(again.status, 200);
+  assert.equal(sqlite.prepare("SELECT status FROM observation_event_participants WHERE user_id = 'u-1'").get()!.status, "registered");
+});
+
+test("cancel after check-in returns 409 and keeps the row", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const session = { userId: "u-1", displayName: "カワセミ太郎", banned: false };
+  const request = () => new Request("https://zukan.earth/api/v1/events/evt-1/cancel-participation", { method: "POST" });
+  await handleConfirmEventParticipation("evt-1", request(), session, db);
+  sqlite.exec("UPDATE observation_event_participants SET status='checked_in'");
+  const byStatus = await handleCancelEventParticipation("evt-1", request(), session, db);
+  assert.equal(byStatus.status, 409);
+  assert.deepEqual(await byStatus.json(), { ok: false, error: "already_checked_in" });
+  sqlite.exec("UPDATE observation_event_participants SET status='registered', checked_in_at='2026-12-03 10:00:00'");
+  const byTimestamp = await handleCancelEventParticipation("evt-1", request(), session, db);
+  assert.equal(byTimestamp.status, 409);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 1);
+});
+
+test("cancel without registration is idempotent and never touches other participants", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const request = () => new Request("https://zukan.earth/api/v1/events/evt-1/cancel-participation", { method: "POST" });
+  await handleConfirmEventParticipation("evt-1", request(), { userId: "u-2", displayName: "ヤマガラ", banned: false }, db);
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES (?, ?, NULL, ?, 'registered')").run(
+    "part-guest",
+    "evt-1",
+    "ゲスト"
+  );
+  const res = await handleCancelEventParticipation("evt-1", request(), { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, eventId: "evt-1", status: "not_registered" });
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 2);
+});
+
+test("cancel enforces 401 for missing or banned sessions and 404 for unknown events", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const request = () => new Request("https://zukan.earth/api/v1/events/evt-1/cancel-participation", { method: "POST" });
+  await handleConfirmEventParticipation("evt-1", request(), { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
+  const unauth = await handleCancelEventParticipation("evt-1", request(), null, db);
+  assert.equal(unauth.status, 401);
+  assert.deepEqual(await unauth.json(), { ok: false, error: "unauthorized" });
+  const banned = await handleCancelEventParticipation("evt-1", request(), { userId: "u-1", banned: true }, db);
+  assert.equal(banned.status, 401);
+  const missing = await handleCancelEventParticipation("evt-missing", request(), { userId: "u-1", banned: false }, db);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { ok: false, error: "event_not_found" });
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 1);
+>>>>>>> origin/main
 });
