@@ -2089,13 +2089,16 @@ test("inline edit round 2: note, observed date and place chips use the same patt
   assert.match(date, /aria-label="撮影日時を編集"/);
   assert.match(date, /action="\/api\/v1\/occurrences\/visit-ui-contract\/observed-at" data-of-ie-json="observed-at"/);
   assert.match(date, /<input type="datetime-local" name="observedAtLocal" value="2026-11-23T10:12" required/);
-  const place = html.match(/<div class="of-ie of-ie-place" data-of-ie="place">[\s\S]*?<\/form><\/div>/)?.[0] ?? "";
-  assert.match(place, /aria-label="この場所のようすを編集"/);
-  assert.match(place, /action="\/api\/v1\/occurrences\/visit-ui-contract\/environment-record" data-of-ie-json="environment-record"/);
+  const place = html.match(/<div class="of-ie of-ie-env-field" data-of-ie="place-place_type">[\s\S]*?<\/form><\/div>/)?.[0] ?? "";
+  assert.match(place, /aria-label="場所を編集"/);
+  assert.match(place, /action="\/api\/v1\/occurrences\/visit-ui-contract\/environment-field" data-of-ie-json="environment-field" data-of-ie-field="place_type"/);
   assert.match(place, /<span class="of-ie-chip">水辺<\/span>/);
   assert.match(place, /<input type="radio" name="place_type" value="water_edge" checked>/);
-  assert.match(place, /<input type="checkbox" name="surrounding_cover" value="low_grass" checked>/);
   assert.doesNotMatch(place, /<select/);
+  const cover = html.match(/<div class="of-ie of-ie-env-field" data-of-ie="place-surrounding_cover">[\s\S]*?<\/form><\/div>/)?.[0] ?? "";
+  assert.match(cover, /aria-label="周囲を編集"/);
+  assert.match(cover, /data-of-ie-field="surrounding_cover"/);
+  assert.match(cover, /<input type="checkbox" name="surrounding_cover" value="low_grass" checked>/);
   for (const part of [note, date, place]) {
     for (const marker of ['class="of-ie-tap"', "data-of-ie-open", 'class="of-ie-pen"', 'class="of-ie-form"', 'class="of-ie-save"', "data-of-ie-cancel", 'class="of-ie-msg"']) {
       assert.ok(part.includes(marker), `${marker} missing`);
@@ -2103,6 +2106,19 @@ test("inline edit round 2: note, observed date and place chips use the same patt
   }
   assert.match(html, /function ieJson\(/);
   assert.match(html, /\/api\/v1\/occurrences\/[^"]*|environment-record/);
+});
+
+test("capture info rows are tappable for the owner: datetime editor and place picker in place", () => {
+  const html = renderObservationFirstRecordDetailHtml(inlineEditOwner, inlineEditRound2);
+  const capture = html.match(/<details class="of-capture" open>[\s\S]*?<\/details>/)?.[0] ?? "";
+  assert.match(capture, /data-of-ie="observed-at-capture"/);
+  assert.match(capture, /action="\/api\/v1\/occurrences\/visit-ui-contract\/observed-at" data-of-ie-json="observed-at"/);
+  assert.match(capture, /data-of-place-edit data-record="visit-ui-contract"/);
+  assert.match(capture, /data-of-place-q/);
+  assert.match(html, /data-of-place-edit/);
+  const guest = renderObservationFirstRecordDetailHtml({ ...inlineEditOwner, owner: false }, inlineEditRound2);
+  const guestCapture = guest.match(/<details class="of-capture" open>[\s\S]*?<\/details>/)?.[0] ?? "";
+  assert.doesNotMatch(guestCapture, /data-of-place-edit|observed-at-capture/);
 });
 
 test("inline edit round 2: empty note offers an add row; correction off keeps the plain note", () => {
@@ -2136,7 +2152,7 @@ const multiEnvFields = { fields: [
   { field: "human_change", label: "人の影響", options: [{ value: "mowing", label: "草刈り" }, { value: "none_visible", label: "目立つ変化なし" }, { value: "unknown", label: "不明" }] },
 ] };
 const multiEnvRender = (environment: Record<string, string>, extra: Record<string, unknown> = {}) => renderObservationFirstRecordDetailHtml(inlineEditOwner, { ...inlineEditRound2, environment, inlineEditEnvironment: multiEnvFields, ...extra });
-const multiEnvPlace = (html: string) => html.match(/<div class="of-ie of-ie-place" data-of-ie="place">[\s\S]*?<\/form><\/div>/)?.[0] ?? "";
+const multiEnvPlace = (html: string) => html.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
 
 test("environment multi: read-only chips show every selected label", () => {
   const guest = { ...inlineEditOwner, owner: false };

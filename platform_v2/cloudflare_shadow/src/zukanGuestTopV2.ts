@@ -38,10 +38,10 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
           <h1 id="zg2-h1">${en ? "<span>Snap a photo,</span> <span>and your town</span> <span>becomes a guide.</span>" : "<span>撮ると、</span><span>まちの今が</span><span>図鑑になる。</span>"}</h1>
           <p class="zg2-lead">${t("ZUKANは、撮った写真が場所と日付でたまって、その場所の図鑑になっていくサービスです。", "ZUKAN collects the photos you take by place and date, and turns each place into its own nature guide.")}</p>
           <div class="zg2-cta">
-            <a class="zk-btn-primary" href="${prefix}/register">${t("順番待ちに登録する", "Join the waitlist")}</a>
+            <a class="zk-btn-primary" href="${prefix}/register">${t("登録する", "Sign up")}</a>
             <a class="zk-btn-secondary" href="${prefix}/login">${t("ログイン", "Log in")}</a>
           </div>
-          <p class="zg2-note">${t("ZUKANは作っている途中のサービスで、いまは招待された方から少しずつ案内しています。", "ZUKAN is still being built, and for now we are opening it gradually to people who have been invited.")}</p>
+          <p class="zg2-note">${t("登録は開いています。アカウントを作ると、記録を残せるようになります。", "Registration is open. Create an account to start recording.")}</p>
         </div>
         ${screenFrame("record", 750, 700, t("ZUKANの記録の画面。広葉樹の葉の記録、2026年5月25日、写真3枚", "The ZUKAN record screen. A record of broadleaf leaves, May 25, 2026, with 3 photos"), true)}
       </section>
@@ -85,8 +85,8 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
         <div class="zg2-join-grid">
           <div class="zg2-card">
             <h3>${t("使ってみたい方へ", "Want to try it?")}</h3>
-            <p>${t("いまは招待制です。登録しておくと、案内できるようになったときに連絡します。写真は自分だけに見える状態から始まります。", "It is invite-only for now. Join the waitlist and we will contact you when we can open a spot. Your photos start out visible only to you.")}</p>
-            <a class="zg2-btn" href="${prefix}/register">${t("順番待ちに登録する", "Join the waitlist")}</a>
+            <p>${t("登録は開いています。写真は自分だけに見える状態から始まります。", "Registration is open. Your photos start out visible only to you.")}</p>
+            <a class="zg2-btn" href="${prefix}/register">${t("登録する", "Sign up")}</a>
           </div>
           <div class="zg2-card">
             <h3>${t("声を届ける", "Send feedback")}</h3>

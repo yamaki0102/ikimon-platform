@@ -132,9 +132,9 @@ test("guest top v2 renders the reviewed structure with development frames, no pr
   assert.match(html, /<style nonce="n1">/);
   assert.match(html, /<img src="\/assets\/brand\/zukan-lockup\.svg"/);
   assert.match(html, /<h1 id="zg2-h1"><span>撮ると、<\/span><span>まちの今が<\/span><span>図鑑になる。<\/span><\/h1>/);
-  assert.match(html, /href="\/ja\/register">順番待ちに登録する</);
+  assert.match(html, /href="\/ja\/register">登録する</);
   assert.equal((html.match(/写真はイメージです/g) ?? []).length, (html.match(/class="zg2-mock-photo"/g) ?? []).length);
-  assert.match(html, /いまは招待制です/);
+  assert.match(html, /登録は開いています/);
   assert.doesNotMatch(html, /ズカン/);
   assert.match(html, /.zg2-cta>a{[^}]*white-space:nowrap/);
   assert.doesNotMatch(html, />はじめる</);
@@ -234,20 +234,20 @@ test("renderZukanTopPage distinguishes fetch failure from 0 records with 読み�
   assert.doesNotMatch(guestHtml, /0件/);
 });
 
-test("guest top v2 renders in English for en/es/pt-br with invite-only wording and no Japanese UI copy", () => {
+test("guest top v2 renders in English for en/es/pt-br with registration-open wording and no Japanese UI copy", () => {
   const ja = renderZukanTopPage(emptyEventsBaseData, v2Options);
   for (const lang of ["en", "es", "pt-br"] as const) {
     const html = renderZukanTopPage(emptyEventsBaseData, { lang, authenticated: false, cspNonce: "n1", guestTopV2: true });
     assert.match(html, /data-zk-guest-top="v2"/);
-    assert.match(html, /Join the waitlist/);
-    assert.match(html, /invite-only/);
+    assert.match(html, /Sign up/);
+    assert.match(html, /Registration is open/);
     assert.match(html, new RegExp(`href="/${lang}/register"`));
     assert.doesNotMatch(html, /Sign up \(free\)/);
     const main = html.slice(html.indexOf('<div class="zg2"'), html.indexOf('<footer class="zg2-foot-bar">'));
     assert.doesNotMatch(main.replace(/<img[^>]*>/g, "").replace(/<strong>[^<]*<\/strong>/g, ""), /[぀-ヿ一-鿿]/);
     assert.equal((html.match(/<span class="zg2-dev-badge">In development<\/span>/g) ?? []).length, 4);
   }
-  assert.match(ja, /順番待ちに登録する/);
+  assert.match(ja, /登録する/);
 });
 
 test("loadUserLibraryData keys year-ago comparison by placeId instead of placeName and isolates unplaced groupKeys per user", async (t) => {
