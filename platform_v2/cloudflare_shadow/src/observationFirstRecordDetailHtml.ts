@@ -741,6 +741,13 @@ function environmentFieldHasRealValue(field: { field: string; options: Array<{ v
   return compatibleEnvironmentRecordRawValues(environment, field.field).some((value) => value !== "unknown" && valid.has(value));
 }
 
+function environmentFieldIsAiDerived(environment: Record<string, string>, slot: string): boolean {
+  const source = environment[`${slot}_source`];
+  if (source === "user") return false;
+  if (source) return true;
+  return environment.environment_record_status === "auto_draft";
+}
+
 function inlineEditPlace(ctx: InlineEditCtx, environment: Record<string, string>, chips: readonly string[]): string {
   const fields = ctx.envEdit?.fields ?? [];
   if (fields.length === 0) {
@@ -1080,15 +1087,15 @@ function renderPlaceFieldRowsEditable(
   sectionIndex: number,
 ): string {
   const labelOf = (slot: RecordPagePlaceField["slot"]): string => slot === "place_type" ? copy.placeTypeField : copy.environmentFields[slot];
-  const aiDraft = environment.environment_record_status === "auto_draft";
   const rows = fields.map((field) => {
     const fieldDef = (ie.envEdit?.fields ?? []).find((f) => f.field === field.slot);
     if (!fieldDef) {
       return `<div data-place-slot="${field.slot}"><dt>${escapeHtml(labelOf(field.slot))}</dt><dd><span class="of-place-value">${escapeHtml(field.label)}</span><span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span></dd></div>`;
     }
     const labels = environmentFieldDisplayLabels(fieldDef, environment);
-    const displayLabel = aiDraft && !environmentFieldHasRealValue(fieldDef, environment) ? field.label : labels.length > 0 ? labels.join("、") : field.label;
-    const badge = aiDraft ? `<span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span>` : "";
+    const aiDerived = environmentFieldIsAiDerived(environment, field.slot);
+    const displayLabel = aiDerived && !environmentFieldHasRealValue(fieldDef, environment) ? field.label : labels.length > 0 ? labels.join("、") : field.label;
+    const badge = aiDerived ? `<span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span>` : "";
     const tap = renderInlineEdit(ie, {
       key: `place-media-${sectionIndex}-${field.slot}`,
       label: fieldDef.label,
@@ -1116,11 +1123,10 @@ function renderPerMediaPlace(
     }
     const inferred = section.place.some((field) => field.state === "ai_read");
     const editable = Boolean(ie?.envEdit && environment);
-    const aiDraft = environment?.environment_record_status === "auto_draft";
     const rows = editable
       ? renderPlaceFieldRowsEditable(section.place, environment as Record<string, string>, copy, ie as InlineEditCtx, index)
       : renderPlaceFieldRows(section.place, copy);
-    const showNote = editable ? aiDraft && inferred : inferred;
+    const showNote = editable ? section.place.some((field) => environmentFieldIsAiDerived(environment as Record<string, string>, field.slot)) : inferred;
     return `<section class="of-environment" aria-labelledby="${id}" ${panelAttrs(index)}><h2 id="${id}">${escapeHtml(copy.placeSummary)}</h2>${rows}${showNote ? `<p class="of-ai-note">${escapeHtml(copy.aiGeneratedEnvironmentNote)}</p>` : ""}</section>`;
   }).join("");
 }
