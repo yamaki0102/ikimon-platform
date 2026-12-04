@@ -139,7 +139,7 @@ function monthDayLabel(value: string | null | undefined): string | null {
   return new Intl.DateTimeFormat("ja", { month: "long", day: "numeric", timeZone: "Asia/Tokyo" }).format(new Date(value));
 }
 
-const SOURCE_LABELS_JA: Record<string, string> = { moe_30by30: "環境省の自然共生サイトの資料", osm: "OpenStreetMap", osm_node: "OpenStreetMap", hamamatsu_cultural_property: "浜松市オープンデータ", shizuoka_cultural_property: "静岡県オープンデータ", owner_registered: "場所の登録者の情報" };
+const SOURCE_LABELS_JA: Record<string, string> = { moe_30by30: "環境省の自然共生サイトの資料", osm: "OpenStreetMap", osm_node: "OpenStreetMap", hamamatsu_cultural_property: "浜松市オープンデータ", shizuoka_cultural_property: "静岡県オープンデータ", owner_registered: "場所の登録者の情報", record_extent_redraw: "記録の広がりから引いた範囲" };
 function sourceLabelJa(type: string): string {
   return SOURCE_LABELS_JA[type] ?? (/^osm(_|$)/u.test(type) ? "OpenStreetMap" : "");
 }
