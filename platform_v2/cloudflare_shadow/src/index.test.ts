@@ -5229,12 +5229,14 @@ class FakeStatement {
       return { meta: { changes: row ? 1 : 0 } };
     }
 
-    if (normalized.startsWith("UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?")) {
-      const row = this.db.observationDataRights.get(string(v[0]));
-      if (row) {
+    if (normalized.startsWith("UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)")) {
+      let changes = 0;
+      for (const [visitId, row] of this.db.observationDataRights) {
+        if (this.db.observations.get(visitId)?.owner_user_id !== string(v[0])) continue;
         row.withdrawal_status = "withdrawn";
+        changes += 1;
       }
-      return { meta: { changes: row ? 1 : 0 } };
+      return { meta: { changes } };
     }
 
     if (normalized.startsWith("UPDATE observation_data_rights SET record_consent = CASE WHEN ? = 'public' THEN 'public_summary' ELSE 'private' END")) {
@@ -35491,6 +35493,12 @@ test("account withdraw preview counts own and public observations and requires l
     INSERT INTO observation_data_rights VALUES ('public-active', 'active'), ('withdrawn', 'withdrawn');
   `);
   assert.deepEqual(await preview(), { ok: true, observationCount: 5, publicObservationCount: 2 });
+
+  // Any other database error is reported instead of a zero count
+  sqlite.exec("DROP TABLE observation_data_rights");
+  const failedRes = await worker.fetch(new Request(url, { headers: { cookie } }), env);
+  assert.equal(failedRes.status, 500);
+  assert.deepEqual(await failedRes.json(), { ok: false, error: "withdraw_preview_failed" });
 });
 
 test("account withdrawal hides every owned observation across page boundaries", async () => {
@@ -35524,6 +35532,59 @@ test("account withdrawal hides every owned observation across page boundaries", 
   const owned = [...obs.observations.values()].filter((row) => row.owner_user_id === userId);
   assert.equal(owned.filter((row) => Number(row.emergency_hidden) === 1).length, total);
   assert.equal(Number(obs.observations.get("withdraw-page-other")!.emergency_hidden), 0);
+});
+
+test("account withdrawal stops without changing the account or rights rows when hiding any record fails", async () => {
+  const { env, core, obs } = createEnv();
+  const userId = "withdraw-failure-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "failure", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  core.users.add(userId);
+  for (const observationId of ["withdraw-fail-1", "withdraw-fail-2", "withdraw-fail-3"]) {
+    obs.observations.set(observationId, {
+      observation_id: observationId, owner_user_id: userId, emergency_hidden: 0
+    } as ObservationRow);
+    obs.observationDataRights.set(observationId, {
+      visit_id: observationId, withdrawal_status: "active"
+    } as NonNullable<ReturnType<typeof obs.observationDataRights.get>>);
+  }
+  const originalBatch = obs.batch.bind(obs);
+  let batchCalls = 0;
+  obs.batch = async (statements) => {
+    batchCalls += 1;
+    if (batchCalls === 2) throw new Error("simulated hide failure");
+    return originalBatch(statements);
+  };
+  const withdraw = (contentType: string, body: string) => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": contentType, origin: "https://ikimon.life", cookie },
+    body
+  }), env);
+  const rightsStatuses = () => [...obs.observationDataRights.values()].map((row) => row.withdrawal_status);
+
+  for (const [contentType, body] of [
+    ["application/json", JSON.stringify({ acknowledged: true })],
+    ["application/x-www-form-urlencoded", "acknowledged=yes"]
+  ] as const) {
+    batchCalls = 0;
+    const res = await withdraw(contentType, body);
+    assert.equal(res.status, 500);
+    assert.deepEqual(await res.json(), { ok: false, error: "withdraw_hide_failed" });
+    assert.equal(res.headers.get("set-cookie"), null);
+    assert.equal(core.users.has(userId), true);
+    assert.deepEqual(rightsStatuses(), ["active", "active", "active"]);
+  }
+
+  // Retrying after the fault clears completes the withdrawal with the same session
+  obs.batch = originalBatch;
+  const retryRes = await withdraw("application/json", JSON.stringify({ acknowledged: true }));
+  assert.equal(retryRes.status, 200);
+  assert.equal(core.users.has(userId), false);
+  assert.deepEqual(rightsStatuses(), ["withdrawn", "withdrawn", "withdrawn"]);
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
