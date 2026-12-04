@@ -57,7 +57,7 @@ type Fixture = { db: DatabaseSync; d1: ReturnType<typeof d1>; clock: { ms: numbe
 async function openFixture(options: { visibility?: string; accepts?: number; withOrganism?: boolean } = {}): Promise<Fixture> {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
-  for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql"]) db.exec(migration(file));
+  for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql", "0116_record_reading_void_self_withdrawn.sql"]) db.exec(migration(file));
   db.exec("CREATE TABLE observation_reassessment_requests (request_id TEXT PRIMARY KEY, request_state TEXT, source_payload_json TEXT)");
   const visibility = options.visibility ?? "public";
   db.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility) VALUES (?, 'draft-1', ?, '2026-11-20T00:00:00Z', 'cell:35.00,139.00', ?)").run(RECORD, OWNER, visibility);
@@ -527,4 +527,135 @@ test("the limit also holds inside the write itself when two requests race past t
   const result = await submitReadingProposal({ ...f.deps, db: lying }, { recordId: RECORD, actor: { userId: "user-a" }, body: { requestId: "request-race-over", op: "propose", itemId: item, valueCode: "coast" } });
   assert.equal(result.status, 429);
   assert.equal(revisionCount(f), before);
+});
+
+const voidRows = (fixture: Fixture) => fixture.db.prepare("SELECT revision_id, actor_id, reason, created_by FROM record_reading_revision_voids ORDER BY revision_id").all().map((row) => ({ ...row }));
+const withdraw = (fixture: Fixture, user: string | null, revisionId: unknown) => go(fixture, user, { requestId: rid(), op: "withdraw", revisionId });
+const placeType = async (fixture: Fixture) => (await readRecordReading(d1ReadingQuery(fixture.d1 as never), RECORD)).media[0]!.place.place_type!;
+
+test("withdraw: the author's proposal leaves the current reading and stays in history as withdrawn", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const proposed = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" });
+  const before = revisionCount(f);
+  const result = await withdraw(f, "user-a", proposed.body.revisionId);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.itemId, item);
+  assert.equal(current(result).valueCode, "water_edge");
+  assert.equal(current(result).state, "ai_read");
+  assert.equal((await placeType(f)).code, "water_edge");
+  assert.equal(revisionCount(f), before, "rows are not deleted");
+  assert.deepEqual(voidRows(f), [{ revision_id: proposed.body.revisionId, actor_id: "user-a", reason: "self_withdrawn", created_by: "user-a" }]);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-a" });
+  const items = history.body.items as Array<{ itemId: string; revisions: Array<{ revisionId: string; voided: boolean; voidReason: string | null }> }>;
+  const withdrawn = items.find((entry) => entry.itemId === item)!.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!;
+  assert.equal(withdrawn.voided, true);
+  assert.equal(withdrawn.voidReason, "self_withdrawn");
+});
+
+test("withdraw: taking back an agreement lowers the supporter count by one; an objection can be taken back too", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const supporters = () => computeReadingState(
+    f.db.prepare("SELECT r.*, (v.revision_id IS NOT NULL) AS voided FROM record_reading_revisions r LEFT JOIN record_reading_revision_voids v ON v.revision_id = r.revision_id WHERE r.item_id = ? ORDER BY r.seq").all(item).map((row) => revisionLikeFromRow(row as Record<string, unknown>)),
+  ).supporterCount;
+  await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" });
+  const agreed = await go(f, "user-b", { requestId: rid(), op: "agree", itemId: item, valueCode: "coast" });
+  assert.equal(supporters(), 2);
+  const unagreed = await withdraw(f, "user-b", agreed.body.revisionId);
+  assert.equal(unagreed.status, 200);
+  assert.equal(supporters(), 1);
+  assert.equal(current(unagreed).state, "proposed");
+  await go(f, "user-b", { requestId: rid(), op: "agree", itemId: item, valueCode: "coast" });
+  const objected = await go(f, "user-c", { requestId: rid(), op: "object", itemId: item });
+  assert.equal(current(objected).disputed, true);
+  const unobjected = await withdraw(f, "user-c", objected.body.revisionId);
+  assert.equal(unobjected.status, 200);
+  assert.equal(current(unobjected).disputed, false);
+  assert.equal(current(unobjected).state, "confirmed");
+});
+
+test("withdraw: nobody can withdraw another person's revision, and only propose / agree / object are targets", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const proposed = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" });
+  for (const user of ["user-b", OWNER]) {
+    const denied = await withdraw(f, user, proposed.body.revisionId);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error, "author_required");
+  }
+  assert.equal((await withdraw(f, null, proposed.body.revisionId)).status, 401);
+  assert.equal((await withdraw(f, "user-a", "no-such-revision")).status, 404);
+  assert.equal((await withdraw(f, "user-a", undefined)).status, 400);
+  const removed = await go(f, "user-a", { requestId: rid(), op: "remove", itemId: item });
+  const set = await go(f, OWNER, { requestId: rid(), op: "set", itemId: item, valueCode: "wetland" });
+  const reverted = await go(f, OWNER, { requestId: rid(), op: "revert", itemId: item, targetRevisionId: proposed.body.revisionId });
+  for (const [user, revisionId] of [["user-a", removed.body.revisionId], [OWNER, set.body.revisionId], [OWNER, reverted.body.revisionId]] as const) {
+    const refused = await withdraw(f, user, revisionId);
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.error, "withdraw_target_invalid");
+  }
+  assert.deepEqual(voidRows(f), []);
+});
+
+test("withdraw: an already withdrawn, voided or reverted revision answers 409 and nothing changes", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const first = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" });
+  assert.equal((await withdraw(f, "user-a", first.body.revisionId)).status, 200);
+  const second = await go(f, "user-b", { requestId: rid(), op: "propose", itemId: item, valueCode: "wetland" });
+  await go(f, OWNER, { requestId: rid(), op: "revert", itemId: item, targetRevisionId: second.body.revisionId });
+  const third = await go(f, "user-c", { requestId: rid(), op: "propose", itemId: item, valueCode: "woodland" });
+  await voidProposerAccount(f.deps as never, { adminUserId: "admin-1", userId: "user-c" });
+  await releaseProposer(f.deps as never, { adminUserId: "admin-1", userId: "user-c" });
+  const snapshot = () => ({ revisions: revisionCount(f), voids: voidRows(f), items: f.db.prepare("SELECT item_id, row_version FROM record_reading_items ORDER BY item_id").all().map((row) => ({ ...row })) });
+  const before = snapshot();
+  for (const [user, revisionId] of [["user-a", first.body.revisionId], ["user-b", second.body.revisionId], ["user-c", third.body.revisionId]] as const) {
+    const again = await withdraw(f, user, revisionId);
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error, "already_withdrawn");
+  }
+  assert.deepEqual(snapshot(), before);
+});
+
+test("withdraw: the operator's account void is unchanged and keeps an earlier self-withdrawal as it was", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const first = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" });
+  await withdraw(f, "user-a", first.body.revisionId);
+  const second = await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "wetland" });
+  const voided = await voidProposerAccount(f.deps as never, { adminUserId: "admin-1", userId: "user-a" });
+  assert.equal(voided.body.voidedRevisions, 1);
+  assert.equal(voided.body.proposerSuspended, true);
+  const reasons = new Map(voidRows(f).map((row) => [row.revision_id, [row.reason, row.created_by]]));
+  assert.deepEqual(reasons.get(first.body.revisionId as string), ["self_withdrawn", "user-a"]);
+  assert.deepEqual(reasons.get(second.body.revisionId as string), ["account_voided", "admin-1"]);
+});
+
+test("withdraw: shares the proposal rate window on other people's records", async () => {
+  const f = await openFixture();
+  const item = itemId(f, "place_type");
+  const ids: unknown[] = [];
+  for (let index = 0; index < PROPOSAL_RATE_LIMIT - 1; index += 1) ids.push((await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" })).body.revisionId);
+  assert.equal((await withdraw(f, "user-a", ids[0])).status, 200);
+  assert.equal((await withdraw(f, "user-a", ids[1])).body.error, "proposal_rate_limited");
+  assert.equal((await go(f, "user-a", { requestId: rid(), op: "propose", itemId: item, valueCode: "coast" })).status, 429);
+  assert.equal(voidRows(f).length, 1);
+  f.clock.ms += 61 * 60_000;
+  assert.equal((await withdraw(f, "user-a", ids[1])).status, 200);
+});
+
+test("migration 0116 keeps existing voids and still rejects unknown reasons", () => {
+  const db = new DatabaseSync(":memory:");
+  for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql"]) db.exec(migration(file));
+  db.exec("PRAGMA foreign_keys = OFF;");
+  const insert = (id: string, reason: string) => db.prepare("INSERT INTO record_reading_revision_voids (revision_id, item_id, actor_id, reason, created_by, created_at) VALUES (?, 'i', 'u', ?, 'admin', '2026-11-25 10:00:00')").run(id, reason);
+  insert("r1", "account_voided");
+  insert("r2", "operator");
+  assert.throws(() => insert("r3", "self_withdrawn"), /CHECK/u);
+  db.exec(migration("0116_record_reading_void_self_withdrawn.sql"));
+  insert("r3", "self_withdrawn");
+  assert.throws(() => insert("r4", "other"), /CHECK/u);
+  assert.deepEqual(db.prepare("SELECT revision_id, reason FROM record_reading_revision_voids ORDER BY revision_id").all().map((row) => [row.revision_id, row.reason]), [["r1", "account_voided"], ["r2", "operator"], ["r3", "self_withdrawn"]]);
+  assert.deepEqual(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'record_reading_revision_voids' AND name LIKE 'idx_%' ORDER BY name").all().map((row) => row.name), ["idx_reading_voids_actor", "idx_reading_voids_item"]);
 });

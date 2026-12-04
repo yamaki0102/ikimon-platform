@@ -288,3 +288,209 @@ test("Shunkado ATS list keeps only postings located in Hamamatsu", async () => {
   assert.equal(xmas.category, "クリスマスケーキ製造サポートスタッフ：短期アルバイト");
   assert.ok(!facts.some(f => f.venue_address!.includes("磐田市")));
 });
+
+const BATCH3: Record<string, string> = {
+  "J2-104": "j2-104-shoda.html",
+  "J2-105": "j2-105-seirei-mikatahara.html",
+  "J2-114": "j2-114-suzuki-jihan.html",
+  "J2-115": "j2-115-tokiwa.html",
+  "J2-129": "j2-129-suzukigumi.html",
+  "J2-133": "j2-133-seirei-christopher.html",
+  "J2-144": "j2-144-gomihattin.html",
+  "J2-145": "j2-145-nakamura.html",
+  "J2-146": "j2-146-suyama.html",
+  "J2-147": "j2-147-jatopia.html",
+  "J2-152": "j2-152-winde.html",
+  "J2-162": "j2-162-ammic.html",
+  "J2-163": "j2-163-entstore.html",
+  "J2-164": "j2-164-mikkabi.html",
+  "J2-166": "j2-166-rhythm.html",
+  "J2-174": "j2-174-suzuki-business.html",
+  "J2-177": "j2-177-nittai.html",
+  "J2-180": "j2-180-entetsu-kensetsu.html",
+};
+
+test("J2 batch3 adapters are registered with their source URLs", () => {
+  for (const id of Object.keys(BATCH3)) {
+    assert.ok(SOURCE_ADAPTERS[id], id);
+    assert.equal(SOURCE_ADAPTERS[id]!.url, J2_SOURCE_ADAPTERS[id]!.url, id);
+  }
+});
+
+test("Shoda recruitment outline exposes new-graduate and career tracks in Hamamatsu", async () => {
+  const facts = await run("J2-104", BATCH3["J2-104"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["新卒採用（製造・技術・営業・総務）", "キャリア採用（製造・技術・営業・総務）"]);
+  assert.ok(facts.every(f => f.venue_address === "浜松市浜名区新都田1-9-2"));
+  assert.equal(facts[0]!.external_ref, "/recruit/outline#graduate");
+  assert.equal(facts[1]!.employment_type, "キャリア採用");
+});
+
+test("Seirei Mikatahara pharmacist page yields both Hamamatsu postings", async () => {
+  const facts = await run("J2-105", BATCH3["J2-105"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["薬剤師", "薬剤助手"]);
+  assert.equal(facts[0]!.venue_address, "静岡県浜松市中央区三方原町3453");
+  assert.ok(facts[1]!.venue_address!.includes("三方原町3453"));
+  assert.equal(facts[0]!.employment_type, "正職員（地域総合）");
+  assert.equal(facts[1]!.employment_type, "フルタイムパート");
+});
+
+test("Suzuki Jihan new-graduate guideline keeps the roles whose offices include Hamamatsu", async () => {
+  const facts = await run("J2-114", BATCH3["J2-114"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["営業職", "整備職"]);
+  assert.ok(facts.every(f => f.venue_address!.includes("浜松市")));
+  assert.ok(facts.every(f => f.employment_type === "新卒採用"));
+});
+
+test("Tokiwa requirements list keeps only the three Hamamatsu mid-career cards", async () => {
+  const facts = await run("J2-115", BATCH3["J2-115"]!);
+  assert.equal(facts.length, 3);
+  assert.deepEqual(facts.map(f => f.title), ["【静岡県浜松市】建築施工管理", "【静岡県浜松市】建築設計", "【静岡県浜松市】土木施工管理"]);
+  assert.ok(facts.every(f => f.venue_address === "静岡県浜松市"));
+  assert.ok(facts.every(f => f.employment_type === "中途採用"));
+  assert.ok(!facts.some(f => f.title.includes("東京都港区")));
+  assert.equal(facts[0]!.external_ref, "/recruit/requirements/page.php?id=2");
+});
+
+test("Suzukigumi career page yields both Hamamatsu construction-management tracks", async () => {
+  const facts = await run("J2-129", BATCH3["J2-129"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["土木・建築施工管理技術者（経験者）", "土木・建築施工管理技術者（未経験者）"]);
+  assert.ok(facts.every(f => f.venue_address === "静岡県浜松市中央区"));
+  assert.ok(facts.every(f => f.employment_type === "キャリア採用"));
+});
+
+test("Seirei Christopher global-school teacher page confirms its Hamamatsu location", async () => {
+  const facts = await run("J2-133", BATCH3["J2-133"]!);
+  assert.equal(facts.length, 1);
+  assert.ok(facts[0]!.title.includes("Immersion & IB DP Teachers"));
+  assert.equal(facts[0]!.venue_address, "静岡県浜松市中央区三方原町3453番地");
+  assert.equal(facts[0]!.employment_type, "Full-time Teacher / Part-time Teacher");
+  assert.equal(facts[0]!.category, "教員");
+});
+
+test("Gomihattin ATS posting keeps the Hamamatsu Chuo-ku restaurant job", async () => {
+  const facts = await run("J2-144", BATCH3["J2-144"]!);
+  assert.equal(facts.length, 1);
+  const job = facts[0]!;
+  assert.equal(job.kind, "job");
+  assert.equal(job.title, "レストラン・ファミレス・飲食店");
+  assert.equal(job.organizer_name, "五味八珍 メイワン店");
+  assert.equal(job.venue_address, "静岡県浜松市中央区砂山町6-1メイワン7F");
+  assert.equal(job.employment_type, "パート");
+  assert.equal(job.url, "https://wagasyade-saiyo.jp/gomihattin-recruit/recruitment/detail/4134495/");
+});
+
+test("Nakamura new-graduate outline confirms the Hamamatsu head office", async () => {
+  const facts = await run("J2-145", BATCH3["J2-145"]!);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "総合職（土木技術職・建築技術職・営業職・事務職）");
+  assert.ok(facts[0]!.venue_address!.includes("本社（浜松市）"));
+  assert.equal(facts[0]!.employment_type, "新卒採用");
+});
+
+test("Suyama recruitment outline resolves the head office to its Hamamatsu address", async () => {
+  const facts = await run("J2-146", BATCH3["J2-146"]!);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "総合職（建築施工管理、土木施工管理、設計、総務、営業）");
+  assert.ok(facts[0]!.venue_address!.includes("静岡県浜松市中央区布橋2-6-1"));
+});
+
+test("JA Topia information page yields both Hamamatsu recruitment tracks", async () => {
+  const facts = await run("J2-147", BATCH3["J2-147"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["総合職", "一般職"]);
+  assert.ok(facts.every(f => f.venue_address === "浜松市（三ヶ日町・天竜区を除く）・湖西市"));
+});
+
+test("Winde career outline keeps the Hamamatsu head-office generalist job", async () => {
+  const facts = await run("J2-152", BATCH3["J2-152"]!);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "総合職");
+  assert.ok(facts[0]!.venue_address!.includes("本社（浜松市）"));
+  assert.equal(facts[0]!.employment_type, "正社員");
+});
+
+test("Ammic career page keeps both roles in its Hamamatsu head office", async () => {
+  const facts = await run("J2-162", BATCH3["J2-162"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["システムコンサルタント", "システムエンジニア"]);
+  assert.ok(facts.every(f => f.venue_address!.includes("静岡県浜松市（本社）")));
+});
+
+test("Entstore ATS posting keeps the Hamamatsu Tateno store job", async () => {
+  const facts = await run("J2-163", BATCH3["J2-163"]!);
+  assert.equal(facts.length, 1);
+  const job = facts[0]!;
+  assert.equal(job.title, "スーパーの惣菜スタッフ");
+  assert.equal(job.organizer_name, "遠鉄ストア 立野店");
+  assert.equal(job.venue_address, "静岡県浜松市中央区立野町543");
+  assert.equal(job.employment_type, "パート");
+  assert.equal(job.pay_text, "時給1,180円");
+  assert.equal(job.starts_at, "2026-10-05");
+});
+
+test("Mikkabi recruitment page confirms the Hamamatsu Mihama-ku head office", async () => {
+  const facts = await run("J2-164", BATCH3["J2-164"]!);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "令和9年度（2027）職員採用（中途採用含む）");
+  assert.ok(facts[0]!.venue_address!.includes("静岡県浜松市浜名区三ヶ日町"));
+  assert.equal(facts[0]!.category, "事務系・技術系");
+});
+
+test("Rhythm new-graduate page keeps both clerical and technical tracks in Hamamatsu", async () => {
+  const facts = await run("J2-166", BATCH3["J2-166"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["文科系（事務系）", "理工系（技術系）"]);
+  assert.ok(facts[0]!.category!.includes("事務系"));
+  assert.ok(facts[1]!.category!.includes("技術系"));
+  assert.ok(facts.every(f => f.venue_address === "静岡県浜松市（本社）"));
+});
+
+test("Suzuki Business new-graduate page keeps both Hamamatsu sales and specialist roles", async () => {
+  const facts = await run("J2-174", BATCH3["J2-174"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["営業職", "専門職 コース管理"]);
+  assert.ok(facts.every(f => f.venue_address!.includes("静岡県浜松市中央区篠原町21339")));
+  assert.ok(facts.every(f => f.employment_type === "新卒採用"));
+});
+
+test("Hamamatsu Nittai recruit article keeps the Hamamatsu school office job", async () => {
+  const facts = await run("J2-177", BATCH3["J2-177"]!);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "事務嘱託職員");
+  assert.ok(facts[0]!.venue_address!.includes("静岡県浜松市中央区半田山3-30-1"));
+  assert.equal(facts[0]!.employment_type, "嘱託職員");
+});
+
+test("Entetsu Kensetsu guide yields both new-graduate and mid-career Hamamatsu roles", async () => {
+  const facts = await run("J2-180", BATCH3["J2-180"]!);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(f => f.title), ["建設総合職", "建設技術職（建築施工・ 土木施工・ 設備施工・ 設計）"]);
+  assert.ok(facts.every(f => f.venue_address!.includes("浜松市中央区下池川町60-1")));
+  assert.deepEqual(facts.map(f => f.employment_type), ["新卒採用", "中途採用"]);
+});
+
+test("batch3 sources without a confirmed Hamamatsu work location yield no jobs", async () => {
+  for (const [id, file] of Object.entries(BATCH3)) {
+    const html = fx(file).replace(/浜松市/gu, "千代田区").replace(/Hamamatsu/gu, "Chiyoda");
+    assert.deepEqual(await run(id, file, html), [], id);
+  }
+});
+
+test("migration 0117 seeds the batch3 sources enabled with their adapter URLs", () => {
+  const { sqlite } = migratedDb();
+  for (const id of Object.keys(BATCH3)) {
+    const row = sqlite.prepare("SELECT source_id,name,operator,listing_url,method,terms_status,terms_note,enabled FROM ext_sources WHERE source_id=?").get(id) as Record<string, unknown> | undefined;
+    assert.ok(row, id);
+    assert.equal(row!.listing_url, J2_SOURCE_ADAPTERS[id]!.url, id);
+    assert.equal(row!.method, "selector", id);
+    assert.equal(row!.terms_status, "conditional", id);
+    assert.equal(row!.terms_note, "職種・勤務地・締切などの事実項目とリンクのみ。本文複製しない", id);
+    assert.equal(row!.enabled, 1, id);
+    assert.ok(String(row!.name).length > 0, id);
+    assert.ok(String(row!.operator).length > 0, id);
+  }
+});

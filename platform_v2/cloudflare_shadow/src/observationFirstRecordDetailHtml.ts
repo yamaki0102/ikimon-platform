@@ -1006,7 +1006,7 @@ const readingProposalScript = `<script data-of-rp-script>
         var who=r.actorKind==='ai'?'AIの読み':(r.mine?'あなた':(r.fieldName||(r.actorKind==='owner'?'記録した人':'利用者')));
         var value=r.name||r.labelJa||'';
         var strong=document.createElement('strong');strong.textContent=who;row.appendChild(strong);
-        row.appendChild(document.createTextNode((actionLabel[r.action]||r.action)+(value?'：'+value:'')+(r.voided?'（無効）':'')+(reverted[r.revisionId]?'（戻されました）':'')));
+        row.appendChild(document.createTextNode((actionLabel[r.action]||r.action)+(value?'：'+value:'')+(r.voided?(r.voidReason==='self_withdrawn'?'（取り下げました）':'（無効）'):'')+(reverted[r.revisionId]?'（戻されました）':'')));
         var t=document.createElement('span');t.textContent=when(r.createdAt);row.appendChild(t);
         var live=!r.voided&&!reverted[r.revisionId]&&r.actorKind==='community'&&r.action==='propose';
         var key=item.kind==='organism'?{name:r.name}:{valueCode:r.valueCode};
@@ -1015,6 +1015,8 @@ const readingProposalScript = `<script data-of-rp-script>
           row.appendChild(btn('異議',function(){act({op:'object',itemId:item.itemId},'異議を付けました');}));
         }
         if(live&&owner){row.appendChild(btn('戻す',function(){act({op:'revert',itemId:item.itemId,targetRevisionId:r.revisionId},'戻しました');}));}
+        var withdrawable=viewer&&r.mine&&!r.voided&&!reverted[r.revisionId]&&(r.action==='propose'||r.action==='agree'||r.action==='object');
+        if(withdrawable){var wlabel=r.action==='propose'?'取り下げる':(r.action==='agree'?'賛成を取り消す':'異議を取り消す');var wdone=r.action==='propose'?'提案を取り下げました':(r.action==='agree'?'賛成を取り消しました':'異議を取り消しました');row.appendChild(btn(wlabel,function(){act({op:'withdraw',revisionId:r.revisionId},wdone);}));}
         ul.appendChild(row);
       });
       li.appendChild(ul);list.appendChild(li);
