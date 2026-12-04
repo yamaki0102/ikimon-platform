@@ -20,7 +20,7 @@ function prodLikeDb() {
     CREATE TABLE place_source_references (source_reference_id TEXT, place_id TEXT, source_type TEXT, source_id TEXT, source_url TEXT, source_confidence REAL, verification_status TEXT, last_checked_at TEXT, valid_to TEXT, superseded_by_source_reference_id TEXT, precedence_rank INTEGER);
     CREATE TABLE place_facilities (place_id TEXT, facility_kind TEXT, label TEXT, availability_status TEXT, confidence REAL, last_checked_at TEXT, source_reference_id TEXT, valid_to TEXT);
     CREATE TABLE place_content_items (place_id TEXT, content_kind TEXT, title TEXT, body TEXT, starts_at TEXT, ends_at TEXT, last_checked_at TEXT, source_reference_id TEXT, content_status TEXT, created_at TEXT);
-    CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT NOT NULL, place_id TEXT NOT NULL, membership_type TEXT NOT NULL, membership_state TEXT NOT NULL DEFAULT 'candidate', public_precision TEXT NOT NULL DEFAULT 'place', removed_at TEXT, calculation_version TEXT NOT NULL);
+    CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT NOT NULL, place_id TEXT NOT NULL, membership_type TEXT NOT NULL, membership_state TEXT NOT NULL DEFAULT 'candidate', public_precision TEXT NOT NULL DEFAULT 'place', removed_at TEXT, calculation_version TEXT NOT NULL, reviewed_state TEXT);
     CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, place_id TEXT, user_id TEXT, exact_lat REAL, exact_lng REAL, public_visibility TEXT, observed_at TEXT);
     CREATE TABLE production_import_occurrences (visit_id TEXT, occurrence_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT, taxon_rank TEXT, quality_grade TEXT);
     CREATE TABLE production_import_evidence_assets (visit_id TEXT, asset_role TEXT);
@@ -40,7 +40,7 @@ function prodLikeDb() {
   obs("o4", "2026-11-22T09:00:00Z", "public", 1);
   sqlite.exec(`INSERT INTO asset_ledger (asset_id, draft_id, observation_id, owner_user_id, object_key, mime, bytes, visibility, exif_scrub_state, processing_state, public_derivative_key, public_derivative_verified_at, public_derivative_metadata_json, public_ready_at) VALUES ('a1','d_o1','o1','u1','k','image/jpeg',1,'public','scrubbed','uploaded','derived/a1.webp','2026-11-20T09:00:00Z','{}','2026-11-20T09:00:00Z')`);
   const member = (id: string, rec: string, state = "confirmed", removed: string | null = null) =>
-    sqlite.exec(`INSERT INTO record_place_memberships VALUES ('m_${id}','${rec}','plc_1','containment','${state}','place',${removed ? `'${removed}'` : "NULL"},'v1')`);
+    sqlite.exec(`INSERT INTO record_place_memberships VALUES ('m_${id}','${rec}','plc_1','containment','${state}','place',${removed ? `'${removed}'` : "NULL"},'v1',NULL)`);
   member("1", "o1"); member("2", "o2"); member("3", "o3", "candidate"); member("4", "o4");
   return {
     prepare(sql: string) {

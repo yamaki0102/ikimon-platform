@@ -177,6 +177,7 @@ test("routes: flag off changes nothing; on serves the calendar month page and th
 
 test("records link to places by boundary box without memberships; protected records are not linked", async (t) => {
   const { db, sqlite } = migratedDb();
+  sqlite.exec("DELETE FROM record_place_memberships");
   t.after(() => sqlite.close());
   seed(sqlite);
   sqlite.prepare(`INSERT INTO place_boundaries (boundary_id,place_id,geometry_kind,boundary_geojson,source_type,is_primary,bbox_west,bbox_south,bbox_east,bbox_north) VALUES ('bA','pA','polygon','{}','test',1,137.0,34.0,137.1,34.1)`).run();
