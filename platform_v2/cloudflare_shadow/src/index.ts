@@ -4914,6 +4914,36 @@ export const worker = {
         return json({ ok: true, destination: `${dest.kind}:${dest.id}`, passId, removed: true }, 200, { "cache-control": "no-store" });
       }
 
+      const guestPassRevokeMatch = url.pathname.match(/^\/api\/v1\/admin\/guest-passes\/([^/]+)\/revoke$/);
+      if (request.method === "POST" && guestPassRevokeMatch?.[1]) {
+        if (!isGuestPostingEnabled(env)) {
+          return json({ ok: false, error: "guest_posting_disabled" }, 404, { "cache-control": "no-store" });
+        }
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session || session.banned) {
+          return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+        }
+        if (!isSpecialistAuthorityAdminRole(session)) {
+          return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+        }
+        const passId = decodeURIComponent(guestPassRevokeMatch[1]);
+        const readPass = () => env.OBS_DB.prepare(
+          "SELECT status, expires_at FROM guest_passes WHERE pass_id = ? LIMIT 1"
+        ).bind(passId).first<{ status: string; expires_at: number }>();
+        let pass = await readPass();
+        if (!pass) {
+          return json({ ok: false, error: "pass_not_found" }, 404, { "cache-control": "no-store" });
+        }
+        const expired = pass.status === "active" && pass.expires_at <= Date.now();
+        if (!expired && await revokeGuestPass(env.OBS_DB, passId, "admin_stopped", "admin")) {
+          return json({ ok: true, passId, status: "revoked" }, 200, { "cache-control": "no-store" });
+        }
+        if (!expired) pass = await readPass() ?? pass;
+        return json({ ok: false, error: "pass_not_active", status: expired ? "expired" : pass.status }, 409, { "cache-control": "no-store" });
+      }
+
       if (url.pathname === "/api/v1/guest/observations") {
         if (request.method === "POST") {
           return handleCreateGuestObservation(request, env);

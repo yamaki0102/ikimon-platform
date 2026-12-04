@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
+import worker from "./index";
 import {
   GUEST_DESTINATION_DAILY_LIMIT,
   GUEST_PASS_COOKIE_NAME,
@@ -187,4 +189,71 @@ test("guestAdmit enforces 20/day pass limit, 300/day destination limit, 100/day 
   ).get(passB.passId) as { removed_at: number | null; removed_by: string | null };
   assert.equal(destRow.removed_at, t0 + 10_000);
   assert.equal(destRow.removed_by, "admin-1");
+});
+
+test("admin guest pass revoke route enforces gates, revokes only active passes, and writes the audit event", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
+  sqlite.exec(`CREATE TABLE auth_sessions (
+    token_hash TEXT PRIMARY KEY, user_id TEXT, display_name TEXT, role_name TEXT, rank_label TEXT,
+    banned INTEGER, expires_at TEXT, last_used_at TEXT
+  )`);
+  const db = sqliteObsDb(sqlite);
+  const env = { OBS_DB: db, CORE_DB: db, GUEST_POSTING_ENABLED: "true" } as unknown as Env;
+
+  const session = (token: string, roleName: string, banned = 0) => {
+    sqlite.prepare(
+      "INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, rank_label, banned, expires_at) VALUES (?, ?, ?, ?, NULL, ?, '2099-01-01T00:00:00.000Z')"
+    ).run(createHash("sha256").update(token).digest("hex"), token, token, roleName, banned);
+    return `ikimon_v2_session=${token}`;
+  };
+  const adminCookie = session("revoke-admin", "admin");
+  const memberCookie = session("revoke-member", "Observer");
+  const bannedCookie = session("revoke-banned", "admin", 1);
+
+  const revoke = async (passId: string, cookie?: string, options: { origin?: string; env?: Env } = {}) => {
+    const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/admin/guest-passes/${passId}/revoke`, {
+      method: "POST",
+      headers: { origin: options.origin ?? "https://ikimon.life", ...(cookie ? { cookie } : {}) },
+    }), options.env ?? env);
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  };
+  const passRow = (passId: string) => ({ ...(sqlite.prepare(
+    "SELECT status, revoked_reason FROM guest_passes WHERE pass_id = ?"
+  ).get(passId) as { status: string; revoked_reason: string | null }) });
+  const audits = (passId: string) => (sqlite.prepare(
+    "SELECT actor_type, detail_json FROM guest_pass_audit_events WHERE pass_id = ? AND event_type = 'pass_revoked'"
+  ).all(passId) as Array<{ actor_type: string; detail_json: string }>).map((row) => ({ ...row }));
+
+  const target = await issueGuestPass(db);
+
+  const flagOff = await revoke(target.passId, adminCookie, { env: { ...env, GUEST_POSTING_ENABLED: "false" } as Env });
+  assert.deepEqual(flagOff, { status: 404, body: { ok: false, error: "guest_posting_disabled" } });
+  assert.equal((await revoke(target.passId, adminCookie, { origin: "https://other.invalid" })).status, 403);
+  assert.deepEqual(await revoke(target.passId), { status: 401, body: { ok: false, error: "login_required" } });
+  assert.equal((await revoke(target.passId, bannedCookie)).status, 401);
+  assert.deepEqual(await revoke(target.passId, memberCookie), { status: 403, body: { ok: false, error: "forbidden" } });
+  assert.equal(passRow(target.passId).status, "active");
+  assert.equal(audits(target.passId).length, 0);
+
+  assert.deepEqual(await revoke("gp_missing", adminCookie), { status: 404, body: { ok: false, error: "pass_not_found" } });
+
+  assert.deepEqual(await revoke(target.passId, adminCookie), { status: 200, body: { ok: true, passId: target.passId, status: "revoked" } });
+  assert.deepEqual(passRow(target.passId), { status: "revoked", revoked_reason: "admin_stopped" });
+  assert.deepEqual(audits(target.passId), [{ actor_type: "admin", detail_json: JSON.stringify({ reason: "admin_stopped" }) }]);
+
+  assert.deepEqual(await revoke(target.passId, adminCookie), { status: 409, body: { ok: false, error: "pass_not_active", status: "revoked" } });
+  assert.equal(audits(target.passId).length, 1);
+
+  const claimed = await issueGuestPass(db);
+  await revokeGuestPass(db, claimed.passId, "claimed", "guest");
+  assert.equal((await revoke(claimed.passId, adminCookie)).status, 409);
+  assert.equal(passRow(claimed.passId).revoked_reason, "claimed");
+
+  const expired = await issueGuestPass(db, { now: Date.now() - GUEST_PASS_TTL_MS - 1000 });
+  assert.deepEqual(await revoke(expired.passId, adminCookie), { status: 409, body: { ok: false, error: "pass_not_active", status: "expired" } });
+  assert.equal(passRow(expired.passId).status, "active");
+  assert.equal(audits(expired.passId).length, 0);
 });
