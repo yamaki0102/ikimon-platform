@@ -35598,7 +35598,7 @@ test("account withdrawal I12 shows what disappears first, requires confirmation,
   assert.match(withdrawRes.headers.get("set-cookie") ?? "", /Expires=Thu, 01 Jan 1970/u);
 });
 
-test("account withdraw preview counts own and public observations and requires login", async (t) => {
+test("account withdraw preview counts own and public observations, requires login, and fails when counts cannot be read", async (t) => {
   const { env } = createEnv();
   const url = "https://ikimon.life/api/v1/account/withdraw-preview";
   const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
@@ -35631,8 +35631,10 @@ test("account withdraw preview counts own and public observations and requires l
     return res.json();
   };
 
-  // Observation tables absent
-  assert.deepEqual(await preview(), { ok: true, observationCount: 0, publicObservationCount: 0 });
+  // Observation tables absent: the preview fails instead of reporting a zero count
+  const missingTableRes = await worker.fetch(new Request(url, { headers: { cookie } }), env);
+  assert.equal(missingTableRes.status, 500);
+  assert.deepEqual(await missingTableRes.json(), { ok: false, error: "withdraw_preview_failed" });
 
   sqlite.exec(`
     CREATE TABLE observations (observation_id TEXT, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER);

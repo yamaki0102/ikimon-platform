@@ -41187,11 +41187,9 @@ async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): 
     observationCount = toSafeCount(counts?.total);
     publicObservationCount = toSafeCount(counts?.public_total);
   } catch (error) {
-    // A database without the observations table holds no records; every other failure must surface.
-    if (!(error instanceof Error && /no such table: observations\b/i.test(error.message))) {
-      console.error(JSON.stringify({ event: "account_withdraw_preview_failed", error: String(error) }));
-      return json({ ok: false, error: "withdraw_preview_failed" }, 500, { "cache-control": "no-store" });
-    }
+    // The preview count is what the member confirms against; any read failure must surface.
+    console.error(JSON.stringify({ event: "account_withdraw_preview_failed", error: String(error) }));
+    return json({ ok: false, error: "withdraw_preview_failed" }, 500, { "cache-control": "no-store" });
   }
 
   return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
