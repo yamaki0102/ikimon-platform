@@ -215,7 +215,10 @@ test("orgPageV1 resolves renri, reads parent+child places, deduplicates photos, 
   assert.doesNotMatch(html, /関わる人/);
   assert.doesNotMatch(html, /取り組み/);
   assert.doesNotMatch(html, /引き継/);
-  assert.doesNotMatch(html, /<textarea|<form[^>]*action="[^"]*org/i);
+  assert.doesNotMatch(html, /<form[^>]*action="[^"]*org/i);
+  // The shared report/request sheet (present on every app page) is not org write UI;
+  // any other textarea on this page would be.
+  assert.doesNotMatch(html, /<textarea(?![^>]*data-fb-msg)/);
 
   // Zero-state + longname (>12 chars) + many (>20 places)
   const zeroData = {
