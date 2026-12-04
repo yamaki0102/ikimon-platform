@@ -140,3 +140,30 @@ test("visibility filter and cursor combine and the API returns nextCursor", asyn
   assert.equal(all.records.length, 100);
   assert.ok(all.nextCursor);
 });
+
+test("hidden records show 非表示中 with a restore button and are excluded from the public count", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      taxon_label TEXT,
+      observed_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      emergency_hidden INTEGER NOT NULL DEFAULT 0,
+      public_area_label TEXT
+    );
+    CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, exif_scrub_state TEXT);
+  `);
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden) VALUES ('obs-hidden', 'user-1', 'カワセミ', '2026-06-01T09:00:00Z', 'public', 1)").run();
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden) VALUES ('obs-open', 'user-1', 'アオサギ', '2026-06-02T09:00:00Z', 'public', 0)").run();
+  const db = sqliteObsDb(sqlite);
+  const html = await (await handleMyRecordsRoute(new URL("https://ikimon.life/ja/profile/records"), "ja", { userId: "user-1", displayName: "ユイ" }, db)).text();
+  assert.match(html, /非表示中/);
+  assert.match(html, /data-unhide="obs-hidden"/);
+  assert.match(html, /2件あります（公開 1件）/);
+  const api = await (await handleMyRecordsApi(new URL("https://ikimon.life/api/v1/profile/my-records"), { userId: "user-1" }, db)).json() as { records: Array<{ observationId: string; hidden?: boolean }> };
+  assert.equal(api.records.find((r) => r.observationId === "obs-hidden")?.hidden, true);
+  assert.equal(api.records.find((r) => r.observationId === "obs-open")?.hidden, false);
+});

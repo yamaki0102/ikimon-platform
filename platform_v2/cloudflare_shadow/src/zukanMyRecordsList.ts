@@ -15,6 +15,7 @@ type MyRecordRow = {
   taxon_label: string | null;
   observed_at: string;
   visibility: string;
+  emergency_hidden?: number | null;
   public_area_label?: string | null;
   asset_id?: string | null;
 };
@@ -50,6 +51,7 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
   const rows = await db
     .prepare(
       `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.visibility AS visibility,
+              o.emergency_hidden AS emergency_hidden,
               o.public_area_label AS public_area_label,
               (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id
          FROM observations o
@@ -92,6 +94,7 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
       taxonDisplayName,
       observedAt: r.observed_at,
       visibility: r.visibility === "public" ? "public" : "private",
+      hidden: Number(r.emergency_hidden ?? 0) !== 0,
       areaLabel: r.public_area_label ?? null,
       assetId: r.asset_id ?? null,
     };
@@ -100,8 +103,8 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
 }
 
 async function queryMyRecordCounts(userId: string, db: Env["OBS_DB"]): Promise<{ total: number; publicCount: number } | null> {
-  return db
-    .prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN visibility = 'public' THEN 1 ELSE 0 END) AS public_count FROM observations WHERE owner_user_id = ?")
+  const run = (sql: string) => db
+    .prepare(sql)
     .bind(userId)
     .all<{ total: number | null; public_count: number | null }>()
     .then((r) => {
@@ -109,6 +112,8 @@ async function queryMyRecordCounts(userId: string, db: Env["OBS_DB"]): Promise<{
       return row ? { total: Number(row.total ?? 0) || 0, publicCount: Number(row.public_count ?? 0) || 0 } : null;
     })
     .catch(() => null);
+  return (await run("SELECT COUNT(*) AS total, SUM(CASE WHEN visibility = 'public' AND COALESCE(emergency_hidden, 0) = 0 THEN 1 ELSE 0 END) AS public_count FROM observations WHERE owner_user_id = ?"))
+    ?? run("SELECT COUNT(*) AS total, SUM(CASE WHEN visibility = 'public' THEN 1 ELSE 0 END) AS public_count FROM observations WHERE owner_user_id = ?");
 }
 
 export async function handleMyRecordsApi(
@@ -176,20 +181,33 @@ export async function handleMyRecordsRoute(
   const rowsHtml = shown
     .map((r) => {
       const title = r.taxonDisplayName || "名前なしの記録";
-      const meta = [shortDate(r.observedAt), r.areaLabel ?? "", r.visibility === "public" ? "公開中" : "自分だけ"].filter(Boolean).join(" ・ ");
-      return renderSubpageRow({
+      const stateLabel = r.hidden ? "非表示中" : r.visibility === "public" ? "公開中" : "自分だけ";
+      const meta = [shortDate(r.observedAt), r.areaLabel ?? "", stateLabel].filter(Boolean).join(" ・ ");
+      const row = renderSubpageRow({
         href: `/${lang}/observations/${encodeURIComponent(r.observationId)}`,
         title,
         meta,
         thumbUrl: r.assetId ? `/thumb/400/${encodeURIComponent(r.assetId)}` : null,
       });
+      if (!r.hidden) return row;
+      const restore = `<div class="zt-unhide"><p class="zt-unhide-note">この記録は、一覧と公開ページに出ていません。</p><button type="button" class="zt-unhide-btn" data-unhide="${escapeHtml(r.observationId)}">元に戻す</button><p class="zt-unhide-msg" data-unhide-msg role="status" aria-live="polite" hidden></p></div>`;
+      return row.replace(/<\/li>$/, `${restore}</li>`);
     })
     .join("");
+  const hasHidden = shown.some((r) => r.hidden);
+  const unhideScript = hasHidden
+    ? `<script>(function(){document.querySelectorAll('[data-unhide]').forEach(function(b){b.addEventListener('click',function(){var wrap=b.closest('.zt-unhide');var msg=wrap?wrap.querySelector('[data-unhide-msg]'):null;b.disabled=true;fetch('/api/v1/observations/'+encodeURIComponent(b.getAttribute('data-unhide'))+'/unhide',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{status:r.status,data:d};});}).then(function(res){if(res.status===200&&res.data&&res.data.ok){if(res.data.publicRestored===false){if(msg){msg.hidden=false;msg.textContent='元に戻しました。安全確認のため、公開ページにはまだ出ていません。';}b.hidden=true;}else{location.reload();}}else if(res.status===409){if(msg){msg.hidden=false;msg.textContent='この記録は元に戻せません。';}b.hidden=true;}else{b.disabled=false;if(msg){msg.hidden=false;msg.textContent='元に戻せませんでした。時間をおいてもう一度試してください。';}}}).catch(function(){b.disabled=false;if(msg){msg.hidden=false;msg.textContent='元に戻せませんでした。時間をおいてもう一度試してください。';}});});});})();</script>`
+    : "";
 
   const body = `<style>${ZUKAN_SUBPAGE_CSS}
     .zt-my-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:8px;scrollbar-width:none}
     .zt-my-tab,.zt-my-tab:visited{flex:none;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #dde2dc;background:#fff;color:#17251b;text-decoration:none;font-weight:700;display:inline-flex;align-items:center;white-space:nowrap}
     .zt-my-tab.is-active,.zt-my-tab.is-active:visited{background:#143F2E;border-color:#143F2E;color:#fff}
+    .zt-unhide{padding:0 16px 14px}
+    .zt-unhide-note{margin:0 0 8px;font-size:13px;color:#55615A}
+    .zt-unhide-btn{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid #143F2E;background:#fff;color:#143F2E;font-weight:700;cursor:pointer}
+    .zt-unhide-btn:disabled{opacity:.55;cursor:default}
+    .zt-unhide-msg{margin:8px 0 0;font-size:13px;color:#17211B}
   </style>
   <section class="zt-sp" data-profile-view="i2-i3">
     ${renderSubpageHeader({ title: "自分の記録", backHref: `/${lang}/profile`, backLabel: "自分に戻る" })}
@@ -198,7 +216,7 @@ export async function handleMyRecordsRoute(
     ${rowsHtml ? `<ul class="zt-sp-list">${rowsHtml}</ul>` : `<p class="zt-sp-empty">${totalCount === 0 ? "まだ記録がありません。最初の1件を残してみましょう。" : "この条件に合う記録はありません。"}</p>`}
     ${nextCursor ? `<a class="zt-sp-secondary" data-my-records-older="1" rel="next" href="/${lang}/profile/records?visibility=${filter}&amp;before=${encodeURIComponent(nextCursor)}">もっと古い記録</a>` : ""}
     <a class="zt-sp-primary" href="/${lang}/record">新しく記録する</a>
-  </section>`;
+  </section>${unhideScript}`;
 
   const html = renderZukanCommonShell({
     title: "自分の記録一覧 | ikimon",
