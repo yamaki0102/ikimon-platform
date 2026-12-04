@@ -261,6 +261,11 @@ function openDb(t: test.TestContext): DatabaseSync {
   for (const file of readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql")).sort()) {
     sqlite.exec(readFileSync(`${MIGRATIONS}/${file}`, "utf8"));
   }
+  sqlite.exec("DELETE FROM place_boundaries");
+  sqlite.exec("DELETE FROM place_source_references");
+  sqlite.exec("DELETE FROM place_policies");
+  sqlite.exec("DELETE FROM places");
+  sqlite.exec("DELETE FROM record_place_memberships");
   return sqlite;
 }
 
