@@ -25,6 +25,34 @@ test("zukanRecordPlaceAndTime renders C4 nearby places, C5 new place, and C6 dat
   assert.match(ZUKAN_RECORD_PLACE_TIME_STYLES, /prefers-reduced-motion:\s*reduce/);
 });
 
+test("new place renders six localized kind chips with only Other selected", () => {
+  const kinds = ["park", "wetland", "forest", "river", "coast", "other_named_area"];
+  const labels = {
+    ja: ["公園", "湿地", "森・林", "川", "海辺", "その他"],
+    en: ["Park", "Wetland", "Forest", "River", "Coast", "Other"],
+  };
+
+  for (const lang of ["ja", "en"] as const) {
+    const html = renderRecordPlaceAndTimeHtml({
+      lang,
+      initialPlaceId: "",
+      defaultObservedAtLocal: "",
+    });
+    const chips = [...html.matchAll(/<button type="button"[^>]*data-place-kind="([^"]+)" aria-pressed="(true|false)">([^<]+)<\/button>/g)];
+    assert.deepEqual(chips.map(([, kind]) => kind), kinds);
+    assert.deepEqual(chips.map(([, , pressed]) => pressed), ["false", "false", "false", "false", "false", "true"]);
+    assert.deepEqual(chips.map(([, , , label]) => label), labels[lang]);
+  }
+});
+
+test("record page script includes the selected kind in the place creation JSON", () => {
+  const script = recordPageScriptAsset().content.toString("utf8");
+  assert.match(script, /let placeKind = defaultPlaceKind/);
+  assert.match(script, /const defaultPlaceKind = "other_named_area"/);
+  assert.match(script, /fetch\("\/api\/v1\/record\/places", \{\s*method: "POST",[\s\S]*?body: JSON\.stringify\(\{[^}]*\bplaceKind\s*\}/);
+  assert.match(script, /if \(resp\.ok && data && data\.place\) \{[^}]*selectPlaceKind\(defaultPlaceKind\)/);
+});
+
 test("GET /api/v1/record/places/nearby and POST /api/v1/record/places require auth (401)", async () => {
   const nearbyRes = await worker.fetch(
     new Request("https://shadow.test/api/v1/record/places/nearby?lat=35.0&lng=139.0"),
