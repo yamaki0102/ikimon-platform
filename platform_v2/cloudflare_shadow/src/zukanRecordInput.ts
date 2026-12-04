@@ -85,6 +85,22 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
     let activeStream = null;
     let activeSpeechRec = null;
     let voiceDisposed = false;
+    let requestingMicrophone = false;
+    let recordingTimer;
+
+    function discardRecording() {
+      clearInterval(recordingTimer);
+      let ok = true;
+      if (activeRecorder && activeRecorder.state === "recording") {
+        try { activeRecorder.onstop = null; activeRecorder.stop(); } catch (_) { ok = false; }
+      }
+      activeRecorder = null;
+      if (activeStream) {
+        try { activeStream.getTracks().forEach((t) => t.stop()); } catch (_) { ok = false; }
+        activeStream = null;
+      }
+      return ok;
+    }
 
     function appendText(target, text) {
       if (!target || !text) return;
@@ -94,21 +110,36 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
     }
 
     for (const btn of micButtons) {
+      const dialog = btn.closest("dialog");
+      dialog?.addEventListener("close", () => {
+        if (!activeRecorder || activeRecorder.state !== "recording") return;
+        discardRecording();
+        btn.setAttribute("aria-pressed", "false");
+        if (statusEl) statusEl.textContent = "";
+      });
       btn.addEventListener("click", async () => {
+        if (voiceDisposed || requestingMicrophone) return;
         const selector = btn.getAttribute("data-voice-mic-target");
         const target = selector ? document.querySelector(selector) : null;
         if (!target) return;
 
         if (activeRecorder && activeRecorder.state === "recording") {
+          clearInterval(recordingTimer);
           activeRecorder.stop();
           btn.setAttribute("aria-pressed", "false");
           if (statusEl) statusEl.textContent = "文字にしています...";
           return;
         }
+        if (activeRecorder) return;
 
         if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function" && typeof MediaRecorder !== "undefined") {
+          requestingMicrophone = true;
           try {
             activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (voiceDisposed || (dialog && !dialog.open)) {
+              discardRecording();
+              return;
+            }
             const chunks = [];
             const recorder = new MediaRecorder(activeStream);
             activeRecorder = recorder;
@@ -116,6 +147,9 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
               if (ev.data && ev.data.size > 0) chunks.push(ev.data);
             };
             recorder.onstop = async () => {
+              clearInterval(recordingTimer);
+              btn.setAttribute("aria-pressed", "false");
+              if (statusEl) statusEl.textContent = "文字にしています...";
               try {
                 if (activeStream) activeStream.getTracks().forEach((t) => t.stop());
                 const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
@@ -146,12 +180,25 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
             };
             recorder.start();
             btn.setAttribute("aria-pressed", "true");
-            if (statusEl) statusEl.textContent = "録音中です。もう一度押すと停止します。";
+            if (statusEl) {
+              const startedAt = performance.now();
+              const label = document.documentElement.lang === "en" ? "Recording" : "録音中";
+              const updateRecordingStatus = () => {
+                const elapsed = Math.floor((performance.now() - startedAt) / 1000);
+                statusEl.textContent = label + " " + Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+              };
+              updateRecordingStatus();
+              recordingTimer = setInterval(updateRecordingStatus, 1000);
+            }
             return;
           } catch {
+            discardRecording();
             // Fall through to Web Speech API
+          } finally {
+            requestingMicrophone = false;
           }
         }
+        if (voiceDisposed || (dialog && !dialog.open)) return;
 
         const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SpeechRec) {
@@ -184,15 +231,7 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
     window.__zkNavCleanups.push(() => {
       if (voiceDisposed) return true;
       voiceDisposed = true;
-      let ok = true;
-      if (activeRecorder && activeRecorder.state === "recording") {
-        try { activeRecorder.onstop = null; activeRecorder.stop(); } catch (_) { ok = false; }
-      }
-      activeRecorder = null;
-      if (activeStream) {
-        try { activeStream.getTracks().forEach((t) => t.stop()); } catch (_) { ok = false; }
-        activeStream = null;
-      }
+      const ok = discardRecording();
       if (activeSpeechRec) {
         try { activeSpeechRec.stop(); } catch (_) {}
         activeSpeechRec = null;
