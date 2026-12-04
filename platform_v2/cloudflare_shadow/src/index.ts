@@ -41242,9 +41242,9 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
     return json({ ok: false, error: "withdraw_hide_failed" }, 500, { "cache-control": "no-store" });
   }
 
-  await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run().catch(() => {});
-  await env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId).run().catch(() => {});
-  await env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId).run().catch(() => {});
+  await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run();
+  await env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId).run();
+  await env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId).run();
 
   const clearedCookie = buildClearedSessionCookie(env);
   if (!contentType.includes("application/json")) {

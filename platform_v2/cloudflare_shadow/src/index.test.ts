@@ -5251,6 +5251,10 @@ class FakeStatement {
       return { meta: { changes: 1 } };
     }
 
+    if (normalized === "DELETE FROM sessions WHERE user_id = ?" || normalized === "DELETE FROM user_language_preferences WHERE user_id = ?") {
+      return { meta: { changes: 0 } };
+    }
+
     throw new Error(`Unhandled SQL run: ${this.query}`);
   }
 
@@ -35745,6 +35749,56 @@ test("account withdrawal stops without changing the account or rights rows when 
   assert.equal(retryRes.status, 200);
   assert.equal(core.users.has(userId), false);
   assert.deepEqual(rightsStatuses(), ["withdrawn", "withdrawn", "withdrawn"]);
+});
+
+test("account withdrawal fails without deleting the account when the sessions delete fails", async () => {
+  const { env, core, obs } = createEnv();
+  const userId = "withdraw-session-failure-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "session failure", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  core.users.add(userId);
+  obs.observations.set("withdraw-session-fail-1", {
+    observation_id: "withdraw-session-fail-1", owner_user_id: userId, emergency_hidden: 0
+  } as ObservationRow);
+  const originalPrepare = core.prepare.bind(core);
+  const laterDeletes: string[] = [];
+  core.prepare = (query: string) => {
+    const statement = originalPrepare(query);
+    if (query === "DELETE FROM sessions WHERE user_id = ?") {
+      statement.run = async () => { throw new Error("simulated sessions delete failure"); };
+    } else if (/^DELETE FROM (?:user_language_preferences|users) /u.test(query)) {
+      laterDeletes.push(query);
+    }
+    return statement;
+  };
+  const withdraw = (contentType: string, body: string) => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": contentType, origin: "https://ikimon.life", cookie },
+    body
+  }), env);
+
+  for (const [contentType, body] of [
+    ["application/json", JSON.stringify({ acknowledged: true })],
+    ["application/x-www-form-urlencoded", "acknowledged=yes"]
+  ] as const) {
+    const res = await withdraw(contentType, body);
+    assert.equal(res.status, 500);
+    assert.equal((await res.json() as { error: string }).error, "internal_error");
+    assert.equal(res.headers.get("set-cookie"), null);
+    assert.equal(res.headers.get("location"), null);
+    assert.equal(core.users.has(userId), true);
+    assert.deepEqual(laterDeletes, []);
+  }
+  assert.equal(Number(obs.observations.get("withdraw-session-fail-1")!.emergency_hidden), 1);
+
+  core.prepare = originalPrepare;
+  const retryRes = await withdraw("application/json", JSON.stringify({ acknowledged: true }));
+  assert.equal(retryRes.status, 200);
+  assert.equal(core.users.has(userId), false);
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
