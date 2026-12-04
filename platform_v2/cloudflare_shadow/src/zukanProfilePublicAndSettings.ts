@@ -116,7 +116,8 @@ export async function handlePublicUserProfileRoute(
   targetUserId: string,
   lang: "ja" | "en" | "es" | "pt-br",
   session: SessionLike,
-  db: Env["OBS_DB"]
+  db: Env["OBS_DB"],
+  coreDb?: Env["CORE_DB"] | null
 ): Promise<Response> {
   const isEn = lang !== "ja";
   const prefix = lang === "ja" ? "/ja" : `/${lang}`;
@@ -127,9 +128,28 @@ export async function handlePublicUserProfileRoute(
   if (!isPublic) {
     bodyHtml = `<style>${ZUKAN_SUBPAGE_CSS}</style><section class="zt-sp" data-profile-view="p2">
       ${renderSubpageHeader({ title: isEn ? "Profile" : "プロフィール", backHref: `${prefix}/library`, backLabel: isEn ? "Back" : "戻る" })}
-      <p class="zt-sp-empty"><strong>${isEn ? "Private profile" : "非公開のプロフィール"}</strong><br>${isEn ? "This profile is currently private." : "このプロフィールは非公開です。"}</p>
+      <p class="zt-sp-empty"><strong>${isEn ? "Private profile" : "非公開のプロフィール"}</strong><br>${isEn ? "This profile is currently private." : "このプロフィールは非公開です。"}<br>${isEn ? "Their records can still appear on field-guide and place pages, without a name." : "図鑑や場所のページでは、名前なしで記録が出ています。"}</p>
     </section>`;
   } else {
+    const profileRow = coreDb
+      ? await coreDb
+          .prepare(`SELECT display_name, profile_bio FROM user_profiles WHERE user_id = ?`)
+          .bind(targetUserId)
+          .first<{ display_name: string | null; profile_bio: string | null }>()
+          .catch(() => null)
+      : null;
+    const authRow = !profileRow && coreDb
+      ? await coreDb
+          .prepare(`SELECT display_name FROM auth_users WHERE user_id = ?`)
+          .bind(targetUserId)
+          .first<{ display_name: string | null }>()
+          .catch(() => null)
+      : null;
+    const fieldName = profileRow?.display_name?.trim() || authRow?.display_name?.trim() || "";
+    const bio = profileRow?.profile_bio?.trim() ?? "";
+    const headHtml = fieldName
+      ? `<div class="zt-pp-head"><span class="zt-pp-avatar" aria-hidden="true">${escapeHtml(Array.from(fieldName)[0] ?? "")}</span><div class="zt-pp-head-text"><strong>${escapeHtml(fieldName)}</strong>${bio ? `<p>${escapeHtml(bio)}</p>` : ""}</div></div>`
+      : "";
     const stats = await db.prepare(
       `SELECT COUNT(*) AS public_records,
               COUNT(DISTINCT NULLIF(TRIM(o.taxon_label), '')) AS zukan_species,
@@ -148,11 +168,15 @@ export async function handlePublicUserProfileRoute(
     const placesCount = Number(stats?.places_count ?? 0);
 
     bodyHtml = `<style>${ZUKAN_SUBPAGE_CSS}
+      .zt-pp-head{display:flex;gap:12px;align-items:center;margin-bottom:16px}
+      .zt-pp-avatar{width:52px;height:52px;border-radius:50%;background:#143F2E;color:#fff;display:grid;place-items:center;font-size:1.375rem;font-weight:800;flex:none}
+      .zt-pp-head-text{display:grid;gap:2px}.zt-pp-head-text strong{font-size:1.25rem;color:#17211B}.zt-pp-head-text p{margin:0;color:#55615a;font-size:.9rem;line-height:1.5}
       .zt-pp-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid #dde2dc;border-radius:20px;background:#fff}
       .zt-pp-stats div{display:grid;justify-items:center;gap:2px;padding:16px 4px;border-left:1px solid #dde2dc}.zt-pp-stats div:first-child{border-left:0}
       .zt-pp-stats strong{font-size:1.5rem}.zt-pp-stats span{color:#55615a;font-size:.875rem;text-align:center}
     </style><section class="zt-sp" data-profile-view="p1">
       ${renderSubpageHeader({ title: isEn ? "Public profile" : "公開プロフィール", backHref: `${prefix}/library`, backLabel: isEn ? "Back" : "戻る" })}
+      ${headHtml}
       <div class="zt-pp-stats">
         <div data-stat-public-records="${publicRecords}"><strong>${publicRecords}</strong><span>${isEn ? "Public records" : "公開中の記録"}</span></div>
         <div data-stat-zukan-species="${zukanSpecies}"><strong>${zukanSpecies}</strong><span>${isEn ? "Listed in ZUKAN" : "図鑑に掲載"}</span></div>

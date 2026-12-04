@@ -60,6 +60,11 @@ function setupDb(t: test.TestContext) {
 
 test("profile visibility defaults to private (P2), toggles via 401-guarded POST, and P1 shows only 3 public counts", async (t) => {
   const { db } = setupDb(t);
+  const coreSqlite = new DatabaseSync(":memory:");
+  t.after(() => coreSqlite.close());
+  coreSqlite.exec(`CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY, display_name TEXT, profile_bio TEXT)`);
+  coreSqlite.prepare("INSERT INTO user_profiles (user_id, display_name, profile_bio) VALUES ('u-1', 'はまっこ', '浜松の里山と川辺を記録しています。')").run();
+  const coreDb = sqliteObsDb(coreSqlite) as unknown as Env["CORE_DB"];
 
   // Default is private (P2)
   const p2Res = await handlePublicUserProfileRoute("u-1", "ja", null, db);
@@ -67,6 +72,7 @@ test("profile visibility defaults to private (P2), toggles via 401-guarded POST,
   const p2Html = await p2Res.text();
   assert.match(p2Html, /data-profile-view="p2"/);
   assert.match(p2Html, /非公開/);
+  assert.match(p2Html, /図鑑や場所のページでは、名前なしで記録が出ています/);
   assert.doesNotMatch(p2Html, /公開中の記録/);
 
   // Unauthenticated settings/update -> 401
@@ -100,7 +106,7 @@ test("profile visibility defaults to private (P2), toggles via 401-guarded POST,
   assert.equal(okPost.status, 200);
 
   // Now P1 renders only the 3 public counts (1 public record, 1 species, 1 place; private record excluded)
-  const p1Res = await handlePublicUserProfileRoute("u-1", "ja", null, db);
+  const p1Res = await handlePublicUserProfileRoute("u-1", "ja", null, db, coreDb);
   assert.equal(p1Res.status, 200);
   const p1Html = await p1Res.text();
   assert.match(p1Html, /data-profile-view="p1"/);
@@ -110,4 +116,7 @@ test("profile visibility defaults to private (P2), toggles via 401-guarded POST,
   assert.match(p1Html, /data-stat-public-records="1"/);
   assert.match(p1Html, /data-stat-zukan-species="1"/);
   assert.match(p1Html, /data-stat-places="1"/);
+  assert.match(p1Html, /zt-pp-head/);
+  assert.match(p1Html, /はまっこ/);
+  assert.match(p1Html, /浜松の里山と川辺を記録しています/);
 });
