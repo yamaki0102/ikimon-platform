@@ -41172,8 +41172,6 @@ function buildClearedSessionCookie(env: Env): string {
   return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax;${secure} Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
-const ACCOUNT_WITHDRAW_PAGE_SIZE = 500;
-
 async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
@@ -41230,26 +41228,38 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
 
   let hiddenObservationCount = 0;
   try {
-    let cursor = "";
-    for (;;) {
-      const ownRows = await env.OBS_DB.prepare(
-        "SELECT observation_id FROM observations WHERE owner_user_id = ? AND observation_id > ? ORDER BY observation_id LIMIT ?"
-      ).bind(session.userId, cursor, ACCOUNT_WITHDRAW_PAGE_SIZE).all<{ observation_id: string }>();
-      const rows = ownRows.results ?? [];
-      for (const row of rows) {
-        if (!row.observation_id) continue;
-        await applyEmergencyHide(row.observation_id, env);
-        hiddenObservationCount += 1;
-      }
-      if (rows.length < ACCOUNT_WITHDRAW_PAGE_SIZE) break;
-      cursor = rows[rows.length - 1]!.observation_id;
+    const hideResults = await env.OBS_DB.batch([
+      env.OBS_DB.prepare(
+        `INSERT OR IGNORE INTO rollback_write_ledger
+         (ledger_id, event_type, target_id, partition_month, source_endpoint, payload_json, replay_sql)
+         SELECT 'rollback_' || lower(hex(randomblob(16))), 'observation.hide', observation_id, partition_month,
+                'POST /api/v1/observations/:id/hide',
+                json_object('observationId', observation_id, 'ownerUserId', owner_user_id,
+                  'emergencyHidden', json('true'), 'publicReadmodelDeleted', json('true')),
+                'UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = ' || quote(observation_id) || ';'
+           FROM observations
+          WHERE owner_user_id = ? AND emergency_hidden = 0`
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        "DELETE FROM readmodel_public_observations WHERE observation_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        "UPDATE observations SET emergency_hidden = 1 WHERE owner_user_id = ? AND emergency_hidden = 0"
+      ).bind(session.userId)
+    ]);
+    hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
+    try {
+      await env.OBS_DB.prepare(
+        "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
+      ).bind(session.userId).run();
+      await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
+    } catch (error) {
+      if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
     }
     // Rights rows change only after every record is hidden, in one statement so they never change partially.
-    if (hiddenObservationCount > 0) {
-      await env.OBS_DB.prepare(
-        "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
-      ).bind(session.userId).run();
-    }
+    await env.OBS_DB.prepare(
+      "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+    ).bind(session.userId).run();
   } catch (error) {
     console.error(JSON.stringify({ event: "account_withdraw_hide_failed", error: String(error) }));
     return json({ ok: false, error: "withdraw_hide_failed" }, 500, { "cache-control": "no-store" });

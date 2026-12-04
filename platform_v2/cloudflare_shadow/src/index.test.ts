@@ -3993,6 +3993,53 @@ class FakeStatement {
       return {};
     }
 
+    if (normalized.startsWith("INSERT OR IGNORE INTO rollback_write_ledger (ledger_id, event_type, target_id, partition_month, source_endpoint, payload_json, replay_sql) SELECT")) {
+      let changes = 0;
+      for (const row of this.db.observations.values()) {
+        if (row.owner_user_id !== string(v[0]) || Number(row.emergency_hidden) !== 0) continue;
+        const ledgerId = `rollback_withdraw_${this.db.rollbackLedger.size}`;
+        this.db.rollbackLedger.set(ledgerId, {
+          ledger_id: ledgerId,
+          event_type: "observation.hide",
+          target_id: row.observation_id,
+          partition_month: row.partition_month ?? null,
+          source_endpoint: "POST /api/v1/observations/:id/hide",
+          payload_json: JSON.stringify({ observationId: row.observation_id, ownerUserId: row.owner_user_id, emergencyHidden: true, publicReadmodelDeleted: true }),
+          replay_sql: `UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = '${row.observation_id}';`,
+          replay_status: "pending",
+          created_at: new Date().toISOString()
+        });
+        changes += 1;
+      }
+      return { meta: { changes } };
+    }
+
+    if (normalized.startsWith("DELETE FROM readmodel_public_observations WHERE observation_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)")) {
+      let changes = 0;
+      for (const row of this.db.observations.values()) {
+        if (row.owner_user_id === string(v[0]) && this.db.readmodel.delete(row.observation_id)) changes += 1;
+      }
+      return { meta: { changes } };
+    }
+
+    if (normalized.startsWith("UPDATE observations SET emergency_hidden = 1 WHERE owner_user_id = ? AND emergency_hidden = 0")) {
+      let changes = 0;
+      for (const row of this.db.observations.values()) {
+        if (row.owner_user_id !== string(v[0]) || Number(row.emergency_hidden) !== 0) continue;
+        row.emergency_hidden = 1;
+        changes += 1;
+      }
+      return { meta: { changes } };
+    }
+
+    if (normalized.startsWith("DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT")) {
+      const occurrenceIds = new Set([...this.db.observations.values()]
+        .filter((row) => row.owner_user_id === string(v[0]))
+        .map((row) => `occ:${row.observation_id}:0`));
+      this.db.publicMapSnapshotRecords = this.db.publicMapSnapshotRecords.filter((record) => !occurrenceIds.has(record.occurrence_id ?? ""));
+      return {};
+    }
+
     if (normalized.startsWith("INSERT OR IGNORE INTO rollback_write_ledger")) {
       const ledgerId = string(v[0]);
       if (this.db.rollbackLedger.has(ledgerId)) return { meta: { changes: 0 } };
@@ -6816,14 +6863,6 @@ class FakeStatement {
     const normalized = normalize(this.query);
     const v = this.values;
 
-    if (normalized.startsWith("SELECT observation_id FROM observations WHERE owner_user_id = ? AND observation_id > ?")) {
-      const results = [...this.db.observations.values()]
-        .filter((row) => row.owner_user_id === string(v[0]) && row.observation_id > string(v[1]))
-        .map((row) => ({ observation_id: row.observation_id }))
-        .sort((a, b) => (a.observation_id < b.observation_id ? -1 : 1))
-        .slice(0, number(v[2]));
-      return { results: results as T[] };
-    }
     if (normalized.includes("FROM place_local_experts WHERE user_id = ?1")) {
       return { results: [] as T[] };
     }
@@ -35720,7 +35759,7 @@ test("account withdrawal stops without changing the account or rights rows when 
   let batchCalls = 0;
   obs.batch = async (statements) => {
     batchCalls += 1;
-    if (batchCalls === 2) throw new Error("simulated hide failure");
+    if (batchCalls === 1) throw new Error("simulated hide failure");
     return originalBatch(statements);
   };
   const withdraw = (contentType: string, body: string) => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
@@ -35799,6 +35838,164 @@ test("account withdrawal fails without deleting the account when the sessions de
   const retryRes = await withdraw("application/json", JSON.stringify({ acknowledged: true }));
   assert.equal(retryRes.status, 200);
   assert.equal(core.users.has(userId), false);
+});
+
+test("account withdrawal uses a bounded number of queries for a user with several thousand records", async () => {
+  const { env, core } = createEnv();
+  const userId = "withdraw-volume-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "volume", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  const recordCount = 5000;
+  const queryBudget = 20;
+  let queries = 0;
+  const spend = () => {
+    queries += 1;
+    if (queries > queryBudget) throw new Error("query budget exceeded");
+  };
+  const originalPrepare = core.prepare.bind(core);
+  core.prepare = (query: string) => {
+    const statement = originalPrepare(query);
+    const run = statement.run.bind(statement);
+    const first = statement.first.bind(statement);
+    const all = statement.all.bind(statement);
+    statement.run = async () => { spend(); return run(); };
+    statement.first = async <T>() => { spend(); return first<T>(); };
+    statement.all = async <T>() => { spend(); return all<T>(); };
+    return statement;
+  };
+  Object.assign(env, {
+    OBS_DB: {
+      prepare() {
+        return {
+          bind() { return this; },
+          async run() { spend(); return { meta: { changes: 0 } }; },
+          async first() { spend(); return { draft_id: "d", owner_user_id: userId, partition_month: null }; },
+          async all() {
+            spend();
+            return { results: Array.from({ length: 500 }, (_, i) => ({ observation_id: `volume-${i}` })) };
+          }
+        };
+      },
+      async batch(statements: unknown[]) {
+        spend();
+        return statements.map(() => ({ meta: { changes: recordCount } }));
+      }
+    }
+  });
+
+  const res = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json() as { hiddenObservationCount: number }).hiddenObservationCount, recordCount);
+  assert.ok(queries <= queryBudget, `queries: ${queries}`);
+});
+
+test("account withdrawal skips hidden records, resumes after a partial failure, and writes matching ledger rows", async (t) => {
+  const { env, core } = createEnv();
+  const userId = "withdraw-resume-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "resume", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  core.users.add(userId);
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+  `);
+  sqlite.exec(await readFile(new URL("../migrations/observations/0013_reverse_delta_ledger.sql", import.meta.url), "utf8"));
+  sqlite.exec(`
+    INSERT INTO observations VALUES
+      ('own-visible', '${userId}', '2026-11', 0),
+      ('own-''quoted', '${userId}', NULL, 0),
+      ('own-hidden', '${userId}', '2026-10', 1),
+      ('other', 'someone-else', '2026-11', 0);
+    INSERT INTO readmodel_public_observations VALUES ('own-visible'), ('other');
+    INSERT INTO public_map_snapshot_records_v1 VALUES
+      ('public-map:v1:global', 'occ:own-visible:0'),
+      ('public-map:v1:global', 'occ:own-hidden:0'),
+      ('public-map:v1:global', 'occ:other:0');
+    INSERT INTO observation_data_rights VALUES ('own-visible', 'active'), ('own-hidden', 'active'), ('other', 'active');
+  `);
+  let failingPrefix = "";
+  const prepare = (query: string) => {
+    let values: string[] = [];
+    return {
+      bind(...input: string[]) { values = input; return this; },
+      async run() {
+        if (failingPrefix && query.startsWith(failingPrefix)) throw new Error("simulated failure");
+        return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } };
+      }
+    };
+  };
+  Object.assign(env, {
+    OBS_DB: {
+      prepare,
+      async batch(statements: ReturnType<typeof prepare>[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      }
+    }
+  });
+  const withdraw = () => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  const column = (query: string) => sqlite.prepare(query).all().map((row) => Object.values(row as object)[0]);
+  const assertStopped = async (prefix: string) => {
+    failingPrefix = prefix;
+    const failed = await withdraw();
+    assert.equal(failed.status, 500);
+    assert.deepEqual(await failed.json(), { ok: false, error: "withdraw_hide_failed" });
+    assert.equal(core.users.has(userId), true);
+    assert.deepEqual(column("SELECT withdrawal_status FROM observation_data_rights ORDER BY visit_id"), ["active", "active", "active"]);
+  };
+
+  await assertStopped("UPDATE observations SET emergency_hidden = 1");
+  assert.deepEqual(column("SELECT COUNT(*) FROM rollback_write_ledger"), [0]);
+  assert.deepEqual(column("SELECT observation_id FROM readmodel_public_observations ORDER BY observation_id"), ["other", "own-visible"]);
+  await assertStopped("DELETE FROM public_map_snapshot_records_v1");
+  await assertStopped("UPDATE observation_data_rights");
+
+  failingPrefix = "";
+  const retried = await withdraw();
+  assert.equal(retried.status, 200);
+  assert.equal((await retried.json() as { hiddenObservationCount: number }).hiddenObservationCount, 0);
+  assert.equal(core.users.has(userId), false);
+  assert.deepEqual(column("SELECT observation_id FROM observations WHERE emergency_hidden = 0"), ["other"]);
+  assert.deepEqual(column("SELECT observation_id FROM readmodel_public_observations"), ["other"]);
+  assert.deepEqual(column("SELECT occurrence_id FROM public_map_snapshot_records_v1"), ["occ:other:0"]);
+  assert.deepEqual(column("SELECT withdrawal_status FROM observation_data_rights ORDER BY visit_id"), ["active", "withdrawn", "withdrawn"]);
+  const ledger = sqlite.prepare("SELECT * FROM rollback_write_ledger ORDER BY target_id").all() as Array<Record<string, string | null>>;
+  assert.deepEqual(ledger.map((row) => row.target_id), ["own-'quoted", "own-visible"]);
+  assert.deepEqual(ledger.map((row) => row.partition_month), [null, "2026-11"]);
+  assert.equal(new Set(ledger.map((row) => row.ledger_id)).size, 2);
+  assert.equal(ledger[0]!.event_type, "observation.hide");
+  assert.equal(ledger[0]!.source_endpoint, "POST /api/v1/observations/:id/hide");
+  assert.deepEqual(JSON.parse(ledger[0]!.payload_json!), { observationId: "own-'quoted", ownerUserId: userId, emergencyHidden: true, publicReadmodelDeleted: true });
+  assert.equal(ledger[0]!.replay_sql, "UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = 'own-''quoted';");
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
