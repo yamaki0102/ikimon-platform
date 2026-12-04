@@ -48,7 +48,7 @@ test("adapter source with legacy raw_json bypasses 6h cooldown and 304 cache onc
   const { db, sqlite } = migratedDb();
   sqlite.exec("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')");
   sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E1'");
-  sqlite.exec("UPDATE ext_sources SET enabled=0 WHERE source_id IN ('J3','J5','J8')");
+  sqlite.exec("UPDATE ext_sources SET enabled=0 WHERE source_id IN ('J3','J5','J8') OR source_id LIKE 'J2-%'");
   const t0 = Date.parse("2026-12-01T00:00:00Z");
   const legacyFeed = [
     ["NO", "イベント名", "開始日", "終了日", "開始時間", "終了時間", "場所名称", "住所", "緯度", "経度", "URL", "カテゴリー", "参加申込方法", "料金(基本)", "料金(詳細)"],

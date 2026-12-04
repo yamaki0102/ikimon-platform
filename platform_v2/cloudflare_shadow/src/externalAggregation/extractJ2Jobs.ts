@@ -67,7 +67,7 @@ async function extractSuzuki(html: string, sourceId: string, fetchedAt: string):
   const facts: ExtractedFact[] = [];
   const seen = new Set<string>();
   for (const a of anchors(html)) {
-    if (!a.href.includes("/job/detail/") || !a.label.startsWith("【浜松】")) continue;
+    if (!a.href.includes("/job/detail/") || a.label.indexOf("【浜松】") !== 0) continue;
     const url = absoluteUrl(a.href, SUZUKI_URL);
     const ref = pathOf(url, SUZUKI_URL);
     if (seen.has(ref)) continue;
@@ -158,8 +158,8 @@ async function extractHamaMed(html: string, sourceId: string, fetchedAt: string)
     let parsed: URL;
     try { parsed = new URL(a.href, HAMA_MED_URL); } catch { continue; }
     if (parsed.hostname !== "www.hama-med.ac.jp") continue;
-    if (!parsed.pathname.startsWith("/jobs/") || !parsed.pathname.endsWith(".html")) continue;
-    if (parsed.pathname === "/jobs/index.html") continue;
+    if (parsed.pathname.indexOf("/jobs/") !== 0 || !parsed.pathname.endsWith(".html")) continue;
+    if (parsed.pathname.endsWith("/jobs/index.html")) continue;
     if (!a.label || a.label === "採用情報") continue;
     const ref = parsed.pathname;
     if (seen.has(ref)) continue;
