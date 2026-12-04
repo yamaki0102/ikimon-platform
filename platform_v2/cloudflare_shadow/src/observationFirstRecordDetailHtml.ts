@@ -736,6 +736,11 @@ function environmentFieldDisplayLabels(field: { field: string; label: string; op
   return labels;
 }
 
+function environmentFieldHasRealValue(field: { field: string; options: Array<{ value: string; label: string }> }, environment: Record<string, string>): boolean {
+  const valid = new Set(field.options.map((option) => option.value));
+  return compatibleEnvironmentRecordRawValues(environment, field.field).some((value) => value !== "unknown" && valid.has(value));
+}
+
 function inlineEditPlace(ctx: InlineEditCtx, environment: Record<string, string>, chips: readonly string[]): string {
   const fields = ctx.envEdit?.fields ?? [];
   if (fields.length === 0) {
@@ -1082,7 +1087,7 @@ function renderPlaceFieldRowsEditable(
       return `<div data-place-slot="${field.slot}"><dt>${escapeHtml(labelOf(field.slot))}</dt><dd><span class="of-place-value">${escapeHtml(field.label)}</span><span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span></dd></div>`;
     }
     const labels = environmentFieldDisplayLabels(fieldDef, environment);
-    const displayLabel = labels.length > 0 ? labels.join("、") : field.label;
+    const displayLabel = aiDraft && !environmentFieldHasRealValue(fieldDef, environment) ? field.label : labels.length > 0 ? labels.join("、") : field.label;
     const badge = aiDraft ? `<span class="of-found-status is-${readingTone(field.state)}">${escapeHtml(readingStateLabel(field.state, copy))}</span>` : "";
     const tap = renderInlineEdit(ie, {
       key: `place-media-${sectionIndex}-${field.slot}`,
