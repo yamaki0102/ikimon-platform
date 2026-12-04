@@ -35,11 +35,12 @@ export type ProposalDeps = { db: ProposalDb; now?: () => Date; organismClaim?: O
 export type ProposalActor = { userId: string; banned?: boolean } | null;
 export type ProposalResult = { status: number; body: Record<string, unknown>; headers?: Record<string, string> };
 
-const OPS = ["propose", "agree", "object", "set", "remove", "revert"] as const;
+const OPS = ["propose", "agree", "object", "set", "remove", "revert", "withdraw"] as const;
 type Op = (typeof OPS)[number];
 const CODE_PATTERN = /^[a-z0-9_]{1,40}$/u;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9:_-]{8,120}$/u;
 const RECORD_ID_PATTERN = /^[A-Za-z0-9:_-]{1,180}$/u;
+const WITHDRAWABLE_ACTIONS: readonly string[] = ["propose", "agree", "object"];
 const REASON_PATTERN = /^[a-z0-9_]{1,40}$/u;
 
 export const sqlTime = (date: Date): string => date.toISOString().slice(0, 19).replace("T", " ");
@@ -48,6 +49,17 @@ const str = (value: unknown): string | null => (typeof value === "string" ? valu
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : Number(value ?? 0) || 0);
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
+// 提案系の窓：他人の記録への書き込みと、その取り下げを一緒に数える。値は (actor, 開始) を2回
+const WINDOW_WRITES_SQL = `SELECT created_at FROM record_reading_revisions WHERE actor_id = ? AND actor_kind = 'community' AND created_at >= ?
+  UNION ALL SELECT v.created_at FROM record_reading_revision_voids v JOIN record_reading_revisions r ON r.revision_id = v.revision_id
+   WHERE v.actor_id = ? AND v.reason = 'self_withdrawn' AND r.actor_kind = 'community' AND v.created_at >= ?`;
+
+const WITHDRAW_INSERT_SQL = `INSERT OR IGNORE INTO record_reading_revision_voids (revision_id, item_id, actor_id, reason, created_by, created_at)
+SELECT revision_id, item_id, actor_id, 'self_withdrawn', ?, ? FROM record_reading_revisions
+ WHERE revision_id = ? AND actor_id = ?
+   AND NOT EXISTS (SELECT 1 FROM record_reading_revisions WHERE action = 'revert' AND reverts_revision_id = ?)
+   AND (? = 0 OR (SELECT COUNT(*) FROM (${WINDOW_WRITES_SQL})) < ?)`;
+
 const REVISION_INSERT_SQL = `INSERT INTO record_reading_revisions (
   revision_id, item_id, seq, base_revision_id, action, actor_kind, actor_id,
   vocab_version, slot, value_code, value_json, reason_code, reverts_revision_id, request_id, created_at
@@ -55,7 +67,7 @@ const REVISION_INSERT_SQL = `INSERT INTO record_reading_revisions (
   (SELECT COALESCE(MAX(seq), 0) + 1 FROM record_reading_revisions WHERE item_id = ?),
   (SELECT revision_id FROM record_reading_revisions WHERE item_id = ? ORDER BY seq DESC LIMIT 1),
   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-WHERE (? = 0 OR (SELECT COUNT(*) FROM record_reading_revisions WHERE actor_id = ? AND actor_kind = 'community' AND created_at >= ?) < ?)
+WHERE (? = 0 OR (SELECT COUNT(*) FROM (${WINDOW_WRITES_SQL})) < ?)
   AND NOT EXISTS (SELECT 1 FROM record_reading_revisions WHERE item_id = ? AND request_id = ?)`;
 
 const STANDING_SUSPEND_SQL = `INSERT INTO record_proposer_standing (user_id, status, reason, suspended_at, updated_at)
@@ -197,6 +209,8 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
   const actorKind = owner ? "owner" : "community";
   const requestId = `${actor.userId}:${clientRequestId}`;
 
+  if (op === "withdraw") return withdrawRevision(deps, { recordId, userId: actor.userId, owner, revisionId: str(body.revisionId), now });
+
   // 対象を決める
   const itemIdInput = str(body.itemId);
   const observationIdInput = str(body.observationId);
@@ -274,9 +288,8 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
 
   // 回数制限はここだけ。他人の記録への書き込みだけを数える
   if (!owner) {
-    const windowStart = sqlTime(new Date(now.getTime() - PROPOSAL_RATE_WINDOW_MINUTES * 60_000));
-    const used = await db.prepare("SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM record_reading_revisions WHERE actor_id = ? AND actor_kind = 'community' AND created_at >= ?").bind(actor.userId, windowStart).first<{ c: number; oldest: string | null }>();
-    if (num(used?.c) >= PROPOSAL_RATE_LIMIT) return rateLimited(used?.oldest ?? null, now);
+    const limited = await checkRateWindow(db, actor.userId, now);
+    if (limited) return limited;
   }
 
   // 値の検査（選択肢だけ。自由な文は受け付けない）
@@ -334,7 +347,7 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
       revisionId, item.itemId, item.itemId, item.itemId,
       op, actorKind, actor.userId,
       vocab?.version ?? null, vocab?.slot ?? null, valueCode, JSON.stringify(valueJson), reasonCode, revertsRevisionId, requestId, createdAt,
-      community ? 1 : 0, actor.userId, windowStart, PROPOSAL_RATE_LIMIT,
+      community ? 1 : 0, actor.userId, windowStart, actor.userId, windowStart, PROPOSAL_RATE_LIMIT,
       item.itemId, requestId,
     ],
   });
@@ -379,6 +392,46 @@ export async function submitReadingProposal(deps: ProposalDeps, input: { recordI
 async function observationOfItem(db: ProposalDb, itemId: string): Promise<string | null> {
   const row = await db.prepare("SELECT observation_id FROM record_reading_items WHERE item_id = ? LIMIT 1").bind(itemId).first<{ observation_id: string | null }>();
   return row?.observation_id ?? null;
+}
+
+// 自分の propose / agree / object を取り下げる。行は消さず void を足す
+async function withdrawRevision(deps: ProposalDeps, input: { recordId: string; userId: string; owner: boolean; revisionId: string | null; now: Date }): Promise<ProposalResult> {
+  const { db } = deps;
+  const { userId, revisionId, now } = input;
+  if (!revisionId) return fail(400, "withdraw_target_invalid");
+  const target = await db.prepare(
+    `SELECT r.item_id, r.action, r.actor_id, i.kind, i.slot, i.observation_id
+       FROM record_reading_revisions r JOIN record_reading_items i ON i.item_id = r.item_id
+      WHERE r.revision_id = ? AND i.record_runtime = 'cloudflare_d1' AND i.record_id = ? AND i.status = 'active' LIMIT 1`,
+  ).bind(revisionId, input.recordId).first<{ item_id: string; action: string; actor_id: string | null; kind: ReadingKind; slot: string; observation_id: string | null }>();
+  if (!target) return fail(404, "revision_not_found");
+  if (target.actor_id !== userId) return fail(403, "author_required");
+  if (!WITHDRAWABLE_ACTIONS.includes(target.action)) return fail(400, "withdraw_target_invalid");
+  const gone = () => db.prepare(
+    `SELECT 1 AS ok FROM record_reading_revision_voids WHERE revision_id = ?
+     UNION ALL SELECT 1 FROM record_reading_revisions WHERE action = 'revert' AND reverts_revision_id = ? LIMIT 1`,
+  ).bind(revisionId, revisionId).first();
+  if (await gone()) return fail(409, "already_withdrawn");
+  if (!input.owner) {
+    const limited = await checkRateWindow(db, userId, now);
+    if (limited) return limited;
+  }
+  const windowStart = sqlTime(new Date(now.getTime() - PROPOSAL_RATE_WINDOW_MINUTES * 60_000));
+  const results = await db.batch([
+    db.prepare(WITHDRAW_INSERT_SQL).bind(userId, sqlTime(now), revisionId, userId, revisionId, input.owner ? 0 : 1, userId, windowStart, userId, windowStart, PROPOSAL_RATE_LIMIT),
+    db.prepare("UPDATE record_reading_items SET row_version = row_version + 1, updated_at = CURRENT_TIMESTAMP WHERE item_id = ?").bind(target.item_id),
+  ]);
+  if (num(results[0]?.meta?.changes) === 0) return (await gone()) ? fail(409, "already_withdrawn") : rateLimited(null, now);
+  const after = await loadRevisions(db, target.item_id);
+  const computed = computeReadingState(after.map((entry) => entry.like), { kind: target.kind, suspendedActors: await suspendedSet(db) });
+  const current = await describeWithName(db, target.kind, target.slot, computed, target.observation_id, after);
+  return { status: 200, body: { ok: true, replayed: false, itemId: target.item_id, revisionId, op: "withdraw", current } };
+}
+
+async function checkRateWindow(db: ProposalDb, userId: string, now: Date): Promise<ProposalResult | null> {
+  const windowStart = sqlTime(new Date(now.getTime() - PROPOSAL_RATE_WINDOW_MINUTES * 60_000));
+  const used = await db.prepare(`SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM (${WINDOW_WRITES_SQL})`).bind(userId, windowStart, userId, windowStart).first<{ c: number; oldest: string | null }>();
+  return num(used?.c) >= PROPOSAL_RATE_LIMIT ? rateLimited(used?.oldest ?? null, now) : null;
 }
 
 function rateLimited(oldest: string | null, now: Date): ProposalResult {

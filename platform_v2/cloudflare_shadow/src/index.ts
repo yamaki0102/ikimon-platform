@@ -4919,6 +4919,36 @@ export const worker = {
         return json({ ok: true, destination: `${dest.kind}:${dest.id}`, passId, removed: true }, 200, { "cache-control": "no-store" });
       }
 
+      const guestPassRevokeMatch = url.pathname.match(/^\/api\/v1\/admin\/guest-passes\/([^/]+)\/revoke$/);
+      if (request.method === "POST" && guestPassRevokeMatch?.[1]) {
+        if (!isGuestPostingEnabled(env)) {
+          return json({ ok: false, error: "guest_posting_disabled" }, 404, { "cache-control": "no-store" });
+        }
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session || session.banned) {
+          return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+        }
+        if (!isSpecialistAuthorityAdminRole(session)) {
+          return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
+        }
+        const passId = decodeURIComponent(guestPassRevokeMatch[1]);
+        const readPass = () => env.OBS_DB.prepare(
+          "SELECT status, expires_at FROM guest_passes WHERE pass_id = ? LIMIT 1"
+        ).bind(passId).first<{ status: string; expires_at: number }>();
+        let pass = await readPass();
+        if (!pass) {
+          return json({ ok: false, error: "pass_not_found" }, 404, { "cache-control": "no-store" });
+        }
+        const expired = pass.status === "active" && pass.expires_at <= Date.now();
+        if (!expired && await revokeGuestPass(env.OBS_DB, passId, "admin_stopped", "admin")) {
+          return json({ ok: true, passId, status: "revoked" }, 200, { "cache-control": "no-store" });
+        }
+        if (!expired) pass = await readPass() ?? pass;
+        return json({ ok: false, error: "pass_not_active", status: expired ? "expired" : pass.status }, 409, { "cache-control": "no-store" });
+      }
+
       if (url.pathname === "/api/v1/guest/observations") {
         if (request.method === "POST") {
           return handleCreateGuestObservation(request, env);
@@ -5802,6 +5832,10 @@ export const worker = {
       const accountWriteResponse = await handleAccountWriteApi(request, url, env);
       if (accountWriteResponse) {
         return accountWriteResponse;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/account/withdraw-preview") {
+        return handleAccountWithdrawPreviewRequest(request, env);
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/contact/proof") {
@@ -41125,6 +41159,40 @@ function buildClearedSessionCookie(env: Env): string {
   return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax;${secure} Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
+const ACCOUNT_WITHDRAW_PAGE_SIZE = 500;
+
+async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): Promise<Response> {
+  const sameOriginError = assertSameOriginRequest(request);
+  if (sameOriginError) return sameOriginError;
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (!session || session.banned) {
+    return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
+  }
+
+  let observationCount = 0;
+  let publicObservationCount = 0;
+  try {
+    const counts = await env.OBS_DB.prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN o.visibility = 'public' AND o.emergency_hidden = 0
+                AND NOT EXISTS (
+                  SELECT 1 FROM observation_data_rights rights
+                   WHERE rights.visit_id = o.observation_id
+                     AND rights.withdrawal_status IS NOT NULL
+                     AND rights.withdrawal_status <> 'active')
+                THEN 1 ELSE 0 END) AS public_total
+         FROM observations o
+        WHERE o.owner_user_id = ?`
+    ).bind(session.userId).first<{ total: number | null; public_total: number | null }>();
+    observationCount = toSafeCount(counts?.total);
+    publicObservationCount = toSafeCount(counts?.public_total);
+  } catch {
+    // Ignore when observation tables are absent in minimal test fixtures
+  }
+
+  return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
+}
+
 async function handleAccountWithdrawRequest(request: Request, env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
@@ -41147,16 +41215,22 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
 
   let hiddenObservationCount = 0;
   try {
-    const ownRows = await env.OBS_DB.prepare(
-      "SELECT observation_id FROM observations WHERE owner_user_id = ? LIMIT 500"
-    ).bind(session.userId).all<{ observation_id: string }>();
-    for (const row of ownRows.results ?? []) {
-      if (!row.observation_id) continue;
-      await applyEmergencyHide(row.observation_id, env).catch(() => {});
-      await env.OBS_DB.prepare(
-        "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?"
-      ).bind(row.observation_id).run().catch(() => {});
-      hiddenObservationCount += 1;
+    let cursor = "";
+    for (;;) {
+      const ownRows = await env.OBS_DB.prepare(
+        "SELECT observation_id FROM observations WHERE owner_user_id = ? AND observation_id > ? ORDER BY observation_id LIMIT ?"
+      ).bind(session.userId, cursor, ACCOUNT_WITHDRAW_PAGE_SIZE).all<{ observation_id: string }>();
+      const rows = ownRows.results ?? [];
+      for (const row of rows) {
+        if (!row.observation_id) continue;
+        const hidden = await applyEmergencyHide(row.observation_id, env).then(() => true, () => false);
+        await env.OBS_DB.prepare(
+          "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?"
+        ).bind(row.observation_id).run().catch(() => {});
+        if (hidden) hiddenObservationCount += 1;
+      }
+      if (rows.length < ACCOUNT_WITHDRAW_PAGE_SIZE) break;
+      cursor = rows[rows.length - 1]!.observation_id;
     }
   } catch {
     // Ignore when observation tables are absent in minimal test fixtures
