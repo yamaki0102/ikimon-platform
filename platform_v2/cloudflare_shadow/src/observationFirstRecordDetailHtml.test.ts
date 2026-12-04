@@ -2402,3 +2402,11 @@ test("per-media place rows fall back to the reading label while the environment 
   const editedUnknown = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "urban", surrounding_cover: "unknown", environment_record_status: "user_edited" } });
   assert.match(editedUnknown, /<span class="of-place-value">不明<\/span>/);
 });
+
+test("capture info values keep to one line: narrow label column and no mid-phrase breaks", () => {
+  const html = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { ...perMediaBase, media: photoMedia("a1"), inlineEdit: true, inlineEditCorrection: false, inlineEditEnvironment: inlineEditEnv, observedLabel: "2026年12月2日（水）12:52" } as never);
+  assert.match(html, /\.of-capture dl>div\{display:grid;grid-template-columns:84px minmax\(0,1fr\)/);
+  assert.match(html, /\.of-capture \.of-ie-capture \.of-ie-text\{white-space:nowrap\}/);
+  assert.match(html, /\.of-place-edit \.of-ie-tap\{display:flex;width:100%;/);
+});
+
