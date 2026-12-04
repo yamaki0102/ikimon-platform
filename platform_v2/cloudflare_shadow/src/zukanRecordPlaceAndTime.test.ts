@@ -20,6 +20,7 @@ test("zukanRecordPlaceAndTime renders C4 nearby places, C5 new place, and C6 dat
   assert.match(html, /id="record-new-place-name"/);
   assert.match(html, /id="record-create-place-btn"/);
   assert.match(html, /type="datetime-local"[^>]*id="record-observed-at"/);
+  assert.match(html, /日時を直すと、その日付の記録の束に並び直されます。/);
   assert.match(ZUKAN_RECORD_PLACE_TIME_STYLES, /min-height:\s*44px/);
   assert.match(ZUKAN_RECORD_PLACE_TIME_STYLES, /prefers-reduced-motion:\s*reduce/);
 });
@@ -137,10 +138,14 @@ test("handleSearchNearbyRecordPlaces validates coordinates and returns matching 
     fakeDb as any
   );
   assert.equal(ok.status, 200);
-  const body = (await ok.json()) as { ok: boolean; places: Array<{ placeId: string; name: string }> };
+  const body = (await ok.json()) as {
+    ok: boolean;
+    places: Array<{ placeId: string; name: string; distanceKm?: number }>;
+  };
   assert.equal(body.ok, true);
   assert.equal(body.places.length, 1);
   assert.equal(body.places[0]?.placeId, "place_1");
+  assert.equal(typeof body.places[0]?.distanceKm, "number");
 });
 
 test("renderCloudflareRecordHtml includes C4-C6 place and datetime controls", () => {
@@ -151,5 +156,6 @@ test("renderCloudflareRecordHtml includes C4-C6 place and datetime controls", ()
   ) + recordPageScriptAsset().content.toString("utf8");
   assert.match(html, /data-record-place-time="c4-c5-c6"/);
   assert.match(html, /\/api\/v1\/record\/places\/nearby/);
+  assert.match(html, /現在地から /);
   assert.match(html, /id="record-observed-at"/);
 });

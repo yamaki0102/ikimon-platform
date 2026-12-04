@@ -96,6 +96,7 @@ export function renderRecordPlaceAndTimeHtml(options: {
       </label>
       <button type="button" id="record-observed-at-now" class="zt-place-btn">${isEn ? "Set to now" : "いまの時刻にする"}</button>
     </div>
+    <p class="zt-voice-status" style="margin:0">${isEn ? "If you change the date and time, this record moves to that date's group." : "日時を直すと、その日付の記録の束に並び直されます。"}</p>
   </section>`;
 }
 
@@ -139,7 +140,9 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
           const li = document.createElement("li");
           li.className = "zt-nearby-item";
           const span = document.createElement("span");
-          span.textContent = p.localityLabel ? p.name + "（" + p.localityLabel + "）" : p.name;
+          span.textContent =
+            (p.localityLabel ? p.name + "（" + p.localityLabel + "）" : p.name) +
+            (typeof p.distanceKm === "number" ? "（現在地から " + p.distanceKm + "km）" : "");
           const pick = document.createElement("button");
           pick.type = "button";
           pick.textContent = "ここを選ぶ";
