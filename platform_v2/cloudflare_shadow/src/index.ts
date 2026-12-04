@@ -28110,6 +28110,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         placeHref: recordPlaceLink ? `/${recordLang}/places/${encodeURIComponent(recordPlaceLink.placeId)}` : null,
         placeName: recordPlaceLink ? recordPlaceLink.name : null,
         placeRecordCount: recordPlaceCount ? recordPlaceCount.records : null,
+        recordNoLocation: detail.locationUnknown === true,
         detectionState,
         media,
         aiCandidateInsights: detail.aiCandidateInsights,
@@ -29019,6 +29020,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     observedAtExact: typeof row.observed_at === "string" ? row.observed_at : null,
     note: row.note && containsDiscoveryPersonalInformation(row.note) ? null : row.note,
     placeName: detailLocationLabel,
+    locationUnknown: row.public_cell === "unknown",
     linkableAreaLabel: disclosure.placeName,
     municipality: null,
     publicLocation: {

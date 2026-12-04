@@ -237,17 +237,14 @@ export async function handleSearchNearbyRecordPlaces(url: URL, db: D1PlaceDb): P
 
   const list = (rows.results ?? []).map((row) => {
     let distanceKm: number | undefined;
-    if (
-      lat !== null &&
-      lng !== null &&
-      row.bbox_west !== null &&
-      row.bbox_east !== null &&
-      row.bbox_south !== null &&
-      row.bbox_north !== null
-    ) {
-      const centerLat = (row.bbox_south + row.bbox_north) / 2;
-      const centerLng = (row.bbox_west + row.bbox_east) / 2;
-      distanceKm = Math.round(haversineKm(lat, lng, centerLat, centerLng) * 10) / 10;
+    let centerLat: number | undefined;
+    let centerLng: number | undefined;
+    if (row.bbox_west !== null && row.bbox_east !== null && row.bbox_south !== null && row.bbox_north !== null) {
+      centerLat = (row.bbox_south + row.bbox_north) / 2;
+      centerLng = (row.bbox_west + row.bbox_east) / 2;
+      if (lat !== null && lng !== null) {
+        distanceKm = Math.round(haversineKm(lat, lng, centerLat, centerLng) * 10) / 10;
+      }
     }
     return {
       placeId: row.place_id,
@@ -255,6 +252,7 @@ export async function handleSearchNearbyRecordPlaces(url: URL, db: D1PlaceDb): P
       localityLabel: row.locality_label,
       placeKind: row.place_kind,
       ...(distanceKm !== undefined ? { distanceKm } : {}),
+      ...(centerLat !== undefined && centerLng !== undefined ? { centerLat, centerLng } : {}),
     };
   });
 

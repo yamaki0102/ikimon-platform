@@ -2315,3 +2315,25 @@ test("place card hides without a resolved place", () => {
   });
   assert.doesNotMatch(rendered, /of-place-card"/);
 });
+
+test("FB25: an owner record without a location shows the missing-place state and picker in the manage fold", () => {
+  const base = {
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [],
+    actionNonce: "nonce-fb25",
+    viewerAuthenticated: true,
+  };
+  const withState = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { ...base, recordNoLocation: true });
+  assert.match(withState, /data-of-no-location/);
+  assert.match(withState, /場所が入っていません/);
+  assert.match(withState, /写真に位置の情報がなかったためです/);
+  assert.match(withState, /data-of-pick-place/);
+  assert.match(withState, /現在地を使う/);
+  assert.match(withState, /\/api\/v1\/occurrences\//);
+  const without = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { ...base, recordNoLocation: false });
+  assert.doesNotMatch(without, /data-of-no-location/);
+  const notOwner = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...base, recordNoLocation: true });
+  assert.doesNotMatch(notOwner, /data-of-no-location/);
+});
