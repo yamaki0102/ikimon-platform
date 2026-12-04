@@ -643,6 +643,7 @@ import {
   loadCloudflarePlaceAtlasProfile,
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
+import { deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
 import { handlePublicationFeedNativeRequest } from "./publicationFeedNative";
 import {
   getD1PublicPlaceName,
@@ -35074,17 +35075,21 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
      FROM observations
      WHERE observation_id = ?`
   ).bind(observationId).first<{ observation_id: string; public_cell: string; observed_at: string; taxon_label: string | null; partition_month: string | null; visibility: string; emergency_hidden: number; public_area_label: string | null }>();
+  const membershipDb = env.OBS_DB as unknown as PlaceMembershipDb;
   if (!observation) {
     await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     return;
   }
   if (observation.visibility !== "public" || Number(observation.emergency_hidden) !== 0) {
     await clearObservationPublicAreaLabel(observationId, env);
     await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     return;
   }
   if (await hasExplicitlyWithdrawnNativeObservation(observationId, env)) {
     await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     return;
   }
   const partitionMonth = observation.partition_month ?? partitionMonthFromDate(observation.observed_at);
@@ -35097,11 +35102,13 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   if (safetyGate.action === "withhold") {
     await clearObservationPublicAreaLabel(observationId, env);
     await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
     return;
   }
   if (safetyGate.action === "hold") {
     await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     if (safetyGate.reason !== "sensitive_list_unavailable") {
       await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
     }
@@ -35166,6 +35173,7 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   await upsertPublicMapSnapshotRow({ ...observation, public_cell: publicCell }, publicAssetCount, env);
   await syncPublicSafetyGeneralizationMetadata(observationId, generalizationForPublishedCell(safetyGate, publicCell), env);
   await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
+  await deriveRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
 }
 
 export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number; remaining: number }> {
