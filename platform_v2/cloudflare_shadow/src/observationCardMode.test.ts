@@ -94,6 +94,59 @@ test("landscape record without subjects still returns habitat text and a next-ph
   assert.equal(merged.environment.fields.place_type, "water_edge");
 });
 
+test("area candidates fill the four environment fields with at most two choices each", () => {
+  const merged = buildCardMergedObservation({
+    record_class: "environment", main_theme: "environment", habitat_type: "草地", narrative: "草地と林", observer_boost: "",
+    area_inference: {
+      vegetation_structure_candidates: [{ label: "低い草地", confidence: 0.8, why: "草が低い" }, { label: "落葉樹林", confidence: 0.9, why: "高木が並ぶ" }],
+      succession_stage_candidates: [{ label: "草原", confidence: 0.7, why: "草原が続く" }],
+      moisture_regime_candidates: [{ label: "湿った地面", confidence: 0.6, why: "水たまりがある" }],
+      human_influence_candidates: [{ label: "草刈りの跡", confidence: 0.9, why: "刈り株が残る" }],
+      management_hint_candidates: [{ label: "管理された農地", confidence: 0.6, why: "畦が整っている" }],
+      substrate_candidates: [{ label: "土・礫の地面", confidence: 0.8, why: "礫が混じる" }, { label: "岩場", confidence: 0.5, why: "岩が露出する" }],
+    },
+  }, [], [], null);
+  assert.deepEqual(merged.environment.fields, {
+    place_type: "grassland_urban_edge",
+    contact_surface: "soil_gravel_litter,rock",
+    surrounding_cover: "trees_shrubs,low_grass",
+    environment_condition: "wet",
+    human_change: "mowing,planting",
+  });
+});
+
+test("area candidates below the confidence floor leave the four environment fields unknown", () => {
+  const merged = buildCardMergedObservation({
+    record_class: "environment", main_theme: "environment", habitat_type: "草地", narrative: "草地", observer_boost: "",
+    area_inference: {
+      vegetation_structure_candidates: [{ label: "低い草地", confidence: 0.49, why: "草" }],
+      succession_stage_candidates: [{ label: "草原", confidence: 0.1, why: "草原" }],
+      moisture_regime_candidates: [{ label: "湿った地面", confidence: 0.3, why: "水" }],
+      human_influence_candidates: [{ label: "草刈り", confidence: 0.49, why: "刈り株" }],
+      management_hint_candidates: [{ label: "管理", confidence: 0.2, why: "畦" }],
+      substrate_candidates: [{ label: "土", confidence: 0.49, why: "土" }],
+    },
+  }, [], [], null);
+  assert.deepEqual(merged.environment.fields, {
+    place_type: "grassland_urban_edge",
+    contact_surface: "unknown",
+    surrounding_cover: "unknown",
+    environment_condition: "unknown",
+    human_change: "unknown",
+  });
+});
+
+test("records without area candidates keep the four environment fields unknown", () => {
+  const merged = buildCardMergedObservation({ record_class: "environment", main_theme: "environment", habitat_type: "河川敷", narrative: "川", area_inference: {} }, [], [], null);
+  assert.deepEqual(merged.environment.fields, {
+    place_type: "water_edge",
+    contact_surface: "unknown",
+    surrounding_cover: "unknown",
+    environment_condition: "unknown",
+    human_change: "unknown",
+  });
+});
+
 const fakeDeps = (idJson: Json, over: Partial<CardDeps> = {}): { deps: CardDeps; calls: Array<{ model: string; text: string }>; saved: string[] } => {
   const calls: Array<{ model: string; text: string }> = [];
   const saved: string[] = [];
