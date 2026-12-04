@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { listSavedItems } from "./savedItems";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
 
 export function maskEmail(email: string): string {
@@ -41,7 +42,18 @@ type SettingsRow = {
   bio: string;
   notify_comments: number;
   notify_events: number;
+  notify_name_proposals: number;
+  notify_saved_places: number;
+  notify_org_link_results: number;
+  notify_email: number;
 };
+
+const NOTIFY_COLUMNS = [
+  "notify_name_proposals",
+  "notify_saved_places",
+  "notify_org_link_results",
+  "notify_email",
+] as const;
 
 async function ensureTable(db: Env["OBS_DB"]) {
   await db
@@ -52,11 +64,21 @@ async function ensureTable(db: Env["OBS_DB"]) {
         bio TEXT NOT NULL DEFAULT '',
         notify_comments INTEGER NOT NULL DEFAULT 1,
         notify_events INTEGER NOT NULL DEFAULT 1,
+        notify_name_proposals INTEGER NOT NULL DEFAULT 1,
+        notify_saved_places INTEGER NOT NULL DEFAULT 1,
+        notify_org_link_results INTEGER NOT NULL DEFAULT 1,
+        notify_email INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NOT NULL
       )`
     )
     .run()
     .catch(() => null);
+  for (const column of NOTIFY_COLUMNS) {
+    await db
+      .prepare(`ALTER TABLE user_account_settings ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 1`)
+      .run()
+      .catch(() => null);
+  }
 }
 
 export async function handleSaveAccountSettingsDetail(
@@ -74,6 +96,10 @@ export async function handleSaveAccountSettingsDetail(
     bio?: unknown;
     notifyComments?: unknown;
     notifyEvents?: unknown;
+    notifyNameProposals?: unknown;
+    notifySavedPlaces?: unknown;
+    notifyOrgLinkResults?: unknown;
+    notifyEmail?: unknown;
   } | null;
 
   const section =
@@ -84,7 +110,7 @@ export async function handleSaveAccountSettingsDetail(
   await ensureTable(db);
   const existing = await db
     .prepare(
-      `SELECT display_name, bio, notify_comments, notify_events
+      `SELECT display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email
          FROM user_account_settings
         WHERE user_id = ?`
     )
@@ -112,19 +138,29 @@ export async function handleSaveAccountSettingsDetail(
         ? 1
         : 0
       : existing?.notify_events ?? 1;
+  const boolOr = (value: unknown, fallback: number | undefined) =>
+    typeof value === "boolean" ? (value ? 1 : 0) : fallback ?? 1;
+  const notifyNameProposals = boolOr(payload?.notifyNameProposals, existing?.notify_name_proposals);
+  const notifySavedPlaces = boolOr(payload?.notifySavedPlaces, existing?.notify_saved_places);
+  const notifyOrgLinkResults = boolOr(payload?.notifyOrgLinkResults, existing?.notify_org_link_results);
+  const notifyEmail = boolOr(payload?.notifyEmail, existing?.notify_email);
 
   await db
     .prepare(
-      `INSERT INTO user_account_settings (user_id, display_name, bio, notify_comments, notify_events, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_account_settings (user_id, display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          display_name = excluded.display_name,
          bio = excluded.bio,
          notify_comments = excluded.notify_comments,
          notify_events = excluded.notify_events,
+         notify_name_proposals = excluded.notify_name_proposals,
+         notify_saved_places = excluded.notify_saved_places,
+         notify_org_link_results = excluded.notify_org_link_results,
+         notify_email = excluded.notify_email,
          updated_at = excluded.updated_at`
     )
-    .bind(session.userId, displayName, bio, notifyComments, notifyEvents, new Date().toISOString())
+    .bind(session.userId, displayName, bio, notifyComments, notifyEvents, notifyNameProposals, notifySavedPlaces, notifyOrgLinkResults, notifyEmail, new Date().toISOString())
     .run();
 
   const syncDisplayName = typeof payload?.displayName === "string" && Boolean(displayName);
@@ -183,7 +219,7 @@ export async function handleAccountSettingsDetailRoute(
 
   const row = await db
     .prepare(
-      `SELECT display_name, bio, notify_comments, notify_events
+      `SELECT display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email
          FROM user_account_settings
         WHERE user_id = ?`
     )
@@ -193,8 +229,26 @@ export async function handleAccountSettingsDetailRoute(
 
   const displayName = row?.display_name || session.displayName || "";
   const bio = row?.bio || "";
-  const notifyComments = (row?.notify_comments ?? 1) === 1;
   const notifyEvents = (row?.notify_events ?? 1) === 1;
+  const notifyNameProposals = (row?.notify_name_proposals ?? 1) === 1;
+  const notifySavedPlaces = (row?.notify_saved_places ?? 1) === 1;
+  const notifyOrgLinkResults = (row?.notify_org_link_results ?? 1) === 1;
+  const notifyEmail = (row?.notify_email ?? 1) === 1;
+
+  let savedPlacesNote = "保存した場所に新しい記録が入ったら知らせます";
+  if (section === "notifications" && session.userId) {
+    try {
+      const saved = await listSavedItems(db as never, session.userId, { limit: 50 });
+      const places = (saved.items ?? []).filter((item) => item.kind === "place");
+      if (places.length === 1) {
+        savedPlacesNote = places[0]!.title;
+      } else if (places.length > 1) {
+        savedPlacesNote = `${places[0]!.title} など ${places.length}か所`;
+      }
+    } catch {
+      // Keep the plain note when saved places cannot be read.
+    }
+  }
 
   const navTabs = (
     [
@@ -237,12 +291,24 @@ export async function handleAccountSettingsDetailRoute(
     heading = "通知";
     panelHtml = `<form class="zt-sp" data-settings-form="notifications" style="gap:12px">
       <label class="zt-sp-toggle">
-        <span><strong>コメントや同定のお知らせ</strong><small>自分の記録に届いたら知らせます</small></span>
-        <input type="checkbox" name="notifyComments"${notifyComments ? " checked" : ""} />
+        <span><strong>自分の記録への名前の提案</strong><small>提案があったら知らせます</small></span>
+        <input type="checkbox" name="notifyNameProposals"${notifyNameProposals ? " checked" : ""} />
       </label>
       <label class="zt-sp-toggle">
-        <span><strong>参加中の観察会のお知らせ</strong><small>前日と当日にお知らせします</small></span>
+        <span><strong>保存した場所の新しい記録</strong><small>${escapeHtml(savedPlacesNote)}</small></span>
+        <input type="checkbox" name="notifySavedPlaces"${notifySavedPlaces ? " checked" : ""} />
+      </label>
+      <label class="zt-sp-toggle">
+        <span><strong>イベントの前日お知らせ</strong><small>参加予定のイベントだけ</small></span>
         <input type="checkbox" name="notifyEvents"${notifyEvents ? " checked" : ""} />
+      </label>
+      <label class="zt-sp-toggle">
+        <span><strong>団体ページへのつなぎの結果</strong><small>許可されたかどうかを知らせます</small></span>
+        <input type="checkbox" name="notifyOrgLinkResults"${notifyOrgLinkResults ? " checked" : ""} />
+      </label>
+      <label class="zt-sp-toggle">
+        <span><strong>お知らせメール</strong><small>大事なお知らせをメールでも受け取る</small></span>
+        <input type="checkbox" name="notifyEmail"${notifyEmail ? " checked" : ""} />
       </label>
       <button class="zt-sp-primary" type="submit">通知設定を保存</button>
       <p class="zt-sp-lead" data-settings-status role="status" aria-live="polite"></p>
@@ -271,7 +337,7 @@ export async function handleAccountSettingsDetailRoute(
     </ul>`;
   }
 
-  const settingsScript = `<script>(()=>{document.querySelectorAll("[data-settings-form]").forEach((form)=>{form.addEventListener("submit",async(e)=>{e.preventDefault();const kind=form.getAttribute("data-settings-form");const status=form.querySelector("[data-settings-status]");const button=form.querySelector("button[type=submit]");const body=kind==="notifications"?{section:"notifications",notifyComments:form.elements.notifyComments.checked,notifyEvents:form.elements.notifyEvents.checked}:{section:"profile",displayName:form.elements.displayName.value,bio:form.elements.bio.value};if(button)button.disabled=true;try{const res=await fetch("/api/v1/profile/settings-detail",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(body)});if(!res.ok)throw new Error("failed");if(status)status.textContent="保存しました。";}catch{if(status)status.textContent="保存できませんでした。もう一度試してください。";}finally{if(button)button.disabled=false;}});});})();</script>`;
+  const settingsScript = `<script>(()=>{document.querySelectorAll("[data-settings-form]").forEach((form)=>{form.addEventListener("submit",async(e)=>{e.preventDefault();const kind=form.getAttribute("data-settings-form");const status=form.querySelector("[data-settings-status]");const button=form.querySelector("button[type=submit]");const body=kind==="notifications"?{section:"notifications",notifyNameProposals:form.elements.notifyNameProposals.checked,notifySavedPlaces:form.elements.notifySavedPlaces.checked,notifyEvents:form.elements.notifyEvents.checked,notifyOrgLinkResults:form.elements.notifyOrgLinkResults.checked,notifyEmail:form.elements.notifyEmail.checked}:{section:"profile",displayName:form.elements.displayName.value,bio:form.elements.bio.value};if(button)button.disabled=true;try{const res=await fetch("/api/v1/profile/settings-detail",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(body)});if(!res.ok)throw new Error("failed");if(status)status.textContent="保存しました。";}catch{if(status)status.textContent="保存できませんでした。もう一度試してください。";}finally{if(button)button.disabled=false;}});});})();</script>`;
 
   const avatarScript = section === "edit" ? `<script>(()=>{const pick=document.querySelector("[data-avatar-pick]");const input=document.querySelector("[data-avatar-input]");const status=document.querySelector("[data-avatar-status]");if(!pick||!input)return;const say=(m)=>{if(status)status.textContent=m;};pick.addEventListener("click",()=>input.click());input.addEventListener("change",()=>{const file=input.files&&input.files[0];if(!file)return;if(file.type.indexOf("image/")!==0){say(${JSON.stringify(isEn ? "Please choose an image." : "画像を選んでください。")});return;}if(file.size>5*1024*1024){say(${JSON.stringify(isEn ? "Choose an image under 5 MB." : "アイコンは5MB以下の画像にしてください。")});return;}const url=URL.createObjectURL(file);const img=new Image();img.onload=async()=>{try{const side=Math.min(img.naturalWidth,img.naturalHeight);const canvas=document.createElement("canvas");canvas.width=256;canvas.height=256;const ctx=canvas.getContext("2d");ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,256,256);const dataUrl=canvas.toDataURL("image/png");const res=await fetch("/api/v1/profile/avatar",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({avatar:{mimeType:"image/png",base64Data:dataUrl.split(",")[1]}})});if(!res.ok)throw new Error("failed");const preview=document.querySelector("[data-avatar-preview]");if(preview){preview.style.backgroundImage="url("+dataUrl+")";preview.style.backgroundSize="cover";preview.style.backgroundPosition="center";preview.style.color="transparent";}say(${JSON.stringify(isEn ? "Icon updated." : "アイコンを変えました。")});}catch{say(${JSON.stringify(isEn ? "Could not update the icon." : "アイコンを変えられませんでした。")});}finally{URL.revokeObjectURL(url);input.value="";}};img.onerror=()=>{say(${JSON.stringify(isEn ? "Could not read the image." : "画像を読み込めませんでした。")});URL.revokeObjectURL(url);};img.src=url;});})();</script>` : "";
 
