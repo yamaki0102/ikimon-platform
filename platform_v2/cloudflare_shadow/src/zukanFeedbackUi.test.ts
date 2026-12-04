@@ -24,3 +24,14 @@ test("feedback ui shows the optional email field to guests and localises to Engl
   assert.ok(html.includes("Report / Request"));
   assert.ok(html.includes("This page (attached automatically)"));
 });
+
+test("unit 2: the sheet carries the photo control, the 10MB note and the attach flow", () => {
+  const html = renderZukanFeedbackUi({ lang: "ja", authenticated: false });
+  assert.match(html, /data-fb-photo/);
+  assert.match(html, /写真を付ける/);
+  assert.match(html, /写真は1枚まで（10MBまで）/);
+  assert.match(html, /data-fb-photo-name/);
+  assert.match(html, /data-fb-photo-clear/);
+  assert.match(html, /\/attachment/);
+  assert.match(html, /報告は送りました。写真は付けられませんでした。/);
+});
