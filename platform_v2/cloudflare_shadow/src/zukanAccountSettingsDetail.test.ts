@@ -121,3 +121,34 @@ test("I11 account section shows masked email and login methods read-only", async
   assert.match(html, /パスワード・Google/);
   assert.ok(!html.includes("カレンダー"));
 });
+
+test("notification settings carry the five kinds from the mock and persist them", async (t) => {
+  const db = setupDb(t);
+  const session = { userId: "user-9", displayName: "ハル" };
+  const save = await handleSaveAccountSettingsDetail(
+    new Request("https://ikimon.life/api/v1/profile/settings-detail", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        section: "notifications",
+        notifyNameProposals: false,
+        notifySavedPlaces: true,
+        notifyEvents: false,
+        notifyOrgLinkResults: true,
+        notifyEmail: false,
+      }),
+    }),
+    session,
+    db
+  );
+  assert.equal(save.status, 200);
+  const html = await (await handleAccountSettingsDetailRoute("notifications", "ja", session, db)).text();
+  for (const label of ["自分の記録への名前の提案", "保存した場所の新しい記録", "イベントの前日お知らせ", "団体ページへのつなぎの結果", "お知らせメール"]) {
+    assert.match(html, new RegExp(label));
+  }
+  assert.match(html, /name="notifyNameProposals" \/>/);
+  assert.match(html, /name="notifySavedPlaces" checked \/>/);
+  assert.match(html, /name="notifyEvents" \/>/);
+  assert.match(html, /name="notifyOrgLinkResults" checked \/>/);
+  assert.match(html, /name="notifyEmail" \/>/);
+});
