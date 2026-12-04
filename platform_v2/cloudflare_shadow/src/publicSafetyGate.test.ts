@@ -342,7 +342,7 @@ test("public safety gate enforced across search, place, species, map/place summa
   const { sqlite, env } = createTestEnv();
   sqlite.exec(`
     ALTER TABLE observations ADD COLUMN created_at TEXT;
-    CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);
+    CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT, reviewed_state TEXT);
     CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, title TEXT, started_at TEXT);
     CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, place_id TEXT, user_id TEXT, exact_lat REAL, exact_lng REAL, public_visibility TEXT, observed_at TEXT);
     CREATE TABLE production_import_occurrences (visit_id TEXT, vernacular_name TEXT, scientific_name TEXT, created_at TEXT, occurrence_id TEXT, taxon_rank TEXT, quality_grade TEXT);
@@ -357,7 +357,7 @@ test("public safety gate enforced across search, place, species, map/place summa
   for (const id of ["obs-withheld", "obs-face", "obs-coarse", "obs-ok"]) {
     sqlite.prepare("UPDATE observations SET exact_lat = 35.6812, exact_lng = 139.7671, created_at = '2026-06-01T00:00:00Z' WHERE observation_id = ?").run(id);
     sqlite.prepare("UPDATE observation_data_rights SET record_consent = 'public_summary' WHERE visit_id = ?").run(id);
-    sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, 'plc-1', 'confirmed', 'place', NULL)").run(id);
+    sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, 'plc-1', 'confirmed', 'place', NULL, NULL)").run(id);
     await refreshPublicReadmodel(id, env);
   }
 
@@ -670,7 +670,7 @@ function createStep2TestEnv() {
   const base = createTestEnv();
   base.sqlite.exec(observationsMigration("0097_public_safety_collection_risk_overrides.sql"));
   base.sqlite.exec(
-    "CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT);"
+    "CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, membership_state TEXT, public_precision TEXT, removed_at TEXT, reviewed_state TEXT);"
   );
   const db = (base.env as unknown as { OBS_DB: PublicSafetyGateDb }).OBS_DB;
   return { ...base, db };
@@ -796,9 +796,9 @@ test("a place override withholds records of that place only and never matches a 
   seedObservation(sqlite, { id: "obs-removed-place", taxonLabel: "スズメ" });
   seedObservation(sqlite, { id: "obs-named-like-place", taxonLabel: "plc-1" });
   sqlite.exec(`
-    INSERT INTO record_place_memberships VALUES ('obs-in-place', 'plc-1', 'confirmed', 'place', NULL);
-    INSERT INTO record_place_memberships VALUES ('obs-other-place', 'plc-2', 'confirmed', 'place', NULL);
-    INSERT INTO record_place_memberships VALUES ('obs-removed-place', 'plc-1', 'confirmed', 'place', '2026-06-02T00:00:00Z');
+    INSERT INTO record_place_memberships VALUES ('obs-in-place', 'plc-1', 'confirmed', 'place', NULL, NULL);
+    INSERT INTO record_place_memberships VALUES ('obs-other-place', 'plc-2', 'confirmed', 'place', NULL, NULL);
+    INSERT INTO record_place_memberships VALUES ('obs-removed-place', 'plc-1', 'confirmed', 'place', '2026-06-02T00:00:00Z', NULL);
   `);
   insertOverride(sqlite, { id: "ovr-place", targetType: "place", targetKey: "plc-1" });
 
@@ -928,7 +928,7 @@ function createStep3SurfaceEnv() {
     seedObservation(base.sqlite, { id, taxonLabel, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
     base.sqlite.prepare("UPDATE observations SET exact_lat = 35.6812, exact_lng = 139.7671, created_at = '2026-06-01T00:00:00Z' WHERE observation_id = ?").run(id);
     base.sqlite.prepare("UPDATE observation_data_rights SET record_consent = 'public_summary' WHERE visit_id = ?").run(id);
-    if (placeId) base.sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, ?, 'confirmed', 'place', NULL)").run(id, placeId);
+    if (placeId) base.sqlite.prepare("INSERT INTO record_place_memberships VALUES (?, ?, 'confirmed', 'place', NULL, NULL)").run(id, placeId);
   };
   return { ...base, seedPlaced };
 }
