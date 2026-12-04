@@ -6802,6 +6802,14 @@ class FakeStatement {
     const normalized = normalize(this.query);
     const v = this.values;
 
+    if (normalized.startsWith("SELECT observation_id FROM observations WHERE owner_user_id = ? AND observation_id > ?")) {
+      const results = [...this.db.observations.values()]
+        .filter((row) => row.owner_user_id === string(v[0]) && row.observation_id > string(v[1]))
+        .map((row) => ({ observation_id: row.observation_id }))
+        .sort((a, b) => (a.observation_id < b.observation_id ? -1 : 1))
+        .slice(0, number(v[2]));
+      return { results: results as T[] };
+    }
     if (normalized.includes("FROM place_local_experts WHERE user_id = ?1")) {
       return { results: [] as T[] };
     }
@@ -35428,6 +35436,94 @@ test("account withdrawal I12 shows what disappears first, requires confirmation,
   assert.equal(payload.ok, true);
   assert.equal(payload.withdrawn, true);
   assert.match(withdrawRes.headers.get("set-cookie") ?? "", /Expires=Thu, 01 Jan 1970/u);
+});
+
+test("account withdraw preview counts own and public observations and requires login", async (t) => {
+  const { env } = createEnv();
+  const url = "https://ikimon.life/api/v1/account/withdraw-preview";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId: "withdraw-preview-user", displayName: "preview", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+
+  const unauthRes = await worker.fetch(new Request(url), env);
+  assert.equal(unauthRes.status, 401);
+  assert.deepEqual(await unauthRes.json(), { ok: false, error: "login_required" });
+
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  Object.assign(env, {
+    OBS_DB: {
+      prepare(query: string) {
+        let values: string[] = [];
+        return {
+          bind(...input: string[]) { values = input; return this; },
+          async first() { return sqlite.prepare(query).get(...values) ?? null; }
+        };
+      }
+    }
+  });
+  const preview = async () => {
+    const res = await worker.fetch(new Request(url, { headers: { cookie } }), env);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  // Observation tables absent
+  assert.deepEqual(await preview(), { ok: true, observationCount: 0, publicObservationCount: 0 });
+
+  sqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER);
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT);
+  `);
+  assert.deepEqual(await preview(), { ok: true, observationCount: 0, publicObservationCount: 0 });
+
+  sqlite.exec(`
+    INSERT INTO observations VALUES
+      ('public-1', 'withdraw-preview-user', 'public', 0),
+      ('public-active', 'withdraw-preview-user', 'public', 0),
+      ('private', 'withdraw-preview-user', 'private', 0),
+      ('hidden', 'withdraw-preview-user', 'public', 1),
+      ('withdrawn', 'withdraw-preview-user', 'public', 0),
+      ('other', 'someone-else', 'public', 0);
+    INSERT INTO observation_data_rights VALUES ('public-active', 'active'), ('withdrawn', 'withdrawn');
+  `);
+  assert.deepEqual(await preview(), { ok: true, observationCount: 5, publicObservationCount: 2 });
+});
+
+test("account withdrawal hides every owned observation across page boundaries", async () => {
+  const { env, obs } = createEnv();
+  const userId = "withdraw-paging-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "paging", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  // Two full pages of 500 plus one row
+  const total = 1001;
+  for (let i = 0; i < total; i += 1) {
+    const observationId = `withdraw-page-${String(i).padStart(4, "0")}`;
+    obs.observations.set(observationId, {
+      observation_id: observationId, owner_user_id: userId, emergency_hidden: 0
+    } as ObservationRow);
+  }
+  obs.observations.set("withdraw-page-other", {
+    observation_id: "withdraw-page-other", owner_user_id: "someone-else", emergency_hidden: 0
+  } as ObservationRow);
+
+  const res = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json() as { hiddenObservationCount: number }).hiddenObservationCount, total);
+  const owned = [...obs.observations.values()].filter((row) => row.owner_user_id === userId);
+  assert.equal(owned.filter((row) => Number(row.emergency_hidden) === 1).length, total);
+  assert.equal(Number(obs.observations.get("withdraw-page-other")!.emergency_hidden), 0);
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
