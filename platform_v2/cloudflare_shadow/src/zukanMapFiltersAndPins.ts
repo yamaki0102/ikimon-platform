@@ -15,6 +15,18 @@ type PlacePinRow = {
   lng: number;
 };
 
+const KIND_GROUPS = [
+  { key: "nature", label: "自然", categories: ["nature"] },
+  { key: "street", label: "通り・商店", categories: ["eat", "buy", "service", "transit"] },
+  { key: "facility", label: "施設", categories: ["learn", "play", "medical", "care", "admin", "stay", "pray"] },
+] as const;
+
+type KindGroup = (typeof KIND_GROUPS)[number];
+
+function kindGroupFor(key: string | null): KindGroup | null {
+  return KIND_GROUPS.find((group) => group.key === key) ?? null;
+}
+
 function parseOptionalNumber(url: URL, key: string): number | null {
   const raw = url.searchParams.get(key);
   if (raw === null || raw.trim() === "") {
@@ -73,13 +85,40 @@ async function queryFilteredPins(url: URL, db: Env["OBS_DB"]) {
     rows = [];
   }
 
-  return rows.map((row) => ({
+  let pins = rows.map((row) => ({
     placeId: row.place_id,
     name: row.name,
     lat: row.lat,
     lng: row.lng,
     thumbUrl: `/api/v1/places/${encodeURIComponent(row.place_id)}/thumb`,
   }));
+
+  const kind = kindGroupFor(url.searchParams.get("kind"));
+  if (kind && pins.length > 0) {
+    try {
+      const placeholders = pins.map(() => "?").join(", ");
+      const categoryRows = (
+        await db
+          .prepare(
+            `SELECT place_id, primary_category
+               FROM place_category_assignments
+              WHERE status = 'confirmed' AND place_id IN (${placeholders})`
+          )
+          .bind(...pins.map((pin) => pin.placeId))
+          .all<{ place_id: string; primary_category: string }>()
+      ).results ?? [];
+      const categoryByPlace = new Map(categoryRows.map((row) => [row.place_id, row.primary_category]));
+      pins = pins.filter((pin) => {
+        const category = categoryByPlace.get(pin.placeId);
+        return category !== undefined && (kind.categories as readonly string[]).includes(category);
+      });
+    } catch (error) {
+      console.error("map kind filter failed", error);
+      pins = [];
+    }
+  }
+
+  return pins;
 }
 
 export async function handleMapFilteredPinsApi(url: URL, db: Env["OBS_DB"]): Promise<Response> {
@@ -93,23 +132,24 @@ export async function handleMapFiltersRoute(
   session: SessionLike,
   db: Env["OBS_DB"]
 ): Promise<Response> {
-  const filter = url.searchParams.get("filter") ?? "all";
+  const kind = kindGroupFor(url.searchParams.get("kind"));
   const geoDenied = url.searchParams.get("geo") === "denied";
   const pins = await queryFilteredPins(url, db);
 
+  const chipHref = (kindKey: string | null) =>
+    `/${lang}/map/filters${kindKey ? `?kind=${kindKey}` : ""}${geoDenied ? `${kindKey ? "&amp;" : "?"}geo=denied` : ""}`;
   const filterChips = [
-    { key: "all", label: "すべて" },
-    { key: "photo", label: "写真あり" },
-    { key: "spring", label: "春" },
-    { key: "summer", label: "夏" },
-    { key: "autumn", label: "秋" },
-    { key: "winter", label: "冬" },
+    { key: null as string | null, label: "すべて" },
+    ...KIND_GROUPS.map((group) => ({ key: group.key as string | null, label: group.label })),
   ]
     .map((c) => {
-      const active = c.key === filter;
-      return `<a class="zt-map-chip${active ? " is-active" : ""}" href="/${lang}/map/filters?filter=${c.key}${geoDenied ? "&amp;geo=denied" : ""}"${active ? ' aria-current="true"' : ""}>${c.label}</a>`;
+      const active = (c.key ?? null) === (kind?.key ?? null);
+      return `<a class="zt-map-chip${active ? " is-active" : ""}" href="${chipHref(c.key)}"${active ? ' aria-current="true"' : ""}>${c.label}</a>`;
     })
     .join("");
+  const countLine = kind
+    ? `<p class="zt-map-count" role="status">「${escapeHtml(kind.label)}」の場所 ${pins.length}件を表示しています</p>`
+    : "";
 
   const pinItems = pins
     .map(
@@ -126,6 +166,9 @@ export async function handleMapFiltersRoute(
     .zt-map-chip,.zt-map-chip:visited{min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);text-decoration:none;font-size:13px;font-weight:700;display:inline-flex;align-items:center}
     .zt-map-chip.is-active,.zt-map-chip.is-active:visited{background:var(--green);border-color:var(--green);color:#fff}
     .zt-map-geo-banner{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);display:grid;gap:6px}
+    .zt-map-count{margin:0;font-size:14px;color:var(--ink)}
+    .zt-map-geo-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+    .zt-map-geo-search,.zt-map-geo-search:visited{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--green);background:#fff;color:var(--green);text-decoration:none;font-size:14px;font-weight:700;display:inline-flex;align-items:center}
     .zt-map-stage{position:relative;min-height:360px;border:1px solid var(--line);border-radius:14px;background:#eef4ef;padding:14px;display:flex;flex-wrap:wrap;align-content:flex-start;gap:10px}
     .zt-map-photo-pin,.zt-map-photo-pin:visited{display:inline-flex;align-items:center;gap:8px;padding:6px 10px 6px 6px;border-radius:999px;border:2px solid #fff;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12);color:var(--ink);text-decoration:none;font-size:13px;font-weight:700}
     .zt-map-pin-thumb{width:28px;height:28px;border-radius:50%;background:var(--green);flex:none}
@@ -133,13 +176,17 @@ export async function handleMapFiltersRoute(
     .zt-map-feedback-btn,.zt-map-feedback-btn:visited{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-weight:700;margin-bottom:12px;box-shadow:0 2px 8px rgba(0,0,0,.1)}
     .zt-map-locate-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--green);font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.1)}
   </style>
-  <section class="zt-map-filters-wrap" data-map-view="g4-g6" data-map-filter="${escapeHtml(filter)}"${geoDenied ? ' data-map-geo-denied="1"' : ""}>
+  <section class="zt-map-filters-wrap" data-map-view="g4-g6" data-map-kind="${escapeHtml(kind?.key ?? "all")}"${geoDenied ? ' data-map-geo-denied="1"' : ""}>
     <nav class="zt-map-chip-bar" aria-label="マップ絞り込み">${filterChips}</nav>
+    ${countLine}
     ${
       geoDenied
         ? `<div class="zt-map-geo-banner" role="status">
             <strong>位置情報がオフになっています</strong>
-            <span>現在地が使えないため、公開されている観察場所を表示しています。</span>
+            <span>オンにすると、近くの場所やいまいる場所が分かります。</span>
+            <div class="zt-map-geo-actions">
+              <a class="zt-map-geo-search" href="/${lang}/search">名前で探す</a>
+            </div>
           </div>`
         : ""
     }
@@ -153,7 +200,7 @@ export async function handleMapFiltersRoute(
   </section>`;
 
   const html = renderZukanCommonShell({
-    title: "マップ絞り込み | ikimon",
+    title: "地図の絞り込み",
     lang,
     activeNav: "places",
     authenticated: Boolean(session?.userId),
