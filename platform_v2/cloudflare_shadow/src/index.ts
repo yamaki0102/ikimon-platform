@@ -5107,7 +5107,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && publicUserProfileMatch?.[2]) {
         const viewLang = (publicUserProfileMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        return handlePublicUserProfileRoute(decodeURIComponent(publicUserProfileMatch[2]), viewLang, session, env.OBS_DB);
+        return handlePublicUserProfileRoute(decodeURIComponent(publicUserProfileMatch[2]), viewLang, session, env.OBS_DB, env.CORE_DB);
       }
 
       const eventDayCheckinApiMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/day-checkin(\/reissue-code)?$/);
