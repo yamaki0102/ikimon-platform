@@ -31883,7 +31883,10 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   const publicAreaLabel = visibility === "public" && locationShareMode !== "hidden"
     ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input)))
     : null;
-  const dataRights = normalizeObservationDataRightsNative(input.dataRights ?? input.sourcePayload?.dataRights);
+  const normalizedDataRights = normalizeObservationDataRightsNative(input.dataRights ?? input.sourcePayload?.dataRights);
+  const dataRights = visibility === "public" && normalizedDataRights.recordConsent === "private"
+    ? { ...normalizedDataRights, recordConsent: "public_summary" }
+    : normalizedDataRights;
   const civicContext = buildObservationCivicContextNative(input, visitId, occurrenceId);
   const placeMemory = locationUnset
     ? { result: null, sample: [], statements: [] as D1PreparedStatement[] }
