@@ -94,10 +94,12 @@ test("public suppression: hidden location, protected species, under 3, deleted, 
   const few = openDb();
   put(few, { id: "a", owner: "u-a", at: autumn(1) });
   put(few, { id: "b", owner: "u-b", at: autumn(2) });
-  assert.equal((await call(few, "/api/v1/records/a/count-band", "u-x")).json.band, null);
-  assert.equal((await call(few, "/api/v1/records/a/place-season", null)).status, 404);
+  // Under the case-1 threshold the earliest record carries the case-2 band instead.
+  assert.equal((await call(few, "/api/v1/records/a/count-band", "u-x")).json.band?.kind, "public_first_place_season");
+  assert.equal((await call(few, "/api/v1/records/b/count-band", "u-x")).json.band, null);
+  assert.equal((await call(few, "/api/v1/records/a/place-season", null)).status, 200);
   put(few, { id: "c", owner: "u-c", at: autumn(3), scope: "private" });
-  assert.equal((await call(few, "/api/v1/records/a/count-band", "u-x")).json.band, null);
+  assert.equal((await call(few, "/api/v1/records/a/count-band", "u-x")).json.band?.kind, "public_first_place_season");
 });
 
 test("owner-only bands: nth record at place and first place type; absent for others and in public list", async () => {
@@ -163,4 +165,35 @@ test("record page wires the band behind the safety gate, with the viewer, for Ja
   assert.ok(wiring.indexOf("publicSafetyGateForObservation") < wiring.indexOf("computeRecordCountBand"));
   assert.match(index, /const bandViewerId = session && !session\.banned \? session\.userId : null;/);
   assert.match(index, /countBand,\n\s+canonicalUrl:/);
+});
+
+test("case 2: the earliest public record at a place in a season gets the first-at-place band", async () => {
+  const db = openDb();
+  put(db, { id: "first", owner: "u-a", at: autumn(2) });
+  put(db, { id: "second", owner: "u-b", at: autumn(3) });
+  const band = (await call(db, "/api/v1/records/first/count-band", null)).json.band;
+  assert.equal(band?.kind, "public_first_place_season");
+  assert.equal(band?.text, "この記録は、みなと川の土手で初めての秋の記録です");
+  assert.equal(band?.count, 2);
+  const list = (await call(db, "/api/v1/records/first/place-season", null)).json;
+  assert.equal(list.count, band.count);
+  const secondBand = (await call(db, "/api/v1/records/second/count-band", null)).json.band;
+  assert.notEqual(secondBand?.kind, "public_first_place_season");
+  db.close();
+});
+
+test("case 3: the owner's record that reaches a round total gets the milestone band", async () => {
+  const db = openDb();
+  for (let i = 1; i <= 10; i += 1) {
+    put(db, { id: `m${i}`, owner: "u-me", at: `2025-0${Math.min(i, 9)}-${i === 10 ? "20" : "15"}T09:00:00+09:00`, cell: `cell:35.${10 + i},138.00` });
+  }
+  put(db, { id: "x1", owner: "u-a", at: "2025-09-01T09:00:00+09:00", cell: "cell:35.20,138.00" });
+  const band = (await call(db, "/api/v1/records/m10/count-band", "u-me")).json.band;
+  assert.equal(band?.kind, "owner_total_milestone");
+  assert.equal(band?.text, "あなたの記録が、全部で10件になりました");
+  const earlier = (await call(db, "/api/v1/records/m9/count-band", "u-me")).json.band;
+  assert.notEqual(earlier?.kind, "owner_total_milestone");
+  const other = (await call(db, "/api/v1/records/m10/count-band", "u-other")).json.band;
+  assert.notEqual(other?.kind, "owner_total_milestone");
+  db.close();
 });
