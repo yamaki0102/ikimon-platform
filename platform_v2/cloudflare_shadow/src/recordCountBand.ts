@@ -13,6 +13,8 @@ export type BandDeps = {
 export type BandViewer = { userId: string | null };
 export type RecordCountBand =
   | { kind: "public_place_season"; count: number; text: string; href: string; scope: "public" }
+  | { kind: "public_first_place_season"; count: number; text: string; href: string; scope: "public" }
+  | { kind: "owner_total_milestone"; count: number; text: string; href: null; scope: "owner" }
   | { kind: "owner_place_nth"; count: number; text: string; href: null; scope: "owner" }
   | { kind: "owner_first_place_type"; count: null; text: string; href: null; scope: "owner" };
 export type PlaceSeasonList = { count: number; anchorId: string; seasonLabel: string; placeLabel: string; items: Array<{ visitId: string; observedAt: string; displayName: string | null; href: string }> };
@@ -177,9 +179,13 @@ export async function readPlaceSeasonCountFacts(deps: BandDeps, recordId: string
 
 export const placeSeasonHref = (recordId: string) => `/api/v1/records/${encodeURIComponent(recordId)}/place-season`;
 
+const earliestRow = (rows: BandPublicRow[]): BandPublicRow | null =>
+  [...rows].sort((a, b) => a.observed_at.localeCompare(b.observed_at) || a.observation_id.localeCompare(b.observation_id))[0] ?? null;
+
 export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Promise<PlaceSeasonList | null> {
   const resolved = await resolvePlaceSeason(deps, recordId);
-  if (!resolved || resolved.rows.length < BAND_MIN_PUBLIC_COUNT) return null;
+  if (!resolved) return null;
+  if (resolved.rows.length < BAND_MIN_PUBLIC_COUNT && !(resolved.rows.length >= 2 && earliestRow(resolved.rows)?.observation_id === recordId)) return null;
   const sorted = [...resolved.rows].sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.observation_id.localeCompare(b.observation_id));
   return {
     count: sorted.length,
@@ -233,11 +239,24 @@ export async function computeRecordCountBand(deps: BandDeps, recordId: string, v
     const text = ownerOfAnchor && newest.observation_id === recordId ? `この記録で、${unit}が${count}件になりました` : `${unit}は、いま${count}件あります`;
     return { kind: "public_place_season", count, text, href: placeSeasonHref(recordId), scope: "public" };
   }
+  if (resolved && resolved.rows.length >= 2 && earliestRow(resolved.rows)?.observation_id === recordId) {
+    return {
+      kind: "public_first_place_season",
+      count: resolved.rows.length,
+      text: `この記録は、${resolved.placeLabel}で初めての${resolved.seasonLabel}の記録です`,
+      href: placeSeasonHref(recordId),
+      scope: "public",
+    };
+  }
   if (!viewer.userId || !(await ownsRecord(deps.query, viewer.userId, recordId))) return null;
   const mine = await ownerRecords(deps.query, viewer.userId);
   const self = mine.find((row) => row.id === recordId);
   if (!self) return null;
   const order = (a: OwnerRecord, b: OwnerRecord) => a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id);
+  const orderedMine = [...mine].sort(order);
+  if (orderedMine[orderedMine.length - 1]?.id === recordId && mine.length >= 10 && mine.length % 10 === 0) {
+    return { kind: "owner_total_milestone", count: mine.length, text: `あなたの記録が、全部で${mine.length}件になりました`, href: null, scope: "owner" };
+  }
   if (self.cell && self.cell !== "hidden") {
     const here = mine.filter((row) => row.cell === self.cell).sort(order);
     if (here.length >= 2) {
