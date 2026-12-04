@@ -2402,3 +2402,36 @@ test("per-media place rows fall back to the reading label while the environment 
   const editedUnknown = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "urban", surrounding_cover: "unknown", environment_record_status: "user_edited" } });
   assert.match(editedUnknown, /<span class="of-place-value">不明<\/span>/);
 });
+
+test("per-media place rows keep the AI badge per field: only the owner-edited field loses it", () => {
+  const reading = readingOf([
+    readingMedia("a1", { place: { ...emptyReadingPlace(), place_type: readingPlace("place_type", "urban", "まちなか"), surrounding_cover: readingPlace("surrounding_cover", "low_grass", "低い草") }, placeRead: true }),
+  ]);
+  const base = {
+    ...perMediaBase,
+    media: photoMedia("a1"),
+    recordPage: { reading, protectedRecord: false },
+    inlineEdit: true,
+    inlineEditCorrection: false,
+    inlineEditEnvironment: inlineEditEnv,
+  };
+  const ownerDetail: ObservationFirstRecordDetail = { ...detail, owner: true };
+  const rowOf = (html: string, slot: string) => html.match(new RegExp(`<div data-place-slot="${slot}">[\\s\\S]*?</div>`))?.[0] ?? "";
+  const mixed = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "water_edge", place_type_source: "user", surrounding_cover: "low_grass", surrounding_cover_source: "derived", environment_record_status: "user_edited" } });
+  assert.match(rowOf(mixed, "place_type"), /水辺/);
+  assert.doesNotMatch(rowOf(mixed, "place_type"), /of-found-status/);
+  assert.match(rowOf(mixed, "surrounding_cover"), /of-found-status/);
+  const mixedEnv = mixed.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.match(mixedEnv, /of-ai-note/);
+  const allUser = renderObservationFirstRecordDetailHtml(ownerDetail, { ...base, environment: { place_type: "water_edge", place_type_source: "user", surrounding_cover: "low_grass", surrounding_cover_source: "user", environment_record_status: "user_edited" } });
+  assert.doesNotMatch(rowOf(allUser, "surrounding_cover"), /of-found-status/);
+  const allUserEnv = allUser.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
+  assert.doesNotMatch(allUserEnv, /of-ai-note/);
+});
+test("capture info values keep to one line: narrow label column and no mid-phrase breaks", () => {
+  const html = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { ...perMediaBase, media: photoMedia("a1"), inlineEdit: true, inlineEditCorrection: false, inlineEditEnvironment: inlineEditEnv, observedLabel: "2026年12月2日（水）12:52" } as never);
+  assert.match(html, /\.of-capture dl>div\{display:grid;grid-template-columns:84px minmax\(0,1fr\)/);
+  assert.match(html, /\.of-capture \.of-ie-capture \.of-ie-text\{white-space:nowrap\}/);
+  assert.match(html, /\.of-place-edit \.of-ie-tap\{display:flex;width:100%;/);
+});
+
