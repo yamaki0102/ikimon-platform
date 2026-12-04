@@ -5370,6 +5370,14 @@ class FakeStatement {
       return ({ owned_verified_count: owned.size, needs_review_count: needsReview.size } as T);
     }
 
+    if (normalized.startsWith("SELECT source_id, catalog_status, source_payload_json FROM reference_sources WHERE source_id = ?")) {
+      return (this.db.referenceSources.get(string(v[0])) ?? null) as T | null;
+    }
+
+    if (normalized.startsWith("SELECT reverted_at FROM reference_duplicate_merges")) {
+      return (this.db.referenceDuplicateMerges.has(string(v[0])) ? { reverted_at: null } : null) as T | null;
+    }
+
     if (normalized.startsWith("SELECT source_id FROM reference_sources WHERE source_id = ?")) {
       const row = this.db.referenceSources.get(string(v[0]));
       return row && row.catalog_status !== "withdrawn" ? ({ source_id: row.source_id } as T) : null;
@@ -17587,6 +17595,156 @@ test("production reference candidates route is native and never probes origin fa
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// Reference merge / unmerge / preview run the real reference schema and
+// migration 0115 in SQLite. Sessions keep the established in-memory fixture.
+class ReferenceSqliteD1 extends FakeD1 {
+  readonly sqlite = new DatabaseSync(":memory:");
+  override prepare(query: string): FakeStatement {
+    if (!/\breference_(?:sources|duplicate_merges)\b/u.test(query)) return super.prepare(query);
+    let values: D1Value[] = [];
+    const sqlite = this.sqlite;
+    const statement = {
+      bind(...input: D1Value[]) { values = input; return statement; },
+      async first() { return sqlite.prepare(query).get(...values) ?? null; },
+      async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } }; },
+    };
+    return statement as unknown as FakeStatement;
+  }
+  override async batch(statements: FakeStatement[]): Promise<unknown[]> {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const result = await super.batch(statements);
+      this.sqlite.exec("COMMIT");
+      return result;
+    } catch (error) { this.sqlite.exec("ROLLBACK"); throw error; }
+  }
+}
+
+const referencePriorPayload = '{"source":"cloudflare_reference_capture_metadata_runtime","filename":"cover.jpg"}';
+const referencePair = { canonicalSourceId: "ref_canonical", duplicateSourceId: "ref_duplicate" };
+
+async function createReferenceMergeHarness() {
+  const obs = new ReferenceSqliteD1();
+  for (const migration of ["0048_reference_library_runtime.sql", "0115_reference_duplicate_merge_revert.sql"]) {
+    obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
+  }
+  const insert = obs.sqlite.prepare("INSERT INTO reference_sources (source_id, title, catalog_status, source_payload_json) VALUES (?, ?, ?, ?)");
+  insert.run("ref_canonical", "canonical", "active", "{}");
+  insert.run("ref_other", "other", "active", "{}");
+  insert.run("ref_duplicate", "duplicate", "needs_review", referencePriorPayload);
+  const { env, core } = createEnv();
+  const productionEnv = { ...env, OBS_DB: obs, ENVIRONMENT: "production" };
+  const signIn = (userId: string, roleName: string) => {
+    const rawToken = `${userId}-token`;
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    core.authSessions.set(tokenHash, {
+      token_hash: tokenHash,
+      user_id: userId,
+      display_name: userId,
+      role_name: roleName,
+      rank_label: null,
+      banned: 0,
+      expires_at: "2099-01-01T00:00:00.000Z",
+      last_used_at: null
+    });
+    return `ikimon_v2_session=${rawToken}`;
+  };
+  const adminCookie = signIn("reference-admin", "Specialist Admin");
+  const post = async (action: string, body: Record<string, string>, cookie = adminCookie) => {
+    const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/references/duplicates/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify(body)
+    }), productionEnv);
+    return { status: response.status, body: await response.json() as any };
+  };
+  const source = () => ({ ...obs.sqlite.prepare("SELECT catalog_status, source_payload_json FROM reference_sources WHERE source_id = 'ref_duplicate'").get() });
+  const ledger = () => obs.sqlite.prepare("SELECT * FROM reference_duplicate_merges").all().map((row) => ({ ...row })) as any[];
+  return { obs, signIn, post, source, ledger };
+}
+
+test("reference duplicate unmerge restores the prior state and allows a new merge", async () => {
+  const { post, source, ledger } = await createReferenceMergeHarness();
+  const missing = await post("unmerge", { duplicateSourceId: "ref_duplicate" });
+  assert.equal(missing.status, 404);
+  assert.deepEqual(missing.body, { ok: false, error: "reference_merge_not_found" });
+
+  assert.equal((await post("merge", referencePair)).status, 200);
+  assert.equal(source().catalog_status, "duplicate");
+  assert.deepEqual(JSON.parse(ledger()[0].source_payload_json), {
+    source: "cloudflare_reference_duplicate_merge",
+    priorCatalogStatus: "needs_review",
+    priorSourcePayloadJson: referencePriorPayload,
+  });
+
+  const unmerged = await post("unmerge", { duplicateSourceId: "ref_duplicate" });
+  assert.equal(unmerged.status, 200);
+  assert.deepEqual(unmerged.body, { ok: true, result: { ...referencePair, restored: true } });
+  assert.deepEqual(source(), { catalog_status: "needs_review", source_payload_json: referencePriorPayload });
+  assert.equal(ledger().length, 1);
+  assert.ok(ledger()[0].reverted_at);
+  assert.equal(ledger()[0].reverted_by_user_id, "reference-admin");
+  assert.equal((await post("unmerge", { duplicateSourceId: "ref_duplicate" })).status, 404);
+
+  assert.equal((await post("merge", { ...referencePair, canonicalSourceId: "ref_other" })).status, 200);
+  assert.equal(source().catalog_status, "duplicate");
+  assert.equal(ledger().length, 1);
+  assert.equal(ledger()[0].canonical_source_id, "ref_other");
+  assert.equal(ledger()[0].reverted_at, null);
+  assert.equal(ledger()[0].reverted_by_user_id, null);
+  assert.equal((await post("unmerge", { duplicateSourceId: "ref_duplicate" })).status, 200);
+  assert.deepEqual(source(), { catalog_status: "needs_review", source_payload_json: referencePriorPayload });
+});
+
+test("reference duplicate re-merge of an active merge keeps the UNIQUE rejection", async () => {
+  const { post, source, ledger } = await createReferenceMergeHarness();
+  assert.equal((await post("merge", referencePair)).status, 200);
+  const before = { source: source(), ledger: ledger() };
+  const again = await post("merge", { ...referencePair, canonicalSourceId: "ref_other" })
+    .then((response) => String(response.status), (error: unknown) => String(error));
+  assert.notEqual(again, "200");
+  assert.deepEqual({ source: source(), ledger: ledger() }, before);
+});
+
+test("reference duplicate unmerge of a legacy ledger row falls back to active with an empty payload", async () => {
+  const { obs, post, source } = await createReferenceMergeHarness();
+  obs.sqlite.exec(`
+    UPDATE reference_sources SET catalog_status = 'duplicate', source_payload_json = '{"duplicateOfSourceId":"ref_canonical"}' WHERE source_id = 'ref_duplicate';
+    INSERT INTO reference_duplicate_merges (merge_id, canonical_source_id, duplicate_source_id, actor_user_id, source_payload_json)
+    VALUES ('merge_legacy', 'ref_canonical', 'ref_duplicate', 'reference-admin', '{"source":"cloudflare_reference_duplicate_merge"}');
+  `);
+  assert.equal((await post("unmerge", { duplicateSourceId: "ref_duplicate" })).status, 200);
+  assert.deepEqual(source(), { catalog_status: "active", source_payload_json: "{}" });
+});
+
+test("reference duplicate merge preview reports current state and is admin only", async () => {
+  const { signIn, post, source, ledger } = await createReferenceMergeHarness();
+  const fresh = await post("merge-preview", referencePair);
+  assert.equal(fresh.status, 200);
+  assert.deepEqual(fresh.body, { ok: true, preview: { canonicalExists: true, duplicateExists: true, sameSource: false, duplicateCurrentStatus: "needs_review", activeMerge: null } });
+  assert.equal(ledger().length, 0);
+  assert.equal(source().catalog_status, "needs_review");
+
+  const absent = await post("merge-preview", { canonicalSourceId: "ref_absent", duplicateSourceId: "ref_absent" });
+  assert.deepEqual(absent.body.preview, { canonicalExists: false, duplicateExists: false, sameSource: true, duplicateCurrentStatus: null, activeMerge: null });
+
+  await post("merge", referencePair);
+  const merged = await post("merge-preview", referencePair);
+  assert.equal(merged.body.preview.duplicateCurrentStatus, "duplicate");
+  assert.deepEqual(merged.body.preview.activeMerge, { canonicalSourceId: "ref_canonical", actorUserId: "reference-admin", createdAt: ledger()[0].created_at });
+
+  const observerCookie = signIn("reference-observer", "Observer");
+  for (const action of ["merge-preview", "unmerge"]) {
+    const denied = await post(action, referencePair, observerCookie);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error, "specialist_admin_required");
+  }
+  assert.equal(source().catalog_status, "duplicate");
+
+  await post("unmerge", { duplicateSourceId: "ref_duplicate" });
+  assert.equal((await post("merge-preview", referencePair)).body.preview.activeMerge, null);
 });
 
 test("reference library runtime stores D1 metadata and serves list candidates corrections and duplicate ledger", async () => {

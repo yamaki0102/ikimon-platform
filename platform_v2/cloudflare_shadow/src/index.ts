@@ -6993,14 +6993,31 @@ async function mergeReferenceDuplicateNative(env: Env, session: SessionSnapshot,
   if (!canonicalSourceId || !duplicateSourceId) return json({ ok: false, error: "reference_source_id_required" }, 400, { "cache-control": "no-store" });
   if (canonicalSourceId === duplicateSourceId) return json({ ok: false, error: "reference_duplicate_same_source" }, 400, { "cache-control": "no-store" });
   const canonical = await env.OBS_DB.prepare("SELECT source_id FROM reference_sources WHERE source_id = ? LIMIT 1").bind(canonicalSourceId).first<{ source_id: string }>();
-  const duplicate = await env.OBS_DB.prepare("SELECT source_id FROM reference_sources WHERE source_id = ? LIMIT 1").bind(duplicateSourceId).first<{ source_id: string }>();
+  const duplicate = await env.OBS_DB.prepare("SELECT source_id, catalog_status, source_payload_json FROM reference_sources WHERE source_id = ? LIMIT 1").bind(duplicateSourceId).first<{ source_id: string; catalog_status: string; source_payload_json: string }>();
   if (!canonical || !duplicate) return json({ ok: false, error: "reference_source_not_found" }, 404, { "cache-control": "no-store" });
+  const ledger = await env.OBS_DB.prepare("SELECT reverted_at FROM reference_duplicate_merges WHERE duplicate_source_id = ? LIMIT 1").bind(duplicateSourceId).first<{ reverted_at: string | null }>();
+  // Only a reverted row may be revived; an active one still hits the UNIQUE constraint.
+  const reviveReverted = ledger?.reverted_at
+    ? `
+       ON CONFLICT(duplicate_source_id) DO UPDATE SET
+         canonical_source_id = excluded.canonical_source_id,
+         actor_user_id = excluded.actor_user_id,
+         source_payload_json = excluded.source_payload_json,
+         created_at = excluded.created_at,
+         reverted_at = NULL,
+         reverted_by_user_id = NULL`
+    : "";
+  const ledgerPayload = {
+    source: "cloudflare_reference_duplicate_merge",
+    priorCatalogStatus: duplicate.catalog_status,
+    priorSourcePayloadJson: duplicate.source_payload_json,
+  };
   await env.OBS_DB.batch([
     env.OBS_DB.prepare(
       `INSERT INTO reference_duplicate_merges
          (merge_id, canonical_source_id, duplicate_source_id, actor_user_id, source_payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
-    ).bind(crypto.randomUUID(), canonicalSourceId, duplicateSourceId, session.userId, JSON.stringify({ source: "cloudflare_reference_duplicate_merge" })),
+       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)${reviveReverted}`
+    ).bind(crypto.randomUUID(), canonicalSourceId, duplicateSourceId, session.userId, JSON.stringify(ledgerPayload)),
     env.OBS_DB.prepare(
       `UPDATE reference_sources
           SET catalog_status = 'duplicate',
@@ -7019,6 +7036,62 @@ async function mergeReferenceDuplicateNative(env: Env, session: SessionSnapshot,
       accessProofsCopied: 0,
       taxonLinksCopied: 0,
       compatibility: "d1_duplicate_status_ledger",
+    },
+  }, 200, { "cache-control": "no-store", "x-ikimon-cloudflare-native": "reference-library-runtime" });
+}
+
+async function unmergeReferenceDuplicateNative(env: Env, session: SessionSnapshot, request: Request): Promise<Response> {
+  if (!isSpecialistAuthorityAdminRole(session)) return json({ ok: false, error: "specialist_admin_required" }, 403, { "cache-control": "no-store" });
+  const body = await readJson<Record<string, unknown>>(request);
+  const duplicateSourceId = normalizeOptionalId(body.duplicateSourceId);
+  if (!duplicateSourceId) return json({ ok: false, error: "reference_source_id_required" }, 400, { "cache-control": "no-store" });
+  const merge = await env.OBS_DB.prepare(
+    "SELECT canonical_source_id, source_payload_json FROM reference_duplicate_merges WHERE duplicate_source_id = ? AND reverted_at IS NULL LIMIT 1"
+  ).bind(duplicateSourceId).first<{ canonical_source_id: string; source_payload_json: string }>();
+  if (!merge) return json({ ok: false, error: "reference_merge_not_found" }, 404, { "cache-control": "no-store" });
+  const prior = JSON.parse(merge.source_payload_json) as { priorCatalogStatus?: string; priorSourcePayloadJson?: string };
+  await env.OBS_DB.batch([
+    env.OBS_DB.prepare(
+      `UPDATE reference_sources
+          SET catalog_status = ?,
+              source_payload_json = ?,
+              updated_at = CURRENT_TIMESTAMP
+        WHERE source_id = ?`
+    ).bind(prior.priorCatalogStatus ?? "active", prior.priorSourcePayloadJson ?? "{}", duplicateSourceId),
+    env.OBS_DB.prepare(
+      `UPDATE reference_duplicate_merges
+          SET reverted_at = CURRENT_TIMESTAMP,
+              reverted_by_user_id = ?
+        WHERE duplicate_source_id = ? AND reverted_at IS NULL`
+    ).bind(session.userId, duplicateSourceId),
+  ]);
+  return json({
+    ok: true,
+    result: { duplicateSourceId, canonicalSourceId: merge.canonical_source_id, restored: true },
+  }, 200, { "cache-control": "no-store", "x-ikimon-cloudflare-native": "reference-library-runtime" });
+}
+
+async function previewReferenceDuplicateMergeNative(env: Env, session: SessionSnapshot, request: Request): Promise<Response> {
+  if (!isSpecialistAuthorityAdminRole(session)) return json({ ok: false, error: "specialist_admin_required" }, 403, { "cache-control": "no-store" });
+  const body = await readJson<Record<string, unknown>>(request);
+  const canonicalSourceId = normalizeOptionalId(body.canonicalSourceId);
+  const duplicateSourceId = normalizeOptionalId(body.duplicateSourceId);
+  if (!canonicalSourceId || !duplicateSourceId) return json({ ok: false, error: "reference_source_id_required" }, 400, { "cache-control": "no-store" });
+  const canonical = await env.OBS_DB.prepare("SELECT source_id FROM reference_sources WHERE source_id = ? LIMIT 1").bind(canonicalSourceId).first<{ source_id: string }>();
+  const duplicate = await env.OBS_DB.prepare("SELECT source_id, catalog_status, source_payload_json FROM reference_sources WHERE source_id = ? LIMIT 1").bind(duplicateSourceId).first<{ source_id: string; catalog_status: string }>();
+  const merge = await env.OBS_DB.prepare(
+    "SELECT canonical_source_id, actor_user_id, created_at FROM reference_duplicate_merges WHERE duplicate_source_id = ? AND reverted_at IS NULL LIMIT 1"
+  ).bind(duplicateSourceId).first<{ canonical_source_id: string; actor_user_id: string; created_at: string }>();
+  return json({
+    ok: true,
+    preview: {
+      canonicalExists: Boolean(canonical),
+      duplicateExists: Boolean(duplicate),
+      sameSource: canonicalSourceId === duplicateSourceId,
+      duplicateCurrentStatus: duplicate?.catalog_status ?? null,
+      activeMerge: merge
+        ? { canonicalSourceId: merge.canonical_source_id, actorUserId: merge.actor_user_id, createdAt: merge.created_at }
+        : null,
     },
   }, 200, { "cache-control": "no-store", "x-ikimon-cloudflare-native": "reference-library-runtime" });
 }
@@ -7085,6 +7158,8 @@ async function handleReferenceLibraryRuntime(request: Request, url: URL, env: En
   const isReferencePath = pathname === "/api/v1/references"
     || pathname === "/api/v1/references/capture-batches"
     || pathname === "/api/v1/references/duplicates/merge"
+    || pathname === "/api/v1/references/duplicates/unmerge"
+    || pathname === "/api/v1/references/duplicates/merge-preview"
     || Boolean(correctionMatch?.[1]);
   if (!isReferencePath) return null;
 
@@ -7100,6 +7175,12 @@ async function handleReferenceLibraryRuntime(request: Request, url: URL, env: En
   }
   if (pathname === "/api/v1/references/duplicates/merge" && request.method === "POST") {
     return mergeReferenceDuplicateNative(env, session, request);
+  }
+  if (pathname === "/api/v1/references/duplicates/unmerge" && request.method === "POST") {
+    return unmergeReferenceDuplicateNative(env, session, request);
+  }
+  if (pathname === "/api/v1/references/duplicates/merge-preview" && request.method === "POST") {
+    return previewReferenceDuplicateMergeNative(env, session, request);
   }
   if (correctionMatch?.[1] && request.method === "GET") {
     return listReferenceCorrectionsNative(env, decodeURIComponent(correctionMatch[1]));
