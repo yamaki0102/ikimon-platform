@@ -138,3 +138,38 @@ export async function handleConfirmEventParticipation(
 
   return json({ ok: true, eventId, fieldName, status: "registered" }, 200, { "cache-control": "no-store" });
 }
+
+export async function handleCancelEventParticipation(
+  eventId: string,
+  _request: Request,
+  session: SessionLike,
+  db: Env["OBS_DB"]
+): Promise<Response> {
+  if (!session || session.banned) {
+    return json({ ok: false, error: "unauthorized" }, 401, { "cache-control": "no-store" });
+  }
+
+  const event = await db.prepare(
+    "SELECT session_id FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
+  ).bind(eventId).first<{ session_id: string }>();
+  if (!event) {
+    return json({ ok: false, error: "event_not_found" }, 404, { "cache-control": "no-store" });
+  }
+
+  const row = await db.prepare(
+    "SELECT participant_id, status, checked_in_at FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1"
+  ).bind(eventId, session.userId).first<{ participant_id: string; status: string; checked_in_at: string | null }>();
+  if (!row) {
+    return json({ ok: true, eventId, status: "not_registered" }, 200, { "cache-control": "no-store" });
+  }
+  if (row.status === "checked_in" || row.checked_in_at) {
+    return json({ ok: false, error: "already_checked_in" }, 409, { "cache-control": "no-store" });
+  }
+
+  await db.prepare(
+    `DELETE FROM observation_event_participants
+     WHERE participant_id = ? AND session_id = ? AND user_id = ? AND status <> 'checked_in' AND checked_in_at IS NULL`
+  ).bind(row.participant_id, eventId, session.userId).run();
+
+  return json({ ok: true, eventId, status: "cancelled" }, 200, { "cache-control": "no-store" });
+}
