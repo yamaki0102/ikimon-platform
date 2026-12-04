@@ -492,6 +492,57 @@ export async function handleFieldNotebookDetailPage(
     ? `<section class="nb-card" data-notebook-links="1"><div class="nb-actions">${linkItems.join("")}</div></section>`
     : "";
 
+  type NotebookObsLink = { linkId: string; observationId: string; linkKind: string; speciesName: string };
+  let obsLinks: NotebookObsLink[] = [];
+  try {
+    const linkRows = await obsDb
+      .prepare(
+        `SELECT link_id, observation_id, link_kind, species_name
+           FROM field_notebook_observation_links
+          WHERE entry_id = ?
+          ORDER BY created_at ASC, link_id ASC`
+      )
+      .bind(entry.entryId)
+      .all<{ link_id: string; observation_id: string; link_kind: string; species_name: string }>();
+    obsLinks = (linkRows.results ?? []).map((row) => ({
+      linkId: row.link_id,
+      observationId: row.observation_id,
+      linkKind: row.link_kind,
+      speciesName: row.species_name ?? "",
+    }));
+  } catch {
+    obsLinks = [];
+  }
+  const obsNameById = new Map<string, string>();
+  if (obsLinks.length > 0) {
+    const ids = [...new Set(obsLinks.map((link) => link.observationId))];
+    try {
+      const nameRows = await obsDb
+        .prepare(
+          `SELECT observation_id, taxon_label FROM observations WHERE observation_id IN (${ids.map(() => "?").join(", ")})`
+        )
+        .bind(...ids)
+        .all<{ observation_id: string; taxon_label: string | null }>();
+      for (const row of nameRows.results ?? []) {
+        if (row.taxon_label && row.taxon_label !== "未同定") obsNameById.set(row.observation_id, row.taxon_label);
+      }
+    } catch {
+      // Names are decorative here; the species name on the link still renders.
+    }
+  }
+  const obsLinkLabel = (link: NotebookObsLink): string =>
+    link.speciesName || obsNameById.get(link.observationId) || t("名前のない記録", "Unnamed record");
+  const obsLinkKindLabel = (kind: string): string =>
+    kind === "promoted_observation" ? t("記録として起こした", "Raised as a record") : t("一緒に記録した", "Recorded together");
+  const obsLinksHtml = obsLinks.length > 0
+    ? `<section class="nb-card" data-notebook-obs-links="1"><h2>${t("結びつけた記録", "Linked records")}</h2><ul class="nb-list">${obsLinks
+        .map(
+          (link) =>
+            `<li><a class="nb-link" href="${escapeHtml(`${prefix}/observations/${encodeURIComponent(link.observationId)}`)}">${escapeHtml(obsLinkLabel(link))}</a> <span class="nb-badge">${escapeHtml(obsLinkKindLabel(link.linkKind))}</span></li>`
+        )
+        .join("")}</ul></section>`
+    : "";
+
   const speciesHtml = entry.speciesList.length > 0
     ? `<section class="nb-card"><h2>${t("確認された生きもの", "Species noted")}</h2><ul class="nb-species" data-notebook-species="1">${entry.speciesList
         .map((sp) => `<li>${escapeHtml(sp)}</li>`)
@@ -878,6 +929,108 @@ export async function handleFieldNotebookDetailPage(
     })();</script>`;
   }
 
+  const canLink = isOwner || access.isOrganizer;
+  let obsLinkManageHtml = "";
+  if (canLink && userId) {
+    const ownerIds = [...new Set([entry.ownerUserId, userId])];
+    let candidates: Array<{ observationId: string; label: string }> = [];
+    try {
+      const linkedIds = new Set(obsLinks.map((link) => link.observationId));
+      const candRows = await obsDb
+        .prepare(
+          `SELECT observation_id, taxon_label, substr(observed_at, 1, 10) AS day
+             FROM observations
+            WHERE owner_user_id IN (${ownerIds.map(() => "?").join(", ")})
+            ORDER BY observed_at DESC
+            LIMIT 50`
+        )
+        .bind(...ownerIds)
+        .all<{ observation_id: string; taxon_label: string | null; day: string | null }>();
+      candidates = (candRows.results ?? [])
+        .filter((row) => !linkedIds.has(row.observation_id))
+        .map((row) => ({
+          observationId: row.observation_id,
+          label: `${row.day ?? ""} ${row.taxon_label && row.taxon_label !== "未同定" ? row.taxon_label : t("名前のない記録", "Unnamed record")}`.trim(),
+        }));
+    } catch {
+      candidates = [];
+    }
+    const linkMessages = {
+      already: t("その記録はもう結びついています。", "That record is already linked."),
+      notAllowed: t("その記録は結びつけられません。", "That record cannot be linked."),
+      notFound: t("記録が見つかりませんでした。", "Record not found."),
+      failed: t("結びつけられませんでした。", "Could not link the record."),
+      unlinkFailed: t("外せませんでした。", "Could not remove the link."),
+    };
+    const rowsHtml = obsLinks.length > 0
+      ? `<ul class="nb-list">${obsLinks
+          .map(
+            (link) =>
+              `<li><span>${escapeHtml(obsLinkLabel(link))}</span> <span class="nb-badge">${escapeHtml(obsLinkKindLabel(link.linkKind))}</span> <button type="button" class="ze-btn is-outline" data-nb-unlink="${escapeHtml(link.linkId)}">${t("外す", "Remove")}</button></li>`
+          )
+          .join("")}</ul>`
+      : "";
+    const formHtml = candidates.length > 0
+      ? `<form class="nb-form" id="nb-link-form">
+          <div class="nb-field">
+            <label for="nb-link-candidate">${t("記録", "Record")}</label>
+            <select id="nb-link-candidate">${candidates
+              .map((cand) => `<option value="${escapeHtml(cand.observationId)}">${escapeHtml(cand.label)}</option>`)
+              .join("")}</select>
+          </div>
+          <label class="nb-check"><input type="radio" name="nb-link-kind" value="co_recorded_observation" checked><span>${t("一緒に記録した", "Recorded together")}</span></label>
+          <label class="nb-check"><input type="radio" name="nb-link-kind" value="promoted_observation"><span>${t("記録として起こした", "Raised as a record")}</span></label>
+          <div class="nb-actions"><button type="submit" class="ze-btn">${t("記録を結びつける", "Link record")}</button></div>
+          <p class="nb-msg" id="nb-link-msg" role="status"></p>
+        </form>`
+      : `<p class="nb-meta">${t("結びつけられる記録がまだありません。", "No records available to link yet.")}</p>`;
+    obsLinkManageHtml = `<section class="nb-card" data-notebook-obs-link-manage="1">
+      <h2>${t("記録の結び付け", "Link records")}</h2>
+      <p class="nb-meta">${t("結び付けを外しても、記録は消えません。", "Removing a link never deletes the record.")}</p>
+      ${rowsHtml}
+      ${formHtml}
+    </section>
+    <script>(() => {
+      const m = ${JSON.stringify(linkMessages).replace(/</g, "\\u003c")};
+      const apiBase = ${JSON.stringify(`/api/v1/notebooks/${encodeURIComponent(entry.entryId)}/observation-links`).replace(/</g, "\\u003c")};
+      const msg = document.getElementById("nb-link-msg");
+      const say = (text, ok) => { if (msg) { msg.className = ok ? "nb-msg is-ok" : "nb-msg"; msg.textContent = text; } };
+      const failText = (status) => status === 409 ? m.already : status === 403 ? m.notAllowed : status === 404 ? m.notFound : m.failed;
+      document.querySelectorAll("[data-nb-unlink]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const res = await fetch(apiBase + "/" + encodeURIComponent(btn.getAttribute("data-nb-unlink")), { method: "DELETE", credentials: "same-origin" });
+            if (res.ok) { location.reload(); return; }
+            say(m.unlinkFailed, false);
+          } catch { say(m.unlinkFailed, false); }
+          btn.disabled = false;
+        });
+      });
+      const form = document.getElementById("nb-link-form");
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const sel = document.getElementById("nb-link-candidate");
+          const kind = form.querySelector("input[name=nb-link-kind]:checked");
+          const btn = form.querySelector("button[type=submit]");
+          if (btn) btn.disabled = true;
+          try {
+            const res = await fetch(apiBase, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ observationId: sel.value, linkKind: kind ? kind.value : "co_recorded_observation" })
+            });
+            if (res.ok) { location.reload(); return; }
+            say(failText(res.status), false);
+          } catch { say(m.failed, false); }
+          if (btn) btn.disabled = false;
+        });
+      }
+    })();</script>`;
+  }
+
   const badge = stateBadge(entry, en);
   const bodyHtml = `<div class="ze nb" data-notebook-view="detail" data-notebook-entry="${escapeHtml(entry.entryId)}">
     ${renderEventSubHead(entry.notebookTitle, backHref, backLabel)}
@@ -892,10 +1045,12 @@ export async function handleFieldNotebookDetailPage(
         .join("")}</dl>
     </section>
     ${linksHtml}
+    ${obsLinksHtml}
     ${speciesHtml}
     ${publicPagesHtml}
     ${bodySectionHtml}
     ${manageHtml}
+    ${obsLinkManageHtml}
   </div>`;
 
   return renderShell({
