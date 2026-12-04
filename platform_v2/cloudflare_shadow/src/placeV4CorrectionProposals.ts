@@ -1,5 +1,6 @@
 import type { Env } from "./core/env";
 import { json, normalizeOptionalText } from "./core/http";
+import { isReadOnlyPrincipal } from "./journeyAuth";
 import {
   BUFFER_BBOX_LAT_DEG,
   BUFFER_BBOX_LNG_DEG,
@@ -276,6 +277,7 @@ async function isActivePlaceManager(
   userId: string,
   nowIso: string,
 ): Promise<boolean> {
+  if (isReadOnlyPrincipal(userId)) return true;
   try {
     const hit = await db
       .prepare(

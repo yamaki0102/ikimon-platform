@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
+import { SESSION_COOKIE_NAME } from "./core/shared";
+import worker from "./index";
 import { GUEST_PASS_COOKIE_NAME, issueGuestPass } from "./guestPosting";
 import { handleCreateGuestObservation, handleUploadGuestObservationPhoto } from "./guestObservationPost";
 import {
@@ -292,4 +295,54 @@ test("guest event share enforces inspected-only visibility, participant access, 
   const afterRemoveJson = await afterRemoveList.json() as { observations: unknown[]; summary: { totalInspectedCount: number } };
   assert.equal(afterRemoveJson.observations.length, 0);
   assert.equal(afterRemoveJson.summary.totalInspectedCount, 0);
+});
+
+test("private event guest observations and photos stay denied to read-only principals exactly as to an ordinary user", async (t) => {
+  const { sqlite, db } = await setupDb(t);
+  const { bucket } = createMemoryBucket();
+  const core = new DatabaseSync(":memory:");
+  t.after(() => core.close());
+  core.exec(`CREATE TABLE auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, display_name TEXT NOT NULL,
+    role_name TEXT NOT NULL, rank_label TEXT, banned INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, last_used_at TEXT)`);
+  const session = (userId: string, roleName: string) => {
+    const token = `token-${userId}`;
+    core.prepare("INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, expires_at) VALUES (?, ?, ?, ?, '2099-01-01T00:00:00.000Z')")
+      .run(createHash("sha256").update(token).digest("hex"), userId, userId, roleName);
+    return `${SESSION_COOKIE_NAME}=${token}`;
+  };
+  const env = { CORE_DB: sqliteObsDb(core), OBS_DB: db, ASSET_BUCKET: bucket, GUEST_POSTING_ENABLED: "true", ENVIRONMENT: "production" } as unknown as Env;
+  const pass = await issueGuestPass(db, { destination: { kind: "event", id: "evt-1" } });
+  const guestPost = (path: string, body: unknown) => new Request(`https://zukan.earth${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: `${GUEST_PASS_COOKIE_NAME}=${pass.rawToken}` },
+    body: JSON.stringify(body),
+  });
+  const created = await handleCreateGuestObservation(guestPost("/api/v1/guest/observations", { destinationKind: "event", destinationId: "evt-1", taxonLabel: "アオサギ" }), env);
+  const { observationId } = await created.json() as { observationId: string };
+  const uploaded = await handleUploadGuestObservationPhoto(observationId, guestPost(`/api/v1/guest/observations/${observationId}/photos`, {
+    mimeType: "image/jpeg", filename: "heron.jpg", base64Data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64"),
+  }), env);
+  const { assetId } = await uploaded.json() as { assetId: string };
+  const shared = await handleSetGuestObservationShareScope(observationId, guestPost(`/api/v1/guest/observations/${observationId}/share-scope`, { eventId: "evt-1", shareScope: "event_members" }), env);
+  assert.equal(shared.status, 200);
+  sqlite.prepare("UPDATE asset_ledger SET processing_state = 'inspected' WHERE asset_id = ?").run(assetId);
+
+  const paths = [
+    "/api/v1/events/evt-1/guest-observations",
+    `/api/v1/events/evt-1/guest-observations/${observationId}/photos/${assetId}`,
+  ];
+  const read = async (path: string, cookie: string) => {
+    const response = await worker.fetch(new Request(`https://zukan.earth${path}`, { headers: { cookie } }), env);
+    return { status: response.status, body: await response.text() };
+  };
+  const ordinary = session("ordinary-user", "Observer");
+  const admin = session("admin-user", "Administrator");
+  const principals = [session("user_journey_synthetic", "Observer"), session("user_acceptance_verifier", "Observer")];
+  for (const path of paths) {
+    const denied = await read(path, ordinary);
+    assert.equal(denied.status, 403, path);
+    assert.deepEqual(JSON.parse(denied.body), { ok: false, error: "forbidden" });
+    for (const cookie of principals) assert.deepEqual(await read(path, cookie), denied, path);
+    assert.equal((await read(path, admin)).status, 200, path);
+  }
 });

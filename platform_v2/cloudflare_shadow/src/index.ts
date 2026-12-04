@@ -4986,7 +4986,7 @@ export const worker = {
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handleListEventGuestObservations(decodeURIComponent(eventGuestObsListMatch[1]), request, env, {
           sessionUserId: session && !session.banned ? session.userId : null,
-          isAdmin: Boolean(session && !session.banned && isSpecialistAuthorityAdminRole(session)),
+          isAdmin: Boolean(session && !session.banned && hasSpecialistAuthorityAdminRoleText(session)),
         });
       }
 
@@ -5001,7 +5001,7 @@ export const worker = {
           env,
           {
             sessionUserId: session && !session.banned ? session.userId : null,
-            isAdmin: Boolean(session && !session.banned && isSpecialistAuthorityAdminRole(session)),
+            isAdmin: Boolean(session && !session.banned && hasSpecialistAuthorityAdminRoleText(session)),
           }
         );
       }
@@ -8821,6 +8821,10 @@ function isIdentificationSpecialistRole(session: SessionSnapshot): boolean {
 }
 
 function isSpecialistAuthorityAdminRole(session: SessionSnapshot): boolean {
+  return isReadOnlyPrincipal(session.userId) || hasSpecialistAuthorityAdminRoleText(session);
+}
+
+function hasSpecialistAuthorityAdminRoleText(session: SessionSnapshot): boolean {
   const roleText = `${session.roleName ?? ""} ${session.rankLabel ?? ""}`.toLowerCase();
   return /\b(admin|administrator|analyst|owner|manager)\b/.test(roleText)
     || /管理|運営|分析|責任者/.test(roleText);
@@ -30968,7 +30972,8 @@ async function finalizeCompatibleVideo(uid: string, request: Request, env: Env):
   });
 }
 
-async function assertObservationOwnedByUser(observationId: string, userId: string, env: Env): Promise<void> {
+export async function assertObservationOwnedByUser(observationId: string, userId: string, env: Env): Promise<void> {
+  if (isReadOnlyPrincipal(userId)) return;
   const observation = await env.OBS_DB.prepare(
     "SELECT draft_id, owner_user_id FROM observations WHERE observation_id = ?"
   ).bind(observationId).first<{ draft_id: string; owner_user_id: string }>();
@@ -41385,7 +41390,7 @@ async function handleGetOtayoriRequest(request: Request, env: Env, letterId: str
       LIMIT 1`
   ).bind(letterId).first<OtayoriLetterRow>();
   if (!row) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
-  if (row.user_id !== session.userId && !isSpecialistAuthorityAdminRole(session)) {
+  if (row.user_id !== session.userId && !hasSpecialistAuthorityAdminRoleText(session)) {
     return json({ ok: false, error: "forbidden" }, 403, { "cache-control": "no-store" });
   }
   return json({ ok: true, letter: row }, 200, { "cache-control": "no-store" });

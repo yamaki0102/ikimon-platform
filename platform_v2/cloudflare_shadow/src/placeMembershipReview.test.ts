@@ -57,6 +57,7 @@ async function createHarness() {
   const otherManagerCookie = mintUser("user_other_mgr_1", "別の管理者");
   const visitorCookie = mintUser("user_visitor_1", "通りすがり");
   mintUser("user_recorder_1", "記録した人");
+  const readOnlyCookies = [mintUser("user_journey_synthetic", "巡回"), mintUser("user_acceptance_verifier", "検証")];
 
   for (const [placeId, name] of [["plc_a", "公園A"], ["plc_b", "公園B"], ["plc_c", "公園C"]] as const) {
     obs
@@ -130,10 +131,28 @@ async function createHarness() {
       env,
     );
 
-  return { obs, derive, rows, membershipId, list, review, ownerCookie, stewardCookie, expiredCookie, otherManagerCookie, visitorCookie };
+  return { obs, derive, rows, membershipId, list, review, ownerCookie, stewardCookie, expiredCookie, otherManagerCookie, visitorCookie, readOnlyCookies };
 }
 
 type ListBody = { ok: boolean; candidates: Array<Record<string, unknown>> };
+
+test("read-only principals can list candidates but cannot review them; ordinary non-managers still fail", async () => {
+  const h = await createHarness();
+  const id = h.membershipId("obs_new", "plc_a");
+  const before = JSON.stringify(h.rows("obs_new"));
+  assert.equal((await h.list("plc_a", h.visitorCookie)).status, 403);
+  for (const cookie of h.readOnlyCookies) {
+    const listed = await h.list("plc_a", cookie);
+    assert.equal(listed.status, 200);
+    assert.deepEqual((await listed.json() as ListBody).candidates.map((item) => item.recordId), ["obs_new", "obs_old"]);
+    for (const action of ["promote", "reject"] as const) {
+      const response = await h.review("plc_a", id, action, cookie);
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), { error: "journey_read_only" });
+    }
+  }
+  assert.equal(JSON.stringify(h.rows("obs_new")), before);
+});
 
 test("only an active owner or steward of the place can list or review", async () => {
   const h = await createHarness();

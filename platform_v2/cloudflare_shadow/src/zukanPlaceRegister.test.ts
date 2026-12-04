@@ -14,6 +14,7 @@ import {
   handlePlaceRegisterRequest,
   haversineMeters,
   injectMapAdminPlaceRegisterButton,
+  isPlaceRegisterAdmin,
   validatePlaceRegisterInput,
 } from "./zukanPlaceRegister";
 
@@ -492,6 +493,21 @@ test("page: only name and the register button are outside the details block", as
   }
   assert.ok(outside.includes('id="pr-name"') && outside.includes('id="pr-submit"'));
   assert.ok(inside.includes("<summary>詳しく</summary>"));
+});
+
+test("read-only principals can view the register page; an ordinary member still gets 404", async (t) => {
+  const f = fixture(t);
+  for (const userId of ["user_journey_synthetic", "user_acceptance_verifier"]) {
+    const verifier: SessionSnapshot = { ...ADMIN, userId, roleName: "Observer" };
+    assert.equal(isPlaceRegisterAdmin(verifier), true);
+    assert.equal(isPlaceRegisterAdmin({ ...verifier, banned: true }), false);
+    for (const method of ["GET", "HEAD"]) {
+      assert.equal((await f.call(method, "/ja/admin/places/new", undefined, verifier))?.status, 200, `${userId} ${method}`);
+    }
+  }
+  assert.equal(isPlaceRegisterAdmin(MEMBER), false);
+  assert.equal((await f.call("GET", "/ja/admin/places/new", undefined, MEMBER))?.status, 404);
+  assert.equal(count(f.sqlite, "places"), 0);
 });
 
 test("injectMapAdminPlaceRegisterButton injects only when enabled", () => {

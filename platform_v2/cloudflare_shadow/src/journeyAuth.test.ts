@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createHmac, randomBytes, createHash } from "node:crypto";
 import * as bcryptModule from "bcryptjs";
 const bcrypt = ((bcryptModule as unknown as { default?: typeof bcryptModule }).default ?? bcryptModule) as typeof bcryptModule;
-import { worker } from "./index";
+import { assertObservationOwnedByUser, worker } from "./index";
 import { handleJourneySession, journeyReadOnlyGuard, ACCEPTANCE_DISPLAY_NAME, ACCEPTANCE_EMAIL, ACCEPTANCE_IDENTITY, ACCEPTANCE_USER_ID, JOURNEY_EMAIL, JOURNEY_IDENTITY, JOURNEY_PATH, JOURNEY_USER_ID, type JourneyDatabase } from "./journeyAuth";
 
 const secret = randomBytes(32).toString("base64url");
@@ -409,6 +409,28 @@ test("revoke SQL kills issued acceptance cookies and blocks new mints", async t 
   assert.equal((await worker.fetch(signed(acceptanceOptions), env)).status, 403);
 });
 
+test("read-only principals pass the specialist admin read gate; an ordinary Observer does not", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  Object.assign(env, { OBS_DB: { prepare: () => ({ async all() { return { results: [] }; } }) } });
+  const audit = (cookie: string) => worker.fetch(new Request("https://zukan.earth/api/v1/specialist/authorities/audit", { headers: { cookie } }), env);
+  let cookie = "";
+  for (const options of [{}, acceptanceOptions]) {
+    cookie = (await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+    assert.equal((await audit(cookie)).status, 200);
+  }
+  sqlite.exec("UPDATE auth_sessions SET user_id='ordinary-user'");
+  const denied = await audit(cookie);
+  assert.equal(denied.status, 403);
+  assert.match(await denied.text(), /specialist_admin_required/);
+});
+
+test("read-only principals pass the observation ownership gate; a non-owner still fails", async () => {
+  const env = { OBS_DB: { prepare: () => ({ bind: () => ({ async first() { return { draft_id: "d", owner_user_id: "owner-user" }; } }) }) } } as unknown as Parameters<typeof assertObservationOwnedByUser>[2];
+  for (const userId of [JOURNEY_USER_ID, ACCEPTANCE_USER_ID, "owner-user"]) await assertObservationOwnedByUser("obs", userId, env);
+  await assert.rejects(assertObservationOwnedByUser("obs", "ordinary-user", env), /forbidden/);
+});
+
 test("signature for journey-synthetic cannot be replayed under the acceptance identity", async t => {
   const { sqlite, env } = database(); t.after(() => sqlite.close());
   seedAcceptance(sqlite);
@@ -417,4 +439,78 @@ test("signature for journey-synthetic cannot be replayed under the acceptance id
   const response = await worker.fetch(request, env);
   assert.equal(response.status, 403); assert.deepEqual(await response.json(), { error: "journey_signature_invalid" });
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
+});
+
+const widenedGateWrites: Array<[string, string]> = [
+  ["POST", "/api/v1/observations/obs-1/hide"],
+  ["POST", "/api/v1/observations/obs-1/unhide"],
+  ["POST", "/api/v1/videos/direct-upload"],
+  ["POST", "/api/v1/videos/uid-1/finalize"],
+  ...["origin", "observed-at", "location", "environment-field", "environment-record"]
+    .map((kind): [string, string] => ["POST", `/api/v1/occurrences/obs-1/${kind}`]),
+  ["POST", "/api/v1/identify-v3/split-rules"],
+  ["POST", "/api/v1/places/plc-1/correction-proposals/prop-1/decision"],
+  ["POST", "/api/v1/specialist/authorities/grant"],
+  ["POST", "/api/v1/specialist/authorities/auth-1/revoke"],
+  ["POST", "/api/v1/specialist/authorities/auth-1/evidence"],
+  ["POST", "/api/v1/specialist/recommendations/rec-1/grant"],
+  ["POST", "/api/v1/specialist/recommendations/rec-1/reject"],
+  ["POST", "/api/v1/authority/recommendations"],
+  ["POST", "/api/v1/admin/places"],
+  ["POST", "/api/v1/admin/places/plc-1/private"],
+  ["POST", "/api/v1/admin/reading-proposals/void-account"],
+  ["POST", "/api/v1/admin/reading-proposals/release-proposer"],
+  ["POST", "/api/v1/admin/guest-destinations/event/evt-1/qr-stop"],
+  ["POST", "/api/v1/admin/guest-destinations/event/evt-1/passes/pass-1/remove"],
+  ["POST", "/api/v1/admin/guest-passes/pass-1/revoke"],
+  ["POST", "/api/v1/events/evt-1/guest-observations/obs-1/remove"],
+  ["POST", "/api/v1/admin/qualifications/qual-1/review"],
+  ["POST", "/api/v1/fields/field-1/area-sketch-assessments"],
+  ["POST", "/api/v1/otayori/letter-1/status"],
+  ["PATCH", "/api/v1/otayori/letter-1/reply"],
+];
+
+for (const [principal, options] of [[JOURNEY_USER_ID, {}], [ACCEPTANCE_USER_ID, acceptanceOptions]] as const) {
+  test(`${principal} is fenced from every write behind a widened gate and nothing is touched`, async t => {
+    const { sqlite, env } = database(); t.after(() => sqlite.close());
+    seedAcceptance(sqlite);
+    const cookie = (await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+    const touched: string[] = [];
+    const tripwire = (binding: string) => new Proxy({}, { get: (_target, property) => { touched.push(`${binding}.${String(property)}`); throw new Error("binding_touched"); } });
+    Object.assign(env, { OBS_DB: tripwire("OBS_DB"), ASSET_BUCKET: tripwire("ASSET_BUCKET") });
+    const dump = () => JSON.stringify(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+      .map(row => [row.name, sqlite.prepare(`SELECT * FROM "${String(row.name)}"`).all()]));
+    const before = dump();
+    for (const [method, path] of widenedGateWrites) {
+      const response = await worker.fetch(new Request(`https://zukan.earth${path}`, {
+        method, headers: { cookie, origin: "https://zukan.earth", "content-type": "application/json" }, body: "{}",
+      }), env);
+      assert.equal(response.status, 403, `${method} ${path}`);
+      assert.deepEqual(await response.json(), { error: "journey_read_only" }, `${method} ${path}`);
+    }
+    assert.deepEqual(touched, []);
+    assert.equal(dump(), before);
+  });
+}
+
+test("another user's otayori letter stays denied to read-only principals exactly as to an ordinary user", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const read = async (cookie: string) => {
+    const response = await worker.fetch(new Request("https://zukan.earth/api/v1/otayori/letter-1", { headers: { cookie } }), env);
+    return { status: response.status, body: await response.json() };
+  };
+  const cookies: string[] = [];
+  for (const options of [{}, acceptanceOptions])
+    cookies.push((await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!);
+  assert.equal((await read(cookies[0]!)).status, 404);
+  sqlite.exec(`INSERT INTO zukan_otayori_letters (letter_id, user_id, sender_name, body, page_path, status, created_at, updated_at)
+    VALUES ('letter-1', 'letter-author', 'author', 'private body', '/ja', 'received', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`);
+  const principals = [await read(cookies[0]!), await read(cookies[1]!)];
+  sqlite.prepare("UPDATE auth_sessions SET user_id='ordinary-user' WHERE user_id=?").run(ACCEPTANCE_USER_ID);
+  const ordinary = await read(cookies[1]!);
+  assert.deepEqual(ordinary, { status: 403, body: { ok: false, error: "forbidden" } });
+  for (const result of principals) assert.deepEqual(result, ordinary);
+  sqlite.exec("UPDATE auth_sessions SET role_name='Administrator' WHERE user_id='ordinary-user'");
+  assert.equal((await read(cookies[1]!)).status, 200);
 });

@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { json, normalizeOptionalText } from "./core/http";
 import { presentablePublicPhotoSql } from "./core/shared";
 import { sizedImageUrl } from "./derivedImageUrl";
+import { isReadOnlyPrincipal } from "./journeyAuth";
 import { promoteDerivedMembership, type PlaceMembershipDb } from "./placeMembershipDerivation";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { resolveTaxonNamesForObservations } from "./taxonNameResolver";
@@ -64,6 +65,7 @@ async function requirePlaceManager(
   now: Date,
 ): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
   if (!session || session.banned) return { ok: false, response: fail(401, "authentication_required") };
+  if (isReadOnlyPrincipal(session.userId)) return { ok: true, userId: session.userId };
   const hit = await env.OBS_DB.prepare(
     `SELECT 1 AS hit
        FROM field_managers
