@@ -116,7 +116,7 @@ function setup(t: test.TestContext, options: { withSensitiveList?: boolean } = {
       team_id TEXT, payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT);
-    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0);
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, taxon_label TEXT, observed_at TEXT);
     CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, processing_state TEXT, uploaded_at TEXT, mime TEXT, public_derivative_key TEXT);
     CREATE TABLE zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0);
@@ -497,4 +497,54 @@ test("notebook input pages handle auth, event scope, scripts, and routing", asyn
   assert.equal(workerNewEvent.status, 200);
   const workerNewStandalone = await worker.fetch(new Request("https://zukan.earth/ja/notebooks/new"), env);
   assert.equal(workerNewStandalone.status, 200);
+});
+
+test("notebook detail shows linked records to viewers and link controls only to managers", async (t) => {
+  const { obsDb, coreDb, obsSqlite, organizer } = setup(t);
+  const createRes = await handleFieldNotebookCreate(
+    jsonRequest("/api/v1/notebooks", "POST", {
+      eventSessionId: "ev-past",
+      observedDate: "2026-11-10",
+      notebookTitle: "リンク確認の野帳",
+      speciesList: ["アオサギ"],
+      bodyText: "本文",
+    }),
+    organizer,
+    obsDb,
+    coreDb
+  );
+  assert.equal(createRes.status, 201);
+  const entryId = ((await createRes.json()) as { entry: { entryId: string } }).entry.entryId;
+  obsSqlite.exec(
+    `INSERT INTO observations (observation_id, owner_user_id, visibility, emergency_hidden, taxon_label, observed_at) VALUES
+       ('obs-link-1', 'org', 'public', 0, 'アオサギ', '2026-11-10T01:00:00Z'),
+       ('obs-cand-1', 'org', 'public', 0, 'ツバメ', '2026-11-10T02:00:00Z')`
+  );
+  obsSqlite.exec(
+    `INSERT INTO field_notebook_observation_links (link_id, entry_id, observation_id, link_kind, species_name, created_by_user_id)
+     VALUES ('lnk-1', '${entryId}', 'obs-link-1', 'co_recorded_observation', 'アオサギ', 'org')`
+  );
+  const pubRes = await handleFieldNotebookPublicationUpdate(
+    jsonRequest(`/api/v1/notebooks/${entryId}/publication`, "PATCH", { publicationState: "published", visibilityScope: "public" }),
+    organizer,
+    obsDb,
+    entryId,
+    coreDb
+  );
+  assert.equal(pubRes.status, 200);
+
+  const viewerHtml = await (await handleFieldNotebookDetailPage(entryId, "ja", null, obsDb, coreDb)).text();
+  assert.match(viewerHtml, /data-notebook-obs-links="1"/);
+  assert.ok(viewerHtml.includes("アオサギ"));
+  assert.match(viewerHtml, /一緒に記録した/);
+  assert.ok(viewerHtml.includes("/ja/observations/obs-link-1"));
+  assert.doesNotMatch(viewerHtml, /data-notebook-obs-link-manage="1"/);
+
+  const managerHtml = await (await handleFieldNotebookDetailPage(entryId, "ja", organizer, obsDb, coreDb)).text();
+  assert.match(managerHtml, /data-notebook-obs-link-manage="1"/);
+  assert.match(managerHtml, /data-nb-unlink="lnk-1"/);
+  assert.match(managerHtml, /結び付けを外しても、記録は消えません/);
+  assert.ok(managerHtml.includes("obs-cand-1"));
+  assert.ok(!managerHtml.includes('<option value="obs-link-1">'));
+  assertScriptsParse(managerHtml, "link manage");
 });
