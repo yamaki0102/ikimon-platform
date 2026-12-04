@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { worker } from "./index";
-import { GUEST_PHOTO_MAX_BYTES } from "./guestPosting";
+import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 
 const SECRET = "contact-secret";
 const ORIGIN = "https://ikimon.life";
@@ -153,6 +153,21 @@ test("a photo attaches to a submitted report and the binding row matches the sto
   assert.deepEqual(submissionRow(core, submissionId), before);
 });
 
+test("a photo of exactly the record photo limit (10MB) is accepted", async () => {
+  const { core, env, objects } = createEnv();
+  const submissionId = await submitContact(env);
+  const atLimit = new Uint8Array(OBSERVATION_PHOTO_MAX_BYTES);
+  atLimit.set(PNG_BYTES);
+
+  assert.equal(OBSERVATION_PHOTO_MAX_BYTES, 10 * 1024 * 1024);
+  const res = await worker.fetch(attachmentRequest(submissionId, { bytes: atLimit }), env);
+  assert.equal(res.status, 201);
+  const rows = attachmentRows(core);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.size_bytes, OBSERVATION_PHOTO_MAX_BYTES);
+  assert.equal(objects.size, 1);
+});
+
 test("a second attachment to the same report is refused with 409", async () => {
   const { core, env, objects } = createEnv();
   const submissionId = await submitContact(env);
@@ -213,7 +228,7 @@ test("unsupported, mismatched, empty and oversized photos are refused like exist
   const { core, env, objects } = createEnv();
   const submissionId = await submitContact(env);
   const before = submissionRow(core, submissionId);
-  const oversized = new Uint8Array(GUEST_PHOTO_MAX_BYTES + 1);
+  const oversized = new Uint8Array(OBSERVATION_PHOTO_MAX_BYTES + 1);
   oversized.set(PNG_BYTES);
 
   const cases: Array<{ input: Parameters<typeof attachmentRequest>[1]; status: number; error: string }> = [

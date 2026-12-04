@@ -1,4 +1,5 @@
 import { handlePasswordResetPage } from "./passwordResetPages";
+import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 import { handleEventCheckinClaimPage } from "./eventCheckinClaimPage";
 import { handleEventDayCheckin, handleEventCheckinReissueCode, handleClaimEventCheckin, handleWalkinStop } from "./eventWalkinCheckin";
 import { labelToSlugPath, regionPath, regionPathNoLang, resolveRegionSlugPath } from "./regionSlugs";
@@ -32635,7 +32636,7 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
   if (body.byteLength === 0) {
     throw new HttpError(400, "decoded image is empty");
   }
-  if (body.byteLength > 10 * 1024 * 1024) {
+  if (body.byteLength > OBSERVATION_PHOTO_MAX_BYTES) {
     throw new HttpError(400, "image exceeds 10MB limit after normalization");
   }
   if (requiresStrictPhotoUploadValidation(request, env)) {

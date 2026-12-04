@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import { json, normalizeOptionalText, sanitizeFileName } from "./core/http";
-import { GUEST_PHOTO_MAX_BYTES } from "./guestPosting";
+import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 
 const ATTACHMENT_PATH = /^\/api\/v1\/contact\/submissions\/([^/]+)\/attachment$/;
 const SUBMISSION_ID_PATTERN = /^contact-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -81,7 +81,7 @@ async function submitContactAttachment<Proof>(
   const filename = normalizeOptionalText(file.name) ? sanitizeFileName(file.name) : null;
   const body = await file.arrayBuffer();
   if (body.byteLength === 0) return json({ ok: false, error: "decoded_image_is_empty" }, 400, NO_STORE);
-  if (body.byteLength > GUEST_PHOTO_MAX_BYTES) return json({ ok: false, error: "image_too_large" }, 400, NO_STORE);
+  if (body.byteLength > OBSERVATION_PHOTO_MAX_BYTES) return json({ ok: false, error: "image_too_large" }, 400, NO_STORE);
   const validationError = deps.validatePhoto(new Uint8Array(body), mimeType, filename);
   if (validationError) return json({ ok: false, error: validationError }, 415, NO_STORE);
 
