@@ -17,12 +17,13 @@ type MyRecordRow = {
   visibility: string;
   public_area_label?: string | null;
   asset_id?: string | null;
+  emergency_hidden?: number | null;
 };
 
-type VisibilityFilter = "all" | "public" | "private";
+type VisibilityFilter = "all" | "public" | "private" | "hidden";
 
 function normalizeVisibilityFilter(raw: string | null): VisibilityFilter {
-  if (raw === "public" || raw === "private") {
+  if (raw === "public" || raw === "private" || raw === "hidden") {
     return raw;
   }
   return "all";
@@ -43,37 +44,30 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
   const binds: string[] = [userId];
   if (filter === "public") where.push("o.visibility = 'public'");
   if (filter === "private") where.push("o.visibility <> 'public'");
+  if (filter === "hidden") where.push("o.emergency_hidden = 1");
   if (cursor) {
     where.push("(o.observed_at < ? OR (o.observed_at = ? AND o.observation_id < ?))");
     binds.push(cursor.at, cursor.at, cursor.id);
   }
-  const rows = await db
-    .prepare(
-      `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.visibility AS visibility,
-              o.public_area_label AS public_area_label,
-              (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id
-         FROM observations o
-        WHERE ${where.join(" AND ")}
-        ORDER BY o.observed_at DESC, o.observation_id DESC
-        LIMIT ${PAGE_SIZE + 1}`
-    )
-    .bind(...binds)
-    .all<MyRecordRow>()
-    .then((r) => r.results)
-    .catch(() =>
-      db
-        .prepare(
-          `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.visibility AS visibility
-             FROM observations o
-            WHERE ${where.join(" AND ")}
-            ORDER BY o.observed_at DESC, o.observation_id DESC
-            LIMIT ${PAGE_SIZE + 1}`
-        )
-        .bind(...binds)
-        .all<MyRecordRow>()
-        .then((r) => r.results)
-        .catch(() => [] as MyRecordRow[])
-    );
+  const run = (select: string) =>
+    db
+      .prepare(
+        `SELECT ${select}
+           FROM observations o
+          WHERE ${where.join(" AND ")}
+          ORDER BY o.observed_at DESC, o.observation_id DESC
+          LIMIT ${PAGE_SIZE + 1}`
+      )
+      .bind(...binds)
+      .all<MyRecordRow>()
+      .then((r) => r.results);
+  const baseSelect = "o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.visibility AS visibility";
+  const fullSelect = `${baseSelect}, o.public_area_label AS public_area_label,
+              (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id`;
+  const rows = await run(`${fullSelect}, o.emergency_hidden AS emergency_hidden`)
+    .catch(() => run(fullSelect))
+    .catch(() => run(baseSelect))
+    .catch(() => [] as MyRecordRow[]);
 
   const page = rows.slice(0, PAGE_SIZE);
   const last = page[page.length - 1];
@@ -94,20 +88,28 @@ async function queryMyRecords(userId: string, filter: VisibilityFilter, before: 
       visibility: r.visibility === "public" ? "public" : "private",
       areaLabel: r.public_area_label ?? null,
       assetId: r.asset_id ?? null,
+      emergencyHidden: Number(r.emergency_hidden ?? 0) === 1,
     };
   });
   return { records, nextCursor };
 }
 
-async function queryMyRecordCounts(userId: string, db: Env["OBS_DB"]): Promise<{ total: number; publicCount: number } | null> {
-  return db
-    .prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN visibility = 'public' THEN 1 ELSE 0 END) AS public_count FROM observations WHERE owner_user_id = ?")
-    .bind(userId)
-    .all<{ total: number | null; public_count: number | null }>()
-    .then((r) => {
-      const row = r.results?.[0];
-      return row ? { total: Number(row.total ?? 0) || 0, publicCount: Number(row.public_count ?? 0) || 0 } : null;
-    })
+async function queryMyRecordCounts(userId: string, db: Env["OBS_DB"]): Promise<{ total: number; publicCount: number; hiddenCount: number } | null> {
+  type CountRow = { total: number | null; public_count: number | null; hidden_count?: number | null };
+  const base = "COUNT(*) AS total, SUM(CASE WHEN visibility = 'public' THEN 1 ELSE 0 END) AS public_count";
+  const run = (select: string) =>
+    db
+      .prepare(`SELECT ${select} FROM observations WHERE owner_user_id = ?`)
+      .bind(userId)
+      .all<CountRow>()
+      .then((r) => {
+        const row = r.results?.[0];
+        return row
+          ? { total: Number(row.total ?? 0) || 0, publicCount: Number(row.public_count ?? 0) || 0, hiddenCount: Number(row.hidden_count ?? 0) || 0 }
+          : null;
+      });
+  return run(`${base}, SUM(CASE WHEN emergency_hidden = 1 THEN 1 ELSE 0 END) AS hidden_count`)
+    .catch(() => run(base))
     .catch(() => null);
 }
 
@@ -213,3 +215,5 @@ export async function handleMyRecordsRoute(
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 }
+
+export const __test__ = { queryMyRecordCounts };

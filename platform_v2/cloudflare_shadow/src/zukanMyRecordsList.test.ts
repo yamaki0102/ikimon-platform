@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
-import { handleMyRecordsApi, handleMyRecordsRoute } from "./zukanMyRecordsList";
+import { __test__, handleMyRecordsApi, handleMyRecordsRoute } from "./zukanMyRecordsList";
 
 function sqliteObsDb(sqlite: DatabaseSync): Env["OBS_DB"] {
   return {
@@ -139,4 +139,61 @@ test("visibility filter and cursor combine and the API returns nextCursor", asyn
   const all = await (await handleMyRecordsApi(new URL("https://ikimon.life/api/v1/profile/my-records"), { userId: "user-1" }, db)).json() as { records: unknown[]; nextCursor: string | null };
   assert.equal(all.records.length, 100);
   assert.ok(all.nextCursor);
+});
+
+function setupHiddenDb(t: test.TestContext) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      taxon_label TEXT,
+      observed_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      public_area_label TEXT,
+      emergency_hidden INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, exif_scrub_state TEXT);
+  `);
+  const insert = sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden) VALUES (?, ?, ?, ?, ?, ?)");
+  insert.run("obs-pub", "user-1", "カワセミ", "2026-06-01T09:00:00Z", "public", 0);
+  insert.run("obs-priv", "user-1", "アオサギ", "2026-06-02T09:00:00Z", "private", 0);
+  insert.run("obs-hidden-pub", "user-1", "メジロ", "2026-06-03T09:00:00Z", "public", 1);
+  insert.run("obs-hidden-priv", "user-1", "ヒヨドリ", "2026-06-04T09:00:00Z", "private", 1);
+  insert.run("obs-other-hidden", "user-2", "他人の非表示", "2026-06-05T09:00:00Z", "private", 1);
+  return sqliteObsDb(sqlite);
+}
+
+test("my records API marks emergency-hidden records and filters them with visibility=hidden", async (t) => {
+  const db = setupHiddenDb(t);
+  const session = { userId: "user-1" };
+  type Body = { ok: boolean; visibility: string; records: Array<{ observationId: string; visibility: string; emergencyHidden: boolean }> };
+
+  const all = (await (await handleMyRecordsApi(new URL("https://ikimon.life/api/v1/profile/my-records"), session, db)).json()) as Body;
+  const flags = Object.fromEntries(all.records.map((r) => [r.observationId, r.emergencyHidden]));
+  assert.deepEqual(flags, { "obs-hidden-priv": true, "obs-hidden-pub": true, "obs-priv": false, "obs-pub": false });
+
+  const hidden = (await (await handleMyRecordsApi(new URL("https://ikimon.life/api/v1/profile/my-records?visibility=hidden"), session, db)).json()) as Body;
+  assert.equal(hidden.visibility, "hidden");
+  assert.deepEqual(hidden.records.map((r) => r.observationId), ["obs-hidden-priv", "obs-hidden-pub"]);
+  assert.ok(hidden.records.every((r) => r.emergencyHidden));
+  assert.deepEqual(hidden.records.map((r) => r.visibility).sort(), ["private", "public"]);
+});
+
+test("my records without the emergency_hidden column report emergencyHidden=false", async (t) => {
+  const db = setupDb(t);
+  const body = (await (await handleMyRecordsApi(new URL("https://ikimon.life/api/v1/profile/my-records"), { userId: "user-1" }, db)).json()) as {
+    records: Array<{ emergencyHidden: boolean }>;
+  };
+  assert.equal(body.records.length, 2);
+  assert.ok(body.records.every((r) => r.emergencyHidden === false));
+});
+
+test("my records counts include hiddenCount without changing total or publicCount", async (t) => {
+  const db = setupHiddenDb(t);
+  const counts = await __test__.queryMyRecordCounts("user-1", db);
+  assert.deepEqual(counts, { total: 4, publicCount: 2, hiddenCount: 2 });
+  const legacy = await __test__.queryMyRecordCounts("user-1", setupDb(t));
+  assert.deepEqual(legacy, { total: 2, publicCount: 1, hiddenCount: 0 });
 });
