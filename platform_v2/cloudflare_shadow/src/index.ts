@@ -644,6 +644,11 @@ import {
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
 import { deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
+import {
+  handleListPlaceMembershipCandidates,
+  handlePromotePlaceMembershipCandidate,
+  handleRejectPlaceMembershipCandidate,
+} from "./placeMembershipReview";
 import { handlePublicationFeedNativeRequest } from "./publicationFeedNative";
 import {
   getD1PublicPlaceName,
@@ -6282,6 +6287,21 @@ export const worker = {
           session,
           env,
         );
+      }
+
+      const placeMembershipCandidatesMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/membership-candidates$/);
+      if (request.method === "GET" && placeMembershipCandidatesMatch?.[1]) {
+        const session = await readCompatibleSession(request, env);
+        return handleListPlaceMembershipCandidates(decodeURIComponent(placeMembershipCandidatesMatch[1]), session, env);
+      }
+
+      const placeMembershipReviewMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/membership-candidates\/([^/]+)\/(promote|reject)$/);
+      if (request.method === "POST" && placeMembershipReviewMatch?.[1] && placeMembershipReviewMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env);
+        const review = placeMembershipReviewMatch[3] === "promote" ? handlePromotePlaceMembershipCandidate : handleRejectPlaceMembershipCandidate;
+        return review(decodeURIComponent(placeMembershipReviewMatch[1]), decodeURIComponent(placeMembershipReviewMatch[2]), session, env);
       }
 
       const placeProposalApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/proposals$/);
