@@ -197,3 +197,28 @@ test("my records counts include hiddenCount without changing total or publicCoun
   const legacy = await __test__.queryMyRecordCounts("user-1", setupDb(t));
   assert.deepEqual(legacy, { total: 2, publicCount: 1, hiddenCount: 0 });
 });
+
+test("screen: hidden records show 非表示中 with a restore button and a hidden tab", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      taxon_label TEXT,
+      observed_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      emergency_hidden INTEGER NOT NULL DEFAULT 0,
+      public_area_label TEXT
+    );
+    CREATE TABLE asset_ledger (asset_id TEXT, observation_id TEXT, exif_scrub_state TEXT);
+  `);
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden) VALUES ('obs-hidden', 'user-1', 'カワセミ', '2026-06-01T09:00:00Z', 'public', 1)").run();
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden) VALUES ('obs-open', 'user-1', 'アオサギ', '2026-06-02T09:00:00Z', 'public', 0)").run();
+  const db = sqliteObsDb(sqlite);
+  const html = await (await handleMyRecordsRoute(new URL("https://ikimon.life/ja/profile/records"), "ja", { userId: "user-1", displayName: "ユイ" }, db)).text();
+  assert.match(html, /非表示中/);
+  assert.match(html, /data-unhide="obs-hidden"/);
+  assert.match(html, /非表示中 \(1\)/);
+  assert.match(html, /2件あります（公開 2件）/);
+});

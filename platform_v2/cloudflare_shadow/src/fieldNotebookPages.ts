@@ -607,7 +607,7 @@ export async function handleFieldNotebookDetailPage(
       imagePrivacy: t("公開表示が許可された画像に未確認のものがあります。先に画像のプライバシー確認を完了してください。", "Publicly consented scan images must pass privacy verification first."),
       forbidden: t("この公開範囲に変更する権限がありません。", "You do not have permission for this visibility."),
       failed: t("公開設定を更新できませんでした。", "Could not update visibility."),
-      confirmWithdraw: t("この野帳を取り下げますか？取り下げると一覧・詳細から非表示になります。", "Withdraw this notebook entry? It will be hidden immediately."),
+      confirmWithdraw: t("この野帳を取り下げますか？取り下げると一覧・詳細から非表示になります。取り下げは元に戻せません。", "Withdraw this notebook entry? It will be hidden immediately. This cannot be undone."),
       withdrawn: t("取り下げました。", "Withdrawn."),
       withdrawFailed: t("取り下げできませんでした。", "Could not withdraw."),
       selectFile: t("画像ファイルを選んでください。", "Select an image file."),
@@ -623,7 +623,7 @@ export async function handleFieldNotebookDetailPage(
       flagged: t("人物または個人情報の写り込みが検出されたため公開できません。", "Flagged for person or personal information; cannot publish."),
       screeningUnavailable: t("自動検査が現在利用できません。目視確認または時間をおいて再試行してください。", "Automatic screening is currently unavailable. Use visual verification or try again later."),
       verifyFailed: t("プライバシー確認に失敗しました。", "Privacy verification failed."),
-      confirmRemovePage: t("このスキャン画像を野帳から削除しますか？", "Remove this scan image from the notebook?"),
+      confirmRemovePage: t("このスキャン画像を野帳から削除しますか？削除は元に戻せません。", "Remove this scan image from the notebook? This cannot be undone."),
       removedPage: t("スキャン画像を削除しました。", "Scan image removed."),
       removePageFailed: t("スキャン画像を削除できませんでした。", "Could not remove scan image."),
     };
