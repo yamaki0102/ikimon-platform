@@ -644,6 +644,11 @@ import {
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
 import { deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
+import {
+  handleListPlaceMembershipCandidates,
+  handlePromotePlaceMembershipCandidate,
+  handleRejectPlaceMembershipCandidate,
+} from "./placeMembershipReview";
 import { handlePublicationFeedNativeRequest } from "./publicationFeedNative";
 import {
   getD1PublicPlaceName,
@@ -2773,7 +2778,7 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
       "retry-after": "60",
     });
   }
-  const registeredCircle = Boolean(result && !result.osmSourceId && ["owner_registered", "osm_node", "moe_30by30", "hamamatsu_cultural_property", "shizuoka_cultural_property"].includes(result.source?.sourceType ?? ""));
+  const registeredCircle = Boolean(result && !result.osmSourceId && ["owner_registered", "osm_node", "moe_30by30", "hamamatsu_cultural_property", "shizuoka_cultural_property", "record_extent_redraw"].includes(result.source?.sourceType ?? ""));
   if (!result || (!result.osmSourceId && !registeredCircle)) {
     return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
   }
@@ -6282,6 +6287,21 @@ export const worker = {
           session,
           env,
         );
+      }
+
+      const placeMembershipCandidatesMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/membership-candidates$/);
+      if (request.method === "GET" && placeMembershipCandidatesMatch?.[1]) {
+        const session = await readCompatibleSession(request, env);
+        return handleListPlaceMembershipCandidates(decodeURIComponent(placeMembershipCandidatesMatch[1]), session, env);
+      }
+
+      const placeMembershipReviewMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/membership-candidates\/([^/]+)\/(promote|reject)$/);
+      if (request.method === "POST" && placeMembershipReviewMatch?.[1] && placeMembershipReviewMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env);
+        const review = placeMembershipReviewMatch[3] === "promote" ? handlePromotePlaceMembershipCandidate : handleRejectPlaceMembershipCandidate;
+        return review(decodeURIComponent(placeMembershipReviewMatch[1]), decodeURIComponent(placeMembershipReviewMatch[2]), session, env);
       }
 
       const placeProposalApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/proposals$/);

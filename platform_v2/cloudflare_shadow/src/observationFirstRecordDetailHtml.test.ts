@@ -2428,3 +2428,10 @@ test("per-media place rows keep the AI badge per field: only the owner-edited fi
   const allUserEnv = allUser.match(/<section class="of-environment"[\s\S]*?<\/section>/)?.[0] ?? "";
   assert.doesNotMatch(allUserEnv, /of-ai-note/);
 });
+test("capture info values keep to one line: narrow label column and no mid-phrase breaks", () => {
+  const html = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { ...perMediaBase, media: photoMedia("a1"), inlineEdit: true, inlineEditCorrection: false, inlineEditEnvironment: inlineEditEnv, observedLabel: "2026年12月2日（水）12:52" } as never);
+  assert.match(html, /\.of-capture dl>div\{display:grid;grid-template-columns:84px minmax\(0,1fr\)/);
+  assert.match(html, /\.of-capture \.of-ie-capture \.of-ie-text\{white-space:nowrap\}/);
+  assert.match(html, /\.of-place-edit \.of-ie-tap\{display:flex;width:100%;/);
+});
+
