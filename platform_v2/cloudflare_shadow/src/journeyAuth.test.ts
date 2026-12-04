@@ -440,3 +440,77 @@ test("signature for journey-synthetic cannot be replayed under the acceptance id
   assert.equal(response.status, 403); assert.deepEqual(await response.json(), { error: "journey_signature_invalid" });
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()!.n, 0);
 });
+
+const widenedGateWrites: Array<[string, string]> = [
+  ["POST", "/api/v1/observations/obs-1/hide"],
+  ["POST", "/api/v1/observations/obs-1/unhide"],
+  ["POST", "/api/v1/videos/direct-upload"],
+  ["POST", "/api/v1/videos/uid-1/finalize"],
+  ...["origin", "observed-at", "location", "environment-field", "environment-record"]
+    .map((kind): [string, string] => ["POST", `/api/v1/occurrences/obs-1/${kind}`]),
+  ["POST", "/api/v1/identify-v3/split-rules"],
+  ["POST", "/api/v1/places/plc-1/correction-proposals/prop-1/decision"],
+  ["POST", "/api/v1/specialist/authorities/grant"],
+  ["POST", "/api/v1/specialist/authorities/auth-1/revoke"],
+  ["POST", "/api/v1/specialist/authorities/auth-1/evidence"],
+  ["POST", "/api/v1/specialist/recommendations/rec-1/grant"],
+  ["POST", "/api/v1/specialist/recommendations/rec-1/reject"],
+  ["POST", "/api/v1/authority/recommendations"],
+  ["POST", "/api/v1/admin/places"],
+  ["POST", "/api/v1/admin/places/plc-1/private"],
+  ["POST", "/api/v1/admin/reading-proposals/void-account"],
+  ["POST", "/api/v1/admin/reading-proposals/release-proposer"],
+  ["POST", "/api/v1/admin/guest-destinations/event/evt-1/qr-stop"],
+  ["POST", "/api/v1/admin/guest-destinations/event/evt-1/passes/pass-1/remove"],
+  ["POST", "/api/v1/admin/guest-passes/pass-1/revoke"],
+  ["POST", "/api/v1/events/evt-1/guest-observations/obs-1/remove"],
+  ["POST", "/api/v1/admin/qualifications/qual-1/review"],
+  ["POST", "/api/v1/fields/field-1/area-sketch-assessments"],
+  ["POST", "/api/v1/otayori/letter-1/status"],
+  ["PATCH", "/api/v1/otayori/letter-1/reply"],
+];
+
+for (const [principal, options] of [[JOURNEY_USER_ID, {}], [ACCEPTANCE_USER_ID, acceptanceOptions]] as const) {
+  test(`${principal} is fenced from every write behind a widened gate and nothing is touched`, async t => {
+    const { sqlite, env } = database(); t.after(() => sqlite.close());
+    seedAcceptance(sqlite);
+    const cookie = (await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!;
+    const touched: string[] = [];
+    const tripwire = (binding: string) => new Proxy({}, { get: (_target, property) => { touched.push(`${binding}.${String(property)}`); throw new Error("binding_touched"); } });
+    Object.assign(env, { OBS_DB: tripwire("OBS_DB"), ASSET_BUCKET: tripwire("ASSET_BUCKET") });
+    const dump = () => JSON.stringify(sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all()
+      .map(row => [row.name, sqlite.prepare(`SELECT * FROM "${String(row.name)}"`).all()]));
+    const before = dump();
+    for (const [method, path] of widenedGateWrites) {
+      const response = await worker.fetch(new Request(`https://zukan.earth${path}`, {
+        method, headers: { cookie, origin: "https://zukan.earth", "content-type": "application/json" }, body: "{}",
+      }), env);
+      assert.equal(response.status, 403, `${method} ${path}`);
+      assert.deepEqual(await response.json(), { error: "journey_read_only" }, `${method} ${path}`);
+    }
+    assert.deepEqual(touched, []);
+    assert.equal(dump(), before);
+  });
+}
+
+test("another user's otayori letter stays denied to read-only principals exactly as to an ordinary user", async t => {
+  const { sqlite, env } = database(); t.after(() => sqlite.close());
+  seedAcceptance(sqlite);
+  const read = async (cookie: string) => {
+    const response = await worker.fetch(new Request("https://zukan.earth/api/v1/otayori/letter-1", { headers: { cookie } }), env);
+    return { status: response.status, body: await response.json() };
+  };
+  const cookies: string[] = [];
+  for (const options of [{}, acceptanceOptions])
+    cookies.push((await worker.fetch(signed(options), env)).headers.get("set-cookie")!.split(";", 1)[0]!);
+  assert.equal((await read(cookies[0]!)).status, 404);
+  sqlite.exec(`INSERT INTO zukan_otayori_letters (letter_id, user_id, sender_name, body, page_path, status, created_at, updated_at)
+    VALUES ('letter-1', 'letter-author', 'author', 'private body', '/ja', 'received', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`);
+  const principals = [await read(cookies[0]!), await read(cookies[1]!)];
+  sqlite.prepare("UPDATE auth_sessions SET user_id='ordinary-user' WHERE user_id=?").run(ACCEPTANCE_USER_ID);
+  const ordinary = await read(cookies[1]!);
+  assert.deepEqual(ordinary, { status: 403, body: { ok: false, error: "forbidden" } });
+  for (const result of principals) assert.deepEqual(result, ordinary);
+  sqlite.exec("UPDATE auth_sessions SET role_name='Administrator' WHERE user_id='ordinary-user'");
+  assert.equal((await read(cookies[1]!)).status, 200);
+});
