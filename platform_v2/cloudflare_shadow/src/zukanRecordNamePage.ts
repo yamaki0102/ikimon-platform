@@ -13,7 +13,7 @@ export type RecordNamePageItem = {
   confirmers: string[];
   aiCandidates: string[];
   communityCandidates: Array<{ name: string; proposer: string | null; mine: boolean; agreeCount: number; liveRevisionId: string | null }>;
-  revisions: Array<{ revisionId: string; action: string; actorLabel: string; value: string | null; createdAt: string | null; voided: boolean; mine: boolean; actorKind: string }>;
+  revisions: Array<{ revisionId: string; action: string; actorLabel: string; value: string | null; createdAt: string | null; voided: boolean; voidReason: string | null; reverted: boolean; mine: boolean; actorKind: string }>;
 };
 
 export type RecordNamePageData = {
@@ -32,7 +32,7 @@ type HistoryItem = {
   current: { state?: string; name?: { vernacular?: string | null; scientific?: string | null } | null } | null;
   revisions: Array<{
     revisionId: string; action: string; actorKind: string; fieldName: string | null; mine: boolean;
-    name: string | null; voided: boolean; createdAt: string | null;
+    name: string | null; voided: boolean; voidReason: string | null; revertsRevisionId: string | null; createdAt: string | null;
   }>;
 };
 
@@ -135,6 +135,8 @@ export async function loadRecordNamePageData(
           value: rev.name,
           createdAt: rev.createdAt,
           voided: rev.voided,
+          voidReason: rev.voidReason ?? null,
+          reverted: item.revisions.some((other) => other.action === "revert" && other.revertsRevisionId === rev.revisionId),
           mine: rev.mine,
           actorKind: rev.actorKind,
         })),
@@ -194,6 +196,7 @@ function act(payload,done){say('送っています…');post(payload).then(funct
 document.querySelectorAll('[data-np-agree]').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;act({op:'agree',itemId:b.getAttribute('data-item'),name:b.getAttribute('data-name')},'賛成しました');});});
 document.querySelectorAll('[data-np-object]').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;act({op:'object',itemId:b.getAttribute('data-item')},'異議を付けました');});});
 document.querySelectorAll('[data-np-revert]').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;act({op:'revert',itemId:b.getAttribute('data-item'),targetRevisionId:b.getAttribute('data-rev')},'戻しました');});});
+document.querySelectorAll('[data-np-withdraw]').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;var a=b.getAttribute('data-action');var done=a==='propose'?'提案を取り下げました':a==='agree'?'賛成を取り消しました':'異議を取り消しました';act({op:'withdraw',revisionId:b.getAttribute('data-rev')},done);});});
 var form=document.querySelector('[data-np-form]');
 if(form){form.addEventListener('submit',function(ev){ev.preventDefault();var input=form.querySelector('input[name="name"]');var name=(input.value||'').trim();if(!name){say('名前を入力してください',true);return;}var obs=form.getAttribute('data-observation');if(!obs){say('うまくいきませんでした。もう一度お試しください',true);return;}var btn=form.querySelector('button');btn.disabled=true;act({op:'propose',observationId:obs,name:name},'提案を送りました');});}
 })();</script>`;
@@ -247,11 +250,24 @@ export function renderRecordNamePageBody(options: { prefix: string; data: Record
           ? `<section class="np-sec"><h2>履歴</h2><ul class="np-history">${item.revisions
               .map((rev) => {
                 const revertBtn =
-                  data.owner && !rev.voided && rev.actorKind === "community" && rev.action === "propose"
+                  data.owner && !rev.voided && !rev.reverted && rev.actorKind === "community" && rev.action === "propose"
                     ? `<button class="np-btn sub" type="button" data-np-revert data-item="${escapeHtml(item.itemId)}" data-rev="${escapeHtml(rev.revisionId)}">戻す</button>`
                     : "";
+                const withdrawLabel =
+                  rev.action === "propose" ? "取り下げる" : rev.action === "agree" ? "賛成を取り消す" : rev.action === "object" ? "異議を取り消す" : null;
+                const withdrawBtn =
+                  data.viewer && rev.mine && !rev.voided && !rev.reverted && withdrawLabel
+                    ? `<button class="np-btn sub" type="button" data-np-withdraw data-rev="${escapeHtml(rev.revisionId)}" data-action="${escapeHtml(rev.action)}">${withdrawLabel}</button>`
+                    : "";
+                const stateNote = rev.voided
+                  ? rev.voidReason === "self_withdrawn"
+                    ? "（取り下げました）"
+                    : "（無効）"
+                  : rev.reverted
+                    ? "（戻されました）"
+                    : "";
                 const when = rev.createdAt ? `<time>${escapeHtml(rev.createdAt.slice(0, 16).replace("T", " "))}</time>` : "";
-                return `<li class="${rev.voided ? "is-void" : ""}"><strong>${escapeHtml(rev.actorLabel)}</strong> ${escapeHtml(actionLabel(rev.action))}${rev.value ? `：${escapeHtml(rev.value)}` : ""}${rev.voided ? "（無効）" : ""}${when} ${revertBtn}</li>`;
+                return `<li class="${rev.voided ? "is-void" : ""}"><strong>${escapeHtml(rev.actorLabel)}</strong> ${escapeHtml(actionLabel(rev.action))}${rev.value ? `：${escapeHtml(rev.value)}` : ""}${stateNote}${when} ${revertBtn}${withdrawBtn}</li>`;
               })
               .join("")}</ul></section>`
           : "";

@@ -547,8 +547,10 @@ test("withdraw: the author's proposal leaves the current reading and stays in hi
   assert.equal(revisionCount(f), before, "rows are not deleted");
   assert.deepEqual(voidRows(f), [{ revision_id: proposed.body.revisionId, actor_id: "user-a", reason: "self_withdrawn", created_by: "user-a" }]);
   const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-a" });
-  const items = history.body.items as Array<{ itemId: string; revisions: Array<{ revisionId: string; voided: boolean }> }>;
-  assert.equal(items.find((entry) => entry.itemId === item)!.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!.voided, true);
+  const items = history.body.items as Array<{ itemId: string; revisions: Array<{ revisionId: string; voided: boolean; voidReason: string | null }> }>;
+  const withdrawn = items.find((entry) => entry.itemId === item)!.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!;
+  assert.equal(withdrawn.voided, true);
+  assert.equal(withdrawn.voidReason, "self_withdrawn");
 });
 
 test("withdraw: taking back an agreement lowers the supporter count by one; an objection can be taken back too", async () => {

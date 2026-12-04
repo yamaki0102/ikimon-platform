@@ -56,7 +56,7 @@ const coreStub = {
 async function openFixture() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
-  for (const file of ["0001_observation_write_contract.sql", "0053_observation_public_area_label.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql"]) {
+  for (const file of ["0001_observation_write_contract.sql", "0053_observation_public_area_label.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql", "0116_record_reading_void_self_withdrawn.sql"]) {
     db.exec(migration(file));
   }
   db.exec("CREATE TABLE observation_reassessment_requests (request_id TEXT PRIMARY KEY, request_state TEXT, source_payload_json TEXT)");
@@ -115,6 +115,36 @@ test("the name page data carries the AI name, a community candidate and its agre
   assert.match(html, /1人が「合っている」と言っています/);
   assert.match(html, /コサギ/);
   assert.match(html, /data-np-form/);
+});
+
+test("the name page offers withdrawal on the viewer's own live revisions and labels self-withdrawn rows", async () => {
+  const f = await openFixture();
+  const target = f.db.prepare("SELECT item_id, observation_id FROM record_reading_items WHERE kind = 'organism' AND status = 'active'").get() as { item_id: string; observation_id: string };
+  const proposed = await submitReadingProposal(f.deps, { recordId: RECORD, actor: { userId: "user-2" }, body: { requestId: rid(), op: "propose", observationId: target.observation_id, name: "アオサギ" } });
+  assert.equal(proposed.status, 200);
+  const agreed = await submitReadingProposal(f.deps, { recordId: RECORD, actor: { userId: "user-3" }, body: { requestId: rid(), op: "agree", itemId: target.item_id, name: "アオサギ" } });
+  assert.equal(agreed.status, 200);
+
+  const proposerData = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreStub, RECORD, session("user-2"));
+  assert.ok(proposerData);
+  const proposerHtml = renderRecordNamePageBody({ prefix: "/ja", data: proposerData });
+  assert.match(proposerHtml, /data-np-withdraw data-rev=/);
+  assert.match(proposerHtml, /取り下げる/);
+  assert.doesNotMatch(proposerHtml, /賛成を取り消す/, "another person's agreement has no withdrawal for the proposer");
+
+  const agreerData = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreStub, RECORD, session("user-3"));
+  assert.ok(agreerData);
+  const agreerHtml = renderRecordNamePageBody({ prefix: "/ja", data: agreerData });
+  assert.match(agreerHtml, /賛成を取り消す/);
+  assert.doesNotMatch(agreerHtml, />取り下げる</, "another person's proposal has no withdrawal for the agreer");
+
+  const withdrawn = await submitReadingProposal(f.deps, { recordId: RECORD, actor: { userId: "user-2" }, body: { requestId: rid(), op: "withdraw", revisionId: proposed.body.revisionId } });
+  assert.equal(withdrawn.status, 200);
+  const afterData = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreStub, RECORD, session("user-2"));
+  assert.ok(afterData);
+  const afterHtml = renderRecordNamePageBody({ prefix: "/ja", data: afterData });
+  assert.match(afterHtml, /（取り下げました）/);
+  assert.doesNotMatch(afterHtml, /data-np-withdraw data-rev=/, "a withdrawn revision offers no further withdrawal");
 });
 
 test("the name page is hidden for a private record and for a missing record", async () => {
