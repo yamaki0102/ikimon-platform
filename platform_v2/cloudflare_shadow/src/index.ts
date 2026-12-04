@@ -240,6 +240,7 @@ import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterI
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
 import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
+import { handleContactAttachmentApi } from "./zukanContactAttachment";
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
@@ -5745,6 +5746,18 @@ export const worker = {
 
       if (request.method === "GET" && url.pathname === "/api/v1/contact/proof") {
         return issueContactProofNative(env);
+      }
+
+      const contactAttachmentResponse = await handleContactAttachmentApi(request, url, env, {
+        verifyProof: (proof) => verifyContactProofNative(proof, env),
+        consumeProof: (proof, ipHash) => consumeContactProofNonce(env, proof, ipHash),
+        ipHash: (req) => contactIpHash(req, env),
+        isRateLimited: (input) => isContactSubmitRateLimited(env, input),
+        sessionUserId: async (req) => (await readCompatibleSession(req, env))?.userId ?? null,
+        validatePhoto: validateObservationPhotoUpload
+      });
+      if (contactAttachmentResponse) {
+        return contactAttachmentResponse;
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/monitoring/packages") {
