@@ -123,3 +123,24 @@ test("confirm never sets a check-in timestamp and preserves an actual check-in",
   assert.equal(row.status, "checked_in");
   assert.equal(row.checked_in_at, "2026-12-03 10:00:00");
 });
+
+test("joined view offers cancel for a registered participant, and explains the checked-in state", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-1', 'evt-1', 'u-1', 'カワセミ太郎', 'registered')").run();
+  const joined = await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
+  const joinedHtml = await joined.text();
+  assert.match(joinedHtml, /data-ev-cancel-open/);
+  assert.match(joinedHtml, /参加をやめる/);
+  assert.match(joinedHtml, /主催の人への参加の申し込みが取り消されます/);
+  assert.match(joinedHtml, /cancel-participation/);
+
+  sqlite.prepare("UPDATE observation_event_participants SET status = 'checked_in' WHERE participant_id = 'p-1'").run();
+  const checked = await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
+  const checkedHtml = await checked.text();
+  assert.match(checkedHtml, /チェックイン済みのため、参加の取り消しはできません/);
+  assert.doesNotMatch(checkedHtml, /data-ev-cancel-open/);
+
+  const confirm = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-2", displayName: "別の人", banned: false }, db);
+  const confirmHtml = await confirm.text();
+  assert.doesNotMatch(confirmHtml, /data-ev-cancel-open/);
+});

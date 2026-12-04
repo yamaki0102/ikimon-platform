@@ -34,6 +34,60 @@ export async function handleEventConfirmOrJoinedRoute(
   const encodedEvent = encodeURIComponent(eventId);
   const timing = eventTiming(event, lang);
 
+  let participationStatus: string | null = null;
+  if (session && !session.banned) {
+    participationStatus = await db
+      .prepare("SELECT status FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1")
+      .bind(eventId, session.userId)
+      .first<{ status: string }>()
+      .then((row) => row?.status ?? null)
+      .catch(() => null);
+  }
+  const cancelBlock = participationStatus === "checked_in"
+    ? `<p class="ze-note">${isEn ? "You have checked in, so participation can no longer be cancelled." : "チェックイン済みのため、参加の取り消しはできません。"}</p>`
+    : participationStatus === "registered"
+      ? `<div class="ze-cancel" data-ev-cancel>
+      <button type="button" class="ze-btn is-outline" data-ev-cancel-open>${isEn ? "Cancel participation" : "参加をやめる"}</button>
+      <div data-ev-cancel-confirm hidden>
+        <p class="ze-note">${isEn ? "Cancelling removes your sign-up from the organizer's list. You can join again later from this event's page." : "やめると、主催の人への参加の申し込みが取り消されます。あとからもう一度参加することもできます。"}</p>
+        <button type="button" class="ze-btn" data-ev-cancel-go>${isEn ? "Cancel my participation" : "参加を取り消す"}</button>
+        <button type="button" class="ze-btn is-outline" data-ev-cancel-back>${isEn ? "Keep my place" : "やめない"}</button>
+      </div>
+      <p class="ze-note" data-ev-cancel-msg aria-live="polite"></p>
+    </div>
+    <script>
+      (() => {
+        const root = document.querySelector("[data-ev-cancel]");
+        if (!root) return;
+        const open = root.querySelector("[data-ev-cancel-open]");
+        const box = root.querySelector("[data-ev-cancel-confirm]");
+        const go = root.querySelector("[data-ev-cancel-go]");
+        const back = root.querySelector("[data-ev-cancel-back]");
+        const msg = root.querySelector("[data-ev-cancel-msg]");
+        open.addEventListener("click", () => { box.hidden = false; open.hidden = true; });
+        back.addEventListener("click", () => { box.hidden = true; open.hidden = false; });
+        go.addEventListener("click", async () => {
+          go.disabled = true;
+          const res = await fetch(${JSON.stringify(`/api/v1/events/${encodeURIComponent(eventId)}/cancel-participation`)}, { method: "POST" }).catch(() => null);
+          if (res && res.ok) {
+            root.innerHTML = "";
+            msg.textContent = "";
+            const p = document.createElement("p");
+            p.className = "ze-note";
+            p.textContent = ${JSON.stringify(isEn ? "Your participation has been cancelled." : "参加を取り消しました。")};
+            root.appendChild(p);
+          } else if (res && res.status === 409) {
+            msg.textContent = ${JSON.stringify(isEn ? "You have checked in, so participation can no longer be cancelled." : "チェックイン済みのため、参加の取り消しはできません。")};
+            go.disabled = false;
+          } else {
+            msg.textContent = ${JSON.stringify(isEn ? "Could not cancel. Please try again later." : "取り消せませんでした。時間をおいてもう一度試してください。")};
+            go.disabled = false;
+          }
+        });
+      })();
+    </script>`
+      : "";
+
   let bodyHtml = "";
   let pageTitle = event.title;
 
@@ -54,6 +108,8 @@ export async function handleEventConfirmOrJoinedRoute(
           : `<a class="ze-btn" href="${escapeHtml(`${prefix}/login?redirect=${encodeURIComponent(`${prefix}/events/${eventId}/confirm`)}`)}">${isEn ? "Sign in to join" : "ログインして参加する"}</a>`
       }
       <p class="ze-note" id="event-confirm-status" aria-live="polite"></p>
+      ${participationStatus === "registered" ? `<p class="ze-note">${isEn ? "You have already joined this event." : "この行事には参加済みです。"}</p>` : ""}
+      ${cancelBlock}
       <script>
         (() => {
           const btn = document.getElementById("event-confirm-btn");
@@ -83,6 +139,7 @@ export async function handleEventConfirmOrJoinedRoute(
         shareLabel: isEn ? "Share" : "共有する",
       })}
       <p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${isEn ? "You have joined this event." : "参加の確認が完了しました。"}</p>
+      ${cancelBlock}
       <p class="ze-note">${isEn ? "Shared field name" : "主催者に伝わる名前"}: <strong>${escapeHtml(fieldName)}</strong></p>
       <p class="ze-note">${isEn ? "We will remind you the day before. On the day, add photos from the event page." : "近づいたら、前日にお知らせします。当日はこの画面から写真を加えられます。"}</p>
       <a class="ze-btn" href="${escapeHtml(`${prefix}/events/${encodedEvent}/day`)}">${isEn ? "Open event day page" : "当日のページを開く"}</a>
