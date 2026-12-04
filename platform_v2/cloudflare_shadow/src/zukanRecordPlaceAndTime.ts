@@ -12,6 +12,16 @@ const ALLOWED_PLACE_KINDS = new Set([
   "other_named_area",
 ]);
 
+const DEFAULT_NEW_PLACE_KIND = "other_named_area";
+const NEW_PLACE_KIND_LABELS = {
+  park: { ja: "公園", en: "Park" },
+  wetland: { ja: "湿地", en: "Wetland" },
+  forest: { ja: "森・林", en: "Forest" },
+  river: { ja: "川", en: "River" },
+  coast: { ja: "海辺", en: "Coast" },
+  other_named_area: { ja: "その他", en: "Other" },
+};
+
 type D1PlaceDb = {
   prepare(sql: string): {
     bind(...values: unknown[]): {
@@ -48,6 +58,8 @@ export const ZUKAN_RECORD_PLACE_TIME_STYLES = `
   .zt-place-search-row input{flex:1;min-width:160px;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:inherit}
   .zt-place-btn{min-height:48px;padding:8px 16px;border-radius:14px;border:1.5px solid var(--teal);background:#fff;color:var(--teal);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
   .zt-place-btn.is-primary{background:var(--teal);color:#fff}
+  .zt-place-kind-chip[aria-pressed="true"]{background:var(--teal);color:#fff;text-decoration:underline}
+  .zt-place-kind-chip:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   .zt-nearby-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
   .zt-nearby-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border:0;border-bottom:1px solid var(--line);background:transparent;min-width:0}
   .zt-nearby-item button{min-height:44px;padding:6px 12px;border-radius:14px;border:1.5px solid var(--teal);background:#fff;color:var(--teal);font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
@@ -86,6 +98,13 @@ export function renderRecordPlaceAndTimeHtml(options: {
       <div class="zt-place-search-row">
         <input type="text" id="record-new-place-name" maxlength="80" placeholder="${isEn ? "Place name (e.g. Back pond)" : "場所の名前（例: 裏庭の池）"}" aria-label="${isEn ? "New place name" : "新しい場所の名前"}">
         <input type="text" id="record-new-place-locality" maxlength="80" placeholder="${isEn ? "Area / City (optional)" : "地域（任意）"}" aria-label="${isEn ? "Locality" : "地域"}">
+      </div>
+      <div class="zt-place-search-row" role="group" aria-label="${isEn ? "Place type" : "場所の種類"}">
+        ${Object.entries(NEW_PLACE_KIND_LABELS).map(([kind, label]) =>
+          `<button type="button" class="zt-place-btn zt-place-kind-chip" data-place-kind="${kind}" aria-pressed="${kind === DEFAULT_NEW_PLACE_KIND}">${isEn ? label.en : label.ja}</button>`
+        ).join("\n        ")}
+      </div>
+      <div class="zt-place-search-row">
         <button type="button" id="record-create-place-btn" class="zt-place-btn is-primary">${isEn ? "Save place" : "この場所を登録"}</button>
       </div>
     </details>
@@ -109,9 +128,23 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
     const nearbyList = document.getElementById("record-nearby-places-list");
     const newPlaceName = document.getElementById("record-new-place-name");
     const newPlaceLocality = document.getElementById("record-new-place-locality");
+    const placeKindChips = document.querySelectorAll(".zt-place-kind-chip");
+    const defaultPlaceKind = ${JSON.stringify(DEFAULT_NEW_PLACE_KIND)};
+    let placeKind = defaultPlaceKind;
     const createPlaceBtn = document.getElementById("record-create-place-btn");
     const observedAtInput = document.getElementById("record-observed-at");
     const observedAtNowBtn = document.getElementById("record-observed-at-now");
+
+    function selectPlaceKind(kind) {
+      placeKind = kind;
+      for (const chip of placeKindChips) {
+        chip.setAttribute("aria-pressed", String(chip.dataset.placeKind === kind));
+      }
+    }
+
+    for (const chip of placeKindChips) {
+      chip.addEventListener("click", () => selectPlaceKind(chip.dataset.placeKind));
+    }
 
     function selectPlace(id, name) {
       if (placeIdInput) placeIdInput.value = id;
@@ -163,7 +196,8 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             name,
-            localityLabel: newPlaceLocality ? newPlaceLocality.value.trim() : ""
+            localityLabel: newPlaceLocality ? newPlaceLocality.value.trim() : "",
+            placeKind
           })
         });
         const data = await resp.json().catch(() => null);
@@ -171,6 +205,7 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
           selectPlace(data.place.placeId, data.place.name);
           newPlaceName.value = "";
           if (newPlaceLocality) newPlaceLocality.value = "";
+          selectPlaceKind(defaultPlaceKind);
         }
       });
     }
