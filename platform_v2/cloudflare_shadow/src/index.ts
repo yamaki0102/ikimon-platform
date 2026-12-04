@@ -359,6 +359,7 @@ import { eventTiming } from "./zukanEventUi";
 import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
+import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
 import {
   loadPlaceV4MyProposalsPageData,
@@ -3300,6 +3301,18 @@ export const worker = {
       const globalPlaceDetailMatch = nativePathname.match(/^\/places\/(plc_[A-Za-z0-9_-]{1,156})$/u);
       if ((request.method === "GET" || request.method === "HEAD") && globalPlaceDetailMatch?.[1]) {
         return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
+      }
+
+      const placeMembershipReviewPageMatch = url.pathname.match(/^\/(ja|en)\/places\/([^/]+)\/candidates$/u);
+      if (request.method === "GET" && placeMembershipReviewPageMatch?.[2]) {
+        const lang = placeMembershipReviewPageMatch[1] === "en" ? "en" : "ja";
+        const nonce = createHtmlCspNonce();
+        const rendered = renderPlaceMembershipReviewPage(decodeURIComponent(placeMembershipReviewPageMatch[2]), lang);
+        return html(applyCspNonceToHtmlScripts(rendered, nonce), 200, {
+          ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+          "cache-control": "private, no-store",
+          "x-ikimon-cloudflare-native": "place-membership-review",
+        });
       }
 
       const placeV4EditProposeMatch = nativePathname.match(/^\/places\/([^/]+)\/edit-propose$/u);
