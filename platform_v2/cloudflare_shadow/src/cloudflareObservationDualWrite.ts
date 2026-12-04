@@ -574,6 +574,36 @@ export async function buildIdentificationAcceptancePlan(input: {
     mutations: [
       {
         sql: `UPDATE observation_identification_claims SET
+          supersedes_identification_id = (SELECT ro.accepted_identification_id FROM record_observations ro
+            WHERE ro.observation_id = observation_identification_claims.observation_id)
+        WHERE identification_id = ? AND observation_id = ? AND claim_status = 'candidate'
+          AND EXISTS (SELECT 1 FROM record_observations ro
+            WHERE ro.observation_id = ? AND ro.record_runtime = 'cloudflare_d1'
+              AND ro.record_id = ? AND ro.owner_user_id = ? AND ro.lifecycle_status = 'active'
+              AND ro.accepted_identification_id <> ?)`,
+        values: [input.identificationId, input.observationId, input.observationId, input.recordId, input.actorUserId, input.identificationId],
+      },
+      {
+        sql: `UPDATE record_observations SET accepted_identification_id = NULL
+        WHERE observation_id = ? AND record_runtime = 'cloudflare_d1' AND record_id = ?
+          AND owner_user_id = ? AND lifecycle_status = 'active'
+          AND accepted_identification_id = (SELECT c.supersedes_identification_id FROM observation_identification_claims c
+            WHERE c.identification_id = ? AND c.observation_id = record_observations.observation_id AND c.claim_status = 'candidate')`,
+        values: [input.observationId, input.recordId, input.actorUserId, input.identificationId],
+      },
+      {
+        sql: `UPDATE observation_identification_claims SET claim_status = 'superseded', updated_at = CURRENT_TIMESTAMP
+        WHERE observation_id = ? AND claim_status = 'accepted'
+          AND identification_id = (SELECT c.supersedes_identification_id FROM observation_identification_claims c
+            WHERE c.identification_id = ? AND c.observation_id = ? AND c.claim_status = 'candidate')
+          AND EXISTS (SELECT 1 FROM record_observations ro
+            WHERE ro.observation_id = ? AND ro.record_runtime = 'cloudflare_d1'
+              AND ro.record_id = ? AND ro.owner_user_id = ? AND ro.lifecycle_status = 'active'
+              AND ro.accepted_identification_id IS NULL)`,
+        values: [input.observationId, input.identificationId, input.observationId, input.observationId, input.recordId, input.actorUserId],
+      },
+      {
+        sql: `UPDATE observation_identification_claims SET
           claim_status = 'accepted', accepted_name = ?, accepted_rank = ?,
           decided_by_actor_kind = ?, decided_by_actor_id = ?, decided_at = CURRENT_TIMESTAMP,
           decision_reason = 'explicit_record_owner_decision', updated_at = CURRENT_TIMESTAMP
