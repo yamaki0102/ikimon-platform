@@ -446,6 +446,346 @@ async function extractShunkado(html: string, sourceId: string, fetchedAt: string
   return facts;
 }
 
+const postalAddress = (html: string, postal: string): string | null => {
+  const m = new RegExp(`〒${postal}\\s*([^<]{0,80})`, "u").exec(html);
+  return m?.[1] ? stripTags(m[1]) : null;
+};
+
+const SHODA_URL = "https://www.shoda.com/recruit/outline";
+
+async function extractShoda(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const graduateStart = html.indexOf('id="graduate"');
+  const careerStart = html.indexOf('id="career"');
+  const panels: Array<[string, string]> = [];
+  if (graduateStart >= 0) panels.push(["graduate", html.slice(graduateStart, careerStart > graduateStart ? careerStart : undefined)]);
+  if (careerStart >= 0) panels.push(["career", html.slice(careerStart)]);
+  for (const [key, section] of panels) {
+    const location = labeledValue(section, "勤務地");
+    if (!includeHamamatsu(location)) continue;
+    const roles = labeledValue(section, "募集資格");
+    const categories = (roles?.match(/(?:製造|技術|営業|総務)\s*[：:]/gu) ?? []).map(x => x.replace(/\s*[：:]/u, "").trim());
+    const employment = key === "graduate" ? "新卒採用" : "キャリア採用";
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(SHODA_URL, SHODA_URL)}#${key}`, url: SHODA_URL,
+      title: categories.length ? `${employment}（${categories.join("・")}）` : employment,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "SHODA株式会社", venue_address: location, lat: null, lng: null,
+      organizer_name: "SHODA株式会社", category: categories.join("・") || null, employment_type: employment,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SEIREI_MIKATAHARA_URL = "https://www.seirei.or.jp/mikatahara/recruit/support/pharmacist/";
+
+async function extractSeireiMikatahara(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const hospitalAddress = postalAddress(html, "433-8558");
+  const facts: ExtractedFact[] = [];
+  for (const raw of html.split(/<h2[^>]*>/i).slice(1)) {
+    const heading = stripTags(raw.split(/<\/h2>/i)[0] ?? "");
+    if (!heading.includes("募集")) continue;
+    const section = raw.split(/<\/h2>/i).slice(1).join("</h2>");
+    const role = labeledValue(section, "職種");
+    if (!role) continue;
+    let location = labeledValue(section, "勤務地") ?? labeledValue(section, "就業場所");
+    if (!includeHamamatsu(location)) location = includeHamamatsu(hospitalAddress) ? hospitalAddress : null;
+    if (!location) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(SEIREI_MIKATAHARA_URL, SEIREI_MIKATAHARA_URL)}#${role}`, url: SEIREI_MIKATAHARA_URL,
+      title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "聖隷三方原病院", venue_address: location, lat: null, lng: null,
+      organizer_name: "社会福祉法人 聖隷福祉事業団", category: role, employment_type: labeledValue(section, "雇用形態"),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SUZUKI_JIHAN_URL = "https://www.suzuki.co.jp/dealer/sj-hamamatsu/recruit/graduate-guideline/";
+
+async function extractSuzukiJihan(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  for (const chunk of html.split(/<h3[^>]*>/i).slice(1)) {
+    const heading = stripTags(chunk.split(/<\/h3>/i)[0] ?? "");
+    const matched = /募集職種\s*[：:]\s*(.+)$/u.exec(heading);
+    if (!matched?.[1]) continue;
+    const role = matched[1].trim();
+    const section = chunk.split(/<\/h3>/i).slice(1).join("</h3>");
+    const location = labeledValue(section, "勤務地");
+    if (!includeHamamatsu(location)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(SUZUKI_JIHAN_URL, SUZUKI_JIHAN_URL)}#${role}`, url: SUZUKI_JIHAN_URL,
+      title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "スズキ自販浜松", venue_address: location, lat: null, lng: null,
+      organizer_name: "株式会社 スズキ自販浜松", category: role, employment_type: "新卒採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const TOKIWA_URL = "https://www.tokiwak.co.jp/recruit/requirements";
+
+async function extractTokiwa(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const itemRe = /<li[^>]*class=["'][^"']*requirements-item[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi;
+  for (let m = itemRe.exec(html); m; m = itemRe.exec(html)) {
+    const chunk = m[1]!;
+    const title = textOf(chunk, /<p[^>]*class=["'][^"']*requirements-title[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
+    const href = attr(chunk, /<a[^>]*href=["']([^"']+)["']/i);
+    if (!title || !href) continue;
+    const location = /【([^】]*浜松市[^】]*)】/u.exec(title)?.[1];
+    if (!location || !includeHamamatsu(location)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: href, url: absoluteUrl(href, TOKIWA_URL),
+      title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "常盤工業株式会社", venue_address: location, lat: null, lng: null,
+      organizer_name: "常盤工業株式会社", category: textOf(chunk, /<dd[^>]*class=["'][^"']*detail[^"']*["'][^>]*>([\s\S]*?)<\/dd>/i),
+      employment_type: textOf(chunk, /<span[^>]*class=["'][^"']*requirements-cate[^"']*["'][^>]*>([\s\S]*?)<\/span>/i),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SUZUKIGUMI_URL = "https://www.suzukigumi.co.jp/recruit/mid_career/";
+
+async function extractSuzukigumi(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  for (const chunk of html.split(/<div[^>]*class=["'][^"']*ac-trigger[^"']*["'][^>]*>/i).slice(1)) {
+    const title = textOf(chunk, /<span[^>]*class=["'][^"']*txt[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+    const location = labeledValue(chunk, "勤務地");
+    if (!title || !includeHamamatsu(location)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(SUZUKIGUMI_URL, SUZUKIGUMI_URL)}#${title}`, url: SUZUKIGUMI_URL,
+      title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "株式会社 鈴木組", venue_address: location, lat: null, lng: null,
+      organizer_name: "株式会社 鈴木組", category: labeledValue(chunk, "採用職種") ?? title, employment_type: "キャリア採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SEIREI_CHRISTOPHER_SCHOOL_URL = "https://www.seirei.ac.jp/global-school/teacher-recruitment/";
+
+async function extractSeireiChristopherSchool(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const title = textOf(html, /<h3[^>]*>\s*<b>\s*Job Title\s*<\/b>\s*<\/h3>\s*<p>([\s\S]*?)<\/p>/i);
+  const location = textOf(html, /<b>\s*Location:\s*<\/b>\s*<span[^>]*>([\s\S]*?)<\/span>/i);
+  const address = postalAddress(html, "433-8558");
+  if (!title || !location || !/Hamamatsu/iu.test(location) || !includeHamamatsu(address)) return [];
+  const employment = textOf(html, /Employment Type:\s*<\/b>\s*<span[^>]*>([\s\S]*?)<\/span>/i)?.replace(/^\[\s*|\s*\]$/gu, "").trim() ?? null;
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(SEIREI_CHRISTOPHER_SCHOOL_URL, SEIREI_CHRISTOPHER_SCHOOL_URL), url: SEIREI_CHRISTOPHER_SCHOOL_URL,
+    title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "聖隷クリストファー中学校・高等学校", venue_address: address, lat: null, lng: null,
+    organizer_name: "学校法人 聖隷学園", category: "教員", employment_type: employment,
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const GOMIHATTIN_URL = "https://wagasyade-saiyo.jp/gomihattin-recruit/recruitment/detail/4134495/";
+
+const NAKAMURA_URL = "https://www.nakamura-gumi.co.jp/recruit/about_recruitment/newgraduate/";
+
+async function extractNakamura(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const role = labeledValue(html, "募集職種");
+  const location = labeledValue(html, "勤務地");
+  if (!role || !includeHamamatsu(location)) return [];
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(NAKAMURA_URL, NAKAMURA_URL), url: NAKAMURA_URL,
+    title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "株式会社 中村組", venue_address: location, lat: null, lng: null,
+    organizer_name: "株式会社 中村組", category: role, employment_type: "新卒採用",
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const SUYAMA_URL = "https://www.suyama-group.co.jp/recruit/information/recruitment.php";
+
+async function extractSuyama(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const role = labeledValue(html, "募集職種・分野") ?? labeledValue(html, "募集職種");
+  const workPlace = labeledValue(html, "勤務地");
+  const address = postalAddress(html, "432-8562");
+  if (!role || !includeHamamatsu(address)) return [];
+  const venueAddress = workPlace ? `${workPlace}（本社所在地: ${address}）` : address;
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(SUYAMA_URL, SUYAMA_URL), url: SUYAMA_URL,
+    title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "須山建設株式会社", venue_address: venueAddress, lat: null, lng: null,
+    organizer_name: "須山建設株式会社", category: role, employment_type: "新卒採用",
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const JATOPIA_URL = "https://jatopia-recruit.jp/information/";
+
+async function extractJatopia(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  for (const chunk of html.split(/<section[^>]*class=["'][^"']*appList[^"']*["'][^>]*>/i).slice(1)) {
+    const role = labeledValue(chunk, "職種");
+    const location = labeledValue(chunk, "勤務地");
+    if (!role || !includeHamamatsu(location)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(JATOPIA_URL, JATOPIA_URL)}#${role}`, url: JATOPIA_URL,
+      title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "とぴあ浜松農業協同組合", venue_address: location, lat: null, lng: null,
+      organizer_name: "とぴあ浜松農業協同組合", category: role, employment_type: "新卒採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const WINDE_URL = "https://www.winde.jp/recruit/career/";
+
+async function extractWinde(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const role = labeledValue(html, "職種");
+  const location = labeledValue(html, "勤務地");
+  if (!role || !includeHamamatsu(location)) return [];
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(WINDE_URL, WINDE_URL), url: WINDE_URL,
+    title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "浜松ケーブルテレビ株式会社", venue_address: location, lat: null, lng: null,
+    organizer_name: "浜松ケーブルテレビ株式会社", category: role, employment_type: labeledValue(html, "雇用形態"),
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const AMMIC_URL = "https://www.ammic.co.jp/recruit/mid_career.html";
+
+async function extractAmic(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const commonLocation = labeledValue(html, "勤務地");
+  if (!includeHamamatsu(commonLocation)) return [];
+  const facts: ExtractedFact[] = [];
+  const parts = html.split(/<div[^>]*id=["']mid_career-0[1234]["'][^>]*>/i);
+  for (const chunk of [parts[2], parts[3]]) {
+    if (!chunk) continue;
+    const heading = textOf(chunk, /<h2[^>]*>([\s\S]*?)<\/h2>/i) ?? "";
+    const role = /募集要項\s*[（(]\s*([^）)]+?)\s*[）)]/u.exec(heading)?.[1]?.trim();
+    if (!role) continue;
+    const location = labeledValue(chunk, "勤務地") ?? commonLocation;
+    if (!includeHamamatsu(location) && !includeHamamatsu(commonLocation)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(AMMIC_URL, AMMIC_URL)}#${role}`, url: AMMIC_URL,
+      title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "株式会社 アミック", venue_address: commonLocation, lat: null, lng: null,
+      organizer_name: "株式会社 アミック", category: role, employment_type: "正社員",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const ENTSTORE_URL = "https://entstore-recruit.net/jobfind-pc/job/Tokai/4425";
+
+const MIKKABI_URL = "https://mikkabi.ja-shizuoka.or.jp/about/recruit/";
+
+async function extractMikkabi(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const title = textOf(html, /<h2[^>]*>([\s\S]*?)<\/h2>/i);
+  const workPlace = labeledValue(html, "勤務地");
+  const address = postalAddress(html, "431-1497");
+  if (!title || !title.includes("採用") || !includeHamamatsu(address)) return [];
+  const venueAddress = workPlace ? `${workPlace}（本所所在地: ${address}）` : address;
+  const content = labeledValue(html, "勤務内容");
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(MIKKABI_URL, MIKKABI_URL), url: MIKKABI_URL,
+    title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "三ヶ日町農業協同組合", venue_address: venueAddress, lat: null, lng: null,
+    organizer_name: "三ヶ日町農業協同組合", category: content ? "事務系・技術系" : null, employment_type: "正職員",
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const RHYTHM_URL = "https://www.rhythm-mp.co.jp/recruit/about_recruitment/newgraduate/";
+
+async function extractRhythm(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const location = labeledValue(html, "勤務地");
+  if (!includeHamamatsu(location)) return [];
+  const facts: ExtractedFact[] = [];
+  for (const chunk of html.split(/<h3[^>]*>/i).slice(1)) {
+    const heading = stripTags(chunk.split(/<\/h3>/i)[0] ?? "");
+    if (heading !== "文科系" && heading !== "理工系") continue;
+    const section = chunk.split(/<\/h3>/i).slice(1).join("</h3>");
+    const role = labeledValue(section, "職種");
+    if (!role) continue;
+    const title = heading === "文科系" ? "文科系（事務系）" : "理工系（技術系）";
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(RHYTHM_URL, RHYTHM_URL)}#${heading}`, url: RHYTHM_URL,
+      title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "リズム・オートモーティブ・ジャパン株式会社", venue_address: location, lat: null, lng: null,
+      organizer_name: "リズム・オートモーティブ・ジャパン株式会社", category: role, employment_type: "新卒採用",
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SUZUKI_BUSINESS_URL = "https://www.suzuki-business.co.jp/recruit/info/graduate/";
+
+async function extractSuzukiBusiness(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const rolesHtml = /<dt[^>]*>\s*募集職種\s*<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/i.exec(html)?.[1] ?? null;
+  const rolesRaw = labeledValue(html, "募集職種");
+  const locationText = labeledValue(html, "主な勤務地");
+  const address = postalAddress(html, "431-0201");
+  if (!rolesRaw || !includeHamamatsu(address)) return [];
+  if (locationText && !/浜松/u.test(locationText)) return [];
+  const roles = [...new Set((rolesHtml ?? rolesRaw).split(/<br\s*\/?>/i).map(x => stripTags(x).replace(/^[・•]\s*/u, "").replace(/※.*$/u, "").trim()).filter(Boolean))];
+  return roles.map(role => ({
+    kind: "job" as const, source_id: sourceId, external_ref: `${pathOf(SUZUKI_BUSINESS_URL, SUZUKI_BUSINESS_URL)}#${role}`, url: SUZUKI_BUSINESS_URL,
+    title: role, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "株式会社 スズキビジネス", venue_address: `${address}（主な勤務地: ${locationText ?? "静岡県（浜松）"}）`, lat: null, lng: null,
+    organizer_name: "株式会社 スズキビジネス", category: role, employment_type: "新卒採用",
+    apply_required: true, fetched_at: fetchedAt,
+  }));
+}
+
+const NITTAI_URL = "https://www.h-nittai.ed.jp/recruit/";
+
+async function extractNittai(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const roleRaw = textOf(html, /<td>\s*1\.募集職種\s*<\/td>\s*<td>([\s\S]*?)<\/td>/i);
+  const workPlace = textOf(html, /【勤務地】([\s\S]*?)<\/td>/i);
+  const address = postalAddress(html, "431-3125");
+  if (!roleRaw || !includeHamamatsu(address)) return [];
+  const title = roleRaw.split(/[（(]/u)[0]!.trim();
+  if (!title) return [];
+  return [{
+    kind: "job", source_id: sourceId, external_ref: pathOf(NITTAI_URL, NITTAI_URL), url: NITTAI_URL,
+    title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+    venue_name: "浜松日体高等学校・浜松日体中学校", venue_address: workPlace ? `${workPlace}（就業場所: ${address}）` : address, lat: null, lng: null,
+    organizer_name: "学校法人 日本体育大学", category: "事務", employment_type: "嘱託職員",
+    apply_required: true, fetched_at: fetchedAt,
+  }];
+}
+
+const ENTETSU_KENSETSU_URL = "https://www.entetsukensetsu.co.jp/recruit/guide";
+
+async function extractEntetsuKensetsu(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const heads: Array<{ index: number; text: string }> = [];
+  const headRe = /<h2[^>]*class=["'][^"']*main-title[^"']*["'][^>]*>([\s\S]*?)<\/h2>/gi;
+  for (let m = headRe.exec(html); m; m = headRe.exec(html)) heads.push({ index: m.index, text: stripTags(m[1]!) });
+  const facts: ExtractedFact[] = [];
+  for (let i = 0; i < heads.length; i += 1) {
+    const head = heads[i]!;
+    const employment = head.text.includes("新卒") ? "新卒採用" : head.text.includes("中途") ? "中途採用" : null;
+    if (!employment) continue;
+    const section = html.slice(head.index, heads[i + 1]?.index ?? html.length);
+    const title = textOf(section, /<p[^>]*class=["'][^"']*job-category[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
+    const location = textOf(section, /<span[^>]*class=["'][^"']*block-bar-text[^"']*["'][^>]*>\s*勤務地\s*<\/span>[\s\S]*?<p[^>]*class=["'][^"']*block-text[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
+    if (!title || !includeHamamatsu(location)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `${pathOf(ENTETSU_KENSETSU_URL, ENTETSU_KENSETSU_URL)}#${employment}`, url: ENTETSU_KENSETSU_URL,
+      title, starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "遠鉄建設株式会社", venue_address: location, lat: null, lng: null,
+      organizer_name: "遠鉄建設株式会社", category: title, employment_type: employment,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 const jsonLdJobsInHamamatsu = async (html: string, sourceId: string, pageUrl: string, fetchedAt: string): Promise<ExtractedFact[]> =>
   (await extractJsonLd(html, sourceId, pageUrl, fetchedAt)).filter(f => f.kind === "job" && (f.venue_address ?? "").includes("浜松市"));
 
@@ -477,4 +817,22 @@ export const J2_SOURCE_ADAPTERS: Record<string, { url: string; extract: J2Extrac
   "J2-148": { url: HAMAMATSU_IWATA_URL, extract: extractHamamatsuIwata },
   "J2-156": { url: SEKISUI_HEIM_URL, extract: extractSekisuiHeim },
   "J2-185": { url: HMI_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, HMI_URL, fetchedAt) },
+  "J2-104": { url: SHODA_URL, extract: extractShoda },
+  "J2-105": { url: SEIREI_MIKATAHARA_URL, extract: extractSeireiMikatahara },
+  "J2-114": { url: SUZUKI_JIHAN_URL, extract: extractSuzukiJihan },
+  "J2-115": { url: TOKIWA_URL, extract: extractTokiwa },
+  "J2-129": { url: SUZUKIGUMI_URL, extract: extractSuzukigumi },
+  "J2-133": { url: SEIREI_CHRISTOPHER_SCHOOL_URL, extract: extractSeireiChristopherSchool },
+  "J2-144": { url: GOMIHATTIN_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, GOMIHATTIN_URL, fetchedAt) },
+  "J2-145": { url: NAKAMURA_URL, extract: extractNakamura },
+  "J2-146": { url: SUYAMA_URL, extract: extractSuyama },
+  "J2-147": { url: JATOPIA_URL, extract: extractJatopia },
+  "J2-152": { url: WINDE_URL, extract: extractWinde },
+  "J2-162": { url: AMMIC_URL, extract: extractAmic },
+  "J2-163": { url: ENTSTORE_URL, extract: (html, sourceId, fetchedAt) => jsonLdJobsInHamamatsu(html, sourceId, ENTSTORE_URL, fetchedAt) },
+  "J2-164": { url: MIKKABI_URL, extract: extractMikkabi },
+  "J2-166": { url: RHYTHM_URL, extract: extractRhythm },
+  "J2-174": { url: SUZUKI_BUSINESS_URL, extract: extractSuzukiBusiness },
+  "J2-177": { url: NITTAI_URL, extract: extractNittai },
+  "J2-180": { url: ENTETSU_KENSETSU_URL, extract: extractEntetsuKensetsu },
 };
