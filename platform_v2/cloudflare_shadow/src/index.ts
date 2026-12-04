@@ -6216,6 +6216,11 @@ export const worker = {
         return hideCompatibleObservation(decodeURIComponent(hideObservationMatch[1]), request, env);
       }
 
+      const unhideObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/unhide$/);
+      if (request.method === "POST" && unhideObservationMatch?.[1]) {
+        return unhideCompatibleObservation(decodeURIComponent(unhideObservationMatch[1]), request, env);
+      }
+
       const observationPackageMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/package$/);
       if (request.method === "GET" && observationPackageMatch?.[1]) {
         return getObservationPackageNative(request, url, env, decodeURIComponent(observationPackageMatch[1]));
@@ -35562,6 +35567,58 @@ async function hideCompatibleObservation(observationId: string, request: Request
   });
 }
 
+async function applyEmergencyUnhide(observationId: string, env: Env): Promise<void> {
+  const observation = await env.OBS_DB.prepare(
+    "SELECT draft_id, owner_user_id, partition_month FROM observations WHERE observation_id = ?"
+  ).bind(observationId).first<{ draft_id: string; owner_user_id: string; partition_month: string | null }>();
+  if (!observation) {
+    throw new HttpError(404, `observation not found: ${observationId}`);
+  }
+  await env.OBS_DB.batch([
+    env.OBS_DB.prepare(
+      "UPDATE observations SET emergency_hidden = 0 WHERE observation_id = ?"
+    ).bind(observationId),
+    rollbackLedgerInsert(env, {
+      eventType: "observation.unhide",
+      targetId: observationId,
+      partitionMonth: observation.partition_month,
+      sourceEndpoint: "POST /api/v1/observations/:id/unhide",
+      payload: {
+        observationId,
+        ownerUserId: observation.owner_user_id,
+        emergencyHidden: false
+      },
+      replaySql: postgresObservationUnhideReplaySql(observationId)
+    })
+  ]);
+}
+
+async function unhideCompatibleObservation(observationId: string, request: Request, env: Env): Promise<Response> {
+  if (!isAppRuntime(env)) {
+    return json({ ok: false, error: "not_available" }, 404);
+  }
+  assertNonEmpty(observationId, "observationId");
+  const session = await readCompatibleSession(request, env);
+  if (!session) {
+    return json({ ok: false, error: "session_required" }, 401);
+  }
+  await assertObservationOwnedByUser(observationId, session.userId, env);
+  if (await hasExplicitlyWithdrawnNativeObservation(observationId, env)) {
+    return json({ ok: false, error: "observation_withdrawn" }, 409);
+  }
+  await applyEmergencyUnhide(observationId, env);
+  await refreshPublicReadmodel(observationId, env);
+  const publicRow = await env.OBS_DB.prepare(
+    "SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ? LIMIT 1"
+  ).bind(observationId).first<{ observation_id: string }>();
+  return json({
+    ok: true,
+    visitId: observationId,
+    hidden: false,
+    publicRestored: Boolean(publicRow)
+  });
+}
+
 async function cleanupStagingRecordFeedbackLoopSmoke(request: Request, env: Env): Promise<Response> {
   if (env.ENVIRONMENT !== "staging" && env.ENVIRONMENT !== "shadow") {
     return json({ ok: false, error: "not_available" }, 404, { "cache-control": "no-store" });
@@ -37887,6 +37944,10 @@ function postgresObservationReplaySql(
 
 function postgresObservationHideReplaySql(observationId: string): string {
   return `UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = ${sqlLiteral(observationId)};`;
+}
+
+function postgresObservationUnhideReplaySql(observationId: string): string {
+  return `UPDATE rollback_observations SET emergency_hidden = FALSE WHERE observation_id = ${sqlLiteral(observationId)};`;
 }
 
 function postgresAssetReplaySql(
