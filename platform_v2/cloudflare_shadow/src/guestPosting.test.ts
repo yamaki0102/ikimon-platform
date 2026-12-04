@@ -7,12 +7,17 @@ import type { Env } from "./core/env";
 import worker from "./index";
 import {
   GUEST_DESTINATION_DAILY_LIMIT,
+  GUEST_GLOBAL_ISSUE_HOURLY_LIMIT,
+  GUEST_ISSUE_WINDOW_MS,
   GUEST_PASS_COOKIE_NAME,
   GUEST_PASS_DAILY_LIMIT,
   GUEST_PASS_TTL_MS,
   GUEST_SOURCE_ISSUE_DAILY_LIMIT,
+  GUEST_SOURCE_ISSUE_HOURLY_LIMIT,
+  GuestIssueRateLimitError,
   commitGuestReservation,
   consumeGuestIssueSourceSlot,
+  extractGuestIssueSourceHash,
   guestAdmit,
   isGuestPostingEnabled,
   issueGuestPass,
@@ -256,4 +261,109 @@ test("admin guest pass revoke route enforces gates, revokes only active passes, 
   assert.deepEqual(await revoke(expired.passId, adminCookie), { status: 409, body: { ok: false, error: "pass_not_active", status: "expired" } });
   assert.equal(passRow(expired.passId).status, "active");
   assert.equal(audits(expired.passId).length, 0);
+});
+
+async function guestRateLimitFixture() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
+  const count = (table: string) => Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n);
+  const limitAudits = () => (sqlite.prepare(
+    "SELECT pass_id, actor_type, detail_json, created_at FROM guest_pass_audit_events WHERE event_type = 'pass_issue_rate_limited' ORDER BY rowid"
+  ).all() as Array<{ pass_id: string; actor_type: string; detail_json: string; created_at: number }>).map((row) => ({
+    ...row,
+    detail_json: JSON.parse(row.detail_json) as unknown,
+  }));
+  return { sqlite, db: sqliteObsDb(sqlite), count, limitAudits };
+}
+
+const rejectsWith = (code: string) => (error: unknown) => error instanceof GuestIssueRateLimitError && error.code === code;
+
+test("guest pass issuance is capped per source over a sliding hour and audited", async (t) => {
+  const { sqlite, db, count, limitAudits } = await guestRateLimitFixture();
+  t.after(() => sqlite.close());
+  assert.equal(GUEST_SOURCE_ISSUE_HOURLY_LIMIT, 60);
+
+  const t0 = Date.UTC(2026, 11, 5, 3, 0, 0);
+  const issue = (sourceHash: string, now: number) => issueGuestPass(db, {
+    destination: { kind: "event", id: "evt-1" }, sourceHash, now, hourlyLimits: {},
+  });
+
+  for (let i = 0; i < GUEST_SOURCE_ISSUE_HOURLY_LIMIT; i++) await issue("src-a", t0 + i);
+  assert.equal(count("guest_passes"), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+  assert.equal(limitAudits().length, 0);
+
+  const blockedAt = t0 + GUEST_ISSUE_WINDOW_MS - 1;
+  await assert.rejects(issue("src-a", blockedAt), rejectsWith("source_hourly_limit_exceeded"));
+  assert.equal(count("guest_passes"), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+  assert.equal(count("guest_pass_destinations"), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+  assert.deepEqual(limitAudits(), [{
+    pass_id: "unissued",
+    actor_type: "system",
+    detail_json: { reason: "source_hourly_limit_exceeded", limit: 60, sourceHash: "src-a", destination: "event:evt-1" },
+    created_at: blockedAt,
+  }]);
+
+  await issue("src-b", blockedAt);
+
+  await issue("src-a", t0 + GUEST_ISSUE_WINDOW_MS);
+  await assert.rejects(issue("src-a", t0 + GUEST_ISSUE_WINDOW_MS), rejectsWith("source_hourly_limit_exceeded"));
+});
+
+test("guest pass issuance is capped globally over a sliding hour, counting passes without a source hash", async (t) => {
+  const { sqlite, db, count, limitAudits } = await guestRateLimitFixture();
+  t.after(() => sqlite.close());
+  assert.equal(GUEST_GLOBAL_ISSUE_HOURLY_LIMIT, 600);
+
+  const t0 = Date.UTC(2026, 11, 5, 3, 0, 0);
+  for (let i = 0; i < GUEST_GLOBAL_ISSUE_HOURLY_LIMIT - 1; i++) await issueGuestPass(db, { now: t0 });
+  await issueGuestPass(db, { sourceHash: "src-a", now: t0, hourlyLimits: {} });
+  assert.equal(count("guest_passes"), GUEST_GLOBAL_ISSUE_HOURLY_LIMIT);
+
+  await assert.rejects(
+    issueGuestPass(db, { sourceHash: "src-new", now: t0 + 1, hourlyLimits: {} }),
+    rejectsWith("global_hourly_limit_exceeded")
+  );
+  await assert.rejects(issueGuestPass(db, { now: t0 + 1, hourlyLimits: {} }), rejectsWith("global_hourly_limit_exceeded"));
+  assert.equal(count("guest_passes"), GUEST_GLOBAL_ISSUE_HOURLY_LIMIT);
+  assert.deepEqual(limitAudits().map((row) => row.detail_json), [
+    { reason: "global_hourly_limit_exceeded", limit: 600, sourceHash: "src-new", destination: null },
+    { reason: "global_hourly_limit_exceeded", limit: 600, sourceHash: null, destination: null },
+  ]);
+
+  await issueGuestPass(db, { sourceHash: "src-new", now: t0 + GUEST_ISSUE_WINDOW_MS, hourlyLimits: {} });
+  assert.equal(count("guest_passes"), GUEST_GLOBAL_ISSUE_HOURLY_LIMIT + 1);
+});
+
+test("guest pass issue route returns 429 at the hourly source cap, releases the daily slot, and recovers after the window", async (t) => {
+  const { sqlite, db, count, limitAudits } = await guestRateLimitFixture();
+  t.after(() => sqlite.close());
+  const env = { OBS_DB: db, CORE_DB: db, GUEST_POSTING_ENABLED: "true" } as unknown as Env;
+  const t0 = Date.UTC(2026, 11, 5, 3, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now: t0 });
+
+  const request = (ip: string) => new Request("https://ikimon.life/api/v1/guest/pass/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", "cf-connecting-ip": ip },
+    body: "{}",
+  });
+  const sourceHash = await extractGuestIssueSourceHash(request("192.0.2.1"));
+  for (let i = 0; i < GUEST_SOURCE_ISSUE_HOURLY_LIMIT - 1; i++) await issueGuestPass(db, { sourceHash, now: t0 });
+
+  assert.equal((await worker.fetch(request("192.0.2.1"), env)).status, 201);
+
+  const blocked = await worker.fetch(request("192.0.2.1"), env);
+  assert.equal(blocked.status, 429);
+  assert.deepEqual(await blocked.json(), { ok: false, error: "source_hourly_limit_exceeded" });
+  assert.equal(blocked.headers.get("set-cookie"), null);
+  assert.equal(count("guest_passes"), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+  assert.equal(limitAudits().length, 1);
+  assert.equal((sqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'source_day' AND scope_key = ?"
+  ).get(sourceHash) as { count: number }).count, 1);
+
+  assert.equal((await worker.fetch(request("192.0.2.2"), env)).status, 201);
+
+  t.mock.timers.setTime(t0 + GUEST_ISSUE_WINDOW_MS);
+  assert.equal((await worker.fetch(request("192.0.2.1"), env)).status, 201);
 });
