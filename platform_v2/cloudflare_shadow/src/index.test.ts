@@ -1905,6 +1905,7 @@ class FakeD1 {
   trackPoints = new Map<string, TrackPointRow>();
   publicMapSnapshotRecords: PublicMapSnapshotRecordRow[] = [];
   publicMapSnapshotMeta: PublicMapSnapshotMetaRow | null = null;
+  sensitiveTaxa = new Map<string, string>();
   observationEventSessions = new Map<string, ObservationEventSessionTestRow>();
   observationEventParticipants = new Map<string, ObservationEventParticipantTestRow>();
   observationEventGuestMedia = new Map<string, ObservationEventGuestMediaTestRow>();
@@ -4106,6 +4107,12 @@ class FakeStatement {
     if (normalized.startsWith("UPDATE observations SET emergency_hidden = 1")) {
       const observation = requireRow(this.db.observations, string(v[0]));
       observation.emergency_hidden = 1;
+      return {};
+    }
+
+    if (normalized.startsWith("UPDATE observations SET emergency_hidden = 0")) {
+      const observation = requireRow(this.db.observations, string(v[0]));
+      observation.emergency_hidden = 0;
       return {};
     }
 
@@ -8437,12 +8444,20 @@ class FakeStatement {
       || normalized.startsWith("SELECT observation_id FROM record_observations WHERE record_id = ? AND lifecycle_status = 'active'")
       || normalized.startsWith("SELECT proposed_name, proposed_scientific_name, accepted_name FROM observation_identification_claims WHERE observation_id IN (")
       || normalized.startsWith("SELECT proposed_name, proposed_scientific_name FROM observation_ai_suggestions WHERE suggestion_status IN (")
-      || normalized.startsWith("SELECT name_key, tier, collection_risk FROM gbif_sensitive_taxa WHERE list_version = ?")
-      || normalized.startsWith("SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ?")
       || normalized.startsWith("SELECT scientific_name, vernacular_name, candidate_scientific_name, candidate_vernacular_name, ai_recommended_taxon_name FROM observation_ai_review_targets WHERE occurrence_id IN (?, ?)")
       || normalized.startsWith("SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?")
     ) {
       return { results: [] as T[] };
+    }
+
+    if (
+      normalized.startsWith("SELECT name_key, tier, collection_risk FROM gbif_sensitive_taxa WHERE list_version = ?")
+      || normalized.startsWith("SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ?")
+    ) {
+      const rows = v.slice(1).map(string)
+        .filter((key) => this.db.sensitiveTaxa.has(key))
+        .map((key) => ({ name_key: key, tier: this.db.sensitiveTaxa.get(key)!, collection_risk: 0 }));
+      return { results: rows as T[] };
     }
 
     if (normalized.startsWith("SELECT DISTINCT observation_id FROM asset_ledger WHERE observation_id IS NOT NULL AND mime LIKE 'image/%' AND processing_state = 'uploaded' AND exif_scrub_state = 'failed'")) {
@@ -16573,6 +16588,132 @@ test("production runtime enables app-compatible write routes while keeping shado
   assert.equal(hidePayload.ok, true);
   assert.equal(obs.observations.get("production-runtime-observation")?.emergency_hidden, 1);
   assert.equal(obs.rollbackLedger.size, 4);
+});
+
+async function setupUnhideFixture() {
+  const { env, obs } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production" };
+  const origin = "https://unhide.test";
+  const issue = async (userId: string) => {
+    const response = await worker.fetch(new Request(`${origin}/api/v1/auth/session/issue`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-ikimon-write-key": "write-key" },
+      body: JSON.stringify({ userId, displayName: userId, roleName: "Observer", ttlHours: 1 })
+    }), productionEnv);
+    assert.equal(response.status, 200, await response.text());
+    return response.headers.get("set-cookie") ?? "";
+  };
+  const ownerCookie = await issue("unhide-owner");
+  const create = async (observationId: string, vernacularName: string) => {
+    const response = await worker.fetch(new Request(`${origin}/api/v1/observations/upsert`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: ownerCookie },
+      body: JSON.stringify({
+        observationId,
+        userId: "unhide-owner",
+        observedAt: "2026-07-10T00:00:00.000Z",
+        latitude: 34.71234,
+        longitude: 137.81234,
+        visibility: "public",
+        note: "unhide fixture",
+        taxon: { vernacularName, rank: "species" }
+      })
+    }), productionEnv);
+    assert.ok(response.ok, await response.text());
+  };
+  const post = (observationId: string, action: "hide" | "unhide", cookie?: string) => worker.fetch(new Request(`${origin}/api/v1/observations/${observationId}/${action}`, {
+    method: "POST",
+    headers: cookie ? { cookie } : {}
+  }), productionEnv);
+  return { obs, issue, ownerCookie, create, post };
+}
+
+test("observation unhide restores the public readmodel and map snapshot row", async () => {
+  const { obs, ownerCookie, create, post } = await setupUnhideFixture();
+  await create("unhide-public", "unhide public plant");
+  assert.equal(obs.readmodel.has("unhide-public"), true);
+  assert.equal(obs.publicMapSnapshotRecords.some((row) => row.visit_id === "unhide-public"), true);
+
+  const hideResponse = await post("unhide-public", "hide", ownerCookie);
+  assert.equal(hideResponse.status, 200, await hideResponse.text());
+  assert.equal(obs.observations.get("unhide-public")?.emergency_hidden, 1);
+  assert.equal(obs.readmodel.has("unhide-public"), false);
+  assert.equal(obs.publicMapSnapshotRecords.some((row) => row.visit_id === "unhide-public"), false);
+
+  const ledgerBefore = obs.rollbackLedger.size;
+  const unhideResponse = await post("unhide-public", "unhide", ownerCookie);
+  const payload = await unhideResponse.json() as any;
+  assert.equal(unhideResponse.status, 200, JSON.stringify(payload));
+  assert.deepEqual(payload, { ok: true, visitId: "unhide-public", hidden: false, publicRestored: true });
+  assert.equal(obs.observations.get("unhide-public")?.emergency_hidden, 0);
+  assert.equal(obs.readmodel.has("unhide-public"), true);
+  assert.equal(obs.publicMapSnapshotRecords.some((row) => row.visit_id === "unhide-public"), true);
+  assert.equal(obs.rollbackLedger.size, ledgerBefore + 1);
+  const ledgerRow = [...obs.rollbackLedger.values()].find((row) => row.event_type === "observation.unhide");
+  assert.ok(ledgerRow);
+  assert.equal(ledgerRow.target_id, "unhide-public");
+  assert.match(ledgerRow.replay_sql, /SET emergency_hidden = FALSE WHERE observation_id = 'unhide-public'/);
+});
+
+test("observation unhide keeps safety-gate withheld records off the public side", async () => {
+  const { obs, ownerCookie, create, post } = await setupUnhideFixture();
+  await create("unhide-rare", "unhide rare bird");
+  assert.equal((await post("unhide-rare", "hide", ownerCookie)).status, 200);
+  obs.sensitiveTaxa.set("unhide rare bird", "withhold");
+
+  const response = await post("unhide-rare", "unhide", ownerCookie);
+  const payload = await response.json() as any;
+  assert.equal(response.status, 200, JSON.stringify(payload));
+  assert.equal(payload.hidden, false);
+  assert.equal(payload.publicRestored, false);
+  assert.equal(obs.observations.get("unhide-rare")?.emergency_hidden, 0);
+  assert.equal(obs.readmodel.has("unhide-rare"), false);
+  assert.equal(obs.publicMapSnapshotRecords.some((row) => row.visit_id === "unhide-rare"), false);
+});
+
+test("observation unhide requires the owner session", async () => {
+  const { obs, issue, ownerCookie, create, post } = await setupUnhideFixture();
+  await create("unhide-owned", "unhide owned plant");
+  assert.equal((await post("unhide-owned", "hide", ownerCookie)).status, 200);
+
+  const anonymous = await post("unhide-owned", "unhide");
+  assert.equal(anonymous.status, 401, await anonymous.text());
+  const otherCookie = await issue("unhide-other");
+  await assert.rejects(post("unhide-owned", "unhide", otherCookie), (error: any) => error?.status === 403);
+  assert.equal(obs.observations.get("unhide-owned")?.emergency_hidden, 1);
+  assert.equal(obs.readmodel.has("unhide-owned"), false);
+});
+
+test("observation unhide refuses withdrawn records without touching the flag", async () => {
+  const { obs, ownerCookie, create, post } = await setupUnhideFixture();
+  await create("unhide-withdrawn", "unhide withdrawn plant");
+  assert.equal((await post("unhide-withdrawn", "hide", ownerCookie)).status, 200);
+  const rights = obs.observationDataRights.get("unhide-withdrawn");
+  assert.ok(rights);
+  rights.withdrawal_status = "withdrawn";
+
+  const response = await post("unhide-withdrawn", "unhide", ownerCookie);
+  const payload = await response.json() as any;
+  assert.equal(response.status, 409, JSON.stringify(payload));
+  assert.equal(payload.error, "observation_withdrawn");
+  assert.equal(obs.observations.get("unhide-withdrawn")?.emergency_hidden, 1);
+  assert.equal(obs.readmodel.has("unhide-withdrawn"), false);
+});
+
+test("observation unhide on a visible record succeeds without changing state", async () => {
+  const { obs, ownerCookie, create, post } = await setupUnhideFixture();
+  await create("unhide-visible", "unhide visible plant");
+  const readmodelBefore = { ...obs.readmodel.get("unhide-visible") };
+  const snapshotCountBefore = obs.publicMapSnapshotRecords.filter((row) => row.visit_id === "unhide-visible").length;
+
+  const response = await post("unhide-visible", "unhide", ownerCookie);
+  const payload = await response.json() as any;
+  assert.equal(response.status, 200, JSON.stringify(payload));
+  assert.deepEqual(payload, { ok: true, visitId: "unhide-visible", hidden: false, publicRestored: true });
+  assert.equal(obs.observations.get("unhide-visible")?.emergency_hidden, 0);
+  assert.equal(obs.readmodel.get("unhide-visible")?.public_cell, readmodelBefore.public_cell);
+  assert.equal(obs.readmodel.get("unhide-visible")?.taxon_label, readmodelBefore.taxon_label);
+  assert.equal(obs.publicMapSnapshotRecords.filter((row) => row.visit_id === "unhide-visible").length, snapshotCountBefore);
 });
 
 test("production observation upsert cannot take over another user's observation or place memory", async () => {
