@@ -125,7 +125,6 @@ test("confirm never sets a check-in timestamp and preserves an actual check-in",
   assert.equal(row.checked_in_at, "2026-12-03 10:00:00");
 });
 
-<<<<<<< HEAD
 test("joined view offers cancel for a registered participant, and explains the checked-in state", async (t) => {
   const { sqlite, db } = setupDb(t);
   sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-1', 'evt-1', 'u-1', 'カワセミ太郎', 'registered')").run();
@@ -145,7 +144,8 @@ test("joined view offers cancel for a registered participant, and explains the c
   const confirm = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-2", displayName: "別の人", banned: false }, db);
   const confirmHtml = await confirm.text();
   assert.doesNotMatch(confirmHtml, /data-ev-cancel-open/);
-=======
+});
+
 test("cancel removes a registered row and allows confirming again", async (t) => {
   const { sqlite, db } = setupDb(t);
   const session = { userId: "u-1", displayName: "カワセミ太郎", banned: false };
@@ -203,5 +203,4 @@ test("cancel enforces 401 for missing or banned sessions and 404 for unknown eve
   assert.equal(missing.status, 404);
   assert.deepEqual(await missing.json(), { ok: false, error: "event_not_found" });
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 1);
->>>>>>> origin/main
 });
