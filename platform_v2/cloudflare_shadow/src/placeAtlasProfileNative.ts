@@ -625,7 +625,7 @@ async function loadExcludedPlaceMembershipRecordIds(
     const result = await db.prepare(
       `SELECT DISTINCT m.record_id
          FROM record_place_memberships m
-         JOIN production_import_visits v
+         LEFT JOIN production_import_visits v
            ON v.visit_id = m.record_id
          LEFT JOIN observation_data_rights rights
            ON rights.visit_id = v.visit_id
@@ -633,12 +633,17 @@ async function loadExcludedPlaceMembershipRecordIds(
           AND (
             m.removed_at IS NOT NULL
             OR m.reviewed_state = 'rejected'
-            OR COALESCE(v.public_visibility, 'private') <> 'public'
-            OR rights.visit_id IS NULL
-            OR rights.withdrawal_status <> 'active'
-            OR rights.record_consent NOT IN (
-              'public_summary',
-              'external_export'
+            OR (
+              v.visit_id IS NOT NULL
+              AND (
+                COALESCE(v.public_visibility, 'private') <> 'public'
+                OR rights.visit_id IS NULL
+                OR rights.withdrawal_status <> 'active'
+                OR rights.record_consent NOT IN (
+                  'public_summary',
+                  'external_export'
+                )
+              )
             )
           )
         ORDER BY m.record_id
