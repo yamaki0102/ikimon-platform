@@ -41092,11 +41092,11 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
       const rows = ownRows.results ?? [];
       for (const row of rows) {
         if (!row.observation_id) continue;
-        await applyEmergencyHide(row.observation_id, env).catch(() => {});
+        const hidden = await applyEmergencyHide(row.observation_id, env).then(() => true, () => false);
         await env.OBS_DB.prepare(
           "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id = ?"
         ).bind(row.observation_id).run().catch(() => {});
-        hiddenObservationCount += 1;
+        if (hidden) hiddenObservationCount += 1;
       }
       if (rows.length < ACCOUNT_WITHDRAW_PAGE_SIZE) break;
       cursor = rows[rows.length - 1]!.observation_id;
