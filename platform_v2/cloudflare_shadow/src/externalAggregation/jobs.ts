@@ -49,6 +49,7 @@ export const jobSourcedAt = (day: string) => `EXISTS (SELECT 1 FROM ext_item_sou
   AND (COALESCE(f.last_success_at,(SELECT MAX(r2.last_seen_at) FROM ext_source_records r2 WHERE r2.source_id=s.source_id)) IS NULL OR date(COALESCE(f.last_success_at,(SELECT MAX(r2.last_seen_at) FROM ext_source_records r2 WHERE r2.source_id=s.source_id)),'+9 hours')>=date(${day},'-7 days')))`;
 export const JOB_SOURCED = jobSourcedAt("?2");
 export const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
+export const JOB_GATE = `j.city_unit_id IS NOT NULL AND EXISTS (SELECT 1 FROM ext_orgs og WHERE og.org_id=j.org_id AND og.display_name IS NOT NULL AND og.display_name<>'')`;
 
 type RecordRow = {
   item_id: string;
@@ -137,7 +138,7 @@ const NO_FILTER: JobFilter = { kind: null, cat: null, q: null, ward: null };
 async function loadJobCatGroups(db: Db, scopeSql: string, scopeBind: string, day: string): Promise<JobCatGroup[]> {
   try {
     const rows = (await db.prepare(
-      `SELECT ${CAT_GROUP_SQL} AS grp, COUNT(*) AS n FROM ext_jobs j WHERE ${scopeSql} AND ${JOB_ACTIVE} AND ${JOB_SOURCED} GROUP BY grp HAVING grp NOT IN ('', 'job', 'ボランティア募集') AND n >= 3 ORDER BY n DESC, grp ASC LIMIT 12`,
+      `SELECT ${CAT_GROUP_SQL} AS grp, COUNT(*) AS n FROM ext_jobs j WHERE ${scopeSql} AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE} GROUP BY grp HAVING grp NOT IN ('', 'job', 'ボランティア募集') AND n >= 3 ORDER BY n DESC, grp ASC LIMIT 12`,
     ).bind(scopeBind, day).all<{ grp: string; n: number }>()).results ?? [];
     return rows.map((r) => ({ name: r.grp, count: Number(r.n) }));
   } catch {
@@ -161,7 +162,7 @@ function jobFilterParts(filter: JobFilter, groups: JobCatGroup[], firstBind: num
 async function loadJobWards(db: Db, cityCode: string, day: string): Promise<JobCatGroup[]> {
   try {
     const rows = (await db.prepare(
-      `SELECT w.name_ja AS grp, COUNT(*) AS n FROM ext_jobs j JOIN ext_places p ON p.place_id=j.place_id JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' WHERE j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} GROUP BY w.name_ja ORDER BY n DESC, w.name_ja ASC`,
+      `SELECT w.name_ja AS grp, COUNT(*) AS n FROM ext_jobs j JOIN ext_places p ON p.place_id=j.place_id JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' WHERE j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE} GROUP BY w.name_ja ORDER BY n DESC, w.name_ja ASC`,
     ).bind(cityCode, day).all<{ grp: string; n: number }>()).results ?? [];
     return rows.map((r) => ({ name: r.grp, count: Number(r.n) }));
   } catch {
@@ -178,7 +179,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
     const groups = filter ? await loadJobCatGroups(db, "j.city_unit_id=?1", city.code, day) : [];
     const wards = filter ? await loadJobWards(db, city.code, day) : [];
     const fp = filter ? jobFilterParts(filter, groups, 3, wards) : { sql: "", binds: [] as string[], applied: NO_FILTER };
-    const where = `j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}${fp.sql}`;
+    const where = `j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}${fp.sql}`;
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j LEFT JOIN ext_orgs o ON o.org_id=j.org_id LEFT JOIN ext_places p ON p.place_id=j.place_id LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' WHERE ${where}`).bind(city.code, day, ...fp.binds).first<{ n: number }>();
     const total = Number(totalRow?.n ?? 0);
     if (total <= 0) return filter ? { ...empty, groups, wards, applied: fp.applied } : empty;
@@ -236,7 +237,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
     const pref = await db.prepare("SELECT code FROM admin_units WHERE level='pref' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
     if (!pref) return empty;
     const day = jstDay(now);
-    const scopeWhere = `j.city_unit_id LIKE ?1 || '%' AND ${JOB_ACTIVE} AND ${JOB_SOURCED}`;
+    const scopeWhere = `j.city_unit_id LIKE ?1 || '%' AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}`;
     const groups = await loadJobCatGroups(db, "j.city_unit_id LIKE ?1 || '%'", pref.code, day);
     const fp = jobFilterParts({ ...(options.filter ?? NO_FILTER), ward: null }, groups, 3);
     const where = `${scopeWhere}${fp.sql}`;
@@ -318,7 +319,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
          LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
          LEFT JOIN ext_orgs o ON o.org_id=j.org_id
-        WHERE j.job_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}
+        WHERE j.job_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}
         LIMIT 1`,
     ).bind(id, jstDay(now)).first<DetailRow>();
     if (!row) return null;
