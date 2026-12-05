@@ -96,6 +96,7 @@ export function renderExtJobDetailPage(options: {
     ${sources}
     ${srcLine}
     <p class="jbd-note">${tr(L, "応募は元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not broker employment.")}</p>
+    <p class="jbd-note"><a href="${esc(`/${L}/jobs/about`)}">${tr(L, "募集の掲載について", "About these listings")}</a></p>
   </div>`;
 
   return shell({

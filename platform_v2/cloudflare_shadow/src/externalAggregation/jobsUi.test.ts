@@ -328,3 +328,21 @@ test("jobs list filters by kind, category group and keyword", async (t) => {
   const none = await list("?q=" + encodeURIComponent("存在しない言葉"));
   assert.match(none, /data-region-empty="filtered"/);
 });
+
+test("business information page states the accuracy measures, the complaint route and the ordering rule", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const res = await worker.fetch(new Request("https://zukan.earth/ja/jobs/about"), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-jobs-about="1"/);
+  assert.match(html, /的確な表示のためにしていること/);
+  assert.match(html, /苦情・訂正の申出/);
+  assert.match(html, /表示の順番/);
+  assert.match(html, /閲覧の履歴や個人の条件で並び順は変えません/);
+  const list = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"));
+  const listHtml = await list.text();
+  assert.match(listHtml, /href="\/ja\/jobs\/about"/);
+});
