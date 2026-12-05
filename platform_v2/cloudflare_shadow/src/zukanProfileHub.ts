@@ -28,6 +28,7 @@ export type ProfileHubData = {
   displayName: string;
   bio: string;
   recordCount: number;
+  publicRecordCount: number;
   savedPlaceCount: number;
   joinedEventCount: number;
   unreadCount: number;
@@ -41,8 +42,12 @@ export async function loadProfileHubData(
   session: { userId: string; displayName?: string | null }
 ): Promise<ProfileHubData> {
   const uid = session.userId;
-  const [recordCount, joined, saved, unread, bioRow, coreBio, recs] = await Promise.all([
+  const [recordCount, publicRecordCount, joined, saved, unread, bioRow, coreBio, recs] = await Promise.all([
     env.OBS_DB.prepare("SELECT COUNT(*) AS n FROM observations WHERE owner_user_id = ?").bind(uid).first<{ n: number }>().catch(() => null),
+    env.OBS_DB.prepare(
+      `SELECT COUNT(*) AS n FROM observations o WHERE o.owner_user_id = ? AND o.visibility = 'public' AND o.emergency_hidden = 0
+         AND NOT EXISTS (SELECT 1 FROM observation_data_rights rights WHERE rights.visit_id = o.observation_id AND rights.withdrawal_status IS NOT NULL AND rights.withdrawal_status <> 'active')`
+    ).bind(uid).first<{ n: number }>().catch(() => null),
     env.OBS_DB.prepare("SELECT COUNT(DISTINCT session_id) AS n FROM observation_event_participants WHERE user_id = ?").bind(uid).first<{ n: number }>().catch(() => null),
     env.CORE_DB.prepare("SELECT COUNT(*) AS n FROM user_saved_items WHERE user_id = ? AND state = 'saved' AND object_kind = 'place'").bind(uid).first<{ n: number }>().catch(() => null),
     env.CORE_DB.prepare("SELECT COUNT(*) AS n FROM alert_deliveries WHERE user_id = ? AND acknowledged_at IS NULL").bind(uid).first<{ n: number }>().catch(() => null),
@@ -64,6 +69,7 @@ export async function loadProfileHubData(
     displayName: (bioRow?.display_name || "").trim() || session.displayName || uid,
     bio: (bioRow?.bio || coreBio?.profile_bio || "").trim(),
     recordCount: num(recordCount),
+    publicRecordCount: num(publicRecordCount),
     savedPlaceCount: num(saved),
     joinedEventCount: num(joined),
     unreadCount: num(unread),
@@ -163,13 +169,16 @@ function esc1(name: string): string {
   return Array.from(name.trim())[0] ?? "自";
 }
 
-export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string; email: string | null; recordCount: number; flash: string | null }): string {
+export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string; email: string | null; recordCount: number; publicRecordCount?: number; flash: string | null }): string {
   const p = pfx(lang);
   const en = lang !== "ja";
   const t = (ja: string, e: string): string => (en ? e : ja);
   const plain = (href: string, title: string, meta: string) =>
     `<li><a class="zt-sp-row" href="${escapeHtml(href)}" style="min-height:64px"><span class="zt-sp-body"><strong>${escapeHtml(title)}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${CHEV}</a></li>`;
-  const wLines = en ? `If you delete your account, your ${opts.recordCount} ${opts.recordCount === 1 ? "record" : "records"} and your account will be removed entirely, including records published to the field guide. This cannot be undone.` : `退会すると、自分の記録${opts.recordCount}件とアカウントが全部消えます。図鑑に載せた記録も消えます。消したあとは、元に戻せません。`;
+  const pub = opts.publicRecordCount ?? 0;
+  const wLines = en
+    ? `If you delete your account, your ${opts.recordCount} ${opts.recordCount === 1 ? "record" : "records"}${pub > 0 ? ` (${pub} of them published)` : ""} and your account will be removed entirely, including records published to the field guide. This cannot be undone.`
+    : `退会すると、自分の記録${opts.recordCount}件${pub > 0 ? `（うち公開 ${pub}件）` : ""}とアカウントが全部消えます。図鑑に載せた記録も消えます。消したあとは、元に戻せません。`;
   const body = `<style>${ZUKAN_SUBPAGE_CSS}
 .zt-ps-id{display:flex;align-items:center;gap:16px;padding:8px 0 16px;border-bottom:1px solid #dde2dc}
 .zt-ps-av{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#143F2E;color:#fff;font-size:1.75rem;font-weight:700}
