@@ -80,7 +80,6 @@ import {
   handleOrganizerRemoveGuestObservation,
   handleSetGuestObservationShareScope,
 } from "./guestEventShare";
-import { handleEventPreAndPcRoute } from "./zukanEventPreAndPc";
 import {
   handleProfilePublicSettingsRoute,
   handlePublicUserProfileRoute,
@@ -5087,8 +5086,7 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventPreMatch?.[2]) {
         const viewLang = (eventPreMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (eventsV2On(env, session)) return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
-        return handleEventPreAndPcRoute(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB);
+        return handleEventsV2Detail(decodeURIComponent(eventPreMatch[2]), viewLang, session, env.OBS_DB, { coreDb: env.CORE_DB, env });
       }
 
       const eventSaveToPlaceMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/save-to-place$/);
@@ -5621,6 +5619,10 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && eventGalleryShareMatch?.[2] && eventGalleryShareMatch?.[3]) {
         const viewLang = (eventGalleryShareMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const view = eventGalleryShareMatch[3] as "gallery" | "share";
+        if (view === "gallery") {
+          const prefix = viewLang === "ja" ? "/ja" : `/${viewLang}`;
+          return new Response(null, { status: 302, headers: { location: `${prefix}/events/${eventGalleryShareMatch[2]}/preview`, "cache-control": "no-store" } });
+        }
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handleEventAlbumOrShareRoute(decodeURIComponent(eventGalleryShareMatch[2]), view, url.origin, viewLang, session, env.OBS_DB);
       }
