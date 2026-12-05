@@ -263,7 +263,7 @@ export function renderJobCard(lang: Lang, c: JobCard, hidden = false): string {
     c.employment_type,
     c.pay_text,
     c.deadline_at ? tr(lang, `締切 ${dayLabel(lang, c.deadline_at)}`, `Apply by ${dayLabel(lang, c.deadline_at)}`) : null,
-  ].filter((v): v is string => Boolean(v)).map((v) => `<span class="jb-f ev2-nw">${esc(v)}</span>`).join("");
+  ].filter((v): v is string => Boolean(v)).map((v) => `<span class="${[...v].length > 12 ? "jb-f" : "jb-f ev2-nw"}">${esc(v)}</span>`).join("");
   const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
   const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
   const n = c.source_names.length;
