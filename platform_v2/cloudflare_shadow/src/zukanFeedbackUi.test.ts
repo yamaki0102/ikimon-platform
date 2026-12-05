@@ -35,3 +35,12 @@ test("unit 2: the sheet carries the photo control, the 10MB note and the attach 
   assert.match(html, /\/attachment/);
   assert.match(html, /報告は送りました。写真は付けられませんでした。/);
 });
+
+test("the pill steps aside while scrolling down and returns on scroll up, at the top and near the bottom", () => {
+  const html = renderZukanFeedbackUi({ lang: "ja", authenticated: true });
+  assert.match(html, /\.zt-fb-pill\.is-away\{transform:translateY\(160%\);opacity:0;pointer-events:none\}/);
+  assert.match(html, /prefers-reduced-motion:reduce/);
+  assert.ok(html.includes('pill.classList.add("is-away")'));
+  assert.ok(html.includes('pill.classList.remove("is-away")'));
+  assert.ok(html.includes("nearBottom"));
+});

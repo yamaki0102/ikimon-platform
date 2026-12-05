@@ -329,3 +329,20 @@ test("detail accepts omitted 5th argument and deps object without regression", a
   assert.equal(withDeps.status, 200);
   assert.match(await withDeps.text(), /二つ目の朝市/);
 });
+
+test("upcoming detail shows the previous event's album row when the same host ran one at the same place", async (t) => {
+  const { db, coreDb, env } = fixture(t);
+  const html = await (await handleEventsV2Detail("up2", "ja", memberSession("u1"), db, coreDb, env)).text();
+  assert.match(html, /data-event-previous="1"/);
+  assert.match(html, /前回のアルバム/);
+  assert.match(html, /本日の観察会/);
+  assert.match(html, /写真 1枚/);
+  assert.match(html, /参加 1人/);
+  assert.ok(html.includes('href="/ja/events/td/album"'));
+
+  const noPrev = await (await handleEventsV2Detail("up1", "ja", null, db, coreDb, env)).text();
+  assert.doesNotMatch(noPrev, /data-event-previous="1"/);
+
+  const guest = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb, env)).text();
+  assert.doesNotMatch(guest, /data-event-previous="1"/);
+});

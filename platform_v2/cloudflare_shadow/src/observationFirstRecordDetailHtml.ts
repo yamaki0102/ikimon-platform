@@ -1790,7 +1790,7 @@ export function renderObservationFirstRecordDetailHtml(
   const inlineSaved = !detail.owner && !showSavedFab ? presentation.savedControlHtml ?? "" : "";
   const savedBlock = shareLink || inlineSaved ? `<div class="of-actions">${shareLink}${inlineSaved}</div>` : "";
   const detailLinks = presentation.detailLinks && detail.visibility === "public"
-    ? observationDetailLinks({ lang, speciesName: presentation.titleStatus === "proposed" || presentation.titleIsFallback ? null : confirmedSummaryName, ...presentation.detailLinks })
+    ? observationDetailLinks({ lang, speciesName: presentation.titleStatus === "proposed" || presentation.titleIsFallback ? null : confirmedSummaryName, recordClass: presentation.recordClass, ...presentation.detailLinks })
     : null;
   const linksBlock = detailLinks && (detailLinks.species || detailLinks.region || detailLinks.place)
     ? `<nav class="of-links" aria-label="${escapeHtml(copy.linksLabel)}">${detailLinks.species ? `<a href="${escapeHtml(detailLinks.species.href)}" data-of-link="species">${escapeHtml(copy.linkSpecies.replace("{name}", detailLinks.species.name))}</a>` : ""}${detailLinks.region ? `<a href="${escapeHtml(detailLinks.region.href)}" data-of-link="region">${escapeHtml(copy.linkRegion.replace("{area}", detailLinks.region.area))}</a>` : ""}${detailLinks.place ? `<a href="${escapeHtml(detailLinks.place.href)}" data-of-link="place">${escapeHtml(copy.linkPlace.replace("{place}", detailLinks.place.name))}</a>` : ""}</nav>`
