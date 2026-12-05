@@ -208,6 +208,13 @@ test("region link shows only when regionLink given", () => {
   assert.ok(emptyOn.includes(link.label));
 });
 
+test("region events link label follows the page language", () => {
+  const link = { href: "/ja/regions/%E6%B5%9C%E6%9D%BE", label: "浜松の地域ページ" };
+  const on = mainOf(render(profile(), { e2: true, regionLink: link }));
+  assert.ok(on.includes("この地域のイベント"));
+  assert.doesNotMatch(on, /Events in this region/);
+});
+
 test("owner line shows only when ownerRecords is given and links to the latest own observation", () => {
   const on = mainOf(render(profile(), { e2: true, ownerRecords: { count: 3, latestObservationId: "obs_mine" } }));
   assert.equal((on.match(/data-pe-own/g) ?? []).length, 1);
