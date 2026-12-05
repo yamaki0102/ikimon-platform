@@ -9,7 +9,7 @@ import {
 } from "./zukanTopPage";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
 
-export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked";
+export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked" | "unlinked";
 
 export type OrgLinkRequest = {
   id: string;
@@ -27,6 +27,7 @@ export type OrgLinkRequest = {
   receivedAt: string | null;
   decidedAt: string | null;
   linkedAt: string | null;
+  unlinkedAt: string | null;
 };
 
 export type AlbumShareRecord = {
@@ -335,6 +336,7 @@ export async function handleZukanOrgLinkRoute(
     "/library/link/request",
     "/library/link/request/cancel",
     "/library/link/request/connect",
+    "/library/link/request/unlink",
     "/library/link/album",
     "/library/link/album/revoke",
   ];
@@ -395,6 +397,7 @@ export async function handleZukanOrgLinkRoute(
       receivedAt: null,
       decidedAt: null,
       linkedAt: null,
+      unlinkedAt: null,
     };
     await putJson(env, requestKey(session.userId, created.id), created);
     return redirect(`${prefix}/library/link/request?id=${created.id}`, 303);
@@ -402,7 +405,7 @@ export async function handleZukanOrgLinkRoute(
 
   if (nativePathname === "/library/link/request" && !isPost) {
     const found = await loadRequest();
-    if (!found || found.userId !== session.userId || found.status === "cancelled") return redirect(`${prefix}/library`);
+    if (!found || found.userId !== session.userId || found.status === "cancelled" || found.status === "unlinked") return redirect(`${prefix}/library`);
     if (found.status === "pending") return html(renderOrgRequestPendingPage({ lang, request: found }), 200, headers);
     if (found.status === "declined") return html(renderOrgRequestDeclinedPage({ lang, request: found }), 200, headers);
     return html(renderOrgRequestApprovedPage({ lang, request: found, linked: found.status === "linked" }), 200, headers);
@@ -425,6 +428,14 @@ export async function handleZukanOrgLinkRoute(
       await putJson(env, requestKey(session.userId, found.id), { ...found, status: "linked", linkedAt: new Date().toISOString() });
     }
     return redirect(`${prefix}/library/link/request?id=${found.id}`, 303);
+  }
+
+  if (nativePathname === "/library/link/request/unlink" && isPost) {
+    const found = await loadRequest();
+    if (found && found.userId === session.userId && (found.status === "approved" || found.status === "linked")) {
+      await putJson(env, requestKey(session.userId, found.id), { ...found, status: "unlinked", unlinkedAt: new Date().toISOString() });
+    }
+    return redirect(`${prefix}/library`, 303);
   }
 
   if (nativePathname === "/library/link/album/revoke" && isPost) {
