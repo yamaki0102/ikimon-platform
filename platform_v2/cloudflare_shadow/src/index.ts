@@ -128,6 +128,7 @@ import {
   handleFieldNotebookObservationLinkRemove,
   handleFieldNotebookObservationLinksList,
   handleFieldNotebooksImport,
+  handleFieldNotebooksImportRevert,
   handleFieldNotebooksMineList,
   handleFieldNotebookUpdate,
   handleFieldNotebookWithdraw,
@@ -5371,6 +5372,14 @@ export const worker = {
         if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleFieldNotebooksImport(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
+      const notebookImportRevertMatch = url.pathname.match(/^\/api\/v1\/notebooks\/import\/([^/]+)\/revert$/);
+      if (request.method === "POST" && notebookImportRevertMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebooksImportRevert(request, session, env.OBS_DB, decodeURIComponent(notebookImportRevertMatch[1]));
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/notebooks/mine") {
