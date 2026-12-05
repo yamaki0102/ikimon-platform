@@ -7,7 +7,7 @@ import { extractHamamatsuOdpf } from "./extractHamamatsuOdpf";
 import { extractHamamatsuOdpfJobs, HAMAMATSU_JOBS_FALLBACK_URL } from "./extractHamamatsuOdpfJobs";
 import { ingestFacts } from "./ingest";
 import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderJobCard, renderRegionJobShelf } from "./jobs";
-import { JOB_DETAIL_CSS } from "./jobDetailPage";
+import { JOB_DETAIL_CSS, renderExtJobDetailPage } from "./jobDetailPage";
 import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact } from "./types";
@@ -342,9 +342,28 @@ test("jobs list is not served while the jobs switch is off", async (t) => {
   assert.doesNotMatch(html, /data-region-jobs-list="1"/);
 });
 
+test("volunteer openings are marked as such and never dressed as employment", () => {
+  const vol = renderJobCard("ja", { job_id: "jv", title: "海岸清掃の手伝い", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, category: "ボランティア募集", source_names: ["浜松市"], conflicts: [], href: "https://example.test/jv" });
+  assert.match(vol, /<p class="jb-kind">ボランティア募集<\/p>/);
+  const emp = renderJobCard("ja", { job_id: "je", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: "正職員", pay_text: null, deadline_at: null, category: "職員募集", source_names: ["浜松市"], conflicts: [], href: "https://example.test/je" });
+  assert.doesNotMatch(emp, /jb-kind/);
+});
+
+test("job detail carries the inquiry and correction route, and the volunteer badge", () => {
+  const base = { job_id: "xj_v1", title: "海岸清掃の手伝い", organizer_name: "浜松市", venue_name: null, ward_name: null, city_name: "浜松市", employment_type: null, pay_text: null, work_hours: null, deadline_at: null, sources: [{ source_id: "S1", source_name: "浜松市", url: "https://example.test/src", posted_at: null, last_seen_at: "2026-12-05T00:00:00+09:00", deadline_at: null, pay_text: null, employment_type: null, work_hours: null }] };
+  const vol = renderExtJobDetailPage({ authenticated: false, detail: { ...base, category: "ボランティア募集" }, area: "浜松市", lang: "ja" });
+  assert.match(vol, /jbd-badge">ボランティア募集</);
+  assert.match(vol, /条件の照会と、訂正・苦情の申出/);
+  assert.match(vol, /賃金・業務内容・住所・連絡先など、ここに出ていない条件は、出典元のページで確認できます/);
+  assert.match(vol, /掲載の停止の申出は、画面右下の「報告・要望」から/);
+  const emp = renderExtJobDetailPage({ authenticated: false, detail: { ...base, category: "職員募集" }, area: "浜松市", lang: "ja" });
+  assert.match(emp, /jbd-badge">外部の募集</);
+});
+
 test("job card shows when the opening was collected, next to its sources", () => {
   const card = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], last_seen_at: "2026-12-05T03:00:00+09:00", conflicts: [], href: "https://example.test/j9" });
   assert.match(card, /掲載元 1つ：<span class="ev2-nw">浜松市<\/span>　取得日：2026年12月5日/);
   const bare = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: null, place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j9" });
   assert.doesNotMatch(bare, /取得日/);
+
 });
