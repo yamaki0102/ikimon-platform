@@ -8,6 +8,8 @@ type Lang = "ja" | "en" | "es" | "pt-br";
 
 const JOBS_PAGE_CSS = `
 .rj-note{margin:16px 0 0;font-size:14px;color:#55615A}
+.rj-cities{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}
+.rj-city{display:inline-block;padding:7px 13px;border:1.5px solid #143F2E;border-radius:999px;color:#143F2E;font-weight:700;font-size:14px;text-decoration:none}
 `;
 
 export function renderRegionJobsPage(options: {
@@ -18,20 +20,35 @@ export function renderRegionJobsPage(options: {
   displayName?: string | null;
   cspNonce?: string | null;
   origin?: string;
+  scope?: "city" | "pref";
+  cities?: { name: string; href: string; count: number }[];
+  prefLink?: { href: string; label: string } | null;
 }): string {
   const { list, area } = options;
   const L = options.lang;
   const base = regionPath(L, area);
   const self = `${base}/jobs`;
+  const isPref = options.scope === "pref";
   const cards = list.items.map((c) => renderJobCard(L, c)).join("");
+  const cities = isPref && options.cities && options.cities.length
+    ? `<nav class="rj-cities">${options.cities.map((c) => `<a class="rj-city" href="${esc(c.href)}">${esc(c.name)}（${c.count}）</a>`).join("")}</nav>`
+    : "";
+  const backLink = isPref
+    ? `<a class="rs-all" data-region-jobs-back="1" href="${esc(`/${L}/regions`)}">${tr(L, "地域から探す", "Explore by region")}</a>`
+    : `<a class="rs-all" data-region-jobs-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>`;
+  const prefLink = !isPref && options.prefLink
+    ? `<a class="rs-all" data-region-jobs-pref="1" href="${esc(options.prefLink.href)}">${esc(options.prefLink.label)}</a>`
+    : "";
   const content = cards
     ? `<div data-region-jobs-list="1">${cards}</div>`
     : `<p class="rs-foot" data-region-empty="1">${tr(L, "この地域の募集はまだありません", "No openings in this area yet.")}</p>`;
   const body = `<div class="iv-col rs-col" data-region-jobs-page="${esc(area)}">
     ${headBar(base, L)}
     <h1 class="iv-title">${tr(L, `${area}の募集`, `Openings in ${area}`)}</h1>
-    <p class="iv-desc">${tr(L, `市や会社・団体が公開している募集 ${list.total}件。応募は元のページへ。`, `${list.total} openings published by the city and organizations. Apply on the original page.`)}</p>
-    <a class="rs-all" data-region-jobs-back="1" href="${esc(base)}">${tr(L, `${area}のページへ戻る`, `Back to ${area}`)}</a>
+    <p class="iv-desc">${isPref ? tr(L, `${area}の市や会社・団体が公開している募集 ${list.total}件。応募は元のページへ。`, `${list.total} openings published by cities and organizations in ${area}. Apply on the original page.`) : tr(L, `市や会社・団体が公開している募集 ${list.total}件。応募は元のページへ。`, `${list.total} openings published by the city and organizations. Apply on the original page.`)}</p>
+    ${backLink}
+    ${prefLink}
+    ${cities}
     ${content}
     <p class="rj-note">${tr(L, "応募は、それぞれの元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not act as a job placement intermediary.")}</p>
   </div>`;

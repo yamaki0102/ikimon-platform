@@ -165,6 +165,57 @@ export async function loadRegionJobList(db: Db, area: string, now: Date = new Da
   return loadJobs(db, area, now, options.hrefBase, JOB_LIST_LOAD);
 }
 
+export type PrefectureJobList = RegionJobShelf & { cities: { name: string; count: number }[] };
+
+type PrefRow = ShelfRow & { city_name: string | null };
+
+export async function loadPrefectureJobList(db: Db, area: string, now: Date = new Date(), options: { hrefFor: (cityName: string) => string }): Promise<PrefectureJobList> {
+  const empty: PrefectureJobList = { items: [], total: 0, cities: [] };
+  try {
+    const pref = await db.prepare("SELECT code FROM admin_units WHERE level='pref' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
+    if (!pref) return empty;
+    const day = jstDay(now);
+    const where = `j.city_unit_id LIKE ?1 || '%' AND ${JOB_ACTIVE} AND ${JOB_SOURCED}`;
+    const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j WHERE ${where}`).bind(pref.code, day).first<{ n: number }>();
+    const total = Number(totalRow?.n ?? 0);
+    const cityRows = (await db.prepare(
+      `SELECT a.name_ja AS name, COUNT(*) AS n FROM ext_jobs j JOIN admin_units a ON a.code=j.city_unit_id AND a.level='city' WHERE ${where} GROUP BY j.city_unit_id ORDER BY n DESC, a.name_ja ASC`,
+    ).bind(pref.code, day).all<{ name: string; n: number }>()).results ?? [];
+    const cities = cityRows.map((r) => ({ name: r.name, count: Number(r.n) }));
+    if (total <= 0) return { items: [], total: 0, cities };
+    const rows = (await db.prepare(
+      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name, c.name_ja AS city_name
+         FROM ext_jobs j
+         LEFT JOIN ext_places p ON p.place_id=j.place_id
+         LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
+         LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
+         LEFT JOIN ext_orgs o ON o.org_id=j.org_id
+        WHERE ${where}
+        ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?3`,
+    ).bind(pref.code, day, JOB_LIST_LOAD).all<PrefRow>()).results ?? [];
+    const refs = await loadRefs(db, rows.map((r) => r.job_id));
+    const items: JobCard[] = rows.map((r) => {
+      const list = refs.get(r.job_id) ?? [];
+      const cityName = r.city_name?.trim() || null;
+      return {
+        job_id: r.job_id,
+        title: r.title,
+        organizer_name: r.organizer_name?.trim() || null,
+        place_label: [cityName, r.ward_name?.trim() || null].filter(Boolean).join("・") || null,
+        employment_type: r.employment_type?.trim() || null,
+        pay_text: r.pay_text?.trim() || null,
+        deadline_at: r.deadline_at?.trim() || null,
+        source_names: [...new Set(list.map((x) => x.source_name))],
+        conflicts: jobConflicts(list),
+        href: cityName ? `${options.hrefFor(cityName)}/jobs/${encodeURIComponent(r.job_id)}` : "",
+      };
+    }).filter((c) => c.source_names.length > 0 && c.href !== "");
+    return { items, total: Math.max(total, items.length), cities };
+  } catch {
+    return empty;
+  }
+}
+
 export type ExtJobDetail = {
   job_id: string;
   title: string;

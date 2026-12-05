@@ -282,3 +282,22 @@ test("jobs list is not served while the jobs switch is off", async (t) => {
   const html = await res.text();
   assert.doesNotMatch(html, /data-region-jobs-list="1"/);
 });
+
+test("prefecture jobs page lists every opening in the prefecture and links down to the cities", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22','pref',NULL,'静岡県','t')").run();
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const res = await worker.fetch(new Request("https://zukan.earth/ja/regions/jp/shizuoka/jobs"), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-region-jobs-page="静岡県"/);
+  assert.match(html, /静岡県の募集/);
+  assert.match(html, /class="rj-city" href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs">浜松市（/);
+  for (const seed of SEEDS.filter((x) => x.id !== "xj_past")) assert.ok(html.includes(`data-job-id="${seed.id}"`), seed.id);
+  assert.ok(html.includes(`/regions/jp/shizuoka/hamamatsu/jobs/${SEEDS[0]!.id}`), "card links to the city detail path");
+  const city = await worker.fetch(new Request(REGION + "/jobs"), envFor(db, "all"));
+  const cityHtml = await city.text();
+  assert.match(cityHtml, /data-region-jobs-pref="1" href="[^"]*\/regions\/jp\/shizuoka\/jobs">静岡県の募集をすべて見る</);
+});
