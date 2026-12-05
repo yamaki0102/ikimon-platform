@@ -24811,7 +24811,7 @@ async function getSessionAwareProfileHtml(request: Request, url: URL, env: Env):
     let hubHtml: string;
     if (settings) {
       const authUser = await getAuthUserByUserId(env, session.userId).catch(() => null);
-      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, flash: url.searchParams.get("saved") });
+      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, publicRecordCount: hubData.publicRecordCount, flash: url.searchParams.get("saved") });
     } else {
       hubHtml = renderProfileHub(hubLang, hubData);
     }
