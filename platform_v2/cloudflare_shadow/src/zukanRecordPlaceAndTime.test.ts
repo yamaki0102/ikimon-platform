@@ -418,5 +418,6 @@ test("renderCloudflareRecordHtml includes C4-C6 place and datetime controls", ()
   assert.match(html, /data-record-place-time="c4-c5-c6"/);
   assert.match(html, /\/api\/v1\/record\/places\/nearby/);
   assert.match(html, /現在地から /);
+  assert.match(html, /記録 " \+ p\.recordCount \+ "件/);
   assert.match(html, /id="record-observed-at"/);
 });

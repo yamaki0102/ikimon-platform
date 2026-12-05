@@ -88,7 +88,7 @@ export const ZUKAN_RECORD_MEMO_ONLY_SCRIPT = `
       for (const p of places) {
         const li = document.createElement("li");
         const span = document.createElement("span");
-        span.textContent = p.name + (typeof p.distanceKm === "number" ? "（現在地から " + p.distanceKm + "km）" : "");
+        span.textContent = p.name + (typeof p.distanceKm === "number" || typeof p.recordCount === "number" ? "（" + (typeof p.distanceKm === "number" ? "現在地から " + p.distanceKm + "km" : "") + (typeof p.distanceKm === "number" && typeof p.recordCount === "number" ? " ・ " : "") + (typeof p.recordCount === "number" ? "記録 " + p.recordCount + "件" : "") + "）" : "");
         const b = document.createElement("button");
         b.type = "button"; b.className = "zt-mo-btn"; b.textContent = "選ぶ";
         b.addEventListener("click", () => { placeId = p.placeId; placeLabel.textContent = p.name; picker.hidden = true; });
