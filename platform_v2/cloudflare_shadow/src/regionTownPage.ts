@@ -204,11 +204,11 @@ async function loadTownJobShelf(db: Db, code: string, day: string, hrefBase: str
     const total = Number((await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j JOIN ext_places p ON p.place_id = j.place_id WHERE ${where}`).bind(code, day).first<{ n: number }>())?.n ?? 0);
     if (total <= 0) return empty;
     const rows = (await db.prepare(
-      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, o.display_name AS organizer_name
          FROM ext_jobs j JOIN ext_places p ON p.place_id = j.place_id LEFT JOIN ext_orgs o ON o.org_id = j.org_id
         WHERE ${where}
         ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?3`,
-    ).bind(code, day, JOB_SHELF_LOAD).all<{ job_id: string; title: string; employment_type: string | null; pay_text: string | null; deadline_at: string | null; place_name: string | null; organizer_name: string | null }>()).results ?? [];
+    ).bind(code, day, JOB_SHELF_LOAD).all<{ job_id: string; title: string; category: string | null; employment_type: string | null; pay_text: string | null; deadline_at: string | null; place_name: string | null; organizer_name: string | null }>()).results ?? [];
     const refs = await loadRefs(db, rows.map((r) => r.job_id));
     const items: JobCard[] = rows.map((r) => {
       const list = refs.get(r.job_id) ?? [];
@@ -220,7 +220,9 @@ async function loadTownJobShelf(db: Db, code: string, day: string, hrefBase: str
         employment_type: r.employment_type?.trim() || null,
         pay_text: r.pay_text?.trim() || null,
         deadline_at: r.deadline_at?.trim() || null,
+        category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
         conflicts: jobConflicts(list),
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
