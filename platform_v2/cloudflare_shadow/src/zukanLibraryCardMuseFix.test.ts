@@ -50,7 +50,7 @@ test("visit meta shows real place and time range; generic place is omitted", () 
 
 test("sort pills have no default link color and no purple", () => {
   const css = page([visit()]).split(String.fromCharCode(10)).filter((l) => l.includes(".zv2l-sort")).join(String.fromCharCode(10));
-  assert.ok(css.includes(".zv2l-sort a:visited") && !/purple|#(6|7|8|9)[0-9a-f]{0,2}[0-9a-f]{0,2}[0-9a-f]{0,2}.*(purple)/i.test(css));
+  assert.ok(css.includes(".zv2l-sort a:visited") && !/purple|#(6|7|8|9)[0-9a-f]{0,2}[0-9a-f]{0,2}[0-9a-f]{0,2}\b.*(purple)/i.test(css));
 });
 
 test("same-day same-place photos merge into one visit card", () => {
