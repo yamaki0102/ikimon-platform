@@ -1,4 +1,6 @@
+import type { Env } from "./core/env";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
+import { loadPlaceV4Counts } from "./placeDetailV4Data";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
 
 const escapeHtml = (value: string): string =>
@@ -22,6 +24,7 @@ export type NearbyPlaceItem = {
   name: string;
   localityLabel: string | null;
   distanceKm?: number;
+  recordCount?: number;
 };
 
 type ObsDbLike = {
@@ -68,7 +71,7 @@ function proposalKey(placeId: string): string {
 export async function loadNearbyPlacesForPlace(
   placeId: string,
   db: ObsDbLike
-): Promise<{ placeName: string; places: NearbyPlaceItem[] } | null> {
+): Promise<{ placeName: string; self: NearbyPlaceItem; places: NearbyPlaceItem[] } | null> {
   const target = await db
     .prepare("SELECT place_id, canonical_name, public_profile_status FROM places WHERE place_id = ?")
     .bind(placeId)
@@ -155,7 +158,25 @@ export async function loadNearbyPlacesForPlace(
     places.sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
   }
 
-  return { placeName: target.canonical_name, places: places.slice(0, 12) };
+  const top = places.slice(0, 12);
+  const self: NearbyPlaceItem = {
+    placeId: target.place_id,
+    name: target.canonical_name,
+    localityLabel: null,
+  };
+  const withCounts = await Promise.all(
+    [self, ...top].map(async (item) => {
+      try {
+        const counts = await loadPlaceV4Counts(db as unknown as Env["OBS_DB"], item.placeId);
+        if (counts) item.recordCount = counts.total;
+      } catch {
+        // A place without a readable count simply shows no count.
+      }
+      return item;
+    })
+  );
+
+  return { placeName: target.canonical_name, self: withCounts[0]!, places: withCounts.slice(1) };
 }
 
 export async function handlePlaceNearbyApi(placeId: string, db: ObsDbLike): Promise<Response> {
@@ -163,7 +184,7 @@ export async function handlePlaceNearbyApi(placeId: string, db: ObsDbLike): Prom
   if (!result) {
     return jsonResponse({ ok: false, error: "place_not_found" }, 404);
   }
-  return jsonResponse({ ok: true, placeId, places: result.places }, 200);
+  return jsonResponse({ ok: true, placeId, self: result.self, places: result.places }, 200);
 }
 
 export async function handleCreatePlaceProposal(
@@ -246,19 +267,24 @@ export async function handlePlaceProposeOrNearbyRoute(
       <style>${ZUKAN_SUBPAGE_CSS}</style>
       ${renderSubpageHeader({ title: isEn ? "Nearby places" : "近くの場所", backHref: `${prefix}/places/${encodedPlace}`, backLabel: isEn ? "Back to the place" : "場所に戻る" })}
       <p class="zt-sp-lead">${escapeHtml(data.placeName)}</p>
-      ${
+      <ul class="zt-sp-list">${renderSubpageRow({
+        href: `${prefix}/places/${encodedPlace}`,
+        title: data.self.name,
+        meta: [isEn ? "You are here" : "いまいる場所", data.self.recordCount !== undefined ? (isEn ? `${data.self.recordCount} records` : `記録 ${data.self.recordCount}件`) : ""].filter(Boolean).join(" ・ "),
+      })}${
         data.places.length > 0
-          ? `<ul class="zt-sp-list">${data.places
+          ? data.places
               .map((p) =>
                 renderSubpageRow({
                   href: `${prefix}/places/${encodeURIComponent(p.placeId)}`,
                   title: p.name,
-                  meta: [p.localityLabel ?? "", p.distanceKm !== undefined ? `${p.distanceKm}km` : ""].filter(Boolean).join(" ・ "),
+                  meta: [p.localityLabel ?? "", p.distanceKm !== undefined ? `${p.distanceKm}km` : "", p.recordCount !== undefined ? (isEn ? `${p.recordCount} records` : `記録 ${p.recordCount}件`) : ""].filter(Boolean).join(" ・ "),
                 })
               )
-              .join("")}</ul>`
-          : `<p class="zt-sp-empty">${isEn ? "No nearby places found." : "近くの場所が見つかりませんでした。"}</p>`
-      }
+              .join("")
+          : ""
+      }</ul>
+      ${data.places.length === 0 ? `<p class="zt-sp-empty">${isEn ? "No nearby places found." : "近くの場所が見つかりませんでした。"}</p>` : ""}
     </section>`;
 
     return new Response(
