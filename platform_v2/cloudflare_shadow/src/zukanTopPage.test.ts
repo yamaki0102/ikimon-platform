@@ -161,6 +161,19 @@ test("guest top v2 renders the reviewed structure with development frames, no pr
   assert.match(html, /1月20日（水）/);
   assert.doesNotMatch(html, /12月14日（日）|1月20日（火）/);
 
+  // 「今できること」6件（task_0a7e6d8b）: 1〜3件目はグリッド、4〜6件目は行
+  const nowSection = html.slice(html.indexOf('id="zg2-now"'), html.indexOf('id="zg2-future"'));
+  for (const heading of ["写真を撮って記録する", "場所の図鑑", "地図で場所を探す", "行事・観察会を探す", "地域の行事と募集を見る", "言葉で探す"]) {
+    assert.match(nowSection, new RegExp(heading));
+  }
+  for (const href of ['href="/ja/record"', 'href="/ja/map"', 'href="/ja/events"', 'href="/ja/regions/jp/shizuoka/hamamatsu"', 'href="/ja/regions/jp/shizuoka/hamamatsu/jobs"', 'href="/ja/search/explore"']) {
+    assert.ok(nowSection.includes(href), `now section links ${href}`);
+  }
+  assert.equal((nowSection.match(/class="zg2-now-item"/g) ?? []).length, 3);
+  assert.equal((nowSection.match(/class="zg2-now-row"/g) ?? []).length, 3);
+  assert.equal((nowSection.match(/写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。/g) ?? []).length, 1);
+  assert.doesNotMatch(nowSection, /ライブラリ|library/);
+
   assert.equal((html.match(/class="zg2-card"/g) ?? []).length, 3);
   assert.match(html, /お店・団体・学校の方へ/);
   assert.equal((html.match(/href="\/ja\/otayori\?from=%2Fja%2F"/g) ?? []).length, 2);
