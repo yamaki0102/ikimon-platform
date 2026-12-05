@@ -28713,6 +28713,122 @@ function recordProposalDeps(env: Env): ProposalDeps {
   };
 }
 
+type RecordMediaReplacementTarget = UploadedAssetRow & {
+  draft_id: string;
+  partition_month: string | null;
+  link_id: string;
+  observation_id: string;
+  role: string;
+  locator_kind: string;
+  locator_json: string;
+};
+
+async function discardReplacementMediaAsset(env: Env, input: { assetId: string; objectKey: string; derivedKey: string }): Promise<void> {
+  await env.OBS_DB.prepare("DELETE FROM asset_ledger WHERE asset_id = ?").bind(input.assetId).run().catch((error) => {
+    console.error("[record-media-replace] asset cleanup failed", error);
+  });
+  await Promise.all([
+    env.ASSET_BUCKET.delete(input.derivedKey),
+    env.ASSET_BUCKET.delete(input.objectKey)
+  ]).catch((error) => {
+    console.error("[record-media-replace] object cleanup failed", error);
+  });
+}
+
+async function replaceRecordObservationMedia(input: {
+  recordId: string;
+  ownerUserId: string;
+  mediaId: string;
+  photo: File;
+  operationId: string;
+  env: Env;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const { env, recordId, ownerUserId, mediaId, photo, operationId } = input;
+  const target = await env.OBS_DB.prepare(
+    `SELECT a.asset_id, a.object_key, a.sha256, a.mime, a.draft_id, o.partition_month,
+            rom.link_id, rom.observation_id, rom.role, rom.locator_kind, rom.locator_json
+       FROM asset_ledger a
+       JOIN observations o ON o.observation_id = a.observation_id
+       JOIN record_observation_media rom ON rom.media_id = a.asset_id AND rom.active = 1
+       JOIN record_observations ro ON ro.observation_id = rom.observation_id
+      WHERE a.asset_id = ? AND a.observation_id = ? AND a.owner_user_id = ?
+        AND a.mime LIKE 'image/%' AND ro.record_runtime = 'cloudflare_d1' AND ro.record_id = ?
+      ORDER BY rom.created_at, rom.link_id LIMIT 1`
+  ).bind(mediaId, recordId, ownerUserId, recordId).first<RecordMediaReplacementTarget>();
+  if (!target) return { ok: false, status: 400, error: "media_replacement_target_invalid" };
+  const sourceBytes = new Uint8Array(await photo.arrayBuffer());
+  const mime = (photo.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const cleanBytes = stripMediaLocationMetadata(sourceBytes, mime);
+  const body = new Uint8Array(cleanBytes).buffer;
+  if (body.byteLength === 0) return { ok: false, status: 415, error: "media_replacement_photo_invalid" };
+  if (body.byteLength > OBSERVATION_PHOTO_MAX_BYTES) return { ok: false, status: 413, error: "image_too_large" };
+  const validationError = validateObservationPhotoUpload(new Uint8Array(body), mime, photo.name || null);
+  if (validationError) return { ok: false, status: 415, error: validationError };
+  const sha256 = await sha256Hex(body);
+  const assetId = newId("asset_replace");
+  const objectKey = `original/v1-compat/${recordId}/${assetId}-${sanitizeFileName(photo.name || "photo.jpg")}`;
+  const derivedKey = `derived/${objectKey.replace(/^original\//, "")}/display.webp`;
+  const partitionMonth = target.partition_month ?? partitionMonthFromDate(new Date().toISOString());
+  await env.ASSET_BUCKET.put(objectKey, body, { httpMetadata: { contentType: mime } });
+  try {
+    await env.OBS_DB.prepare(
+      `INSERT INTO asset_ledger
+       (asset_id, draft_id, observation_id, owner_user_id, object_key, sha256, mime, bytes, visibility, processing_state, uploaded_at, partition_month)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', 'uploaded', CURRENT_TIMESTAMP, ?)`
+    ).bind(assetId, target.draft_id, recordId, ownerUserId, objectKey, sha256, mime, body.byteLength, partitionMonth).run();
+  } catch (error) {
+    console.error("[record-media-replace] asset reservation failed", error);
+    await env.ASSET_BUCKET.delete(objectKey).catch(() => undefined);
+    return { ok: false, status: 502, error: "media_replacement_failed" };
+  }
+  const prepared = await createRealPublicImageDerivative({ asset_id: assetId, object_key: objectKey, sha256, mime }, env).catch(() => false);
+  if (!prepared) {
+    await discardReplacementMediaAsset(env, { assetId, objectKey, derivedKey });
+    return { ok: false, status: 502, error: "media_replacement_failed" };
+  }
+  const order = await env.OBS_DB.prepare(
+    "SELECT position FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND asset_id = ?"
+  ).bind(recordId, target.asset_id).first<{ position: number }>();
+  const linkId = crypto.randomUUID();
+  const provenance = JSON.stringify({ source: "record_media_replacement", operationId, replacedAssetId: target.asset_id });
+  try {
+    await env.OBS_DB.batch([
+      env.OBS_DB.prepare(
+        `UPDATE record_observation_media SET active = 0, updated_at = CURRENT_TIMESTAMP
+          WHERE media_id = ? AND active = 1
+            AND observation_id IN (SELECT observation_id FROM record_observations WHERE record_runtime = 'cloudflare_d1' AND record_id = ?)`
+      ).bind(target.asset_id, recordId),
+      env.OBS_DB.prepare(
+        `INSERT INTO record_observation_media (
+           link_id, observation_id, media_source_runtime, media_id, role,
+           locator_kind, locator_json, origin, active, source_key,
+           provenance_json, created_at, updated_at
+         ) VALUES (?, ?, 'cloudflare_d1', ?, ?, ?, ?, 'owner', 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+      ).bind(linkId, target.observation_id, assetId, target.role, target.locator_kind, target.locator_json, `owner_replacement:${target.link_id}`, provenance),
+      env.OBS_DB.prepare(
+        "DELETE FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND asset_id = ?"
+      ).bind(recordId, target.asset_id),
+      env.OBS_DB.prepare(
+        `INSERT INTO record_media_order (record_runtime, record_id, asset_id, position)
+         VALUES ('cloudflare_d1', ?, ?, COALESCE(?, (SELECT COALESCE(MAX(position), -1) + 1 FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ?)))`
+      ).bind(recordId, assetId, typeof order?.position === "number" ? order.position : null, recordId),
+      env.OBS_DB.prepare(
+        `UPDATE record_reading_items SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
+          WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND anchor_asset_id = ? AND status = 'active'`
+      ).bind(recordId, target.asset_id),
+      env.OBS_DB.prepare("UPDATE asset_ledger SET processing_state = 'replaced' WHERE asset_id = ?").bind(target.asset_id)
+    ]);
+  } catch (error) {
+    console.error("[record-media-replace] link swap failed", error);
+    await discardReplacementMediaAsset(env, { assetId, objectKey, derivedKey });
+    return { ok: false, status: 502, error: "media_replacement_failed" };
+  }
+  await refreshPublicReadmodel(recordId, env).catch((error) => {
+    console.error("[record-media-replace] readmodel refresh failed", error);
+  });
+  return { ok: true };
+}
+
 async function handleObservationFirstRecordAction(recordId: string, request: Request, env: Env): Promise<Response> {
   if (!observationReadCutoverEnabled(env) || !observationDualWriteEnabled(env)) {
     return json({ ok: false, error: "observation_first_write_disabled" }, 503, { "cache-control": "no-store" });
@@ -28790,6 +28906,17 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       return json({ ok: false, error: "media_rotation_failed" }, 502, { "cache-control": "no-store" });
     }
     await refreshPublicReadmodel(recordId, env);
+    return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
+  }
+  if (action === "replace_media") {
+    if (!owner) return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
+    const mediaId = String(form.get("media_id") ?? "");
+    const photo = form.get("photo");
+    if (!(photo instanceof File) || !/^[A-Za-z0-9:_-]{1,220}$/u.test(mediaId)) {
+      return json({ ok: false, error: "media_replacement_input_invalid" }, 400, { "cache-control": "no-store" });
+    }
+    const replaced = await replaceRecordObservationMedia({ recordId, ownerUserId: session.userId, mediaId, photo, operationId, env });
+    if (!replaced.ok) return json({ ok: false, error: replaced.error }, replaced.status, { "cache-control": "no-store" });
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
   if (action === "add") {
