@@ -90,7 +90,7 @@ type Mail = { from: string; to: string; subject: string; text: string };
 
 function fixture(t: TestContext) {
   const core = new SqlDatabase("core", ["0001_core.sql", "0002_auth_session_contract.sql", "0003_auth_user_accounts.sql", "0008_auth_lifecycle_integrity.sql", "0021_municipal_mailbox_access.sql"]);
-  const obs = new SqlDatabase("observations", ["0001_observation_write_contract.sql", "0002_asset_observation_index.sql", "0004_public_derivative_gate.sql", "0076_biosecurity_selfservice.sql", "0077_biosecurity_photo_context.sql"]);
+  const obs = new SqlDatabase("observations", ["0001_observation_write_contract.sql", "0002_asset_observation_index.sql", "0004_public_derivative_gate.sql", "0017_public_map_snapshot_records.sql", "0047_place_memory_runtime.sql", "0068_universal_place_atlas.sql", "0076_biosecurity_selfservice.sql", "0077_biosecurity_photo_context.sql"]);
   const bucket = new MemoryBucket(); const mail: Mail[] = [];
   const env: BiosecurityEnv = {
     CORE_DB: core, OBS_DB: obs, ASSET_BUCKET: bucket, ENVIRONMENT: "shadow",
@@ -615,6 +615,27 @@ test("owner deletion revokes recipient access, removes private media, and is saf
   assert.deepEqual((await (await request(state, "/inbox", { cookie: staff.cookie })).json() as { items: unknown[] }).items, []);
   const events = state.obs.native.prepare("SELECT event_type,version FROM biosecurity_share_events WHERE share_id = ? ORDER BY version").all(shared.shareId) as { event_type: string; version: number }[];
   assert.deepEqual(events.map(row => ({ ...row })), [{ event_type: "consented", version: 1 }, { event_type: "withdrawn", version: 2 }]);
+});
+
+test("deleting a published guest record removes its public read model, map snapshot row and place candidates and recounts the snapshot meta", async t => {
+  const state = fixture(t); const guest = await newGuest(state);
+  const record = await capture(state, guest.owner, "public-cleanup"); const other = await capture(state, guest.owner, "public-cleanup-other");
+  for (const id of [record.id, other.id]) {
+    state.obs.native.prepare("INSERT INTO readmodel_public_observations (observation_id,public_cell,observed_at,taxon_label,asset_count) VALUES (?,?,?,?,1)").run(id, "cell", "2026-01-01T00:00:00.000Z", "taxon");
+    state.obs.native.prepare("INSERT INTO public_map_snapshot_records_v1 (snapshot_key,occurrence_id,visit_id,observed_at,observed_year,taxon_group,display_name,cell_1000,cell_3000,cell_10000) VALUES ('public-map:v1:global',?,?,?,2026,'other','taxon','cell','cell','cell')").run("occ:" + id + ":0", id, "2026-01-01T00:00:00.000Z");
+    state.obs.native.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,reviewed_state,calculation_version) VALUES (?,?,?,'contained','candidate','readmodel_refresh','unreviewed','refresh-derive-v1')").run("m-" + id, id, "place-1");
+  }
+  state.obs.native.prepare("INSERT INTO record_place_memberships (membership_id,record_id,place_id,membership_type,membership_state,derivation_source,reviewed_state,calculation_version) VALUES (?,?,?,'contained','confirmed','readmodel_refresh','approved','refresh-derive-v1')").run("m-reviewed", record.id, "place-2");
+  const response = await request(state, `/records/${record.id}`, { method: "DELETE", cookie: guest.cookie });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(count(state.obs, "observations"), 1);
+  assert.equal(state.obs.native.prepare("SELECT COUNT(*) AS n FROM readmodel_public_observations WHERE observation_id = ?").get(record.id)!.n, 0);
+  assert.equal(state.obs.native.prepare("SELECT COUNT(*) AS n FROM public_map_snapshot_records_v1 WHERE occurrence_id = ?").get("occ:" + record.id + ":0")!.n, 0);
+  const memberships = state.obs.native.prepare("SELECT membership_id,removed_at FROM record_place_memberships ORDER BY membership_id").all() as { membership_id: string; removed_at: string | null }[];
+  assert.deepEqual(memberships.map(row => [row.membership_id, row.removed_at !== null]), [["m-" + other.id, false], ["m-" + record.id, true], ["m-reviewed", false]].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+  assert.equal(count(state.obs, "readmodel_public_observations"), 1); assert.equal(state.obs.native.prepare("SELECT COUNT(*) AS n FROM public_map_snapshot_records_v1").get()!.n, 1);
+  const meta = state.obs.native.prepare("SELECT public_record_count,source_sample_size,refreshed_by FROM public_map_snapshot_meta WHERE snapshot_key = 'public-map:v1:global'").get() as { public_record_count: number; source_sample_size: number; refreshed_by: string };
+  assert.deepEqual({ ...meta }, { public_record_count: 1, source_sample_size: 1, refreshed_by: "biosecurity_delete" });
 });
 
 test("manual deletion retries a failed R2 delete or unknown committed D1 result without duplicate storage credit", async t => {
