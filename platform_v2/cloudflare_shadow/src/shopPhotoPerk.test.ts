@@ -5,7 +5,14 @@ import test from "node:test";
 import type { Env } from "./core/env";
 import { SESSION_COOKIE_NAME, type SessionSnapshot } from "./core/shared";
 import { sha256Hex, textToArrayBuffer } from "./core/http";
-import { GUEST_PASS_COOKIE_NAME } from "./guestPosting";
+import {
+  extractGuestIssueSourceHash,
+  GUEST_PASS_COOKIE_NAME,
+  GUEST_SOURCE_ISSUE_DAILY_LIMIT,
+  GUEST_SOURCE_ISSUE_HOURLY_LIMIT,
+  issueGuestPass,
+  utcDayString,
+} from "./guestPosting";
 import { renderGlobalPlaceDetailPage } from "./placeDetailPage";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import * as shopPerkFlagMeta from "./flags/SHOP_PHOTO_PERK_ENABLED";
@@ -611,4 +618,86 @@ test("full QR guest -> inspection gate -> ticket clock/redeem once -> place page
   assert.equal(metrics.redemptionCount, 1);
   assert.equal(metrics.rejectionRate, 0.5);
   assert.equal(metrics.oneTapSaveRate, 1);
+});
+
+async function shopPassIssueFixture(t: test.TestContext) {
+  const { env, obsSqlite } = await setupEnv(t, "true");
+  const now = Date.UTC(2026, 11, 5, 3, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  obsSqlite.prepare(
+    "INSERT INTO shop_perk_configs (place_id, shop_name, perk_text, active, updated_by_user_id, created_at, updated_at) VALUES ('plc_shop_1', '浜名湖カフェ', '100円引き', 1, 'user_steward_1', ?, ?)"
+  ).run(new Date(now).toISOString(), new Date(now).toISOString());
+  const request = (ip: string) => new Request("https://zukan.earth/api/v1/shops/plc_shop_1/pass/issue", {
+    method: "POST",
+    headers: { origin: "https://zukan.earth", "cf-connecting-ip": ip },
+  });
+  const issue = async (ip: string) => {
+    const req = request(ip);
+    const res = await handleShopPhotoPerkRequest(req, new URL(req.url), env, null);
+    assert.ok(res);
+    return res;
+  };
+  const sourceHashOf = (ip: string) => extractGuestIssueSourceHash(request(ip));
+  const passCount = () => Number((obsSqlite.prepare("SELECT COUNT(*) AS n FROM guest_passes").get() as { n: number }).n);
+  const dailyCount = (sourceHash: string) => (obsSqlite.prepare(
+    "SELECT count FROM guest_admit_counters WHERE scope_kind = 'source_day' AND scope_key = ? AND day = ?"
+  ).get(sourceHash, utcDayString(Date.now())) as { count: number } | undefined)?.count ?? 0;
+  return { env, obsSqlite, now, issue, sourceHashOf, passCount, dailyCount };
+}
+
+test("shop pass issue returns 429 beyond the daily source cap without adding a pass or affecting other sources", async (t) => {
+  const { obsSqlite, issue, sourceHashOf, passCount, dailyCount } = await shopPassIssueFixture(t);
+  const sourceHash = await sourceHashOf("192.0.2.1");
+  obsSqlite.prepare(
+    "INSERT INTO guest_admit_counters (scope_kind, scope_key, day, count) VALUES ('source_day', ?, ?, ?)"
+  ).run(sourceHash, utcDayString(Date.now()), GUEST_SOURCE_ISSUE_DAILY_LIMIT - 1);
+
+  assert.equal((await issue("192.0.2.1")).status, 201);
+  const blocked = await issue("192.0.2.1");
+  assert.equal(blocked.status, 429);
+  assert.deepEqual(await blocked.json(), { ok: false, error: "source_daily_limit_exceeded" });
+  assert.equal(blocked.headers.get("set-cookie"), null);
+  assert.equal(passCount(), 1);
+  assert.equal(dailyCount(sourceHash), GUEST_SOURCE_ISSUE_DAILY_LIMIT);
+
+  assert.equal((await issue("192.0.2.2")).status, 201);
+  assert.equal(passCount(), 2);
+});
+
+test("shop pass issue returns 429 at the hourly source cap, releases the daily slot, and recovers after the window", async (t) => {
+  const { env, obsSqlite, now, issue, sourceHashOf, passCount, dailyCount } = await shopPassIssueFixture(t);
+  const sourceHash = await sourceHashOf("192.0.2.1");
+  for (let i = 0; i < GUEST_SOURCE_ISSUE_HOURLY_LIMIT - 1; i++) await issueGuestPass(env.OBS_DB, { sourceHash, now });
+
+  assert.equal((await issue("192.0.2.1")).status, 201);
+  assert.equal(Number((obsSqlite.prepare(
+    "SELECT COUNT(*) AS n FROM guest_passes WHERE issue_source_hash = ?"
+  ).get(sourceHash) as { n: number }).n), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+
+  const blocked = await issue("192.0.2.1");
+  assert.equal(blocked.status, 429);
+  assert.deepEqual(await blocked.json(), { ok: false, error: "source_hourly_limit_exceeded" });
+  assert.equal(blocked.headers.get("set-cookie"), null);
+  assert.equal(passCount(), GUEST_SOURCE_ISSUE_HOURLY_LIMIT);
+  assert.equal(dailyCount(sourceHash), 1);
+
+  assert.equal((await issue("192.0.2.2")).status, 201);
+
+  t.mock.timers.setTime(now + 60 * 60 * 1000);
+  obsSqlite.prepare(
+    "UPDATE guest_admit_counters SET count = ? WHERE scope_kind = 'source_day' AND scope_key = ?"
+  ).run(GUEST_SOURCE_ISSUE_DAILY_LIMIT - 1, sourceHash);
+  assert.equal((await issue("192.0.2.1")).status, 201);
+  assert.equal(dailyCount(sourceHash), GUEST_SOURCE_ISSUE_DAILY_LIMIT);
+});
+
+test("shop pass issue keeps returning 404 for an inactive shop after consuming the source slot", async (t) => {
+  const { obsSqlite, issue, sourceHashOf, passCount, dailyCount } = await shopPassIssueFixture(t);
+  obsSqlite.prepare("UPDATE shop_perk_configs SET active = 0 WHERE place_id = 'plc_shop_1'").run();
+
+  const res = await issue("192.0.2.1");
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { ok: false, error: "shop_perk_inactive" });
+  assert.equal(passCount(), 0);
+  assert.equal(dailyCount(await sourceHashOf("192.0.2.1")), 1);
 });

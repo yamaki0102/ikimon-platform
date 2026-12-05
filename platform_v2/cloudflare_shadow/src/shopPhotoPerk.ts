@@ -18,8 +18,12 @@ import {
 } from "./core/shared";
 import {
   buildGuestPassCookieHeader,
+  consumeGuestIssueSourceSlot,
+  extractGuestIssueSourceHash,
   findActiveGuestPass,
+  GuestIssueRateLimitError,
   issueGuestPass,
+  releaseGuestIssueSourceSlot,
 } from "./guestPosting";
 import { prototypeEnabledForViewer } from "./prototype-flags";
 import { inspectPublicDerivativeMetadata } from "./publicDerivativeMetadata";
@@ -658,11 +662,26 @@ export async function handleShopPhotoPerkRequest(
   if (apiMatch && apiMatch[2] === "pass/issue" && request.method === "POST") {
     const sameOriginErr = assertSameOriginRequest(request);
     if (sameOriginErr) return sameOriginErr;
+    const now = Date.now();
+    const sourceHash = await extractGuestIssueSourceHash(request);
+    const sourceAdmitted = await consumeGuestIssueSourceSlot(env.OBS_DB, sourceHash, { now });
+    if (!sourceAdmitted) {
+      return json({ ok: false, error: "source_daily_limit_exceeded" }, 429, { "cache-control": "no-store" });
+    }
     const shop = await loadShopPlace(env.OBS_DB, placeId);
     if (!shop || shop.config?.active !== 1) {
       return json({ ok: false, error: "shop_perk_inactive" }, 404, { "cache-control": "no-store" });
     }
-    const issued = await issueGuestPass(env.OBS_DB, { destination: { kind: "place", id: placeId } });
+    let issued: { passId: string; rawToken: string; expiresAt: number };
+    try {
+      issued = await issueGuestPass(env.OBS_DB, { destination: { kind: "place", id: placeId }, sourceHash, now, hourlyLimits: {} });
+    } catch (error) {
+      await releaseGuestIssueSourceSlot(env.OBS_DB, sourceHash, now).catch(() => undefined);
+      if (error instanceof GuestIssueRateLimitError) {
+        return json({ ok: false, error: error.code }, 429, { "cache-control": "no-store" });
+      }
+      throw error;
+    }
     return json(
       { ok: true, passId: issued.passId, placeId },
       201,
