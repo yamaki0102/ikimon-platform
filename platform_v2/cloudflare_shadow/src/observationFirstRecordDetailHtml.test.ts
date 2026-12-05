@@ -1773,6 +1773,25 @@ test("owner gets a per-photo rotate control in settings; guests do not", () => {
   assert.doesNotMatch(guest, /value="rotate_media"|<form class="of-rotate-row"/);
 });
 
+test("owner gets a per-photo replace control with the no-undo note; guests do not", () => {
+  const photos = [
+    { mediaId: "asset-a", mediaKind: "photo" as const, url: "https://media.example/a.jpg" },
+    { mediaId: "asset-b", mediaKind: "photo" as const, url: "https://media.example/b.jpg" },
+  ];
+  const owner = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, { lang: "ja", title: "庭", observedLabel: "2026年7月28日", note: null, media: photos, actionNonce: "nonce-replace" });
+  const forms = owner.match(/<form class="of-replace-row"[\s\S]*?<\/form>/g) ?? [];
+  assert.equal(forms.length, 2);
+  assert.match(forms[0]!, /enctype="multipart\/form-data"/);
+  assert.match(forms[0]!, /name="action" value="replace_media"/);
+  assert.match(forms[0]!, /name="media_id" value="asset-a"/);
+  assert.match(forms[0]!, /<input type="file" name="photo" accept="image\/\*" required/);
+  assert.match(forms[0]!, /写真を変える<\/button>/);
+  assert.match(forms[1]!, /name="media_id" value="asset-b"/);
+  assert.match(owner, /写真を変えると、前の写真には戻せません。/);
+  const guest = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { lang: "ja", title: "庭", observedLabel: "2026年7月28日", note: null, media: photos, actionNonce: "nonce-replace" });
+  assert.doesNotMatch(guest, /value="replace_media"|<form class="of-replace-row"/);
+});
+
 test("record with only a stored name still lists it under 見つかったもの with its status; AI sentence stays omitted without slots", () => {
   const bare = { ...detail, owner: false, observations: [] as ObservationFirstRecordDetail["observations"] };
   const base = { lang: "ja" as const, note: null, media: [], actionNonce: "nonce-found", observedLabel: "2026年7月28日（火）09:00", title: "カタバミ属" };
