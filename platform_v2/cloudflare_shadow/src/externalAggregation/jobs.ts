@@ -233,22 +233,23 @@ export function conflictText(lang: Lang, c: JobConflict): string {
 }
 
 export const JOB_CSS = `
-.jb-note{margin:2px 0 0;font-size:14px;line-height:1.65;color:#55615A}
+.jb-note{margin:2px 0 0;font-size:14.5px;line-height:1.65;color:#55615A}
 .jb-card{position:relative;margin-top:12px;padding:14px 16px;color:#17211B;background:#F7F7F3;border:1.5px solid #55615A;border-radius:14px}
 .jb-card[hidden]{display:none}
-.jb-ti{margin:0;font-size:17.5px;font-weight:800;line-height:1.45;overflow-wrap:break-word}
+.jb-ti{margin:0;font-size:19px;font-weight:800;line-height:1.5;overflow-wrap:break-word}
 .jb-link{color:#17211B;text-decoration:none}
 .jb-link::after{content:"";position:absolute;inset:0;border-radius:14px}
 .ev2-nw{white-space:nowrap}
-.jb-org{margin:2px 0 0;font-size:14.5px;font-weight:700;color:#55615A}
+.jb-org{margin:2px 0 0;font-size:15.5px;font-weight:700;color:#55615A}
 .jb-facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-.jb-f{display:inline-block;padding:2px 9px;font-size:13px;font-weight:700;color:#17211B;border:1.5px solid #55615A;border-radius:7px}
+.jb-f{display:inline-block;padding:2px 9px;font-size:14px;font-weight:700;color:#17211B;border:1.5px solid #55615A;border-radius:7px}
 .jb-diff{margin:9px 0 0;padding-left:10px;font-size:13.5px;font-weight:800;color:#17211B;border-left:4px solid #143F2E}
-.jb-srcs{margin:8px 0 0;padding-top:8px;font-size:13px;font-weight:600;color:#55615A;border-top:1px solid #55615A}
+.jb-srcs{margin:8px 0 0;padding-top:8px;font-size:14px;font-weight:700;color:#55615A;border-top:1px solid #55615A}
 .jb-more{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:0 16px;font:inherit;font-size:15.5px;font-weight:800;color:#143F2E;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:14px;cursor:pointer}
 .jb-more[hidden]{display:none}
 .jb-all{display:inline-block;margin-top:14px;font-size:15px;font-weight:700;color:#143F2E}
-.jb-foot{margin:16px 0 0;font-size:13.5px;color:#55615A}
+.jb-foot{margin:16px 0 0;font-size:14px;color:#55615A}
+.jb-srcs .ev2-nw{white-space:normal}
 `;
 
 export const JOB_SHELF_SCRIPT = `(function(){

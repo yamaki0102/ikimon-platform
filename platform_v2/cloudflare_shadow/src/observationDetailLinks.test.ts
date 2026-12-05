@@ -68,3 +68,21 @@ test("species link appears for a confirmed accepted name and is absent for coars
   assert.match(ok, /href="\/en\/species\/%E3%82%AB%E3%83%AF%E3%83%85%E3%82%B6%E3%82%AF%E3%83%A9" data-of-link="species"/);
   assert.doesNotMatch(render("en", { detailLinks: links, title: "チョウ" }, withName("チョウ")), /data-of-link="species"/);
 });
+
+test("region link is suppressed when the record is classified as a non-living subject", () => {
+  for (const recordClass of ["object", "document", "person", "food"]) {
+    assert.equal(observationDetailLinks({ lang: "ja", areaLabel: "静岡県浜松市", regionOn: true, recordClass }).region, null, recordClass);
+  }
+  for (const recordClass of ["organism", "mixed", "environment", "unknown", null, undefined]) {
+    assert.ok(observationDetailLinks({ lang: "ja", areaLabel: "静岡県浜松市", regionOn: true, recordClass }).region, String(recordClass));
+  }
+});
+
+test("rendered detail drops the region link for an object record but keeps it for an organism record", () => {
+  const links = { speciesOn: false, regionOn: true, areaLabel: "静岡県浜松市", place: null };
+  const objectHtml = render("ja", { detailLinks: links, recordClass: "object" });
+  assert.doesNotMatch(objectHtml, /data-of-link="region"/);
+  const organismHtml = render("ja", { detailLinks: links, recordClass: "organism" });
+  assert.match(organismHtml, /data-of-link="region"/);
+  assert.match(organismHtml, /浜松市の生きもの/);
+});

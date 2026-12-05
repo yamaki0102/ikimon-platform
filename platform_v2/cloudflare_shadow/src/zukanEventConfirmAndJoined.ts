@@ -43,6 +43,13 @@ export async function handleEventConfirmOrJoinedRoute(
       .then((row) => row?.status ?? null)
       .catch(() => null);
   }
+  if (view === "joined" && participationStatus !== "registered" && participationStatus !== "checked_in") {
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${prefix}/events/${encodedEvent}/confirm`, "cache-control": "no-store" },
+    });
+  }
+
   const cancelBlock = participationStatus === "checked_in"
     ? `<p class="ze-note">${isEn ? "You have checked in, so participation can no longer be cancelled." : "チェックイン済みのため、参加の取り消しはできません。"}</p>`
     : participationStatus === "registered"
@@ -138,7 +145,18 @@ export async function handleEventConfirmOrJoinedRoute(
         shareHref: `${prefix}/events/${encodedEvent}/share`,
         shareLabel: isEn ? "Share" : "共有する",
       })}
-      <p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${isEn ? "You have joined this event." : "参加の確認が完了しました。"}</p>
+      <p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${participationStatus === "checked_in" ? (isEn ? "You have checked in." : "チェックイン済みです。") : (isEn ? "You are joining this event." : "参加予定です。")}</p>
+      ${(() => {
+        const facts: Array<[string, string | null]> = [
+          [isEn ? "Date" : "日時", timing.whenLabel],
+          [isEn ? "Place" : "場所", event.placeLabel],
+          [isEn ? "What to bring" : "持ち物", event.bring],
+        ];
+        const rows = facts.filter((entry): entry is [string, string] => Boolean(entry[1]));
+        return rows.length
+          ? `<dl class="ze-facts" data-ev-facts>${rows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>`
+          : "";
+      })()}
       ${cancelBlock}
       <p class="ze-note">${isEn ? "Shared field name" : "主催者に伝わる名前"}: <strong>${escapeHtml(fieldName)}</strong></p>
       <p class="ze-note">${isEn ? "We will remind you the day before. On the day, add photos from the event page." : "近づいたら、前日にお知らせします。当日はこの画面から写真を加えられます。"}</p>
