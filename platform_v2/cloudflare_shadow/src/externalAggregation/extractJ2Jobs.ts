@@ -786,6 +786,56 @@ async function extractEntetsuKensetsu(html: string, sourceId: string, fetchedAt:
   return facts;
 }
 
+const YAMAHA_URL = "https://yamaha-recruiting.snar.jp/index.aspx";
+
+const fnv1a = (text: string): string => {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+};
+
+function yamahaGuidelineValues(guidelines: string): Record<string, string[]> {
+  const values: Record<string, string[]> = {};
+  const sectionRe = /<dt\b[^>]*>([\s\S]*?)<\/dt>([\s\S]*?)(?=<dt\b|$)/gi;
+  for (let m = sectionRe.exec(guidelines); m; m = sectionRe.exec(guidelines)) {
+    const label = stripTags(m[1]!);
+    const ddRe = /<dd\b[^>]*>([\s\S]*?)<\/dd>/gi;
+    for (let d = ddRe.exec(m[2]!); d; d = ddRe.exec(m[2]!)) {
+      const value = stripTags(d[1]!);
+      if (value) (values[label] ??= []).push(value);
+    }
+  }
+  return values;
+}
+
+async function extractYamaha(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const cards = html.split(/<div\b[^>]*\sid\s*=\s*["']rpt_GroupItem_customBg_[^"']*["'][^>]*>/i).slice(1);
+  for (const card of cards) {
+    const title = textOf(card, /<h3\b[^>]*class\s*=\s*["'][^"']*tit[^"']*["'][^>]*>[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i);
+    const guidelines = /<dl\b[^>]*class\s*=\s*["'][^"']*guidelines[^"']*["'][^>]*>([\s\S]*?)<\/dl>/i.exec(card)?.[1];
+    if (!title || !guidelines) continue;
+    const values = yamahaGuidelineValues(guidelines);
+    const category = values["職種"]?.[0] ?? null;
+    const locations = values["勤務地"] ?? [];
+    const locationText = locations.join(" ");
+    if (!locationText.includes("浜松市")) continue;
+    const venueAddress = locations.find(location => location.includes("浜松市")) ?? locationText;
+    const key = `${title}\n${category ?? ""}\n${locationText}`.replace(/\s+/g, " ").trim();
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: `snar_${fnv1a(key)}`, url: YAMAHA_URL, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: "ヤマハ株式会社", venue_address: venueAddress, lat: null, lng: null,
+      organizer_name: "ヤマハ株式会社", category, employment_type: null,
+      apply_deadline: null, pay_text: null, work_hours: null, apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 const jsonLdJobsInHamamatsu = async (html: string, sourceId: string, pageUrl: string, fetchedAt: string): Promise<ExtractedFact[]> =>
   (await extractJsonLd(html, sourceId, pageUrl, fetchedAt)).filter(f => f.kind === "job" && (f.venue_address ?? "").includes("浜松市"));
 
@@ -832,6 +882,7 @@ export type J2Extractor = (body: string, sourceId: string, fetchedAt: string) =>
 
 export const J2_SOURCE_ADAPTERS: Record<string, { url: string; extract: J2Extractor }> = {
   "J2-01": { url: SUZUKI_URL, extract: extractSuzuki },
+  "J2-02": { url: YAMAHA_URL, extract: extractYamaha },
   "J2-03": { url: PHOTONICS_URL, extract: extractPhotonics },
   "J2-04": { url: SEIREI_HAMAMATSU_URL, extract: extractSeireiHamamatsu },
   "J2-05": { url: HMEDC_URL, extract: extractHmedc },

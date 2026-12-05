@@ -12,7 +12,7 @@ import { resolveVenue } from "./venueResolve";
 
 const fx = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const T0 = "2026-12-02T00:00:00.000Z";
-const REGISTERED = ["J2-01", "J2-03", "J2-04", "J2-05", "J2-07", "J2-08", "J2-09", "J2-10", "J2-13", "J2-14", "J2-15", "J2-16", "J2-102", "J2-112", "J2-117", "J2-122", "J2-148", "J2-123", "J2-156", "J2-185"];
+const REGISTERED = ["J2-01", "J2-02", "J2-03", "J2-04", "J2-05", "J2-07", "J2-08", "J2-09", "J2-10", "J2-13", "J2-14", "J2-15", "J2-16", "J2-102", "J2-112", "J2-117", "J2-122", "J2-148", "J2-123", "J2-156", "J2-185"];
 const run = (id: string, file: string, html = fx(file)) => J2_SOURCE_ADAPTERS[id]!.extract(html, id, T0);
 
 test("J2 adapters are registered with their source URLs", () => {
@@ -493,6 +493,52 @@ test("migration 0117 seeds the batch3 sources enabled with their adapter URLs", 
     assert.ok(String(row!.name).length > 0, id);
     assert.ok(String(row!.operator).length > 0, id);
   }
+});
+
+const YAMAHA_HTML = `
+<div id="rpt_GroupItem_customBg_0" class="greyBg">
+<div class="inner clearfix">
+<h3 class="tit">
+    <a id="rpt_GroupItem_lkb_Title_0" href="javascript:__doPostBack(&#39;rpt_GroupItem$ctl00$lkb_Title&#39;,&#39;&#39;)">ヤマハグローバルウェブプラットフォームの開発推進エンジニア</a></h3>
+<dl class="guidelines clearfix">
+<dt>職種</dt><dd class="non-displayPc"><dd>マーケティング・セールス ＞デジタルプラットフォーム</dd>
+<dt>勤務地</dt><dd class="non-displayPc"><dd>静岡県 ＞浜松市（本社地区）</dd><dd>神奈川県 ＞横浜市（みなとみらい）</dd>
+</dl>
+</div>
+</div>
+
+<div id="rpt_GroupItem_customBg_1" class="whiteBg">
+<div class="inner clearfix">
+<h3 class="tit">
+    <a id="rpt_GroupItem_lkb_Title_1" href="javascript:__doPostBack(&#39;rpt_GroupItem$ctl01$lkb_Title&#39;,&#39;&#39;)">横浜拠点のセールスエンジニア</a></h3>
+<dl class="guidelines clearfix">
+<dt>職種</dt><dd class="non-displayPc"><dd>営業 ＞法人営業</dd>
+<dt>勤務地</dt><dd class="non-displayPc"><dd>神奈川県 ＞横浜市（みなとみらい）</dd>
+</dl>
+</div>
+</div>`;
+
+test("Yamaha sonar list keeps only the card whose work location includes Hamamatsu", async () => {
+  const facts = await run("J2-02", "", YAMAHA_HTML);
+  assert.equal(facts.length, 1);
+  const job = facts[0]!;
+  assert.equal(job.kind, "job");
+  assert.equal(job.title, "ヤマハグローバルウェブプラットフォームの開発推進エンジニア");
+  assert.equal(job.category, "マーケティング・セールス ＞デジタルプラットフォーム");
+  assert.equal(job.venue_address, "静岡県 ＞浜松市（本社地区）");
+  assert.equal(job.url, "https://yamaha-recruiting.snar.jp/index.aspx");
+  assert.ok(job.external_ref.startsWith("snar_"));
+  assert.equal(job.apply_deadline, null);
+  assert.equal(job.ends_at, null);
+  assert.equal(job.organizer_name, "ヤマハ株式会社");
+  assert.equal(job.venue_name, "ヤマハ株式会社");
+  assert.equal(job.pay_text, null);
+  assert.equal(job.work_hours, null);
+  assert.equal(job.apply_required, true);
+});
+
+test("Yamaha sonar list without cards yields no jobs", async () => {
+  assert.deepEqual(await run("J2-02", "", "<html><body></body></html>"), []);
 });
 
 const KAWAI_HTML = `<!DOCTYPE html><html><body>
