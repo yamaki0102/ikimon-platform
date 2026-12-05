@@ -5,7 +5,7 @@ import type { Env } from "./core/env";
 import { handleEventAlbumOrShareRoute } from "./zukanEventAlbumAndShare";
 import { handleEventConfirmOrJoinedRoute } from "./zukanEventConfirmAndJoined";
 import { handleEventDayAlbumTakeRoute } from "./zukanEventDayAlbumTake";
-import { handleEventPreAndPcRoute } from "./zukanEventPreAndPc";
+import { handleEventsV2Detail } from "./zukanEventsV2";
 import { handleEventDetailsRoute, handleNearbyEventsPageRoute } from "./zukanEventsNearbyAndDetails";
 import { eventTiming } from "./zukanEventUi";
 
@@ -57,12 +57,13 @@ function prodDb(t: test.TestContext, startedAt: string) {
 
 test("event pages render on the production table shape (no place_id column)", async (t) => {
   const db = prodDb(t, "2099-12-13T08:00:00+09:00");
-  const pre = await (await handleEventPreAndPcRoute("evt-1", "ja", null, db)).text();
-  assert.match(pre, /次回 12月13日（日）/);
-  assert.match(pre, /参加予定 2人/);
-  assert.match(pre, /href="\/ja\/events\/evt-1\/confirm"/);
+  const pre = await (await handleEventsV2Detail("evt-1", "ja", null, db)).text();
+  assert.match(pre, /みなと通り 朝市/);
+  assert.match(pre, /参加を受け付けています/);
+  assert.match(pre, /2人が参加します/);
+  assert.match(pre, /href="\/ja\/login\?redirect=%2Fja%2Fevents%2Fevt-1%2Fconfirm"/);
   assert.match(pre, />参加する</);
-  assert.match(pre, /8:00〜/);
+  assert.match(pre, /12月13日/);
 
   for (const view of ["day", "album", "take"] as const) {
     const res = await handleEventDayAlbumTakeRoute("evt-1", view, "ja", null, db);
@@ -125,7 +126,7 @@ test("event page reads place, host and summary from config_json", async (t) => {
       return stmt;
     },
   } as unknown as Env["OBS_DB"];
-  const html = await (await handleEventPreAndPcRoute("evt-1", "ja", null, patched)).text();
+  const html = await (await handleEventsV2Detail("evt-1", "ja", null, patched as never)).text();
   assert.match(html, /みなと通り商店会/);
   assert.match(html, /地元の野菜や花が並ぶ朝市です。/);
 });
