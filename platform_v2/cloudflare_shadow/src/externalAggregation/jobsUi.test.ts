@@ -342,6 +342,25 @@ test("jobs list is not served while the jobs switch is off", async (t) => {
   assert.doesNotMatch(html, /data-region-jobs-list="1"/);
 });
 
+test("prefecture jobs page lists every opening in the prefecture and links down to the cities", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22','pref',NULL,'静岡県','t')").run();
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const res = await worker.fetch(new Request("https://zukan.earth/ja/regions/jp/shizuoka/jobs"), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-region-jobs-page="静岡県"/);
+  assert.match(html, /静岡県の募集/);
+  assert.match(html, /class="rj-city" href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs">浜松市（/);
+  for (const seed of SEEDS.filter((x) => x.id !== "xj_past")) assert.ok(html.includes(`data-job-id="${seed.id}"`), seed.id);
+  assert.ok(html.includes(`/regions/jp/shizuoka/hamamatsu/jobs/${SEEDS[0]!.id}`), "card links to the city detail path");
+  const city = await worker.fetch(new Request(REGION + "/jobs"), envFor(db, "all"));
+  const cityHtml = await city.text();
+  assert.match(cityHtml, /data-region-jobs-pref="1" href="[^"]*\/regions\/jp\/shizuoka\/jobs">静岡県の募集をすべて見る</);
+});
+
 test("volunteer openings are marked as such and never dressed as employment", () => {
   const vol = renderJobCard("ja", { job_id: "jv", title: "海岸清掃の手伝い", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, category: "ボランティア募集", source_names: ["浜松市"], conflicts: [], href: "https://example.test/jv" });
   assert.match(vol, /<p class="jb-kind">ボランティア募集<\/p>/);
@@ -365,5 +384,6 @@ test("job card shows when the opening was collected, next to its sources", () =>
   assert.match(card, /掲載元 1つ：<span class="ev2-nw">浜松市<\/span>　取得日：2026年12月5日/);
   const bare = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: null, place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j9" });
   assert.doesNotMatch(bare, /取得日/);
+
 
 });
