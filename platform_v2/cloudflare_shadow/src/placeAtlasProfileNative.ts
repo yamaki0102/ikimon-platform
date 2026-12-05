@@ -7,6 +7,11 @@ import {
 } from "../../src/services/placeAtlasContract";
 import { publicMediaNotWithheldSql, publicReadmodelGateSql } from "./publicSafetyGate";
 import {
+  isWeakTaxonLabel,
+  NEUTRAL_TAXON_FALLBACK_JA,
+  resolveTaxonNamesForObservations,
+} from "./taxonNameResolver";
+import {
   buildPublicCellGeometry,
   parsePublicCellId,
 } from "../../src/services/publicLocation";
@@ -921,6 +926,37 @@ function safeSnapshotPhoto(row: PublicSnapshotRow, photos: Map<string, string>):
   return photos.get(row.visit_id) ?? photos.get(row.occurrence_id) ?? null;
 }
 
+async function withResolvedNames(
+  db: PlaceAtlasD1Database,
+  records: PlaceAtlasSourceRecord[],
+): Promise<PlaceAtlasSourceRecord[]> {
+  const targets = records.filter(
+    (record) =>
+      record.identificationStatus === "awaiting_identification" ||
+      isWeakTaxonLabel(record.displayName) ||
+      record.displayName === NEUTRAL_TAXON_FALLBACK_JA,
+  );
+  if (targets.length === 0) return records;
+  const resolved = await resolveTaxonNamesForObservations(
+    db as never,
+    targets.map((record) => ({ observationId: record.recordId })),
+  ).catch(() => null);
+  if (!resolved) return records;
+  return records.map((record) => {
+    const result = resolved.get(record.recordId);
+    if (!result) return record;
+    const originalWasRealName =
+      !isWeakTaxonLabel(record.displayName) && record.displayName !== NEUTRAL_TAXON_FALLBACK_JA;
+    if (result.displayName === NEUTRAL_TAXON_FALLBACK_JA && originalWasRealName) return record;
+    const fromAiCandidate = result.isAwaitingId && result.displayName !== NEUTRAL_TAXON_FALLBACK_JA;
+    return {
+      ...record,
+      displayName: result.displayName,
+      identificationStatus: fromAiCandidate ? "ai_candidate" : record.identificationStatus,
+    };
+  });
+}
+
 function sourceRecords(
   rows: PublicSnapshotRow[],
   photos: Map<string, string>,
@@ -1619,7 +1655,7 @@ async function buildRecordsForGeometry(
     loadAcceptedRecordThemes(input.db, photoIds),
   ]);
   return {
-    records: sourceRecords(scoped, photos, themes),
+    records: await withResolvedNames(input.db, sourceRecords(scoped, photos, themes)),
     complete: snapshot.complete &&
       membership.complete &&
       excludedMemberships.complete &&
@@ -1657,7 +1693,7 @@ async function buildRecordsForRadius(
     loadPhotoUrls(input.db, recordIds),
     loadAcceptedRecordThemes(input.db, recordIds),
   ]);
-  return { records: sourceRecords(scoped, photos, themes), complete: snapshot.complete };
+  return { records: await withResolvedNames(input.db, sourceRecords(scoped, photos, themes)), complete: snapshot.complete };
 }
 
 async function buildRecordsForCell(
@@ -1678,7 +1714,7 @@ async function buildRecordsForCells(
     loadAcceptedRecordThemes(input.db, recordIds),
   ]);
   return {
-    records: sourceRecords(snapshot.rows, photos, themes),
+    records: await withResolvedNames(input.db, sourceRecords(snapshot.rows, photos, themes)),
     complete: snapshot.complete,
   };
 }
