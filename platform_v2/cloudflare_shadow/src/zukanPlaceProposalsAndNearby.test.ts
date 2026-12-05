@@ -264,3 +264,60 @@ test("nearby without a target center keeps the incoming order and first 12", asy
   );
   assert.ok(result.places.every((place) => place.distanceKm === undefined));
 });
+
+test("E10 nearby list leads with the place itself and shows record counts only when the count is known", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, locality_label TEXT, public_profile_status TEXT NOT NULL, superseded_by_place_id TEXT);
+    CREATE TABLE place_boundaries (place_id TEXT, bbox_west REAL, bbox_east REAL, bbox_south REAL, bbox_north REAL, is_primary INTEGER, valid_to TEXT, superseded_by_boundary_id TEXT, boundary_geojson TEXT);
+    CREATE TABLE record_place_memberships (record_id TEXT, place_id TEXT, public_precision TEXT, membership_state TEXT, removed_at TEXT);
+    CREATE TABLE production_import_visits (visit_id TEXT PRIMARY KEY, observed_at TEXT, public_visibility TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
+  `);
+  const insPlace = sqlite.prepare("INSERT INTO places VALUES (?,?,?,?,NULL)");
+  insPlace.run("place_target", "佐鳴湖公園", "浜松市", "published");
+  insPlace.run("place_other", "弁天島海浜公園", "浜松市", "published");
+  const insBbox = sqlite.prepare("INSERT INTO place_boundaries VALUES (?,?,?,?,?,1,NULL,NULL,NULL)");
+  insBbox.run("place_target", 137.68, 137.70, 34.70, 34.72);
+  insBbox.run("place_other", 137.60, 137.62, 34.68, 34.70);
+  for (const n of [1, 2, 3]) {
+    sqlite.prepare("INSERT INTO record_place_memberships VALUES (?,?,?,?,NULL)").run(`rec${n}`, "place_other", "place", "confirmed");
+    sqlite.prepare("INSERT INTO production_import_visits VALUES (?,?,?)").run(`rec${n}`, `2026-11-0${n}T00:00:00Z`, "public");
+    sqlite.prepare("INSERT INTO observation_data_rights VALUES (?,?,?)").run(`rec${n}`, "active", "public_summary");
+  }
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async first<T>() { return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+        async run() { sqlite.prepare(query).run(...(values as never[])); return { success: true }; },
+      };
+      return stmt;
+    },
+  };
+
+  const data = await loadNearbyPlacesForPlace("place_target", db as never);
+  assert.ok(data);
+  assert.equal(data.self.placeId, "place_target");
+  assert.equal(data.self.recordCount, undefined);
+  assert.equal(data.places.length, 1);
+  assert.equal(data.places[0]?.recordCount, 3);
+
+  const apiRes = await handlePlaceNearbyApi("place_target", db as never);
+  const apiBody = (await apiRes.json()) as { self?: { placeId?: string }; places?: Array<{ recordCount?: number }> };
+  assert.equal(apiBody.self?.placeId, "place_target");
+  assert.equal(apiBody.places?.[0]?.recordCount, 3);
+
+  const pageRes = await handlePlaceProposeOrNearbyRoute("place_target", "nearby", "ja", null, db as never);
+  const html = await pageRes.text();
+  assert.match(html, /いまいる場所/);
+  assert.match(html, /記録 3件/);
+  assert.doesNotMatch(html, /記録 0件/);
+  const selfAt = html.indexOf("いまいる場所");
+  const otherAt = html.indexOf("弁天島海浜公園");
+  assert.ok(selfAt >= 0 && otherAt > selfAt);
+});

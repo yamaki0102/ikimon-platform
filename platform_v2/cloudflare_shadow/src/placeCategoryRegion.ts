@@ -176,23 +176,29 @@ export const PLACE_CATEGORY_CSS = `
 .pc-cat .pc-ct{margin-top:6px;font-size:13px;font-weight:800;color:var(--green)}
 .pc-nb{white-space:nowrap}
 .pc-note{margin:2px 0 0;font-size:14px;color:var(--muted)}
+.pc-feat-photo{background-size:cover;background-position:center}
+.pc-cat-photo{background-size:cover;background-position:center;border-color:transparent;color:#fff}
+.pc-cat-photo .pc-ex{color:rgba(255,255,255,.92)}
+.pc-cat-photo .pc-ct{color:#fff}
 `;
 
 const exampleSpans = (examples: readonly string[], sep: string): string => examples.map((e) => `<span class="pc-nb">${esc(e)}</span>`).join(sep);
 
-export function renderRegionCategoryEntrances(L: Lang, base: string, categories: RegionCategories | null | undefined, recordTotal = 0): string {
+export function renderRegionCategoryEntrances(L: Lang, base: string, categories: RegionCategories | null | undefined, recordTotal = 0, photoPool: readonly string[] = []): string {
   if (!categories || categories.entries.length === 0) return "";
   const href = (id: PlaceCategoryId): string => `${base}/places?cat=${id}`;
   const countText = (n: number): string => (L === "ja" ? `${n}か所` : `${n} ${n === 1 ? "place" : "places"}`);
   const nature = categories.entries.find((e) => e.id === "nature");
   const rest = categories.entries.filter((e) => e.id !== "nature");
   const featDef = placeCategoryDef("nature");
+  const featPhoto = photoPool[0];
   const feat = nature
-    ? `<a class="pc-feat" data-region-category="nature" data-region-category-featured="1" href="${esc(href("nature"))}"><div class="pc-nm">${featDef.glyph} ${esc(featDef.label)}</div><div class="pc-ex">${exampleSpans(featDef.examples, "／")}</div><div class="pc-ct">${esc(countText(nature.count))}${recordTotal > 0 ? (L === "ja" ? `・記録 ${recordTotal}件` : ` · ${recordTotal} records`) : ""}</div></a>`
+    ? `<a class="pc-feat${featPhoto ? " pc-feat-photo" : ""}" data-region-category="nature" data-region-category-featured="1" href="${esc(href("nature"))}"${featPhoto ? ` style="background-image:linear-gradient(120deg,rgba(8,18,12,.62),rgba(8,18,12,.28)),url(&quot;${esc(featPhoto)}&quot;)"` : ""}><div class="pc-nm">${featDef.glyph} ${esc(featDef.label)}</div><div class="pc-ex">${exampleSpans(featDef.examples, "／")}</div><div class="pc-ct">${esc(countText(nature.count))}${recordTotal > 0 ? (L === "ja" ? `・記録 ${recordTotal}件` : ` · ${recordTotal} records`) : ""}</div></a>`
     : "";
-  const cards = rest.map((e) => {
+  const cards = rest.map((e, i) => {
     const d = placeCategoryDef(e.id);
-    return `<a class="pc-cat" data-region-category="${e.id}" href="${esc(href(e.id))}"><div class="pc-nm">${esc(d.label)}</div><div class="pc-ex">${exampleSpans(d.examples, "・")}</div><div class="pc-ct">${esc(countText(e.count))}</div></a>`;
+    const photo = photoPool[i + 1];
+    return `<a class="pc-cat${photo ? " pc-cat-photo" : ""}" data-region-category="${e.id}" href="${esc(href(e.id))}"${photo ? ` style="background-image:linear-gradient(120deg,rgba(8,18,12,.66),rgba(8,18,12,.34)),url(&quot;${esc(photo)}&quot;)"` : ""}><div class="pc-nm">${esc(d.label)}</div><div class="pc-ex">${exampleSpans(d.examples, "・")}</div><div class="pc-ct">${esc(countText(e.count))}</div></a>`;
   }).join("");
   return `<section data-region-shelf="categories" data-region-category-total="${categories.total}" data-region-category-pending="${categories.pending}"><div class="rs-shelf-h"><h2>${tr(L, "目的から探す", "Find by purpose")}</h2></div><p class="pc-note">${tr(L, "行きたい理由から、場所を探せます", "Find places by why you want to go")}</p>${feat}${cards ? `<div class="pc-grid">${cards}</div>` : ""}</section>`;
 }
