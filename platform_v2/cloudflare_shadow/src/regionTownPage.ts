@@ -222,6 +222,7 @@ async function loadTownJobShelf(db: Db, code: string, day: string, hrefBase: str
         deadline_at: r.deadline_at?.trim() || null,
         category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
         conflicts: jobConflicts(list),
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };

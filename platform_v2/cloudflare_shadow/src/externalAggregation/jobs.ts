@@ -36,14 +36,18 @@ export type JobCard = {
   deadline_at: string | null;
   category?: string | null;
   source_names: string[];
+  last_seen_at?: string | null;
   conflicts: JobConflict[];
   href: string;
 };
 
 export type RegionJobShelf = { items: JobCard[]; total: number };
 
-export const JOB_SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
-  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND})`;
+export const jobSourcedAt = (day: string) => `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+  LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
+  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND}
+  AND (f.last_success_at IS NULL OR date(f.last_success_at,'+9 hours')>=date(${day},'-7 days')))`;
+export const JOB_SOURCED = jobSourcedAt("?2");
 export const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
 
 type RecordRow = {
@@ -82,6 +86,11 @@ export function jobConflicts(refs: readonly JobSourceRef[]): JobConflict[] {
   const dl = refs.filter((r) => r.deadline_at);
   if (new Set(dl.map((r) => r.deadline_at!.slice(0, 10))).size > 1) out.push({ field: "deadline", values: dl.map((r) => ({ source_name: r.source_name, value: r.deadline_at!.slice(0, 10) })) });
   return out;
+}
+
+export function fetchedLabel(lang: Lang, iso: string): string {
+  const p = jstParts(iso);
+  return lang === "ja" ? `${p.ymd.slice(0, 4)}年${p.month}月${p.day}日` : p.ymd;
 }
 
 export function dayLabel(lang: Lang, iso: string): string {
@@ -151,6 +160,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
         deadline_at: r.deadline_at?.trim() || null,
         category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
         conflicts: jobConflicts(list),
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
@@ -276,7 +286,8 @@ export function renderJobCard(lang: Lang, c: JobCard, hidden = false): string {
   const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
   const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
   const n = c.source_names.length;
-  const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}</p>`;
+  const seen = c.last_seen_at ? `${tr(lang, "　取得日：", " · Retrieved: ")}${esc(fetchedLabel(lang, c.last_seen_at))}` : "";
+  const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}${seen}</p>`;
   const kind = isVolunteerCategory(c.category) ? `<p class="jb-kind">${tr(lang, "ボランティア募集", "Volunteer opening")}</p>` : "";
   return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${hidden ? " hidden" : ""}>${kind}<h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
 }

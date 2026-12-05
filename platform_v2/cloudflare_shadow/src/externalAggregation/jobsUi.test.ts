@@ -8,11 +8,14 @@ import { extractHamamatsuOdpfJobs, HAMAMATSU_JOBS_FALLBACK_URL } from "./extract
 import { ingestFacts } from "./ingest";
 import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderJobCard, renderRegionJobShelf } from "./jobs";
 import { JOB_DETAIL_CSS, renderExtJobDetailPage } from "./jobDetailPage";
-import { seedExt } from "./regionShelf.testkit";
+import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact } from "./types";
 
-const NOW = new Date("2026-11-30T03:00:00Z");
+const SEED_BASE = Date.now();
+const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
+const md = (ymd: string): string => `${Number(ymd.slice(5, 7))}月${Number(ymd.slice(8, 10))}日`;
+const NOW = new Date(`${day(-5)}T03:00:00Z`);
 const BRAND_COLORS = new Set(["#143f2e", "#17211b", "#55615a", "#f7f7f3"]);
 const REGION = "https://zukan.earth/ja/regions/jp/shizuoka/hamamatsu";
 const rollouts = (jobs: string) => JSON.stringify({ REGION_SURFACE_V1_ENABLED: { state: "all" }, EXTERNAL_SHELVES_ENABLED: { state: "all" }, EXT_JOBS_V1_ENABLED: { state: jobs } });
@@ -37,14 +40,14 @@ function seedJobs(sqlite: any, jobs: Seed[]) {
 }
 
 const SEEDS: Seed[] = [
-  { id: "xj_a", title: "保育士（市立保育園）", deadline: "2026-12-18", employment: "正職員", refs: [{ source: "S1" }] },
-  { id: "xj_b", title: "製造スタッフ（自動車部品の組立）", deadline: "2026-12-20", employment: "派遣", pay: "時給 1,250円〜", refs: [{ source: "S1", pay: "時給1,250円", hours: "8:00〜17:00" }, { source: "S2", pay: "時給1,300円" }] },
-  { id: "xj_c", title: "訪問介護スタッフ", deadline: "2026-12-25", employment: "パート", pay: "時給 1,150円〜", refs: [{ source: "S1" }, { source: "S2" }] },
-  { id: "xj_d", title: "調理スタッフ（給食センター）", deadline: "2026-12-31", employment: "契約社員", refs: [{ source: "S1" }] },
-  { id: "xj_e", title: "清掃・観察サポート", deadline: "2027-01-05", refs: [{ source: "S1" }] },
-  { id: "xj_f", title: "六件目の募集", deadline: "2027-01-10", refs: [{ source: "S1" }] },
+  { id: "xj_a", title: "保育士（市立保育園）", deadline: day(13), employment: "正職員", refs: [{ source: "S1" }] },
+  { id: "xj_b", title: "製造スタッフ（自動車部品の組立）", deadline: day(15), employment: "派遣", pay: "時給 1,250円〜", refs: [{ source: "S1", pay: "時給1,250円", hours: "8:00〜17:00" }, { source: "S2", pay: "時給1,300円" }] },
+  { id: "xj_c", title: "訪問介護スタッフ", deadline: day(20), employment: "パート", pay: "時給 1,150円〜", refs: [{ source: "S1" }, { source: "S2" }] },
+  { id: "xj_d", title: "調理スタッフ（給食センター）", deadline: day(26), employment: "契約社員", refs: [{ source: "S1" }] },
+  { id: "xj_e", title: "清掃・観察サポート", deadline: day(31), refs: [{ source: "S1" }] },
+  { id: "xj_f", title: "六件目の募集", deadline: day(36), refs: [{ source: "S1" }] },
   { id: "xj_g", title: "締切なしの募集", deadline: null, refs: [{ source: "S1" }] },
-  { id: "xj_past", title: "締切が過ぎた募集", deadline: "2026-11-20", refs: [{ source: "S1" }] },
+  { id: "xj_past", title: "締切が過ぎた募集", deadline: day(-15), refs: [{ source: "S1" }] },
 ];
 
 test("switch off leaves the region page byte-identical and the job path unrouted", async (t) => {
@@ -79,11 +82,11 @@ test("switch on renders the shelf in deadline order with five visible, a reveal 
   assert.equal((html.match(/class="jb-card"[^>]* hidden/g) ?? []).length, 2);
   assert.match(html, /data-jobs-more>もっと見る（あと 2件）<\/button>/);
   assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_b"/);
-  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span><\/p>/);
+  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span>　取得日：2026年11月28日<\/p>/);
   assert.match(html, /<p class="jb-srcs" data-job-sources="1">掲載元 1つ：/);
   assert.match(html, /data-job-diff="pay">給与の表記が掲載元で違います（浜松市オープンデータ（イベント情報）：<span class="ev2-nw">時給1,250円<\/span>／求人サイトの募集ページ：<span class="ev2-nw">時給1,300円<\/span>）/);
   assert.doesNotMatch(html, /data-job-diff="deadline"/);
-  assert.match(html, /<span class="jb-f ev2-nw">締切 12月18日<\/span>/);
+  assert.match(html, new RegExp(`<span class="jb-f ev2-nw">締切 ${md(day(13))}</span>`));
   assert.doesNotMatch(html, /締切が過ぎた|BODYCOPY|ext\.example|leak\.jpg/);
   assert.doesNotMatch(html.split('data-region-shelf="jobs"')[1]!, /<img/);
   assert.ok(html.indexOf('data-region-shelf="ext-events"') < html.indexOf('data-region-shelf="jobs"'));
@@ -97,11 +100,11 @@ test("deadline disagreement between sources is shown before opening", async (t) 
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_x", title: "締切が食い違う募集", deadline: "2026-12-20", refs: [{ source: "S1", deadline: "2026-12-20" }, { source: "S2", deadline: "2026-12-25" }] }]);
+  seedJobs(sqlite, [{ id: "xj_x", title: "締切が食い違う募集", deadline: day(15), refs: [{ source: "S1", deadline: day(15) }, { source: "S2", deadline: day(20) }] }]);
   const shelf = await loadRegionJobShelf(db, "浜松市", NOW, { hrefBase: "/ja/regions/jp/shizuoka/hamamatsu" });
   assert.equal(shelf.items[0]!.conflicts[0]!.field, "deadline");
   const html = renderRegionJobShelf("ja", shelf);
-  assert.match(html, /締切が掲載元で違います（.*12月20日.*12月25日/);
+  assert.match(html, new RegExp(`締切が掲載元で違います（.*${md(day(15))}.*${md(day(20))}`));
   assert.doesNotMatch(html, /data-jobs-more/);
 });
 
@@ -151,10 +154,66 @@ test("jobs without any usable source are never shown", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_nosrc", title: "出典なし", deadline: "2026-12-30", refs: [] }, { id: "xj_ok", title: "出典あり", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  seedJobs(sqlite, [{ id: "xj_nosrc", title: "出典なし", deadline: day(25), refs: [] }, { id: "xj_ok", title: "出典あり", deadline: day(25), refs: [{ source: "S1" }] }]);
   sqlite.exec("UPDATE ext_sources SET terms_status='blocked' WHERE source_id='S2'");
   const shelf = await loadRegionJobShelf(db, "浜松市", NOW, { hrefBase: "/x" });
   assert.deepEqual(shelf.items.map((i) => i.job_id), ["xj_ok"]);
+});
+
+function setSuccess(sqlite: any, source: string, at: string | null) {
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,last_status,last_success_at) VALUES (?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_success_at=excluded.last_success_at").run(source, "2026-11-30T00:00:00Z", "ok", at);
+}
+
+async function shelfIds(db: any): Promise<string[]> {
+  return (await loadRegionJobShelf(db, "浜松市", NOW, { hrefBase: "/x" })).items.map((i) => i.job_id);
+}
+
+test("a job whose only source is stale is hidden from the shelf and the detail", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_one", title: "単一出典", deadline: day(30), refs: [{ source: "S1" }] }]);
+  assert.deepEqual(await shelfIds(db), ["xj_one"]);
+  setSuccess(sqlite, "S1", `${day(-20)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), []);
+  assert.equal(await loadExtJobDetail(db, "xj_one", NOW), null);
+});
+
+test("a job stays visible while one of its two sources is fresh", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_two", title: "二つの出典", deadline: day(30), refs: [{ source: "S1" }, { source: "S2" }] }]);
+  setSuccess(sqlite, "S1", `${day(-25)}T00:00:00Z`);
+  setSuccess(sqlite, "S2", `${day(-6)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), ["xj_two"]);
+  setSuccess(sqlite, "S2", `${day(-24)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), []);
+});
+
+test("a source without a recorded success never makes a job stale", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_null", title: "成功記録なし", deadline: day(30), refs: [{ source: "S1" }] }]);
+  assert.deepEqual(await shelfIds(db), ["xj_null"]);
+  setSuccess(sqlite, "S1", null);
+  assert.deepEqual(await shelfIds(db), ["xj_null"]);
+});
+
+test("a job is visible when the last success was 6 days ago and hidden at 8 days", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_age", title: "経過日数", deadline: day(30), refs: [{ source: "S1" }] }]);
+  setSuccess(sqlite, "S1", `${day(-11)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
+  setSuccess(sqlite, "S1", `${day(-12)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
+  setSuccess(sqlite, "S1", `${day(-13)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), []);
+  setSuccess(sqlite, "S1", `${day(-13)}T15:30:00Z`);
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
 });
 
 const HEADER = ["都道府県コード又は市区町村コード", "NO", "市区町村名", "イベント名", "開始日", "終了日", "説明", "連絡先名称", "連絡先電話番号", "主催者", "場所名称", "住所", "緯度", "経度", "URL", "カテゴリー", "参加申込終了日", "参加申込方法", "公開日"];
@@ -299,4 +358,12 @@ test("job detail carries the inquiry and correction route, and the volunteer bad
   assert.match(vol, /掲載の停止の申出は、画面右下の「報告・要望」から/);
   const emp = renderExtJobDetailPage({ detail: { ...base, category: "職員募集" }, area: "浜松市", lang: "ja" });
   assert.match(emp, /jbd-badge">外部の募集</);
+});
+
+test("job card shows when the opening was collected, next to its sources", () => {
+  const card = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], last_seen_at: "2026-12-05T03:00:00+09:00", conflicts: [], href: "https://example.test/j9" });
+  assert.match(card, /掲載元 1つ：<span class="ev2-nw">浜松市<\/span>　取得日：2026年12月5日/);
+  const bare = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: null, place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j9" });
+  assert.doesNotMatch(bare, /取得日/);
+
 });
