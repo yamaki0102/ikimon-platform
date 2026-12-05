@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
@@ -46,6 +47,8 @@ function setupDb(t: test.TestContext) {
       display_name TEXT,
       status TEXT NOT NULL DEFAULT 'checked_in',
       checked_in_at TEXT,
+      role TEXT NOT NULL DEFAULT 'participant',
+      party_size INTEGER NOT NULL DEFAULT 1,
       UNIQUE(session_id, user_id)
     );
   `);
@@ -233,6 +236,8 @@ test("joined view lists the date, place and what to bring when they are known", 
       display_name TEXT,
       status TEXT NOT NULL DEFAULT 'checked_in',
       checked_in_at TEXT,
+      role TEXT NOT NULL DEFAULT 'participant',
+      party_size INTEGER NOT NULL DEFAULT 1,
       UNIQUE(session_id, user_id)
     );
   `);
@@ -250,4 +255,70 @@ test("joined view lists the date, place and what to bring when they are known", 
   assert.match(html, /連理の木の下で/);
   assert.match(html, /帽子と水筒/);
   assert.doesNotMatch(html, /参加の確認が完了しました/);
+});
+
+const confirmWith = (db: Env["OBS_DB"], userId: string, body?: unknown) =>
+  handleConfirmEventParticipation(
+    "evt-1",
+    new Request("https://zukan.earth/api/v1/events/evt-1/confirm", {
+      method: "POST",
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }),
+    }),
+    { userId, displayName: userId, banned: false },
+    db
+  );
+
+function setupPartyDb(t: test.TestContext, config: Record<string, unknown>) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  for (const migration of ["0019_observation_event_core.sql", "0120_event_participant_party_size.sql"]) {
+    sqlite.exec(readFileSync(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
+  }
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES ('evt-1', '里山の昆虫観察会', 'org-1', '2026-12-13T10:00:00Z', ?)").run(JSON.stringify(config));
+  const total = () => sqlite.prepare("SELECT COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants").get()!.n;
+  return { sqlite, db: sqliteObsDb(sqlite), total };
+}
+
+test("confirm records one person by default and the requested party size otherwise", async (t) => {
+  const { sqlite, db, total } = setupPartyDb(t, {});
+  assert.equal((await (await confirmWith(db, "u-1")).json() as { partySize: number }).partySize, 1);
+  assert.equal((await (await confirmWith(db, "u-2", { partySize: 4 })).json() as { partySize: number }).partySize, 4);
+  assert.equal(total(), 5);
+  await confirmWith(db, "u-2");
+  assert.equal(total(), 5);
+  const joined = await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u-2", displayName: "u-2", banned: false }, db);
+  assert.match(await joined.text(), /data-ev-party-size="4"/);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 2);
+});
+
+test("confirm rejects an invalid party size without recording", async (t) => {
+  const { db, total } = setupPartyDb(t, {});
+  for (const partySize of [0, -1, 1.5, 21, "2"]) {
+    const res = await confirmWith(db, "u-1", { partySize });
+    assert.equal(res.status, 400, String(partySize));
+    assert.deepEqual(await res.json(), { ok: false, error: "invalid_party_size" });
+  }
+  const broken = await confirmWith(db, "u-1", "{");
+  assert.equal(broken.status, 400);
+  assert.deepEqual(await broken.json(), { ok: false, error: "invalid_json" });
+  assert.equal(total(), 0);
+});
+
+test("confirm refuses a party that would exceed capacity, and cancelling frees the whole party", async (t) => {
+  for (const config of [{ capacity: 5 }, { public_page: { capacity: 5 } }]) {
+    const { sqlite, db, total } = setupPartyDb(t, config);
+    sqlite.exec("INSERT INTO observation_event_participants (participant_id, session_id, user_id, role, party_size) VALUES ('p-org', 'evt-1', 'org-1', 'organizer', 1)");
+    assert.equal((await confirmWith(db, "u-1", { partySize: 3 })).status, 200);
+    const over = await confirmWith(db, "u-2", { partySize: 3 });
+    assert.equal(over.status, 409);
+    assert.deepEqual(await over.json(), { ok: false, error: "event_capacity_full", capacity: 5, remaining: 2 });
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants WHERE user_id = 'u-2'").get()!.n, 0);
+    assert.equal((await confirmWith(db, "u-2", { partySize: 2 })).status, 200);
+    assert.equal((await confirmWith(db, "u-1", { partySize: 4 })).status, 409);
+    assert.equal((await confirmWith(db, "u-1", { partySize: 3 })).status, 200);
+    assert.equal(total(), 6);
+    await handleCancelEventParticipation("evt-1", new Request("https://zukan.earth/", { method: "POST" }), { userId: "u-1", banned: false }, db);
+    assert.equal(total(), 3);
+    assert.equal((await confirmWith(db, "u-3", { partySize: 3 })).status, 200);
+  }
 });
