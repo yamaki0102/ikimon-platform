@@ -1,0 +1,1 @@
+INSERT OR IGNORE INTO ext_sources (source_id,name,operator,listing_url,method,terms_status,terms_note,enabled) VALUES ('J2-02','ヤマハ株式会社','ヤマハ株式会社','https://yamaha-recruiting.snar.jp/index.aspx','selector','conditional','職種・勤務地・締切などの事実項目とリンクのみ。本文複製しない',1);
