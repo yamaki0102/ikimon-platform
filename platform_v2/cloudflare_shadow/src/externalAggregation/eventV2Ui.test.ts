@@ -7,10 +7,12 @@ import { renderJobCard } from "./jobs";
 import { EVENT_DETAIL_V2_CSS } from "./eventDetailPage";
 import { EVENT_PURPOSE_FILTERS } from "./eventFacts";
 import { loadRegionEventList, renderRegionEventsPage } from "./regionEventsPage";
-import { seedExt } from "./regionShelf.testkit";
+import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
-const NOW = new Date("2026-11-28T03:00:00Z");
+const SEED_BASE = Date.now();
+const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
+const NOW = new Date(`${day(-7)}T03:00:00Z`);
 const BRAND_COLORS = new Set(["#143f2e", "#17211b", "#55615a", "#f7f7f3"]);
 
 function seedV2(sqlite: any) {
@@ -25,8 +27,8 @@ function seedV2(sqlite: any) {
       .run(`r-${id}`, "S1", id, `https://src.example/${id}`, "event", JSON.stringify(raw), "h", "2026-11-20", "2026-11-27T01:00:00Z");
     sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);
   };
-  add("xe_free", "佐鳴湖の冬鳥をみる会", "2026-12-05T09:00:00+09:00", { fee_free: true, apply_required: false, kids: true, indoor: true, capacity_text: "20名", image_url: "https://ext.example/leak.jpg", description: "BODYCOPY" });
-  add("xe_paid", "有料の講座", "2026-12-06T10:00:00+09:00", { fee_basic: "800円", fee_free: false, apply_required: true, apply_deadline: "2026-12-03" });
+  add("xe_free", "佐鳴湖の冬鳥をみる会", `${day(0)}T09:00:00+09:00`, { fee_free: true, apply_required: false, kids: true, indoor: true, capacity_text: "20名", image_url: "https://ext.example/leak.jpg", description: "BODYCOPY" });
+  add("xe_paid", "有料の講座", `${day(1)}T10:00:00+09:00`, { fee_basic: "800円", fee_free: false, apply_required: true, apply_deadline: day(-2) });
   sqlite.prepare("INSERT INTO observations (observation_id,draft_id,owner_user_id,observed_at,public_cell,taxon_label,visibility,emergency_hidden) VALUES (?,?,?,?,?,?,?,0)")
     .run("obs-safe", "d-safe", "u2", "2026-11-25T10:00:00+09:00", "34.70,137.73", "メジロ", "public");
   sqlite.prepare("INSERT INTO asset_ledger (asset_id,draft_id,observation_id,owner_user_id,object_key,mime,bytes,exif_scrub_state,public_derivative_key) VALUES (?,?,?,?,?,?,?,?,?)")

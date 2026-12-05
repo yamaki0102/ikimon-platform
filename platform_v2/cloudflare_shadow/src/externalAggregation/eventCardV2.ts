@@ -64,10 +64,27 @@ const segmenter: Intl.Segmenter | null = (() => {
 const HIRAGANA_ONLY = /^[ぁ-ゟ]+$/u;
 const OPENERS = /^[「『（(［【〈《“‘]$/u;
 
+// A nowrap unit wider than the card body would push the whole layout past
+// the screen (2026-12-06 user report). Units stay whole whenever they fit;
+// only an over-long unit is split into pieces that fit a narrow card, and
+// the pieces still break between units first. Mid-word breaking CSS stays
+// forbidden by the eventV2Ui contract, so the cap lives here instead.
+const UNIT_MAX_FULLWIDTH = 8;
+const UNIT_MAX_NARROW = 16;
+export function chunkUnit(unit: string): string[] {
+  const chars = [...unit];
+  const fullwidth = /[぀-ヿ㐀-鿿＀-￯]/u.test(unit);
+  const max = fullwidth ? UNIT_MAX_FULLWIDTH : UNIT_MAX_NARROW;
+  if (chars.length <= max) return [unit];
+  const out: string[] = [];
+  for (let i = 0; i < chars.length; i += max) out.push(chars.slice(i, i + max).join(""));
+  return out;
+}
+
 export function titleUnits(title: string): string[] {
   const text = title.trim();
   if (!text) return [];
-  if (!segmenter) return text.split(/\s+/u).filter(Boolean);
+  if (!segmenter) return text.split(/\s+/u).filter(Boolean).flatMap((u) => chunkUnit(u));
   const units: string[] = [];
   let pendingOpener = "";
   for (const seg of segmenter.segment(text)) {
@@ -92,7 +109,7 @@ export function titleUnits(title: string): string[] {
     pendingOpener = "";
   }
   if (pendingOpener) units.push(pendingOpener);
-  return units;
+  return units.flatMap((u) => (u === " " ? [u] : chunkUnit(u)));
 }
 
 export function renderTitleUnits(title: string): string {
