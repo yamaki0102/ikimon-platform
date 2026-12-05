@@ -52,7 +52,7 @@ function wrapD1(db: DatabaseSync, failOn?: RegExp) {
 
 function createEnv(options: { failR2Put?: boolean; failAttachmentInsert?: boolean } = {}) {
   const core = new DatabaseSync(":memory:");
-  for (const filename of ["0006_contact_profile_remember_runtime.sql", "0032_contact_submission_attachments.sql"]) {
+  for (const filename of ["0006_contact_profile_remember_runtime.sql", "0032_contact_submission_attachments.sql", "0033_contact_submission_withdrawal.sql"]) {
     core.exec(readFileSync(new URL(`../migrations/core/${filename}`, import.meta.url), "utf8"));
   }
   const objects = new Map<string, { bytes: Uint8Array; contentType: string | undefined }>();
