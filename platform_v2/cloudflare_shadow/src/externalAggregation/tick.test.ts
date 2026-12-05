@@ -95,3 +95,70 @@ test("adapter source with legacy raw_json bypasses 6h cooldown and 304 cache onc
   await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 + 10 * 60_000 });
   assert.equal(dataFetches, 1);
 });
+
+test("consecutive_errors=3 source refetches after 24 hours but not 12", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E2'");
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,consecutive_errors) VALUES ('E2',?,NULL,NULL,'error:503',3)")
+    .run(new Date(t0 - 12 * 3600_000).toISOString());
+  let hits = 0;
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    hits++;
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 0);
+  sqlite.prepare("UPDATE ext_fetch_state SET last_fetched_at=?, consecutive_errors=3 WHERE source_id='E2'")
+    .run(new Date(t0 - 25 * 3600_000).toISOString());
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 1);
+});
+
+test("consecutive_errors=6 source refetches after 168 hours but not 100", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E2'");
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,consecutive_errors) VALUES ('E2',?,NULL,NULL,'error:503',6)")
+    .run(new Date(t0 - 100 * 3600_000).toISOString());
+  let hits = 0;
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    hits++;
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 0);
+  sqlite.prepare("UPDATE ext_fetch_state SET last_fetched_at=?, consecutive_errors=6 WHERE source_id='E2'")
+    .run(new Date(t0 - 169 * 3600_000).toISOString());
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 1);
+});
+
+test("error responses increase consecutive_errors and ok resets it", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E2'");
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  let succeed = false;
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    if (!succeed) return new Response("", { status: 503 });
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  let row = sqlite.prepare("SELECT last_status,consecutive_errors FROM ext_fetch_state WHERE source_id='E2'").get() as any;
+  assert.ok(String(row.last_status).startsWith("error"));
+  assert.equal(row.consecutive_errors, 1);
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 + 7 * 3600_000 });
+  row = sqlite.prepare("SELECT last_status,consecutive_errors FROM ext_fetch_state WHERE source_id='E2'").get() as any;
+  assert.equal(row.consecutive_errors, 2);
+  succeed = true;
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 + 14 * 3600_000 });
+  row = sqlite.prepare("SELECT last_status,consecutive_errors FROM ext_fetch_state WHERE source_id='E2'").get() as any;
+  assert.equal(row.last_status, "ok");
+  assert.equal(row.consecutive_errors, 0);
+});
