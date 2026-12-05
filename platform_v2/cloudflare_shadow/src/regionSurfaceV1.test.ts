@@ -24,6 +24,36 @@ const sample = (over: Partial<RegionSurfaceData> = {}): RegionSurfaceData => ({
   ...over,
 });
 
+test("region page shows a recent-records photo strip and photo backgrounds on purpose cards when photos exist", () => {
+  const html = renderRegionSurfacePage({
+    data: sample({
+      recentPhotos: [
+        { id: "o9", photoUrl: "/p/9.webp", label: "カワセミ" },
+        { id: "o8", photoUrl: "/p/8.webp", label: null },
+      ],
+      categories: { total: 3, primaryTotal: 3, pending: 0, entries: [{ id: "nature", count: 2 }, { id: "play", count: 1 }] },
+    }),
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.match(html, /data-region-recent-photos="1"/);
+  assert.match(html, /\/ja\/observations\/o9/);
+  assert.match(html, /\/p\/9\.webp/);
+  assert.match(html, /class="pc-feat pc-feat-photo"/);
+  assert.match(html, /class="pc-cat pc-cat-photo"/);
+});
+
+test("region page omits the photo strip and keeps plain purpose cards when no photos exist", () => {
+  const html = renderRegionSurfacePage({
+    data: sample({ species: [], categories: { total: 1, pending: 0, entries: [{ id: "nature", count: 1 }] } as never }),
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.doesNotMatch(html, /data-region-recent-photos="1"/);
+  assert.doesNotMatch(html, /class="[^"]*pc-feat-photo/);
+  assert.doesNotMatch(html, /class="[^"]*pc-cat-photo/);
+});
+
 test("flag definition", () => {
   assert.equal(regionFlag.flag, "REGION_SURFACE_V1_ENABLED");
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "REGION_SURFACE_V1_ENABLED"));
