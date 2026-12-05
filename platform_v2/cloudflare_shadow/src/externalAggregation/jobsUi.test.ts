@@ -82,7 +82,7 @@ test("switch on renders the shelf in deadline order with five visible, a reveal 
   assert.equal((html.match(/class="jb-card"[^>]* hidden/g) ?? []).length, 2);
   assert.match(html, /data-jobs-more>もっと見る（あと 2件）<\/button>/);
   assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_b"/);
-  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span><\/p>/);
+  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span>　取得日：2026年11月28日<\/p>/);
   assert.match(html, /<p class="jb-srcs" data-job-sources="1">掲載元 1つ：/);
   assert.match(html, /data-job-diff="pay">給与の表記が掲載元で違います（浜松市オープンデータ（イベント情報）：<span class="ev2-nw">時給1,250円<\/span>／求人サイトの募集ページ：<span class="ev2-nw">時給1,300円<\/span>）/);
   assert.doesNotMatch(html, /data-job-diff="deadline"/);
