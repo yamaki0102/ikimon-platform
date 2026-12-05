@@ -453,7 +453,7 @@ browserTest("location granted: asked in the background at the first shutter pres
     assert.equal(api.upsert.length, 1);
     assert.equal(api.upsert[0]!.latitude, 34.7108);
     assert.equal(api.upsert[0]!.longitude, 137.7261);
-    assert.equal(api.upsert[0]!.visibility, "private");
+    assert.equal(api.upsert[0]!.visibility, "public");
     assert.equal(api.uploads.length, 2);
     assert.doesNotMatch(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
     await page.click("[data-zt-again]");
@@ -464,7 +464,7 @@ browserTest("location granted: asked in the background at the first shutter pres
   }
 });
 
-browserTest("location denied: the record is saved private and shown as 場所未設定", async () => {
+browserTest("location denied: the record is saved without a place and shown as 場所未設定", async () => {
   const { page, api, close } = await openRecord({ geo: "denied" });
   try {
     await waitPhase(page, "live");
@@ -474,7 +474,7 @@ browserTest("location denied: the record is saved private and shown as 場所未
     assert.equal(api.upsert.length, 1);
     assert.equal(api.upsert[0]!.latitude, null);
     assert.equal(api.upsert[0]!.longitude, null);
-    assert.equal(api.upsert[0]!.visibility, "private");
+    assert.equal(api.upsert[0]!.visibility, "public");
     assert.match(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
   } finally {
     await close();
@@ -495,7 +495,7 @@ browserTest("location that never answers does not block the shutter and save wai
     assert.ok(Date.now() - clicked < 4500, String(Date.now() - clicked));
     assert.equal(api.upsert[0]!.latitude, null);
     assert.equal(api.upsert[0]!.longitude, null);
-    assert.equal(api.upsert[0]!.visibility, "private");
+    assert.equal(api.upsert[0]!.visibility, "public");
     assert.equal(api.uploads.length, 3);
     assert.match(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
   } finally {

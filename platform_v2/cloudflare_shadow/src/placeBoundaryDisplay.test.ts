@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { loadPlaceBoundaries, parsePlaceBoundaryGeometry, renderPlaceBoundarySection } from "./placeBoundary";
+import { loadPlaceBoundaries, parsePlaceBoundaryGeometry, placeBoundarySourceLine, renderPlaceBoundarySection } from "./placeBoundary";
 import { handleMapPlacesBoundsApi } from "./zukanMapView";
 import { renderGlobalPlaceDetailPage } from "./placeDetailPage";
 
@@ -58,7 +58,30 @@ test("section renders svg outline only with polygon", () => {
   assert.match(html, /data-place-boundary/);
   assert.match(html, /この場所の範囲/);
   assert.match(html, /stroke="#143f2e" stroke-width="2"/);
+  assert.match(html, /東西 約\d+m × 南北 約\d+m・面積 約/);
+  assert.match(html, /この輪郭の内側が、この場所の範囲です/);
+  assert.match(html, />N<\/text>/);
   assert.equal(renderPlaceBoundarySection(null, "ja", "x"), "");
+});
+
+test("boundary source line names the origin and precision, and stays silent for unknown sources", () => {
+  assert.equal(
+    placeBoundarySourceLine({ sourceType: "applicant_workbook_image_digitization", precisionKind: "exact", origin: "registered" }, "ja"),
+    "出どころ：申請資料の図面から起こした境界。輪郭は精密です。",
+  );
+  assert.equal(
+    placeBoundarySourceLine({ sourceType: "osm", precisionKind: "approximate", origin: "registered" }, "ja"),
+    "出どころ：OpenStreetMap の境界データ。輪郭はおおよそのものです。",
+  );
+  assert.equal(
+    placeBoundarySourceLine({ sourceType: null, precisionKind: null, origin: "import" }, "ja"),
+    "出どころ：オープンデータから自動生成した境界。",
+  );
+  assert.equal(placeBoundarySourceLine({ sourceType: "something_new", precisionKind: null, origin: "registered" }, "ja"), "");
+  assert.equal(placeBoundarySourceLine(null, "ja"), "");
+  const g = parsePlaceBoundaryGeometry(geometryJson);
+  const html = renderPlaceBoundarySection(g, "ja", "連理の木の下で", { sourceType: "moe_30by30", precisionKind: "approximate", origin: "registered" });
+  assert.match(html, /出どころ：環境省「自然共生サイト」の公開データによる境界。輪郭はおおよそのものです。/);
 });
 
 test("map data includes boundary for a place with a row", async () => {

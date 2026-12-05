@@ -93,8 +93,9 @@ const HUB_CSS = `
 .zt-ph-id div{min-width:0}
 .zt-ph-id h1{margin:0;font-size:1.5rem;line-height:1.3;overflow-wrap:anywhere}
 .zt-ph-bio{margin:2px 0 0;color:#55615a;font-size:.9375rem;line-height:1.6;overflow-wrap:anywhere}
-.zt-ph-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0;padding:0}
-.zt-ph-stats div{display:grid;justify-items:center;align-content:center;gap:2px;padding:12px 4px;border-radius:12px;background:#f7f7f3;min-width:0}
+.zt-ph-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin:0;padding:0;background:#fff;border:1px solid #dfe3da;border-radius:12px;overflow:hidden}
+.zt-ph-stats div{display:grid;justify-items:center;align-content:center;gap:2px;padding:12px 4px;min-width:0}
+.zt-ph-stats div+div{border-left:1px solid #dfe3da}
 .zt-ph-stats dd{margin:0;font-size:1.5rem;font-weight:700;order:1}.zt-ph-stats dt{order:2;font-size:.8125rem;color:#55615a;white-space:nowrap}
 .zt-ph-sec{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .zt-ph-sec h2{margin:0;font-size:1.25rem}

@@ -35,6 +35,7 @@ type FixtureData = {
   memories?: Array<Record<string, unknown>>;
   snapshotBindCounts?: number[];
   observations?: Array<Record<string, unknown>>;
+  aiReviewTargets?: Array<Record<string, unknown>>;
   queryLog?: string[];
 };
 
@@ -195,6 +196,13 @@ class FixtureStatement implements PlaceAtlasD1PreparedStatement {
     }
     if (this.query.includes("FROM place_content_items")) {
       return { results: (this.data.placeContent ?? []) as T[] };
+    }
+    if (this.query.includes("FROM observation_ai_review_targets")) {
+      const requested = new Set(this.values.map(String));
+      return {
+        results: (this.data.aiReviewTargets ?? [])
+          .filter((row) => requested.has(String(row.occurrence_id))) as T[],
+      };
     }
     if (this.query.includes("production_import_visits")) {
       assert.match(this.query, /observation_data_rights/);
@@ -420,6 +428,44 @@ test("field atlas intersects public snapshots with the canonical area and counts
   assert.deepEqual(profile.publication.suppressedSections, ["field_profile_narrative"]);
   assert.equal((profile.guide as { id: string }).id, "tokiwa-guide");
   assert.doesNotMatch(JSON.stringify(profile), /34\.9702|138\.3805|exact_lat|exact_lng|user-a/);
+});
+
+test("field atlas resolves an awaiting record's display name from its AI candidate instead of the neutral fallback", async () => {
+  const fixtures = tokiwaFixtures();
+  fixtures.snapshots!.push({
+    occurrence_id: "occ:record-4:0",
+    visit_id: "record-4",
+    observed_at: "2026-08-01T09:00:00.000Z",
+    taxon_group: "plant",
+    display_name: "自然の記録",
+    is_ai_candidate: 0,
+    is_awaiting_id: 1,
+    photo_url: "/derived/record-4/display.webp",
+    cell_1000: "34.97,138.38",
+    asset_count: 1,
+  });
+  fixtures.visits!.push({
+    visit_id: "record-4",
+    place_id: null,
+    user_id: "user-f",
+    exact_lat: 34.9705,
+    exact_lng: 138.3807,
+    public_visibility: "public",
+  });
+  fixtures.aiReviewTargets = [
+    { occurrence_id: "occ:record-4:0", ai_label: "リュウノウギク" },
+  ];
+  const profile = await loadCloudflarePlaceAtlasProfile({
+    db: new FixtureDb(fixtures),
+    placeRef: { kind: "field", fieldId: TOKIWA_FIELD_ID },
+    guideSpots: [],
+    generatedAt: "2026-08-02T00:00:00.000Z",
+  });
+  assert.ok(profile);
+  const record = profile.recentRecords.find((r) => r.recordId === "record-4");
+  assert.ok(record);
+  assert.equal(record.displayName, "リュウノウギク");
+  assert.equal(record.identificationStatus, "ai_candidate");
 });
 
 test("field atlas honors sensitive policy suppression even when public snapshot rows exist", async () => {
