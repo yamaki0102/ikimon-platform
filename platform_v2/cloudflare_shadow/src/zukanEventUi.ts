@@ -156,6 +156,12 @@ export const ZUKAN_EVENT_CSS = `
 .ze-cta h2{margin:0;font-size:1.0625rem}
 .ze-btn,.ze-btn:visited{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:10px 18px;border:1.5px solid #143F2E;border-radius:16px;background:#143F2E;color:#fff;font:inherit;font-weight:700;text-decoration:none;cursor:pointer;box-shadow:0 2px 6px rgba(20,63,46,.25)}
 .ze-btn.is-outline,.ze-btn.is-outline:visited{background:#fff;color:#143F2E;box-shadow:none}
+.ze-party{display:flex;align-items:center;gap:14px;margin:16px 0 4px}
+.ze-party-label{font-weight:700}
+.ze-party-ctl{display:flex;align-items:center;gap:10px;margin-left:auto}
+.ze-party-btn{width:44px;height:44px;flex:none;border-radius:50%;border:2px solid #143F2E;background:#fff;color:#143F2E;font:inherit;font-size:20px;font-weight:700;line-height:1;cursor:pointer}
+.ze-party-btn:disabled{opacity:.35;cursor:default}
+.ze-party-value{min-width:3.2em;text-align:center;font-size:17px;font-weight:700}
 .ze-section h2{margin:0 0 12px;font-size:1.25rem}
 .ze-dot{display:flex;align-items:center;gap:8px;margin:0;font-weight:700;color:#143F2E}.ze-dot::before{content:"";width:8px;height:8px;border-radius:50%;background:#2f8f63}
 .ze-empty{margin:0;padding:24px 16px;border:1px solid #dde2dc;border-radius:20px;text-align:center;color:#55615a;background:#fff;line-height:1.7;text-wrap:balance}
