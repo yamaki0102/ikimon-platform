@@ -201,6 +201,8 @@ export type TopLibraryGroup = {
   noLocation?: boolean;
   published: boolean;
   photos: TopLibraryPhoto[];
+  eventTitle?: string | null;
+  eventStartedAt?: string | null;
 };
 
 export type TopOneYearPair = {
@@ -414,7 +416,7 @@ function escapeHtml(value: string): string {
 
 const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-function formatMonthDay(iso: string, lang: ZukanTopLang = "ja"): string {
+export function formatMonthDay(iso: string, lang: ZukanTopLang = "ja"): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso.slice(0, 10);
   const d = new Date(ms + 9 * 60 * 60 * 1000);
@@ -422,6 +424,12 @@ function formatMonthDay(iso: string, lang: ZukanTopLang = "ja"): string {
     return `${MONTHS_EN[d.getUTCMonth()] ?? ""} ${d.getUTCDate()}`;
   }
   return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
+}
+
+function jstDayKey(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso.slice(0, 10);
+  return new Date(ms + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function formatMonthDayWeekdayJa(iso: string): string {
@@ -968,6 +976,26 @@ async function loadUserLibraryPage(
           ? `${entry.group.headerLabel}・${OWNER_AREA_LABEL_NO_LOCATION}`
           : entry.group.headerLabel;
       groups.push(entry.group);
+    }
+    for (const group of groups) {
+      if (!group.placeId) continue;
+      const anchor = group.photos[0]?.observedAt;
+      if (!anchor) continue;
+      try {
+        const res = await env.OBS_DB.prepare(
+          `SELECT session_id, title, started_at FROM observation_event_sessions
+            WHERE field_id = ? AND title IS NOT NULL AND trim(title) <> ''
+              AND date(started_at, '+9 hours') = ?
+            ORDER BY started_at ASC LIMIT 8`
+        ).bind(group.placeId, jstDayKey(anchor)).all<{ session_id: string; title: string; started_at: string }>();
+        const hit = (res.results ?? []).find((e) => !isSyntheticOrTestEventTitle(e.title, e.session_id));
+        if (hit) {
+          group.eventTitle = hit.title;
+          group.eventStartedAt = hit.started_at;
+        }
+      } catch {
+        // The event row is optional; a failed lookup never drops the group.
+      }
     }
     return { groups, oneYearPair, yearPairs, nextCursor };
   } catch {

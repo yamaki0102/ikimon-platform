@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import type { TopLibraryGroup, TopOneYearPair } from "./zukanTopPage";
-import { buildGroupRefQuery, loadUserLibraryData, resolveUserLibraryGroup } from "./zukanTopPage";
+import { buildGroupRefQuery, formatMonthDay, loadUserLibraryData, resolveUserLibraryGroup } from "./zukanTopPage";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -82,14 +82,13 @@ export function renderLibraryGroupDetailPage(
   const body = `<section data-library-group-detail="${esc(group.groupKey)}">
     ${head(dateOnly(group.headerLabel), `${prefix}/library`, isEn)}
     <h2 class="zd-title">${esc(group.placeName)}</h2>
-    <p class="zd-sub">${isEn ? `${group.photos.length} photos` : `写真 ${group.photos.length}枚`}・${esc(group.placeName)}</p>
+    <p class="zd-sub">${isEn ? `${group.photos.length} photos` : `写真 ${group.photos.length}枚`}</p>
     <div class="zk-mosaic${mosaicClass}">${head3.map(tile).join("")}</div>
     ${restHtml}
     <dl class="zd-rows">
       <div class="zd-row"><dt>${isEn ? "Status" : "状態"}</dt><dd>${esc(status)}</dd></div>
       <div class="zd-row"><dt>${isEn ? "Place" : "場所"}</dt><dd>${group.placeId ? `<a href="${esc(`${prefix}/places/${encodeURIComponent(group.placeId)}`)}" data-group-place-link="1">${esc(group.placeName)}</a>` : esc(group.placeName)}</dd></div>
-      <div class="zd-row"><dt>${isEn ? "Date" : "日付"}</dt><dd>${esc(dateOnly(group.headerLabel))}</dd></div>
-      <div class="zd-row"><dt>${isEn ? "Photos" : "枚数"}</dt><dd>${isEn ? group.photos.length : `${group.photos.length}枚`}</dd></div>
+      ${group.eventTitle ? `<div class="zd-row"><dt>${isEn ? "Event" : "イベント"}</dt><dd>${esc(isEn ? `${group.eventTitle} (${formatMonthDay(group.eventStartedAt ?? "", "en")})` : `${group.eventTitle}（${formatMonthDay(group.eventStartedAt ?? "", "ja")}）`)}</dd></div>` : ""}
     </dl>
     <div class="zd-cta">
       <a class="is-main" href="${esc(group.published ? `${prefix}/records?view=mine` : `${prefix}/library/link?${refQuery}`)}">${BOOK}${group.published ? (isEn ? "Review" : "公開中・確認") : (isEn ? "Add to ZUKAN" : "図鑑に載せる")}</a>
