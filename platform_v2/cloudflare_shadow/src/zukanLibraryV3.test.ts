@@ -50,10 +50,12 @@ test("counts appear only in kind rows with real numbers; grid caps at 4 cells wi
   assert.doesNotMatch(html, /class="zv2l-cnt"/);
 });
 
-test("status line shows only outside states; no unpublished sentence; no list publish button", () => {
+test("status line shows public, field-guide and private states with the current wording; no list publish button", () => {
   const html = render();
   assert.doesNotMatch(html, /まだ図鑑に載せていません/);
-  assert.match(html, /<span class="zv2l-st pub">[\s\S]*?公開しています[\s\S]*?図鑑に載せています/);
+  assert.match(html, /<span class="zv2l-st pub">[\s\S]*?公開しています/);
+  assert.match(html, /四日市少年自然の家の図鑑に載っています/);
+  assert.match(html, /まだ自分だけに見えています/);
   assert.doesNotMatch(html, /図鑑に載せる[^<]*</);
   assert.doesNotMatch(html, /zv2l-publish-btn|data-zukan-open-popover/);
 });
