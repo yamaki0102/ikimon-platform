@@ -181,7 +181,8 @@ test("renderLibraryV2Page and renderLibraryV2VisitDetailPage match Muse rules (n
   assert.doesNotMatch(listHtml, /data-zukan-open-popover/);
   assert.match(listHtml, /池のまわりの観察記録/);
   assert.match(listHtml, /公開しています/);
-  assert.match(listHtml, /図鑑に載せています/);
+  assert.match(listHtml, /四日市市少年自然の家の図鑑に載っています/);
+  assert.match(listHtml, /まだ自分だけに見えています/);
   assert.match(listHtml, /記録を足す/);
   assert.match(listHtml, /鳥の声/);
   assert.match(listHtml, /自然観察指導員講習会/);
