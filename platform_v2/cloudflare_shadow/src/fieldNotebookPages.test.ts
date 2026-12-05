@@ -14,6 +14,7 @@ import {
   handleEventFieldNotebooksPage,
   handleFieldNotebookDetailPage,
   handleFieldNotebookNewPage,
+  renderPlaceFieldNotebookTimelineHtml,
 } from "./fieldNotebookPages";
 import { worker } from "./index";
 import { handleEventsV2Detail } from "./zukanEventsV2";
@@ -547,4 +548,37 @@ test("notebook detail shows linked records to viewers and link controls only to 
   assert.ok(managerHtml.includes("obs-cand-1"));
   assert.ok(!managerHtml.includes('<option value="obs-link-1">'));
   assertScriptsParse(managerHtml, "link manage");
+});
+
+test("place notebook timeline groups entries under year headings, keeping the full date on each item", () => {
+  const base = {
+    ownerUserId: "u1", eventSessionId: null, placeId: "pl1", placeNameSnapshot: "場所",
+    observedTimeLabel: "", visitHintKey: null, notebookPageRef: "", sourceRecordedOn: "",
+    recorderLabel: "", sourceProvenanceText: "", intakeChannel: "manual_form" as const,
+    bodyText: "", weatherNote: "", speciesList: [] as string[], participantCount: null,
+    publicationState: "published" as const, visibilityScope: "public" as const,
+    publishedAt: null, publishedByUserId: null, withdrawnAt: null,
+    piiCheckStatus: "clear" as const, sensitiveSpeciesTier: "none" as const,
+    sensitiveSpeciesListVersion: null, sensitiveSpeciesFlag: false,
+    safetyGateStatus: "pass" as const, safetyGateReason: null,
+    lastCorrectedByUserId: null, lastCorrectedByLabel: "", correctionCount: 0,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+  };
+  const mk = (entryId: string, observedDate: string, datePrecision: "day" | "month" | "year", notebookTitle: string) => ({
+    ...base, entryId, observedDate, datePrecision, observedYear: Number(observedDate.slice(0, 4)),
+    notebookTitle, provenanceLine: `${observedDate} の記録`,
+  });
+  const html = renderPlaceFieldNotebookTimelineHtml([
+    mk("e1", "2026-11-02", "day", "秋の野帳"),
+    mk("e2", "2026-03-15", "day", "春の野帳"),
+    mk("e3", "2025-10-01", "month", "昨年の野帳"),
+  ], "ja");
+  assert.match(html, /data-notebook-period="2026"/);
+  assert.match(html, /data-notebook-period="2025"/);
+  assert.ok(html.indexOf('data-notebook-period="2026"') < html.indexOf('data-notebook-period="2025"'));
+  assert.match(html, /2026年11月2日 · 秋の野帳/);
+  assert.match(html, /2025年10月 · 昨年の野帳/);
+  const year2026 = html.slice(html.indexOf('data-notebook-period="2026"'), html.indexOf('data-notebook-period="2025"'));
+  assert.ok(year2026.includes("秋の野帳") && year2026.includes("春の野帳"));
+  assert.ok(!year2026.includes("昨年の野帳"));
 });
