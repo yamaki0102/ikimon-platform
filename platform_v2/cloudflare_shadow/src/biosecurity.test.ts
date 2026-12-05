@@ -1103,3 +1103,80 @@ test("details CAS, failed responses, revocation and deletion cannot overwrite a 
   await assert.rejects(state.store.editDetails(guest.owner, record.id, detailsEdit("deleted", current.recordVersion, { note: "復活しない" })), BiosecurityError);
   assert.equal(state.bucket.objects.size, 0); assert.equal((await state.store.context(record.id))!.capture_details_json, null);
 });
+
+async function failedUpload(state: Fixture, owner: string, key: string, changes: Record<string, string> = {}) {
+  state.bucket.onPut = async () => { state.bucket.onPut = null; throw new Error("R2 unavailable"); };
+  await assert.rejects(capture(state, owner, key, changes), /unavailable/);
+}
+function discard(state: Fixture, credential: string, key: string) {
+  return request(state, "/drafts/discard", { cookie: credential, body: { idempotencyKey: "capture-request-" + key } });
+}
+
+test("the owner discards an unfinalized draft; it cannot be read or finalized and other records remain", async t => {
+  const state = fixture(t); const guest = await newGuest(state); const other = await newGuest(state);
+  const live = await capture(state, guest.owner, "discard-live");
+  await failedUpload(state, guest.owner, "discard-draft");
+  const draft = state.obs.native.prepare("SELECT record_id,draft_id FROM biosecurity_record_contexts WHERE persistence = 'uploading'").get() as { record_id: string; draft_id: string };
+  state.bucket.objects.set(`private/biosecurity/${draft.record_id}/ba_${draft.record_id.slice(3)}_0`, state.bucket.objects.values().next().value!);
+
+  const foreign = await discard(state, other.cookie, "discard-draft");
+  assert.equal(foreign.status, 404); assert.equal(count(state.obs, "draft_observations"), 2); assert.equal(state.bucket.objects.size, 2);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await discard(state, guest.cookie, "discard-draft");
+    assert.equal(response.status, 200, await response.clone().text()); assert.deepEqual(await response.json(), { status: "deleted" });
+    assert.deepEqual({ ...usage(state.obs) }, { count: 1, bytes: PNG.byteLength });
+  }
+  for (const table of ["draft_observations", "asset_ledger"]) assert.equal(Number((state.obs.native.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE draft_id = ?`).get(draft.draft_id) as { count: number }).count), 0, table);
+  assert.equal(state.bucket.objects.size, 1);
+  assert.equal((await request(state, `/records/${draft.record_id}`, { cookie: guest.cookie })).status, 404);
+  await assert.rejects(capture(state, guest.owner, "discard-draft"), { status: 410, message: "record_expired" });
+  assert.equal(count(state.obs, "observations"), 1); assert.equal(count(state.obs, "draft_observations"), 1);
+  assert.equal((await state.store.receipt(live.id, guest.owner)).status, "saved");
+});
+
+test("saved records, including photo-only finalized drafts, cannot be discarded as drafts", async t => {
+  const state = fixture(t); const guest = await newGuest(state);
+  const dated = await capture(state, guest.owner, "discard-saved");
+  const undated = await state.store.capture(guest.owner, await parseCapture(new Request(ORIGIN, { method: "POST", body: photoOnlyForm("discard-undated") })), "fixture-ip", 1024 ** 3);
+  for (const [id, key] of [[dated.id, "capture-request-discard-saved"], [undated.id, String(photoOnlyForm("discard-undated").get("idempotency_key"))]] as const) {
+    const response = await request(state, "/drafts/discard", { cookie: guest.cookie, body: { idempotencyKey: key } });
+    assert.equal(response.status, 409); assert.deepEqual(await response.json(), { error: "record_already_saved" });
+    assert.equal((await state.store.receipt(id, guest.owner)).status, "saved");
+  }
+  assert.equal(count(state.obs, "observations"), 1); assert.equal(count(state.obs, "draft_observations"), 2); assert.equal(state.bucket.objects.size, 2);
+  assert.equal((await discard(state, guest.cookie, "discard-never-sent")).status, 404);
+});
+
+test("discard waits for an active upload lease and loses safely to a concurrent finalize", async t => {
+  const state = fixture(t); const guest = await newGuest(state);
+  let during: Response | undefined;
+  state.bucket.onPut = async () => { state.bucket.onPut = null; during = await discard(state, guest.cookie, "discard-in-flight"); };
+  const saved = await capture(state, guest.owner, "discard-in-flight");
+  assert.equal(during!.status, 409); assert.deepEqual(await during!.json(), { error: "record_still_saving" });
+  assert.equal(saved.status, "saved");
+
+  await failedUpload(state, guest.owner, "discard-race");
+  const payload = await input("discard-race");
+  state.obs.beforeBatch = queries => {
+    if (!queries.some(sql => sql.includes("SET persistence = 'deleting'"))) return;
+    state.obs.beforeBatch = null;
+    state.obs.native.prepare("UPDATE draft_observations SET processing_state = 'finalized' WHERE draft_id LIKE 'bd_%' AND processing_state = 'draft'").run();
+    state.obs.native.prepare("UPDATE biosecurity_record_contexts SET persistence = 'saved' WHERE idempotency_key = ?").run(payload.key);
+  };
+  const raced = await discard(state, guest.cookie, "discard-race");
+  assert.equal(raced.status, 409); assert.deepEqual(await raced.json(), { error: "record_already_saved" });
+  assert.equal(count(state.obs, "draft_observations"), 2); assert.equal(count(state.obs, "asset_ledger"), 2);
+});
+
+test("a failed draft discard stays private and succeeds on retry without double credit", async t => {
+  const state = fixture(t); const guest = await newGuest(state);
+  await failedUpload(state, guest.owner, "discard-retry");
+  state.bucket.onDelete = async () => { state.bucket.onDelete = null; throw new Error("R2 result unavailable"); };
+  assert.equal((await discard(state, guest.cookie, "discard-retry")).status, 503);
+  assert.deepEqual({ ...usage(state.obs) }, { count: 1, bytes: PNG.byteLength });
+  await assert.rejects(capture(state, guest.owner, "discard-retry"), { status: 410 });
+  const retry = await discard(state, guest.cookie, "discard-retry");
+  assert.equal(retry.status, 200, await retry.clone().text());
+  assert.deepEqual({ ...usage(state.obs) }, { count: 0, bytes: 0 }); assert.equal(count(state.obs, "draft_observations"), 0); assert.equal(count(state.obs, "asset_ledger"), 0);
+});
