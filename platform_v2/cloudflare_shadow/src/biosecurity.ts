@@ -600,26 +600,44 @@ export class BiosecurityStore {
     return { status:"acknowledged",version:row.version+1 };
   }
 
+  async discardDraft(ownerHash:string,key:string) {
+    return this.remove("br_"+(await credentialDigest(JSON.stringify([ownerHash,key]))).slice(0,40),ownerHash,"withdrawn",true);
+  }
+
+  private async finalizedDraft(draftId:string):Promise<boolean> {
+    return Boolean(await statement(this.db,"SELECT draft_id FROM draft_observations WHERE draft_id = ? AND processing_state = 'finalized'",draftId).first());
+  }
+
   /** One lease owns physical deletion and the storage release. Failed deletes remain private and retryable. */
-  async remove(id:string,ownerHash:string|null,reason:"withdrawn"|"expired") {
+  async remove(id:string,ownerHash:string|null,reason:"withdrawn"|"expired",draftOnly=false) {
     const row=await this.context(id); const now=nowIso();
     if (!row || (ownerHash !== null && row.owner_hash !== ownerHash)) fail(404,"record_not_found");
     if (row.persistence === "deleted") return {status:"deleted"};
-    if (ownerHash !== null && row.persistence === "uploading") fail(409,"record_still_saving");
+    if (!draftOnly && ownerHash !== null && row.persistence === "uploading") fail(409,"record_still_saving");
+    if (draftOnly && (row.persistence === "saved" || await this.finalizedDraft(row.draft_id))) fail(409,"record_already_saved");
+    const unfinalized=draftOnly ? " AND persistence <> 'saved' AND NOT EXISTS (SELECT 1 FROM draft_observations d WHERE d.draft_id = biosecurity_record_contexts.draft_id AND d.processing_state = 'finalized')" : "";
     const lease=randomCredential();
     const result=await this.db.batch([
-      statement(this.db,"UPDATE biosecurity_record_contexts SET persistence = 'deleting',lease_token = ?,lease_until = ?,expires_at = MIN(expires_at,?) WHERE record_id = ? AND persistence <> 'deleted' AND (persistence <> 'deleting' OR lease_until <= ?) AND (persistence <> 'uploading' OR lease_until <= ?)",lease,future(5*60_000),now,id,now,now),
+      statement(this.db,"UPDATE biosecurity_record_contexts SET persistence = 'deleting',lease_token = ?,lease_until = ?,expires_at = MIN(expires_at,?) WHERE record_id = ? AND persistence <> 'deleted' AND (persistence <> 'deleting' OR lease_until <= ?) AND (persistence <> 'uploading' OR lease_until <= ?)"+unfinalized,lease,future(5*60_000),now,id,now,now),
       statement(this.db,"INSERT OR IGNORE INTO biosecurity_share_events (event_id,share_id,event_type,actor_id,version,created_at) SELECT ? || share_id,share_id,?,?,version+1,? FROM biosecurity_shares WHERE record_id = ? AND status <> 'withdrawn' AND EXISTS (SELECT 1 FROM biosecurity_record_contexts WHERE record_id = ? AND lease_token = ? AND persistence = 'deleting')","be_"+lease+":",reason,ownerHash === null ? "expiry" : "guest:"+ownerHash,now,id,id,lease),
       statement(this.db,"UPDATE biosecurity_shares SET status = 'withdrawn',withdrawn_at = ?,version = version + 1,environment_json = NULL WHERE record_id = ? AND status <> 'withdrawn' AND EXISTS (SELECT 1 FROM biosecurity_record_contexts WHERE record_id = ? AND lease_token = ? AND persistence = 'deleting')",now,id,id,lease),
     ]);
-    if (!changed(result[0])) fail(409,"record_deletion_in_progress");
+    if (!changed(result[0])) {
+      if (draftOnly) {
+        const current=await this.context(id);
+        if (current?.persistence === "deleted") return {status:"deleted"};
+        if (current?.persistence === "saved") fail(409,"record_already_saved");
+        if (current?.persistence === "uploading") fail(409,"record_still_saving");
+      }
+      fail(409,"record_deletion_in_progress");
+    }
     try {
       for (const asset of await this.assets(row.draft_id)) await this.bucket.delete(asset.object_key);
       const owns="EXISTS (SELECT 1 FROM biosecurity_record_contexts WHERE record_id = ? AND lease_token = ? AND persistence = 'deleting')";
       await this.db.batch([
         statement(this.db,`DELETE FROM biosecurity_photo_hint_attempts WHERE record_id = ? AND ${owns}`,id,id,lease),
         statement(this.db,`DELETE FROM asset_ledger WHERE draft_id = ? AND ${owns}`,row.draft_id,id,lease),
-        statement(this.db,`DELETE FROM observations WHERE observation_id = ? AND owner_user_id = ? AND ${owns}`,id,"guest:"+row.owner_hash,id,lease),
+        ...(draftOnly ? [] : [statement(this.db,`DELETE FROM observations WHERE observation_id = ? AND owner_user_id = ? AND ${owns}`,id,"guest:"+row.owner_hash,id,lease)]),
         statement(this.db,`DELETE FROM draft_observations WHERE draft_id = ? AND owner_user_id = ? AND ${owns}`,row.draft_id,"guest:"+row.owner_hash,id,lease),
         statement(this.db,`UPDATE biosecurity_usage SET bytes = MAX(0,bytes - COALESCE((SELECT reserved_bytes FROM biosecurity_record_contexts WHERE record_id = ?),0)),count = MAX(0,count - 1) WHERE scope = 'storage' AND ${owns}`,id,id,lease),
         statement(this.db,"UPDATE biosecurity_record_contexts SET persistence = 'deleted',spot_label = NULL,municipality_code = NULL,capture_details_json = NULL,private_note = NULL,environment_json = NULL,reserved_bytes = 0,lease_token = NULL,lease_until = NULL,deleted_at = ? WHERE record_id = ? AND lease_token = ? AND persistence = 'deleting'",now,id,lease),
@@ -804,6 +822,10 @@ export async function handleBiosecurityRequest(request:Request,env:BiosecurityEn
       const offset=pageOffset(url);
       const rows = (await statement(env.OBS_DB,"SELECT record_id FROM biosecurity_record_contexts WHERE owner_hash = ? AND persistence = 'saved' AND expires_at > ? ORDER BY created_at DESC,record_id DESC LIMIT 51 OFFSET ?",active.ownerHash,nowIso(),offset).all<{record_id:string}>()).results;
       return json({records:await Promise.all(rows.slice(0,50).map(row=>store.receipt(row.record_id,active.ownerHash))),nextOffset:rows.length>50?offset+50:null});
+    }
+    if (api === "/drafts/discard" && request.method === "POST") {
+      const active = await guest(request,env); const body=await bodyJson(request);
+      return json(await store.discardDraft(active.ownerHash,idempotency(body.idempotencyKey)));
     }
     const recordMatch = api.match(/^\/records\/(br_[a-f0-9]{40})(?:\/(share|photos|details|environment-hints|environment)(?:\/(ba_[a-f0-9]{40}_[0-5]))?)?$/);
     if (recordMatch) {
