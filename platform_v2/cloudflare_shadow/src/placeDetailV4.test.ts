@@ -330,7 +330,7 @@ test("v4 switch on: page renders v4 inside the shared shell without the old atla
   assert.match(html, /\/ja\/login\?redirect=/);
   assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
   assert.deepEqual(sectionIds(html).slice(0, 2), ["gate", "facilities"]);
-  assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, ""), /<[^>]*\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html.replace(/<script\b[\s\S]*?<\/script>/g, "").replace(/<style\b[\s\S]*?<\/style>/g, ""), /<[^>]*\son[a-z]+\s*=/i);
 });
 
 test("v4 access scope facility shows in 行く前に and never leaks fixed-point numbers to others", async () => {
