@@ -7,7 +7,7 @@ import { JOB_CSS, renderJobCard, type RegionJobShelf } from "./jobs";
 type Lang = "ja" | "en" | "es" | "pt-br";
 
 const JOBS_PAGE_CSS = `
-.rj-note{margin:16px 0 0;font-size:13.5px;color:#55615A}
+.rj-note{margin:16px 0 0;font-size:14px;color:#55615A}
 `;
 
 export function renderRegionJobsPage(options: {

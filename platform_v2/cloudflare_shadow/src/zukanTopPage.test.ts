@@ -250,6 +250,53 @@ test("guest top v2 renders in English for en/es/pt-br with registration-open wor
   assert.match(ja, /登録する/);
 });
 
+test("loadUserLibraryData attaches the day's event at the group's place, skipping synthetic titles", async (t) => {
+  const obs = new DatabaseSync(":memory:");
+  const core = new DatabaseSync(":memory:");
+  t.after(() => {
+    obs.close();
+    core.close();
+  });
+  obs.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, note TEXT, public_area_label TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0, exact_lat REAL, exact_lng REAL);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_area_label TEXT, asset_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, processing_state TEXT, public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT, exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, public_profile_status TEXT NOT NULL);
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, field_id TEXT NOT NULL);
+    CREATE TABLE observation_event_sessions (session_id TEXT PRIMARY KEY, field_id TEXT, title TEXT, started_at TEXT);
+  `);
+  obs.prepare("INSERT INTO places VALUES (?,?,?)").run("plc_north", "中央公園", "published");
+  obs.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, taxon_label, public_area_label, visibility) VALUES (?,?,?,?,?,?)")
+    .run("o-ev", "u1", "2026-11-20T09:00:00Z", "カワセミ", "中央公園", "public");
+  obs.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .run("a-o-ev", "o-ev", "image/jpeg", "uploaded", "derived/o-ev/display.webp", "2026-11-20T09:00:00Z", "{}", "scrubbed", "2026-11-20T09:00:00Z", "2026-11-20T09:00:00Z");
+  obs.prepare("INSERT INTO civic_observation_contexts VALUES (?,?)").run("o-ev", "plc_north");
+  const insEv = obs.prepare("INSERT INTO observation_event_sessions VALUES (?,?,?,?)");
+  insEv.run("ev-synth", "plc_north", "テスト観察会", "2026-11-19T16:00:00Z");
+  insEv.run("ev-real", "plc_north", "自然観察会", "2026-11-20T00:30:00Z");
+  insEv.run("ev-other-day", "plc_north", "別日の会", "2026-11-21T00:30:00Z");
+
+  const d1 = (sqlite: DatabaseSync) => ({
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) { values = args; return stmt; },
+        async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+        async first<T>() { return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null; },
+        async run() { sqlite.prepare(query).run(...(values as never[])); return { success: true }; },
+      };
+      return stmt;
+    },
+  });
+  const env = { OBS_DB: d1(obs), CORE_DB: d1(core) } as unknown as Env;
+
+  const data = await loadUserLibraryData(env, "u1");
+  const group = data.groups.find((g) => g.placeId === "plc_north");
+  assert.ok(group);
+  assert.equal(group.eventTitle, "自然観察会");
+  assert.equal(group.eventStartedAt, "2026-11-20T00:30:00Z");
+});
+
 test("loadUserLibraryData keys year-ago comparison by placeId instead of placeName and isolates unplaced groupKeys per user", async (t) => {
   const obs = new DatabaseSync(":memory:");
   const core = new DatabaseSync(":memory:");

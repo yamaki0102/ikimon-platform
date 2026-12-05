@@ -97,3 +97,11 @@ test("profile hub recent records use legacy import names instead of raw 'unident
   assert.match(html, /シジュウカラ/);
   assert.match(html, /名前なしの記録/);
 });
+
+test("withdrawal confirmation names the public share of the records", () => {
+  const withPublic = renderProfileSettingsHub("ja", { displayName: "はまっこ", email: null, recordCount: 9, publicRecordCount: 4, flash: null });
+  assert.match(withPublic, /自分の記録9件（うち公開 4件）とアカウントが全部消えます/);
+  const nonePublic = renderProfileSettingsHub("ja", { displayName: "はまっこ", email: null, recordCount: 9, publicRecordCount: 0, flash: null });
+  assert.match(nonePublic, /自分の記録9件とアカウントが全部消えます/);
+  assert.doesNotMatch(nonePublic, /うち公開/);
+});

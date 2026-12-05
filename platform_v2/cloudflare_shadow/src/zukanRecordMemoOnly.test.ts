@@ -16,4 +16,5 @@ test("memo-only script posts a photo-less upsert with site id hint", () => {
   assert.match(ZUKAN_RECORD_MEMO_ONLY_SCRIPT, /siteId: placeId \|\| null/);
   assert.match(ZUKAN_RECORD_MEMO_ONLY_SCRIPT, /\/api\/v1\/record\/places\/nearby/);
   assert.match(ZUKAN_RECORD_MEMO_ONLY_SCRIPT, /mediaKind: "none"/);
+  assert.match(ZUKAN_RECORD_MEMO_ONLY_SCRIPT, /記録 " \+ p\.recordCount \+ "件/);
 });
