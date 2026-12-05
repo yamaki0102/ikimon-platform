@@ -143,11 +143,6 @@ async function composeTaxonNameCorrection(
     .all<{ observation_id: string }>()).results.map((row) => row.observation_id);
   const targetObservationId = active.includes(primaryObservationId) ? primaryObservationId : active.length === 1 ? active[0]! : null;
   if (!targetObservationId) return { ok: false, status: active.length === 0 ? 404 : 409, error: active.length === 0 ? "target_invalid" : "correction_target_ambiguous" };
-  const accepted = await db
-    .prepare("SELECT accepted_identification_id FROM record_observations WHERE observation_id = ? LIMIT 1")
-    .bind(targetObservationId)
-    .first<{ accepted_identification_id: string | null }>();
-  if (accepted?.accepted_identification_id) return { ok: false, status: 409, error: "accepted_identification_already_set" };
   const current = await organismNameFromRow(db, targetObservationId);
   const previousValue = current?.vernacular ?? current?.scientific ?? "";
   const requestId = correctionId;
