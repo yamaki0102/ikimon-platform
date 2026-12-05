@@ -9,6 +9,7 @@ import {
   handleEventDisplayPrefsPost,
   handleEventHostAdd,
   handleEventHostAvatarGet,
+  handleEventHostRemove,
   handleEventHostRespond,
   handleQualificationCreate,
   handleQualificationUpdate,
@@ -346,6 +347,59 @@ test("hosts: self registration is accepted; inviting another person stays invite
   // decline = immediately hidden
   assert.equal((await handleEventHostRespond(post({ decision: "declined" }), G, obs, "ev1", hostId)).status, 200);
   assert.equal((await loadEventPublicHosts(obs, core, "ev1", "ja", NOW)).guides.length, 0);
+});
+
+test("host remove: only the event organizer can remove; the removed host loses accepted access and cannot re-accept", async (t) => {
+  const { core, obs, obsSqlite, addUser, addHost, setPrefs } = setup(t);
+  addUser("a", "ガイドA", { avatar: true });
+  addUser("b", "共同主催B");
+  setPrefs("a", 1, 0, 0);
+  addHost("h-a", "a", "guide", "accepted");
+  addHost("h-b", "b", "organizer", "accepted");
+  const ORG = { userId: "org", displayName: "かわせみ" };
+  const A = { userId: "a", displayName: "ガイドA" };
+  const B = { userId: "b", displayName: "共同主催B" };
+  const bucket = bucketWith({ "profiles/a.png": "PNGDATA" });
+  const avatar = () => handleEventHostAvatarGet(new Request("https://zukan.earth/x"), obs, core, bucket, "ev1", "h-a");
+  const hostIds = () => obsSqlite.prepare("SELECT host_id FROM observation_event_hosts ORDER BY host_id").all().map((r) => r.host_id);
+  assert.equal((await avatar()).status, 200);
+
+  assert.equal((await handleEventHostRemove(null, obs, "ev1", "h-a")).status, 401);
+  assert.equal((await handleEventHostRemove({ ...ORG, banned: true }, obs, "ev1", "h-a")).status, 403);
+  for (const actor of [ME, A, B]) {
+    assert.equal((await handleEventHostRemove(actor, obs, "ev1", "h-a")).status, 403, actor.userId);
+  }
+  assert.equal((await handleEventHostRemove(ME, obs, "ev1", "h-unknown")).status, 403, "non organizer cannot probe host ids");
+  assert.deepEqual(hostIds(), ["h-a", "h-b"]);
+
+  const res = await handleEventHostRemove(ORG, obs, "ev1", "h-a");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, hostId: "h-a", removed: true });
+  assert.deepEqual(hostIds(), ["h-b"]);
+  assert.equal((await loadEventPublicHosts(obs, core, "ev1", "ja", NOW)).guides.length, 0);
+  assert.equal((await avatar()).status, 404);
+  assert.equal((await handleEventHostRespond(post({ decision: "accepted" }), A, obs, "ev1", "h-a")).status, 404);
+  assert.deepEqual(hostIds(), ["h-b"]);
+  assert.equal((await handleEventHostRemove(ORG, obs, "ev1", "h-a")).status, 404, "already removed");
+
+  const again = await handleEventHostAdd(post({ hostRole: "guide", userId: "a" }), ORG, obs, core, "ev1");
+  assert.equal(again.status, 201);
+  assert.equal(((await again.json()) as { consentStatus: string }).consentStatus, "invited");
+});
+
+test("host remove: unknown event, unknown host and a host of another event are not removed; other organizers get 403", async (t) => {
+  const { obs, obsSqlite, addHost } = setup(t);
+  obsSqlite.prepare("INSERT INTO observation_event_sessions (session_id, organizer_user_id) VALUES ('ev2', 'org2')").run();
+  addHost("h-a", "a", "guide", "invited");
+  const ORG = { userId: "org" };
+  const ORG2 = { userId: "org2" };
+  assert.equal((await handleEventHostRemove(ORG, obs, "nope", "h-a")).status, 404);
+  assert.equal((await handleEventHostRemove(ORG, obs, "ev1", "h-unknown")).status, 404);
+  assert.equal((await handleEventHostRemove(ORG2, obs, "ev2", "h-a")).status, 404, "host belongs to ev1");
+  assert.equal((await handleEventHostRemove(ORG2, obs, "ev1", "h-a")).status, 403, "other organizer");
+  assert.equal(obsSqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_hosts").get()?.n, 1);
+  assert.equal((await handleEventHostRemove(ORG, obs, "ev1", "h-a")).status, 200, "pending invitation can be withdrawn");
+  assert.equal(obsSqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_hosts").get()?.n, 0);
 });
 
 // ---------------------------------------------------------------------------

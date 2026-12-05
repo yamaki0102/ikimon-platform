@@ -5,6 +5,10 @@ import test from "node:test";
 import type { Env } from "./core/env";
 import {
   handleFieldNotebookCreate,
+  handleFieldNotebookGet,
+  handleFieldNotebookPageRemove,
+  handleFieldNotebookUpdate,
+  handleFieldNotebooksImportRevert,
   handleFieldNotebookObservationLinkCreate,
   handleFieldNotebookObservationLinkRemove,
   handleFieldNotebookObservationLinksList,
@@ -411,6 +415,150 @@ test("import: rejects links to events and places outside the caller's scope", as
   );
 });
 
+type RevertBody = {
+  summary: { total: number; withdrawn: number; alreadyWithdrawn: number; keptModified: number };
+  results: Array<{ entryId: string; outcome: string }>;
+};
+
+async function importEntries(obsDb: Db, userId: string, titles: string[]) {
+  const res = await handleFieldNotebooksImport(
+    jsonRequest("/api/v1/notebooks/import", "POST", {
+      entries: titles.map((notebookTitle) => ({ observedDate: "2026-05-10", notebookTitle, bodyText: "本文" })),
+    }),
+    userSession(userId),
+    obsDb
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { importBatchId: string; results: Array<{ entryId: string }> };
+  return { importBatchId: body.importBatchId, entryIds: body.results.map((r) => r.entryId) };
+}
+
+function revertImport(obsDb: Db, session: NotebookSessionLike, importBatchId: string) {
+  return handleFieldNotebooksImportRevert(
+    jsonRequest(`/api/v1/notebooks/import/${importBatchId}/revert`, "POST"),
+    session,
+    obsDb,
+    importBatchId
+  );
+}
+
+async function readStatus(obsDb: Db, userId: string, entryId: string) {
+  const base = `/api/v1/notebooks/${entryId}`;
+  const entry = await handleFieldNotebookGet(getRequest(base), userSession(userId), obsDb, entryId);
+  const links = await handleFieldNotebookObservationLinksList(getRequest(`${base}/observation-links`), userSession(userId), obsDb, entryId);
+  return [entry.status, links.status];
+}
+
+test("import revert: the importer takes back one batch at once and other notebooks stay", async (t) => {
+  const { obsSqlite, obsDb, create } = setup(t);
+  const manualId = await create("member", { observedDate: "2026-05-10", notebookTitle: "手入力", bodyText: "a" });
+  const first = await importEntries(obsDb, "member", ["一括1", "一括2"]);
+  const second = await importEntries(obsDb, "member", ["別の回"]);
+  assert.notEqual(first.importBatchId, second.importBatchId);
+
+  const res = await revertImport(obsDb, userSession("member"), first.importBatchId);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as RevertBody;
+  assert.deepEqual(body.summary, { total: 2, withdrawn: 2, alreadyWithdrawn: 0, keptModified: 0 });
+  assert.deepEqual(body.results.map((r) => r.entryId).sort(), [...first.entryIds].sort());
+  for (const entryId of first.entryIds) assert.deepEqual(await readStatus(obsDb, "member", entryId), [404, 404]);
+  for (const entryId of [manualId, ...second.entryIds]) assert.deepEqual(await readStatus(obsDb, "member", entryId), [200, 200]);
+  const mine = await handleFieldNotebooksMineList(getRequest("/api/v1/notebooks/mine"), userSession("member"), obsDb);
+  assert.deepEqual(
+    ((await mine.json()) as { entries: Array<{ entryId: string }> }).entries.map((e) => e.entryId).sort(),
+    [manualId, ...second.entryIds].sort()
+  );
+
+  const countAudits = () => (obsSqlite.prepare("SELECT COUNT(*) AS n FROM field_notebook_audit").get() as { n: number }).n;
+  const auditsBefore = countAudits();
+  const again = await revertImport(obsDb, userSession("member"), first.importBatchId);
+  assert.equal(again.status, 200);
+  assert.deepEqual(((await again.json()) as RevertBody).summary, { total: 2, withdrawn: 0, alreadyWithdrawn: 2, keptModified: 0 });
+  assert.equal(countAudits(), auditsBefore);
+});
+
+test("import revert: nobody else can take back a batch and unknown batches are 404", async (t) => {
+  const { obsDb } = setup(t);
+  const batch = await importEntries(obsDb, "member", ["一括"]);
+  assert.equal((await revertImport(obsDb, null, batch.importBatchId)).status, 401);
+  assert.equal((await revertImport(obsDb, userSession("stranger"), batch.importBatchId)).status, 403);
+  assert.equal((await revertImport(obsDb, userSession("admin", { roleName: "admin" }), batch.importBatchId)).status, 403);
+  assert.equal((await revertImport(obsDb, userSession("member"), "nbi_missing")).status, 404);
+  assert.deepEqual(await readStatus(obsDb, "member", batch.entryIds[0]!), [200, 200]);
+});
+
+test("import revert: entries touched after the import are kept and counted", async (t) => {
+  const { obsSqlite, obsDb } = setup(t);
+  obsSqlite.exec("INSERT INTO observations (observation_id, owner_user_id, observed_at) VALUES ('obs_m', 'member', '2026-05-10T02:00:00Z')");
+  const batch = await importEntries(obsDb, "member", ["未編集", "編集", "公開して戻す", "リンク", "リンク解除", "画像", "画像削除"]);
+  const [untouched, edited, republished, linked, unlinked, paged, unpaged] = batch.entryIds as [string, string, string, string, string, string, string];
+  const session = userSession("member");
+
+  const update = await handleFieldNotebookUpdate(
+    jsonRequest(`/api/v1/notebooks/${edited}`, "PATCH", { bodyText: "直した" }),
+    session,
+    obsDb,
+    edited
+  );
+  assert.equal(update.status, 200);
+  for (const state of ["published", "draft"]) {
+    const res = await handleFieldNotebookPublicationUpdate(
+      jsonRequest(`/api/v1/notebooks/${republished}/publication`, "PATCH", { publicationState: state, visibilityScope: "private" }),
+      session,
+      obsDb,
+      republished
+    );
+    assert.equal(res.status, 200);
+  }
+  const linkIds: string[] = [];
+  for (const entryId of [linked, unlinked]) {
+    const res = await handleFieldNotebookObservationLinkCreate(
+      jsonRequest(`/api/v1/notebooks/${entryId}/observation-links`, "POST", { observationId: "obs_m" }),
+      session,
+      obsDb,
+      entryId
+    );
+    assert.equal(res.status, 201);
+    linkIds.push(((await res.json()) as { link: { linkId: string } }).link.linkId);
+  }
+  const unlink = await handleFieldNotebookObservationLinkRemove(
+    jsonRequest(`/api/v1/notebooks/${unlinked}/observation-links/${linkIds[1]}`, "DELETE"),
+    session,
+    obsDb,
+    unlinked,
+    linkIds[1]!
+  );
+  assert.equal(unlink.status, 200);
+  for (const [entryId, pageId] of [[paged, "nbp_a"], [unpaged, "nbp_b"]] as const) {
+    obsSqlite
+      .prepare(
+        `INSERT INTO field_notebook_pages (page_asset_id, entry_id, original_object_key, mime, bytes, sha256)
+         VALUES (?, ?, 'k', 'image/png', 1, 'h')`
+      )
+      .run(pageId, entryId);
+  }
+  const removePage = await handleFieldNotebookPageRemove(
+    jsonRequest(`/api/v1/notebooks/${unpaged}/pages/nbp_b`, "DELETE"),
+    session,
+    obsDb,
+    unpaged,
+    "nbp_b"
+  );
+  assert.equal(removePage.status, 200);
+
+  const res = await revertImport(obsDb, session, batch.importBatchId);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as RevertBody;
+  assert.deepEqual(body.summary, { total: 7, withdrawn: 1, alreadyWithdrawn: 0, keptModified: 6 });
+  assert.deepEqual(body.results.filter((r) => r.outcome === "withdrawn").map((r) => r.entryId), [untouched]);
+  assert.deepEqual(await readStatus(obsDb, "member", untouched), [404, 404]);
+  for (const entryId of [edited, republished, linked, unlinked, paged, unpaged]) {
+    assert.deepEqual(await readStatus(obsDb, "member", entryId), [200, 200]);
+  }
+  assert.equal((obsSqlite.prepare("SELECT COUNT(*) AS n FROM field_notebook_observation_links").get() as { n: number }).n, 1);
+  assert.equal((obsSqlite.prepare("SELECT COUNT(*) AS n FROM field_notebook_pages WHERE entry_id = ? AND deleted_at IS NULL").get(paged) as { n: number }).n, 1);
+});
+
 test("observation links: only the owner and the event organizer can link and unlink; unlinked rows disappear", async (t) => {
   const { obsSqlite, obsDb, create } = setup(t);
   obsSqlite.exec(`
@@ -485,6 +633,7 @@ test("active Worker routes import, observation links and place notebooks", async
       { waitUntil() {}, passThroughOnException() {} } as never
     );
   assert.equal((await call("/api/v1/notebooks/import", "POST", { entries: [] })).status, 401);
+  assert.equal((await call("/api/v1/notebooks/import/nbi_x/revert", "POST")).status, 401);
   assert.equal((await call("/api/v1/notebooks/nbk_x/observation-links", "POST", { observationId: "o" })).status, 401);
   assert.equal((await call("/api/v1/notebooks/nbk_x/observation-links", "GET")).status, 401);
   assert.equal((await call("/api/v1/notebooks/nbk_x/observation-links/nbl_x", "DELETE")).status, 401);
