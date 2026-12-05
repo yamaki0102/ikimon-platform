@@ -32,23 +32,31 @@ export function parsePlaceBoundaryGeometry(raw: unknown): PlaceBoundaryGeometry 
   return null;
 }
 
-export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[]): Promise<Map<string, PlaceBoundaryGeometry>> {
-  const out = new Map<string, PlaceBoundaryGeometry>();
+export type PlaceBoundarySource = {
+  sourceType: string | null;
+  precisionKind: string | null;
+  origin: "registered" | "import";
+};
+
+export type PlaceBoundaryEntry = { geometry: PlaceBoundaryGeometry; source: PlaceBoundarySource };
+
+export async function loadPlaceBoundaryEntries(db: Env["OBS_DB"], placeIds: string[]): Promise<Map<string, PlaceBoundaryEntry>> {
+  const out = new Map<string, PlaceBoundaryEntry>();
   const ids = Array.from(new Set(placeIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, MAX_IDS);
   if (ids.length === 0) return out;
   try {
     const marks0 = ids.map(() => "?").join(",");
     const canon = await db.prepare(
-      `SELECT place_id, boundary_geojson
+      `SELECT place_id, boundary_geojson, source_type, precision_kind
          FROM place_boundaries
         WHERE place_id IN (${marks0}) AND valid_to IS NULL AND superseded_by_boundary_id IS NULL
           AND geometry_kind IN ('Polygon','MultiPolygon')
         ORDER BY is_primary DESC, COALESCE(confidence, 0) DESC, boundary_version DESC, boundary_id`,
-    ).bind(...ids).all<{ place_id: string; boundary_geojson: string }>();
+    ).bind(...ids).all<{ place_id: string; boundary_geojson: string; source_type: string | null; precision_kind: string | null }>();
     for (const row of canon.results ?? []) {
       if (out.has(row.place_id)) continue;
       const geometry = parsePlaceBoundaryGeometry(row.boundary_geojson);
-      if (geometry) out.set(row.place_id, geometry);
+      if (geometry) out.set(row.place_id, { geometry, source: { sourceType: row.source_type ?? null, precisionKind: row.precision_kind ?? null, origin: "registered" } });
     }
   } catch (error) {
     if (!/no such table|no such column|place_boundaries/i.test(String(error))) throw error;
@@ -66,7 +74,7 @@ export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[])
       const geometry = parsePlaceBoundaryGeometry(row.geometry_json);
       if (!geometry) continue;
       for (const key of [row.entity_key, row.field_id]) {
-        if (key && rest.includes(key) && !out.has(key)) out.set(key, geometry);
+        if (key && rest.includes(key) && !out.has(key)) out.set(key, { geometry, source: { sourceType: null, precisionKind: null, origin: "import" } });
       }
     }
   } catch (error) {
@@ -76,11 +84,51 @@ export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[])
   return out;
 }
 
+export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[]): Promise<Map<string, PlaceBoundaryGeometry>> {
+  const entries = await loadPlaceBoundaryEntries(db, placeIds);
+  return new Map([...entries].map(([id, entry]) => [id, entry.geometry]));
+}
+
+const BOUNDARY_SOURCE_LABELS_JA: Readonly<Record<string, string>> = {
+  applicant_workbook_image_digitization: "申請資料の図面から起こした境界",
+  record_extent_redraw: "記録の広がりをもとに描き直した境界",
+  osm: "OpenStreetMap の境界データ",
+  osm_node: "OpenStreetMap の境界データ",
+  moe_30by30: "環境省「自然共生サイト」の公開データによる境界",
+  hamamatsu_cultural_property: "浜松市の文化財の公開データによる境界",
+  shizuoka_cultural_property: "静岡県の文化財の公開データによる境界",
+};
+
+const BOUNDARY_SOURCE_LABELS_EN: Readonly<Record<string, string>> = {
+  applicant_workbook_image_digitization: "Boundary traced from application documents",
+  record_extent_redraw: "Boundary redrawn from the spread of records",
+  osm: "Boundary data from OpenStreetMap",
+  osm_node: "Boundary data from OpenStreetMap",
+  moe_30by30: "Boundary from the Ministry of the Environment's nature symbiosis site data",
+  hamamatsu_cultural_property: "Boundary from Hamamatsu City's cultural property data",
+  shizuoka_cultural_property: "Boundary from Shizuoka Prefecture's cultural property data",
+};
+
+export function placeBoundarySourceLine(source: PlaceBoundarySource | null | undefined, lang: string): string {
+  if (!source) return "";
+  const ja = lang === "ja";
+  const base = source.origin === "import"
+    ? (ja ? "オープンデータから自動生成した境界" : "Boundary generated automatically from open data")
+    : (ja ? BOUNDARY_SOURCE_LABELS_JA[source.sourceType ?? ""] : BOUNDARY_SOURCE_LABELS_EN[source.sourceType ?? ""]) ?? "";
+  if (!base) return "";
+  const precision = source.precisionKind === "exact"
+    ? (ja ? "輪郭は精密です。" : "The outline is precise.")
+    : source.precisionKind === "approximate"
+      ? (ja ? "輪郭はおおよそのものです。" : "The outline is approximate.")
+      : "";
+  return ja ? `出どころ：${base}。${precision}` : `Source: ${base}. ${precision}`.trim();
+}
+
 export function placeBoundaryPolygons(geometry: PlaceBoundaryGeometry): number[][][][] {
   return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
 }
 
-export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | null | undefined, lang: string, name: string): string {
+export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | null | undefined, lang: string, name: string, source?: PlaceBoundarySource | null): string {
   if (!geometry) return "";
   const polys = placeBoundaryPolygons(geometry);
   let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
@@ -133,7 +181,7 @@ export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | nul
     ? `東西 約${roundDist(widthM)}m × 南北 約${roundDist(heightM)}m・面積 約${areaLabel}。この輪郭の内側が、この場所の範囲です。`
     : `About ${roundDist(widthM)} m east-west by ${roundDist(heightM)} m north-south, area about ${areaLabel}. The outline is the area of this place.`;
   const north = `<g aria-hidden="true"><path d="M${vw - 22} 26 L${vw - 16} 12 L${vw - 10} 26 L${vw - 16} 21 Z" fill="#55615a"/><text x="${vw - 16}" y="38" text-anchor="middle" font-size="9" fill="#55615a">N</text></g>`;
-  return `<section class="pbd" data-place-boundary aria-label="${escapeHtml(title)}"><style>.pbd{margin:24px 20px 0;padding:16px;border:1px solid #dde2dc;border-radius:16px;background:#fff;max-width:1080px;box-sizing:border-box}@media(min-width:1160px){.pbd{margin-left:auto;margin-right:auto}}.pbd h2{margin:0 0 10px;font-size:1.125rem;line-height:1.5}.pbd svg{display:block;width:100%;max-width:420px;max-height:320px;height:auto;margin:0 auto;background:#f3f6f2;border-radius:12px}.pbd-cap{margin:10px auto 0;max-width:420px;font-size:.875rem;line-height:1.6;color:#55615a}</style><h2>${escapeHtml(title)}</h2><svg viewBox="0 0 ${vw} ${vh}" role="img" aria-label="${escapeHtml(label)}"><path d="${d}" fill="#143f2e" fill-opacity="0.08" stroke="#143f2e" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/>${north}</svg><p class="pbd-cap">${escapeHtml(caption)}</p></section>`;
+  return `<section class="pbd" data-place-boundary aria-label="${escapeHtml(title)}"><style>.pbd{margin:24px 20px 0;padding:16px;border:1px solid #dde2dc;border-radius:16px;background:#fff;max-width:1080px;box-sizing:border-box}@media(min-width:1160px){.pbd{margin-left:auto;margin-right:auto}}.pbd h2{margin:0 0 10px;font-size:1.125rem;line-height:1.5}.pbd svg{display:block;width:100%;max-width:420px;max-height:320px;height:auto;margin:0 auto;background:#f3f6f2;border-radius:12px}.pbd-cap{margin:10px auto 0;max-width:420px;font-size:.875rem;line-height:1.6;color:#55615a}</style><h2>${escapeHtml(title)}</h2><svg viewBox="0 0 ${vw} ${vh}" role="img" aria-label="${escapeHtml(label)}"><path d="${d}" fill="#143f2e" fill-opacity="0.08" stroke="#143f2e" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/>${north}</svg><p class="pbd-cap">${escapeHtml(caption)}</p>${placeBoundarySourceLine(source, lang) ? `<p class="pbd-cap">${escapeHtml(placeBoundarySourceLine(source, lang))}</p>` : ""}</section>`;
 }
 
 export type PlaceMapV4Input = {
