@@ -35329,7 +35329,11 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
          OR public_derivative_metadata_json IS NULL
        )`
   ).bind(observationId).first<{ count: number }>();
-  if ((unsafePublicAssets?.count ?? 0) > 0) return;
+  if ((unsafePublicAssets?.count ?? 0) > 0) {
+    await deletePublicReadmodelRow(observationId, env);
+    await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
+    return;
+  }
 
   const publicReadyAssetCount = await env.OBS_DB.prepare(
     `SELECT COUNT(*) AS count
