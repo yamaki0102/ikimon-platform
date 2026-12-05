@@ -404,3 +404,47 @@ test("job card shows when the opening was collected, next to its sources", () =>
 
 
 });
+
+test("jobs list filters by kind, category group and keyword", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  sqlite.prepare("UPDATE ext_jobs SET category='医療・福祉' WHERE job_id IN ('xj_a','xj_c','xj_d')").run();
+  sqlite.prepare("UPDATE ext_jobs SET category='ボランティア募集' WHERE job_id='xj_e'").run();
+  const list = async (qs: string) => {
+    const res = await worker.fetch(new Request(`${REGION}/jobs${qs}`), envFor(db, "all"));
+    assert.equal(res.status, 200);
+    return res.text();
+  };
+  const vol = await list("?kind=volunteer");
+  assert.ok(vol.includes('data-job-id="xj_e"'));
+  assert.ok(!vol.includes('data-job-id="xj_a"'));
+  assert.match(vol, /絞り込み中です（1件）/);
+  const med = await list("?cat=" + encodeURIComponent("医療・福祉"));
+  assert.ok(med.includes('data-job-id="xj_a"') && med.includes('data-job-id="xj_c"') && med.includes('data-job-id="xj_d"'));
+  assert.ok(!med.includes('data-job-id="xj_b"'));
+  assert.match(med, /医療・福祉（3）/);
+  const kw = await list("?q=" + encodeURIComponent("介護"));
+  assert.ok(kw.includes('data-job-id="xj_c"'));
+  assert.ok(!kw.includes('data-job-id="xj_a"'));
+  const none = await list("?q=" + encodeURIComponent("存在しない言葉"));
+  assert.match(none, /data-region-empty="filtered"/);
+});
+
+test("jobs list narrows to a chosen district (ward)", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22138','ward','22130','浜名区','t')").run();
+  sqlite.prepare("INSERT INTO ext_places (place_id,name,admin_unit_id,city_unit_id,created_at) VALUES ('p2','浜名区役所','22138','22130','x')").run();
+  sqlite.prepare("UPDATE ext_jobs SET place_id='p2' WHERE job_id='xj_f'").run();
+  const res = await worker.fetch(new Request(`${REGION}/jobs?ward=` + encodeURIComponent("浜名区")), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('data-job-id="xj_f"'));
+  assert.ok(!html.includes('data-job-id="xj_a"'));
+  assert.match(html, /浜名区（1）/);
+  assert.match(html, /中央区（6）/);
+});
