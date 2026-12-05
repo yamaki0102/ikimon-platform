@@ -41,7 +41,7 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
             <a class="zk-btn-primary" href="${prefix}/register">${t("登録する", "Sign up")}</a>
             <a class="zk-btn-secondary" href="${prefix}/login">${t("ログイン", "Log in")}</a>
           </div>
-          <p class="zg2-note">${t("登録は開いています。アカウントを作ると、記録を残せるようになります。", "Registration is open. Create an account to start recording.")}</p>
+          <p class="zg2-note">${t("アカウントを作ると、記録を残せるようになります。", "Create an account to start recording.")}</p>
         </div>
         ${screenFrame("record", 750, 700, t("ZUKANの記録の画面。広葉樹の葉の記録、2026年5月25日、写真3枚", "The ZUKAN record screen. A record of broadleaf leaves, May 25, 2026, with 3 photos"), true)}
       </section>
@@ -51,6 +51,11 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
         <h2 id="zg2-now">${t("今できること", "What you can do today")}</h2>
         <p class="zg2-sub">${t("下の画面は、実際に動いている本番の画面です。", "The screens below are the live, working product.")}</p>
         <div class="zg2-now-grid">
+          <div class="zg2-now-item">
+            <h3>${t("写真を撮って記録する", "Take a photo and record it")}</h3>
+            <p>${t("見つけた生きものや場所を、その場で残せます。", "Save the living things and places you find, right where you are.")}<a class="zg2-link" href="${prefix}/record">${t("記録する", "Record")}</a></p>
+            <p class="zg2-foot">${t("写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。", "Once a photo passes the safety check, it joins the town field guide. You can switch it back to private anytime.")}</p>
+          </div>
           <div class="zg2-now-item">
             ${screenFrame("place", 718, 560, t("場所の図鑑の画面。常盤公園の記録がたまっています", "A place guide screen. Records are building up for Tokiwa Park"), false)}
             <h3>${t("場所の図鑑", "Place guides")}</h3>
@@ -63,7 +68,20 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
             <p>${t("地図から、公開されている場所を探せます。", "You can find public places from the map.")}<a class="zg2-link" href="${prefix}/map">${t("地図を開く", "Open the map")}</a></p>
           </div>
         </div>
-        <p class="zg2-foot">${t("写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。", "Once a photo passes the safety check, it joins the town field guide. You can switch it back to private anytime.")}</p>
+        <ul class="zg2-now-rows">
+          <li class="zg2-now-row">
+            <h3><a href="${prefix}/events">${t("行事・観察会を探す", "Find events and nature walks")}</a></h3>
+            <p>${t("近くの行事や観察会を見つけて、参加できます。", "Find nearby events and nature walks, and join in.")}</p>
+          </li>
+          <li class="zg2-now-row">
+            <h3><a href="${prefix}/regions/jp/shizuoka/hamamatsu">${t("地域の行事と募集を見る", "See local events and calls")}</a></h3>
+            <p>${en ? `Events in Hamamatsu and <a class="zg2-link" href="${prefix}/regions/jp/shizuoka/hamamatsu/jobs">calls for help</a> such as community teams are listed.` : `浜松市の行事と、協力隊などの<a class="zg2-link" href="${prefix}/regions/jp/shizuoka/hamamatsu/jobs">募集</a>が出ています。`}</p>
+          </li>
+          <li class="zg2-now-row">
+            <h3><a href="${prefix}/search/explore">${t("言葉で探す", "Search by words")}</a></h3>
+            <p>${t("生きものの名前や場所の名前で、記録と場所を探せます。", "Search records and places by the name of a living thing or a place.")}</p>
+          </li>
+        </ul>
       </section>
 
       <section class="zg2-band zg2-future" aria-labelledby="zg2-future">
@@ -145,6 +163,13 @@ export const GUEST_TOP_V2_CSS = `
     .zg2-places .zk-place-text strong{font-size:17px}
     .zg2-link,.zg2-link:visited{margin-left:6px;color:var(--link);font-weight:700;text-decoration:underline;white-space:nowrap}
     .zg2-foot{margin-top:18px;font-size:14px;color:var(--muted)}
+    .zg2-now-item .zg2-foot{margin-top:2px}
+    .zg2-now-rows{list-style:none;margin:26px 0 0;padding:0;border-top:1px solid var(--line)}
+    .zg2-now-row{padding:14px 0;border-bottom:1px solid var(--line);display:grid;gap:2px}
+    .zg2-now-row h3{font-size:16px}
+    .zg2-now-row h3 a{color:var(--green);text-decoration:underline}
+    .zg2-now-row p{font-size:14px;color:var(--muted)}
+    .zg2-now-row .zg2-link{margin-left:0}
     .zg2-ex-list{display:grid;gap:10px;margin-top:20px}
     .zg2-ex{background:#fff;border:1px solid var(--line);border-radius:14px}
     .zg2-ex summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;padding:10px 16px}
@@ -196,5 +221,6 @@ export const GUEST_TOP_V2_CSS = `
     @media(min-width:1024px){
       .zg2 .zg2-hero h1{font-size:44px}
       .zg2 h2{font-size:30px}
+      .zg2-now-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
     }
 `;
