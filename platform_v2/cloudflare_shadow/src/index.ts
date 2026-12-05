@@ -109,6 +109,7 @@ import {
   handleEventDisplayPrefsPost,
   handleEventHostAdd,
   handleEventHostAvatarGet,
+  handleEventHostRemove,
   handleEventHostRespond,
   handleQualificationCreate,
   handleQualificationUpdate,
@@ -5339,6 +5340,14 @@ export const worker = {
         if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleEventHostRespond(request, session, env.OBS_DB, decodeURIComponent(eventHostRespondMatch[1]), decodeURIComponent(eventHostRespondMatch[2]));
+      }
+
+      const eventHostRemoveMatch = url.pathname.match(/^\/api\/v1\/observation-events\/([^/]+)\/hosts\/([^/]+)\/remove$/);
+      if (request.method === "POST" && eventHostRemoveMatch?.[1] && eventHostRemoveMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleEventHostRemove(session, env.OBS_DB, decodeURIComponent(eventHostRemoveMatch[1]), decodeURIComponent(eventHostRemoveMatch[2]));
       }
 
       const eventHostAvatarMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/hosts\/([^/]+)\/avatar$/);
