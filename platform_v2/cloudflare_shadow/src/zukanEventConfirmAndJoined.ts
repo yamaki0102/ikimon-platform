@@ -142,6 +142,14 @@ export async function handleEventConfirmOrJoinedRoute(
           : `申し込むと、主催の人には、あなたの<strong>フィールドネーム</strong>（${escapeHtml(fieldName)}）が伝わります。点呼と安全の確認のためです。本名は伝わりません。`
       }</p>
       <p class="ze-note">${isEn ? "Only your field name is shared with the organizer." : "主催者に伝わるのはフィールドネームまでです（メールアドレスや本名は伝わりません）。"} ${isEn ? "Once you join, you can add photos to the day's album." : "参加すると、当日のアルバムに写真を加えられます。"}</p>
+      ${authenticated ? `<div class="ze-party" data-ev-party>
+        <span class="ze-party-label">${isEn ? "Party size (including you)" : "人数（自分を含む）"}</span>
+        <span class="ze-party-ctl">
+          <button type="button" class="ze-party-btn" data-ev-party-minus aria-label="${isEn ? "One fewer" : "1人減らす"}">−</button>
+          <span class="ze-party-value"><span data-ev-party-value>${Number(partySize)}</span>${isEn ? "" : "人"}</span>
+          <button type="button" class="ze-party-btn" data-ev-party-plus aria-label="${isEn ? "One more" : "1人増やす"}">＋</button>
+        </span>
+      </div>` : ""}
       ${
         authenticated
           ? `<button type="button" class="ze-btn" id="event-confirm-btn">${isEn ? "Confirm and join" : "参加を確定する"}</button>`
@@ -154,15 +162,40 @@ export async function handleEventConfirmOrJoinedRoute(
         (() => {
           const btn = document.getElementById("event-confirm-btn");
           if (!btn) return;
+          const status = document.getElementById("event-confirm-status");
+          const label = btn.textContent;
+          let size = ${Number(partySize)};
+          const value = document.querySelector("[data-ev-party-value]");
+          const minus = document.querySelector("[data-ev-party-minus]");
+          const plus = document.querySelector("[data-ev-party-plus]");
+          const paint = () => {
+            if (value) value.textContent = String(size);
+            if (minus) minus.disabled = size <= 1;
+            if (plus) plus.disabled = size >= ${MAX_PARTY_SIZE};
+          };
+          if (minus) minus.addEventListener("click", () => { if (size > 1) { size -= 1; paint(); } });
+          if (plus) plus.addEventListener("click", () => { if (size < ${MAX_PARTY_SIZE}) { size += 1; paint(); } });
+          paint();
           btn.addEventListener("click", async () => {
             btn.disabled = true;
-            const res = await fetch(${JSON.stringify(`/api/v1/events/${encodeURIComponent(eventId)}/confirm`)}, { method: "POST" });
-            if (res.ok) {
+            btn.textContent = ${JSON.stringify(isEn ? "Confirming…" : "確定しています…")};
+            const res = await fetch(${JSON.stringify(`/api/v1/events/${encodeURIComponent(eventId)}/confirm`)}, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ partySize: size }) }).catch(() => null);
+            if (res && res.ok) {
               location.href = ${JSON.stringify(`${prefix}/events/${encodeURIComponent(eventId)}/joined`)};
-            } else {
-              document.getElementById("event-confirm-status").textContent = ${JSON.stringify(isEn ? "Could not confirm." : "参加確定できませんでした。")};
-              btn.disabled = false;
+              return;
             }
+            let message = ${JSON.stringify(isEn ? "Could not confirm." : "参加確定できませんでした。")};
+            if (res && res.status === 409) {
+              const data = await res.json().catch(() => null);
+              if (data && data.error === "event_capacity_full") {
+                message = data.remaining > 0
+                  ? ${JSON.stringify(isEn ? "Up to {n} more people can join. Try a smaller party size." : "あと{n}人まで参加できます。人数を減らして試してください。")}.replace("{n}", String(data.remaining))
+                  : ${JSON.stringify(isEn ? "This event is full, so you could not join." : "定員に達したため、参加できませんでした。")};
+              }
+            }
+            status.textContent = message;
+            btn.disabled = false;
+            btn.textContent = label;
           });
         })();
       </script>
@@ -183,6 +216,7 @@ export async function handleEventConfirmOrJoinedRoute(
         const facts: Array<[string, string | null]> = [
           [isEn ? "Date" : "日時", timing.whenLabel],
           [isEn ? "Place" : "場所", event.placeLabel],
+          [isEn ? "Party size" : "人数", isEn ? `${partySize} ${partySize === 1 ? "person" : "people"}` : `${partySize}人`],
           [isEn ? "What to bring" : "持ち物", event.bring],
         ];
         const rows = facts.filter((entry): entry is [string, string] => Boolean(entry[1]));
