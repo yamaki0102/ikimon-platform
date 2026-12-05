@@ -278,7 +278,7 @@ const CAUTION_HTML = (category: InvasiveCategory | null, lang: SiteLang = "ja"):
 
 const BASE_CSS = `
 ${ZUKAN_SHELL_CSS}
-.iv-col{max-width:760px;margin:0 auto;padding:6px 0 32px}
+.iv-col{width:100%;max-width:760px;margin:0 auto;padding:6px 0 32px}
 .iv-nb{white-space:nowrap}
 .iv-bar{display:flex;align-items:center;justify-content:space-between;min-height:48px}
 .iv-ib{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--ink);padding:0;cursor:pointer;text-decoration:none}

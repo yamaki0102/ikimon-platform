@@ -194,10 +194,10 @@ export const EVENT_V2_CSS = `
 .ev2-ti{margin:0;font-size:19px;font-weight:800;line-height:1.5;overflow-wrap:break-word}
 .ev2-link{color:#17211B;text-decoration:none}
 .ev2-link::after{content:"";position:absolute;inset:0;border-radius:14px}
-.ev2-nw{white-space:nowrap}
+.ev2-nw{white-space:nowrap;overflow-wrap:anywhere}
 .ev2-pl{margin:3px 0 0;font-size:15.5px;font-weight:600;color:#55615A}
 .ev2-dt2{margin:2px 0 0;font-size:14px;color:#55615A}
-.ev2-src{margin:8px 0 0;padding-top:7px;font-size:14px;font-weight:700;color:#55615A;border-top:1px solid #55615A}
+.ev2-src{margin:8px 0 0;padding-top:7px;font-size:14px;font-weight:700;color:#55615A;border-top:1px solid #55615A;overflow-wrap:anywhere}
 .ev2-thumb{flex:none;width:76px;height:76px;object-fit:cover;border-radius:10px}
 .ev2-empty{margin:14px 0 0;font-size:15px;color:#55615A}
 .ev2-more{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:14px;padding:0 16px;font-size:15.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:14px;text-decoration:none}
