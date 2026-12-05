@@ -29,7 +29,7 @@ export type ObservationDetailLinkInput = {
 // The region link promises the area's wildlife. When the record's own
 // classification positively says the subject is not a living thing, the
 // link does not belong on the record. Unclassified records keep it.
-const NON_LIVING_RECORD_CLASSES: ReadonlySet<string> = new Set(["object", "document", "person", "food"]);
+const NON_LIVING_RECORD_CLASSES: ReadonlySet<string> = new Set(["object", "document", "person", "food", "environment", "environment_landscape"]);
 
 export type ObservationDetailLinks = {
   species: { href: string; name: string } | null;

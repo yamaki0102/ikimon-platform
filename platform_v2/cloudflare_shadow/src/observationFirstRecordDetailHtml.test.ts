@@ -1946,6 +1946,16 @@ test("region link: a feature-only reading hides the wildlife link when the AI pa
   assert.match(payloadWins, /data-of-link="region"/);
 });
 
+test("region link: an environment-classed record hides the wildlife link", () => {
+  const links = { regionOn: true, areaLabel: "浜松市" };
+  const html = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: "environment", detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { found: [readingFeature("pavement", "舗装"), readingFeature("building", "建物")] })]), protectedRecord: false },
+  });
+  assert.doesNotMatch(html, /data-of-link="region"/);
+});
+
 test("record page rationale: switch off stays byte-identical and renders no details", () => {
   const media = photoMedia("a1");
   const off = renderObservationFirstRecordDetailHtml(perMediaOwnerless, { ...perMediaBase, media });
