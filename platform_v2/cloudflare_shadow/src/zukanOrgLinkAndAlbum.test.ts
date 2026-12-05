@@ -82,6 +82,12 @@ const post = (cookie: string, path: string, body: Record<string, string>, origin
     body: new URLSearchParams(body),
   });
 
+async function createRequest(env: never, cookie: string): Promise<{ id: string; key: string }> {
+  const res = await worker.fetch(post(cookie, "org-request", { group: GROUP, org: "東川自然観察会" }), env);
+  const id = /id=(req_[a-f0-9]{32})/.exec(res.headers.get("location") ?? "")![1]!;
+  return { id, key: `zukan-org-link-requests/u1/${id}.json` };
+}
+
 test("J6/J7: 団体へのお願いは許可待ちで出て、取り消せ、許可されるとつなげる", async () => {
   const { env, store, cookie } = setup();
 
@@ -136,6 +142,71 @@ test("J6/J7: 団体へのお願いは許可待ちで出て、取り消せ、許�
   assert.equal(JSON.parse(store.get(`zukan-org-link-requests/u1/${id2}.json`)!).status, "cancelled");
   const gone = await worker.fetch(new Request(`${base}/ja/library/link/request?id=${id2}`, { headers: { cookie } }), env);
   assert.equal(gone.status, 302);
+});
+
+test("J9: linked の記録を解除すると unlinked になり unlinkedAt が入る", async () => {
+  const { env, store, cookie } = setup();
+  const { id, key } = await createRequest(env, cookie);
+  store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), status: "linked", linkedAt: "2026-11-24T12:00:00.000Z" }));
+
+  const res = await worker.fetch(post(cookie, "request/unlink", { id }), env);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/ja/library");
+  const saved = JSON.parse(store.get(key)!);
+  assert.equal(saved.status, "unlinked");
+  assert.match(saved.unlinkedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+});
+
+test("J9: approved の記録も解除できる", async () => {
+  const { env, store, cookie } = setup();
+  const { id, key } = await createRequest(env, cookie);
+  store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), status: "approved", receivedAt: "2026-11-24T11:13:00.000Z" }));
+
+  const res = await worker.fetch(post(cookie, "request/unlink", { id }), env);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/ja/library");
+  const saved = JSON.parse(store.get(key)!);
+  assert.equal(saved.status, "unlinked");
+  assert.match(saved.unlinkedAt, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("J9: pending・他人・既に unlinked の記録は解除で変わらない", async () => {
+  const pendingEnv = setup();
+  const pendingReq = await createRequest(pendingEnv.env, pendingEnv.cookie);
+  const pendingRes = await worker.fetch(post(pendingEnv.cookie, "request/unlink", { id: pendingReq.id }), pendingEnv.env);
+  assert.equal(pendingRes.status, 303);
+  const pendingSaved = JSON.parse(pendingEnv.store.get(pendingReq.key)!);
+  assert.equal(pendingSaved.status, "pending");
+  assert.equal(pendingSaved.unlinkedAt, null);
+
+  const otherEnv = setup();
+  const otherReq = await createRequest(otherEnv.env, otherEnv.cookie);
+  otherEnv.store.set(otherReq.key, JSON.stringify({ ...JSON.parse(otherEnv.store.get(otherReq.key)!), userId: "u2", status: "linked", linkedAt: "2026-11-24T12:00:00.000Z" }));
+  const otherRes = await worker.fetch(post(otherEnv.cookie, "request/unlink", { id: otherReq.id }), otherEnv.env);
+  assert.equal(otherRes.status, 303);
+  const otherSaved = JSON.parse(otherEnv.store.get(otherReq.key)!);
+  assert.equal(otherSaved.status, "linked");
+  assert.equal(otherSaved.unlinkedAt, null);
+
+  const unlinkedEnv = setup();
+  const unlinkedReq = await createRequest(unlinkedEnv.env, unlinkedEnv.cookie);
+  const unlinkedAt = "2026-11-25T10:00:00.000Z";
+  unlinkedEnv.store.set(unlinkedReq.key, JSON.stringify({ ...JSON.parse(unlinkedEnv.store.get(unlinkedReq.key)!), status: "unlinked", unlinkedAt }));
+  const unlinkedRes = await worker.fetch(post(unlinkedEnv.cookie, "request/unlink", { id: unlinkedReq.id }), unlinkedEnv.env);
+  assert.equal(unlinkedRes.status, 303);
+  const unlinkedSaved = JSON.parse(unlinkedEnv.store.get(unlinkedReq.key)!);
+  assert.equal(unlinkedSaved.status, "unlinked");
+  assert.equal(unlinkedSaved.unlinkedAt, unlinkedAt);
+});
+
+test("J9: unlinked の記録はリクエストページでライブラリへリダイレクトする", async () => {
+  const { env, store, cookie } = setup();
+  const { id, key } = await createRequest(env, cookie);
+  store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), status: "unlinked", unlinkedAt: "2026-11-25T10:00:00.000Z" }));
+
+  const res = await worker.fetch(new Request(`${base}/ja/library/link/request?id=${id}`, { headers: { cookie } }), env);
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "/ja/library");
 });
 
 test("J8: 共有アルバムはログインなしで見られ、期限切れ・非表示は見られない", async () => {
@@ -247,4 +318,19 @@ test("J8: 全部が非公開なら共有リンクを作らない", async () => {
   assert.equal(created.status, 303);
   assert.doesNotMatch(created.headers.get("location") ?? "", /token=/);
   assert.equal([...store.keys()].filter((k) => k.startsWith("observation-share-links/")).length, 0);
+});
+
+test("J9: approved と linked のページに、影響の説明つきで「つなぎを外す」が出る", async () => {
+  for (const status of ["approved", "linked"] as const) {
+    const { env, store, cookie } = setup();
+    const { id, key } = await createRequest(env, cookie);
+    store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), status, receivedAt: "2026-11-24T11:13:00.000Z", linkedAt: status === "linked" ? "2026-11-24T12:00:00.000Z" : null }));
+    const res = await worker.fetch(new Request(`${base}/ja/library/link/request?id=${id}`, { headers: { cookie } }), env);
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.match(body, /action="\/ja\/library\/link\/request\/unlink"/);
+    assert.match(body, /つなぎを外す/);
+    assert.match(body, /もう一度つなぐときは、お願いから始まります/);
+    assert.match(body, status === "linked" ? /写真はあなたのライブラリに残ります/ : /この許可は取り消されます/);
+  }
 });
