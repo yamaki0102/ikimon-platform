@@ -9,6 +9,35 @@ type SessionLike = {
   banned?: boolean;
 } | null;
 
+const MAX_PARTY_SIZE = 20;
+
+function eventCapacity(configJson: unknown): number | null {
+  try {
+    const config = JSON.parse(String(configJson));
+    const raw = config?.public_page?.capacity ?? config?.capacity;
+    return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readRequestedPartySize(request: Request): Promise<number | undefined | Response> {
+  const text = await request.text();
+  if (!text.trim()) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return json({ ok: false, error: "invalid_json" }, 400, { "cache-control": "no-store" });
+  }
+  const value = (body as { partySize?: unknown } | null)?.partySize;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_PARTY_SIZE) {
+    return json({ ok: false, error: "invalid_party_size" }, 400, { "cache-control": "no-store" });
+  }
+  return value;
+}
+
 function resolveServerFieldName(session: SessionLike, lang: "ja" | "en" | "es" | "pt-br"): string {
   const raw = (session?.displayName ?? "").trim();
   if (raw) return raw.slice(0, 32);
@@ -35,12 +64,16 @@ export async function handleEventConfirmOrJoinedRoute(
   const timing = eventTiming(event, lang);
 
   let participationStatus: string | null = null;
+  let partySize = 1;
   if (session && !session.banned) {
     participationStatus = await db
-      .prepare("SELECT status FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1")
+      .prepare("SELECT status, party_size FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1")
       .bind(eventId, session.userId)
-      .first<{ status: string }>()
-      .then((row) => row?.status ?? null)
+      .first<{ status: string; party_size: number }>()
+      .then((row) => {
+        partySize = row?.party_size ?? 1;
+        return row?.status ?? null;
+      })
       .catch(() => null);
   }
   if (view === "joined" && participationStatus !== "registered" && participationStatus !== "checked_in") {
@@ -145,7 +178,7 @@ export async function handleEventConfirmOrJoinedRoute(
         shareHref: `${prefix}/events/${encodedEvent}/share`,
         shareLabel: isEn ? "Share" : "共有する",
       })}
-      <p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${participationStatus === "checked_in" ? (isEn ? "You have checked in." : "チェックイン済みです。") : (isEn ? "You are joining this event." : "参加予定です。")}</p>
+      <p class="ze-status" data-ev-party-size="${Number(partySize)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${participationStatus === "checked_in" ? (isEn ? "You have checked in." : "チェックイン済みです。") : (isEn ? "You are joining this event." : "参加予定です。")}</p>
       ${(() => {
         const facts: Array<[string, string | null]> = [
           [isEn ? "Date" : "日時", timing.whenLabel],
@@ -187,7 +220,7 @@ export async function handleEventConfirmOrJoinedRoute(
 
 export async function handleConfirmEventParticipation(
   eventId: string,
-  _request: Request,
+  request: Request,
   session: SessionLike,
   db: Env["OBS_DB"]
 ): Promise<Response> {
@@ -196,22 +229,43 @@ export async function handleConfirmEventParticipation(
   }
 
   const event = await db.prepare(
-    "SELECT session_id FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
-  ).bind(eventId).first<{ session_id: string }>();
+    "SELECT * FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
+  ).bind(eventId).first<{ config_json?: unknown }>();
   if (!event) {
     return json({ ok: false, error: "event_not_found" }, 404, { "cache-control": "no-store" });
   }
 
+  const requested = await readRequestedPartySize(request);
+  if (requested instanceof Response) return requested;
+  const own = await db.prepare(
+    "SELECT party_size FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1"
+  ).bind(eventId, session.userId).first<{ party_size: number }>();
+  const partySize = requested ?? own?.party_size ?? 1;
+  const capacity = eventCapacity(event.config_json);
+
   const fieldName = resolveServerFieldName(session, "ja");
-  await db.prepare(
-    `INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status)
-     VALUES (?, ?, ?, ?, 'registered')
+  const written = await db.prepare(
+    `INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status, party_size)
+     SELECT ?1, ?2, ?3, ?4, 'registered', ?5
+      WHERE ?6 IS NULL
+         OR EXISTS (SELECT 1 FROM observation_event_participants
+                     WHERE session_id = ?2 AND user_id = ?3 AND (role = 'organizer' OR (status <> 'cancelled' AND party_size >= ?5)))
+         OR ?5 + (SELECT COALESCE(SUM(party_size), 0) FROM observation_event_participants
+                   WHERE session_id = ?2 AND user_id IS NOT ?3 AND role <> 'organizer' AND status <> 'cancelled') <= ?6
      ON CONFLICT(session_id, user_id) DO UPDATE SET
        display_name = excluded.display_name,
+       party_size = excluded.party_size,
        status = CASE WHEN checked_in_at IS NOT NULL THEN 'checked_in' ELSE 'registered' END`
-  ).bind(`part_${crypto.randomUUID()}`, eventId, session.userId, fieldName).run();
+  ).bind(`part_${crypto.randomUUID()}`, eventId, session.userId, fieldName, partySize, capacity).run();
 
-  return json({ ok: true, eventId, fieldName, status: "registered" }, 200, { "cache-control": "no-store" });
+  if (capacity !== null && !(written as { meta?: { changes?: number } }).meta?.changes) {
+    const others = await db.prepare(
+      "SELECT COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id = ? AND user_id IS NOT ? AND role <> 'organizer' AND status <> 'cancelled'"
+    ).bind(eventId, session.userId).first<{ n: number }>();
+    return json({ ok: false, error: "event_capacity_full", capacity, remaining: Math.max(0, capacity - Number(others?.n ?? 0)) }, 409, { "cache-control": "no-store" });
+  }
+
+  return json({ ok: true, eventId, fieldName, status: "registered", partySize }, 200, { "cache-control": "no-store" });
 }
 
 export async function handleCancelEventParticipation(

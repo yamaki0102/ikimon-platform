@@ -45,7 +45,7 @@ function prodDb(t: test.TestContext, startedAt: string) {
     );
     CREATE TABLE observation_event_participants (
       participant_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id TEXT, guest_token TEXT,
-      display_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'registered'
+      display_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'registered', party_size INTEGER NOT NULL DEFAULT 1
     );
   `);
   sqlite
