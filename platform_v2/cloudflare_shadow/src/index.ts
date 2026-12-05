@@ -35,6 +35,7 @@ import {
   consumeGuestIssueSourceSlot,
   extractGuestIssueSourceHash,
   findActiveGuestPass,
+  GuestIssueRateLimitError,
   isGuestPostingEnabled,
   issueGuestPass,
   normalizeGuestDestination,
@@ -108,6 +109,7 @@ import {
   handleEventDisplayPrefsPost,
   handleEventHostAdd,
   handleEventHostAvatarGet,
+  handleEventHostRemove,
   handleEventHostRespond,
   handleQualificationCreate,
   handleQualificationUpdate,
@@ -125,6 +127,7 @@ import {
   handleFieldNotebookObservationLinkRemove,
   handleFieldNotebookObservationLinksList,
   handleFieldNotebooksImport,
+  handleFieldNotebooksImportRevert,
   handleFieldNotebooksMineList,
   handleFieldNotebookUpdate,
   handleFieldNotebookWithdraw,
@@ -249,6 +252,7 @@ import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
 import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
 import { handleContactAttachmentApi } from "./zukanContactAttachment";
+import { handleContactWithdrawApi } from "./zukanContactWithdraw";
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
@@ -4838,9 +4842,12 @@ export const worker = {
         }
         let issued: { passId: string; rawToken: string; expiresAt: number };
         try {
-          issued = await issueGuestPass(env.OBS_DB, { destination, sourceHash, now });
+          issued = await issueGuestPass(env.OBS_DB, { destination, sourceHash, now, hourlyLimits: {} });
         } catch (error) {
           await releaseGuestIssueSourceSlot(env.OBS_DB, sourceHash, now).catch(() => undefined);
+          if (error instanceof GuestIssueRateLimitError) {
+            return json({ ok: false, error: error.code }, 429, { "cache-control": "no-store" });
+          }
           throw error;
         }
         const secure = url.protocol === "https:";
@@ -5339,6 +5346,14 @@ export const worker = {
         return handleEventHostRespond(request, session, env.OBS_DB, decodeURIComponent(eventHostRespondMatch[1]), decodeURIComponent(eventHostRespondMatch[2]));
       }
 
+      const eventHostRemoveMatch = url.pathname.match(/^\/api\/v1\/observation-events\/([^/]+)\/hosts\/([^/]+)\/remove$/);
+      if (request.method === "POST" && eventHostRemoveMatch?.[1] && eventHostRemoveMatch?.[2]) {
+        const sameOriginError = assertSameOriginRequest(request, true);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleEventHostRemove(session, env.OBS_DB, decodeURIComponent(eventHostRemoveMatch[1]), decodeURIComponent(eventHostRemoveMatch[2]));
+      }
+
       const eventHostAvatarMatch = url.pathname.match(/^\/api\/v1\/events\/([^/]+)\/hosts\/([^/]+)\/avatar$/);
       if (request.method === "GET" && eventHostAvatarMatch?.[1] && eventHostAvatarMatch?.[2]) {
         return handleEventHostAvatarGet(request, env.OBS_DB, env.CORE_DB, env.ASSET_BUCKET, decodeURIComponent(eventHostAvatarMatch[1]), decodeURIComponent(eventHostAvatarMatch[2]));
@@ -5356,6 +5371,14 @@ export const worker = {
         if (sameOriginError) return sameOriginError;
         const session = await readCompatibleSession(request, env, false).catch(() => null);
         return handleFieldNotebooksImport(request, session, env.OBS_DB, env.CORE_DB);
+      }
+
+      const notebookImportRevertMatch = url.pathname.match(/^\/api\/v1\/notebooks\/import\/([^/]+)\/revert$/);
+      if (request.method === "POST" && notebookImportRevertMatch?.[1]) {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const session = await readCompatibleSession(request, env, false).catch(() => null);
+        return handleFieldNotebooksImportRevert(request, session, env.OBS_DB, decodeURIComponent(notebookImportRevertMatch[1]));
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/notebooks/mine") {
@@ -5869,6 +5892,15 @@ export const worker = {
       });
       if (contactAttachmentResponse) {
         return contactAttachmentResponse;
+      }
+
+      const contactWithdrawResponse = await handleContactWithdrawApi(request, url, env, {
+        verifyWithdrawToken: async (submissionId, token) => constantTimeStringEqual(await contactWithdrawToken(env, submissionId), token),
+        withdrawnEmailKey: (email) => withdrawnContactEmailKey(env, email),
+        sessionUserId: async (req) => (await readCompatibleSession(req, env))?.userId ?? null
+      });
+      if (contactWithdrawResponse) {
+        return contactWithdrawResponse;
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/monitoring/packages") {
@@ -11798,7 +11830,8 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
         SET notification_sent = ?, auto_reply_sent = ?, send_error = ?
       WHERE submission_id = ?`
   ).bind(delivery.notificationSent ? 1 : 0, delivery.autoReplySent ? 1 : 0, delivery.error, submissionId).run();
-  return json({ ok: true, submissionId, notificationSent: delivery.notificationSent, autoReplySent: delivery.autoReplySent }, 200, { "cache-control": "no-store" });
+  const withdrawToken = await contactWithdrawToken(env, submissionId);
+  return json({ ok: true, submissionId, withdrawToken, notificationSent: delivery.notificationSent, autoReplySent: delivery.autoReplySent }, 200, { "cache-control": "no-store" });
 }
 
 async function sendContactEmailsBestEffort(
@@ -11871,6 +11904,14 @@ function contactProofSecret(env: Env): string {
   return secret;
 }
 
+function contactWithdrawToken(env: Env, submissionId: string): Promise<string> {
+  return hmacSha256Base64Url(contactProofSecret(env), `contact-withdraw:v1:${submissionId}`);
+}
+
+async function withdrawnContactEmailKey(env: Env, email: string): Promise<string> {
+  return `withdrawn:${await sha256Hex(textToArrayBuffer(`${contactProofSecret(env)}:contact-email:${email.toLowerCase()}`))}`;
+}
+
 async function hmacSha256Base64Url(secret: string, payload: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", textToArrayBuffer(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const bytes = await crypto.subtle.sign("HMAC", key, textToArrayBuffer(payload));
@@ -11894,18 +11935,25 @@ async function isContactSubmitRateLimited(
   input: { ipHash: string | null; email: string | null; userId: string | null }
 ): Promise<boolean> {
   const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const checks: Array<{ column: string; value: string }> = [];
-  if (input.ipHash) checks.push({ column: "ip_hash", value: input.ipHash });
-  if (input.email) checks.push({ column: "email", value: input.email.toLowerCase() });
-  if (input.userId) checks.push({ column: "user_id", value: input.userId });
+  const checks: Array<{ column: string; values: string[] }> = [];
+  if (input.ipHash) checks.push({ column: "ip_hash", values: [input.ipHash] });
+  if (input.email) {
+    const email = input.email.toLowerCase();
+    checks.push({ column: "email", values: [email, await withdrawnContactEmailKey(env, email)] });
+  }
+  if (input.userId) checks.push({ column: "user_id", values: [input.userId] });
   for (const check of checks) {
-    const row = await env.CORE_DB.prepare(
-      `SELECT COUNT(*) AS count
-         FROM contact_submissions
-        WHERE ${check.column} = ?
-          AND created_at >= ?`
-    ).bind(check.value, since).first<{ count: number }>();
-    if (toSafeCount(row?.count) >= 5) return true;
+    let count = 0;
+    for (const value of check.values) {
+      const row = await env.CORE_DB.prepare(
+        `SELECT COUNT(*) AS count
+           FROM contact_submissions
+          WHERE ${check.column} = ?
+            AND created_at >= ?`
+      ).bind(value, since).first<{ count: number }>();
+      count += toSafeCount(row?.count);
+    }
+    if (count >= 5) return true;
   }
   return false;
 }
