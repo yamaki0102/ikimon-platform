@@ -238,18 +238,70 @@ test("taxon_name correction composes an owner candidate and acceptance: display 
   assert.equal(Number(direct.c), 1);
 });
 
-test("a taxon_name correction over an already accepted identification is refused without any write", async () => {
+type TaxonFixture = Awaited<ReturnType<typeof openTaxonFixture>>;
+
+const targetObservation = (f: TaxonFixture) =>
+  (f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = 'rec_1'").get() as { observation_id: string }).observation_id;
+
+const acceptanceState = (f: TaxonFixture) => ({
+  pointer: (f.db.prepare("SELECT accepted_identification_id AS id FROM record_observations WHERE record_id = 'rec_1'").get() as { id: string | null }).id,
+  claims: (f.db.prepare("SELECT identification_id, proposed_name, accepted_name, claim_status, supersedes_identification_id FROM observation_identification_claims ORDER BY rowid").all() as Array<Record<string, string | null>>)
+    .map((row) => ({ ...row })),
+});
+
+test("a second and third taxon_name correction replace the accepted identification and keep every previous value", async () => {
+  const f = await openTaxonFixture();
+  assert.equal((await handlePostObservationCorrection("rec_1", taxonRequest("ダイサギ"), { userId: "owner_1" }, f.env as any)).status, 200);
+  const second = await handlePostObservationCorrection("rec_1", taxonRequest("アオサギ", "再確認"), { userId: "owner_1" }, f.env as any);
+  assert.equal(second.status, 200);
+  assert.equal((await handlePostObservationCorrection("rec_1", taxonRequest("ゴイサギ"), { userId: "owner_1" }, f.env as any)).status, 200);
+
+  const { pointer, claims } = acceptanceState(f);
+  assert.deepEqual(claims.map((claim) => [claim.accepted_name, claim.claim_status]), [["ダイサギ", "superseded"], ["アオサギ", "superseded"], ["ゴイサギ", "accepted"]]);
+  assert.deepEqual(claims.map((claim) => claim.supersedes_identification_id), [null, claims[0]!.identification_id, claims[1]!.identification_id]);
+  assert.equal(pointer, claims[2]!.identification_id);
+  const { organismNameFromRow } = await import("./recordProposals");
+  assert.equal((await organismNameFromRow(f.env.OBS_DB as any, targetObservation(f)))?.vernacular, "ゴイサギ");
+
+  const history = await handleGetObservationCorrections("rec_1", { userId: "owner_1" }, f.env as any);
+  const entries = ((await history.json()) as { history: Array<{ previousValue: string; nextValue: string }> }).history;
+  assert.deepEqual(entries.map((entry) => [entry.previousValue, entry.nextValue]), [["コサギ", "ダイサギ"], ["ダイサギ", "アオサギ"], ["アオサギ", "ゴイサギ"]]);
+  assert.deepEqual(f.db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("when replacing an accepted identification fails midway the previous acceptance is kept", async () => {
   const f = await openTaxonFixture();
   await handlePostObservationCorrection("rec_1", taxonRequest("ダイサギ"), { userId: "owner_1" }, f.env as any);
-  const count = (table: string) => Number((f.db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c);
-  const claimsBefore = count("observation_identification_claims");
-  const revisionsBefore = count("record_reading_revisions");
+  const before = acceptanceState(f);
+  f.db.exec("CREATE TRIGGER fail_accept BEFORE INSERT ON record_observation_consistency_ledger WHEN NEW.operation_key LIKE 'record_observation_accept:%' BEGIN SELECT RAISE(ABORT, 'boom'); END");
   const res = await handlePostObservationCorrection("rec_1", taxonRequest("アオサギ"), { userId: "owner_1" }, f.env as any);
-  assert.equal(res.status, 409);
-  assert.equal(count("observation_identification_claims"), claimsBefore);
-  assert.equal(count("record_reading_revisions"), revisionsBefore);
+  assert.equal(res.status, 500);
+  const after = acceptanceState(f);
+  assert.equal(after.pointer, before.pointer);
+  assert.deepEqual(after.claims[0], before.claims[0]);
+  assert.equal(after.claims[1]?.claim_status, "candidate");
   const history = await handleGetObservationCorrections("rec_1", { userId: "owner_1" }, f.env as any);
   assert.equal(((await history.json()) as { history: unknown[] }).history.length, 1);
+});
+
+test("an accepted record that is hidden, excluded or owned by someone else still refuses a correction without any write", async () => {
+  const cases: Array<{ block: (f: TaxonFixture) => void; userId: string; status: number }> = [
+    { block: (f) => f.db.exec("UPDATE observations SET emergency_hidden = 1 WHERE observation_id = 'rec_1'"), userId: "owner_1", status: 404 },
+    { block: (f) => f.db.exec("UPDATE record_observations SET lifecycle_status = 'excluded', excluded_reason = 'owner_excluded' WHERE record_id = 'rec_1'"), userId: "owner_1", status: 404 },
+    { block: () => {}, userId: "other_user", status: 403 },
+  ];
+  for (const { block, userId, status } of cases) {
+    const f = await openTaxonFixture();
+    await handlePostObservationCorrection("rec_1", taxonRequest("ダイサギ"), { userId: "owner_1" }, f.env as any);
+    block(f);
+    const revisions = () => Number((f.db.prepare("SELECT COUNT(*) AS c FROM record_reading_revisions").get() as { c: number }).c);
+    const before = acceptanceState(f);
+    const revisionsBefore = revisions();
+    const res = await handlePostObservationCorrection("rec_1", taxonRequest("アオサギ"), { userId }, f.env as any);
+    assert.equal(res.status, status);
+    assert.deepEqual(acceptanceState(f), before);
+    assert.equal(revisions(), revisionsBefore);
+  }
 });
 
 test("taxon_name correction by a non-owner is 403 and writes nothing", async () => {

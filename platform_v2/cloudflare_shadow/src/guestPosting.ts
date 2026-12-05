@@ -8,6 +8,9 @@ export const DEFAULT_GUEST_DESTINATION_MAX_COUNT = 50;
 export const GUEST_PASS_DAILY_LIMIT = 20;
 export const GUEST_DESTINATION_DAILY_LIMIT = 300;
 export const GUEST_SOURCE_ISSUE_DAILY_LIMIT = 100;
+export const GUEST_ISSUE_WINDOW_MS = 60 * 60 * 1000;
+export const GUEST_SOURCE_ISSUE_HOURLY_LIMIT = 60;
+export const GUEST_GLOBAL_ISSUE_HOURLY_LIMIT = 600;
 export const GUEST_OBSERVATION_MAX_PHOTOS = 6;
 export const GUEST_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -176,9 +179,55 @@ export async function releaseGuestIssueSourceSlot(
   await decrementDailyCounter(db, "source_day", sourceHash, utcDayString(now));
 }
 
+export type GuestIssueRateLimitCode = "source_hourly_limit_exceeded" | "global_hourly_limit_exceeded";
+
+export class GuestIssueRateLimitError extends Error {
+  constructor(readonly code: GuestIssueRateLimitCode) {
+    super(code);
+    this.name = "GuestIssueRateLimitError";
+  }
+}
+
+export type GuestIssueHourlyLimits = { perSource?: number; global?: number };
+
+async function insertGuestPassWithinHourlyLimits(
+  db: D1Db,
+  pass: { passId: string; tokenHash: string; expiresAt: number; now: number },
+  sourceHash: string | null,
+  destination: GuestDestination | null,
+  limits: GuestIssueHourlyLimits
+): Promise<void> {
+  const perSource = limits.perSource ?? GUEST_SOURCE_ISSUE_HOURLY_LIMIT;
+  const global = limits.global ?? GUEST_GLOBAL_ISSUE_HOURLY_LIMIT;
+  const since = pass.now - GUEST_ISSUE_WINDOW_MS;
+
+  const res = await db.prepare(
+    `INSERT INTO guest_passes (pass_id, token_hash, status, revoked_reason, last_used_at, expires_at, created_at, issue_source_hash)
+     SELECT ?, ?, 'active', NULL, ?, ?, ?, ?
+      WHERE (SELECT COUNT(*) FROM guest_passes WHERE issue_source_hash = ? AND created_at > ?) < ?
+        AND (SELECT COUNT(*) FROM guest_passes WHERE created_at > ?) < ?`
+  ).bind(pass.passId, pass.tokenHash, pass.now, pass.expiresAt, pass.now, sourceHash, sourceHash, since, perSource, since, global).run();
+  if (Number((res as { meta?: { changes?: number } } | null)?.meta?.changes ?? 0) === 1) return;
+
+  const sourceRow = await db.prepare(
+    "SELECT COUNT(*) AS count FROM guest_passes WHERE issue_source_hash = ? AND created_at > ?"
+  ).bind(sourceHash, since).first<{ count: number }>();
+  const sourceExceeded = sourceHash !== null && Number(sourceRow?.count ?? 0) >= perSource;
+  const code: GuestIssueRateLimitCode = sourceExceeded ? "source_hourly_limit_exceeded" : "global_hourly_limit_exceeded";
+
+  await appendAuditEvent(db, "unissued", "pass_issue_rate_limited", "system", {
+    reason: code,
+    limit: sourceExceeded ? perSource : global,
+    sourceHash,
+    destination: destination ? destinationKey(destination) : null,
+  }, pass.now);
+
+  throw new GuestIssueRateLimitError(code);
+}
+
 export async function issueGuestPass(
   db: D1Db,
-  options: { destination?: GuestDestination | null; sourceHash?: string | null; now?: number } = {}
+  options: { destination?: GuestDestination | null; sourceHash?: string | null; now?: number; hourlyLimits?: GuestIssueHourlyLimits } = {}
 ): Promise<{ passId: string; rawToken: string; expiresAt: number }> {
   const now = options.now ?? Date.now();
   const expiresAt = now + GUEST_PASS_TTL_MS;
@@ -186,7 +235,15 @@ export async function issueGuestPass(
   const rawToken = generate256BitToken();
   const tokenHash = await sha256HexString(rawToken);
 
-  if (options.sourceHash !== undefined) {
+  if (options.hourlyLimits) {
+    await insertGuestPassWithinHourlyLimits(
+      db,
+      { passId, tokenHash, expiresAt, now },
+      options.sourceHash ?? null,
+      options.destination ?? null,
+      options.hourlyLimits
+    );
+  } else if (options.sourceHash !== undefined) {
     await db.prepare(
       "INSERT INTO guest_passes (pass_id, token_hash, status, revoked_reason, last_used_at, expires_at, created_at, issue_source_hash) VALUES (?, ?, 'active', NULL, ?, ?, ?, ?)"
     ).bind(passId, tokenHash, now, expiresAt, now, options.sourceHash).run();
