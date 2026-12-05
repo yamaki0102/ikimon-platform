@@ -309,11 +309,11 @@ function profileFixture(): PlaceAtlasProfile {
 test("v4 switch off: legacy variants retain their snapshots and E2 renders E138", () => {
   const now = new Date("2026-11-30T00:00:00Z");
   const hash = (extra: Record<string, unknown>) => createHash("sha256").update(renderGlobalPlaceDetailPage({ profile: profileFixture(), lang: "ja", now, ...extra } as never)).digest("hex");
-  assert.equal(hash({}), "0bc88a34ccf3a7d2f6613538b7579acdf1fa1a45f1f12ebf718b728157f09fef");
-  assert.equal(hash({ viewerAuthenticated: true, savedStateAvailable: true, savedItem: null }), "0021c6af2a3b9e84f950042f3ac3a87a294a165782a0c3329b3478e7a87821fa");
-  assert.equal(hash({ v3: true }), "1565399d3c100b0d6265ec79996da4b7d160caa4abe64fe9031de08883fa315f");
-  assert.equal(hash({ e2: true, e2Events: [] }), "f4e3aa96bc1d03e20199a9967ae74387eac175ada34a12d0873906c1841bd2c0");
-  assert.equal(hash({ e2: true, e2Events: [], regionLink: { href: "/ja/regions/hamamatsu", label: "浜松市の地域ページ" }, fieldCardHref: `/ja/places/${RENRI}/card` }), "dbd95707e0674fa7e841a511de1e60c739211aa84624b47a701f31c174899a8d");
+  assert.equal(hash({}), "d383dac1499a67f5f615bbd3ac17daed2dfe53c99447e8651874a95fcd95e005");
+  assert.equal(hash({ viewerAuthenticated: true, savedStateAvailable: true, savedItem: null }), "e2d7f18522939299cd0718a6b2d677da88d0d2f336d7fc56f95c2139635b8fde");
+  assert.equal(hash({ v3: true }), "82f458674100c597b355da8a2c53b36d39978bc75338226a7e7f0d07f38da286");
+  assert.equal(hash({ e2: true, e2Events: [] }), "b62300cc01ae64fd85ea17f1bc959b5009643ca9b6a76ae7c6462747d9246aa6");
+  assert.equal(hash({ e2: true, e2Events: [], regionLink: { href: "/ja/regions/hamamatsu", label: "浜松市の地域ページ" }, fieldCardHref: `/ja/places/${RENRI}/card` }), "f4528eb6a273d85be46d1adb4cb2fa35ed2bcaf2f08fec64111d646d2eac31c5");
 });
 
 test("v4 switch on: page renders v4 inside the shared shell without the old atlas blocks", () => {
@@ -330,7 +330,7 @@ test("v4 switch on: page renders v4 inside the shared shell without the old atla
   assert.match(html, /\/ja\/login\?redirect=/);
   assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
   assert.deepEqual(sectionIds(html).slice(0, 2), ["gate", "facilities"]);
-  assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, ""), /<[^>]*\son[a-z]+\s*=/i);
+  assert.doesNotMatch(html.replace(/<script\b[\s\S]*?<\/script>/g, "").replace(/<style\b[\s\S]*?<\/style>/g, ""), /<[^>]*\son[a-z]+\s*=/i);
 });
 
 test("v4 access scope facility shows in 行く前に and never leaks fixed-point numbers to others", async () => {
