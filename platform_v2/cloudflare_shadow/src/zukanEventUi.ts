@@ -151,6 +151,7 @@ export const ZUKAN_EVENT_CSS = `
 .ze-facts{margin:0;display:grid}.ze-facts div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:12px;padding:14px 0;border-bottom:1px solid #dde2dc}.ze-facts dt{color:#55615a;font-weight:600}.ze-facts dd{margin:0;font-weight:700;overflow-wrap:anywhere}
 .ze-text{margin:0;font-size:1.0625rem;line-height:1.8}
 .ze-note{margin:0;color:#55615a;font-size:1rem;line-height:1.7}
+.ze-facts{display:grid;gap:8px;margin:0}.ze-facts div{display:flex;gap:12px}.ze-facts dt{flex:none;width:72px;color:#55615a;font-weight:700}.ze-facts dd{margin:0}
 .ze-cta{display:grid;gap:12px;align-content:start}
 .ze-cta h2{margin:0;font-size:1.0625rem}
 .ze-btn,.ze-btn:visited{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:10px 18px;border:1.5px solid #143F2E;border-radius:16px;background:#143F2E;color:#fff;font:inherit;font-weight:700;text-decoration:none;cursor:pointer;box-shadow:0 2px 6px rgba(20,63,46,.25)}

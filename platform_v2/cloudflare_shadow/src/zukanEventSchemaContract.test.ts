@@ -76,9 +76,9 @@ test("event pages render on the production table shape (no place_id column)", as
   assert.match(album, /おつかれさまでした/);
   assert.match(album, /図鑑に載せる/);
 
-  for (const view of ["confirm", "joined"] as const) {
-    assert.equal((await handleEventConfirmOrJoinedRoute("evt-1", view, "ja", null, db)).status, 200, view);
-  }
+  assert.equal((await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", null, db)).status, 200, "confirm");
+  assert.equal((await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u1", displayName: "はまっこ" }, db)).status, 200, "joined");
+  assert.equal((await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", null, db)).status, 302, "joined-guest");
   const confirm = await (await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u1", displayName: "はまっこ" }, db)).text();
   assert.match(confirm, /フィールドネーム/);
   assert.match(confirm, /参加を確定する/);

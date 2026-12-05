@@ -59,7 +59,8 @@ function setupDb(t: test.TestContext) {
 }
 
 test("F7 confirm and F8 joined render in zukanShell with field-name privacy notice", async (t) => {
-  const { db } = setupDb(t);
+  const { sqlite, db } = setupDb(t);
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-1', 'evt-1', 'u-1', 'カワセミ太郎', 'registered')").run();
 
   const f7 = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
   assert.equal(f7.status, 200);
@@ -203,4 +204,50 @@ test("cancel enforces 401 for missing or banned sessions and 404 for unknown eve
   assert.equal(missing.status, 404);
   assert.deepEqual(await missing.json(), { ok: false, error: "event_not_found" });
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM observation_event_participants").get()!.n, 1);
+});
+
+test("joined view sends a non-participant back to the confirm page", async (t) => {
+  const { db } = setupDb(t);
+  const guest = await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", null, db);
+  assert.equal(guest.status, 302);
+  assert.equal(guest.headers.get("location"), "/ja/events/evt-1/confirm");
+  const stranger = await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u-9", displayName: "未参加", banned: false }, db);
+  assert.equal(stranger.status, 302);
+});
+
+test("joined view lists the date, place and what to bring when they are known", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observation_event_sessions (
+      session_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      organizer_user_id TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      config_json TEXT
+    );
+    CREATE TABLE observation_event_participants (
+      participant_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT,
+      display_name TEXT,
+      status TEXT NOT NULL DEFAULT 'checked_in',
+      checked_in_at TEXT,
+      UNIQUE(session_id, user_id)
+    );
+  `);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)").run(
+    "evt-2", "里山の昆虫観察会", "org-1", "2026-12-10T01:00:00Z",
+    JSON.stringify({ placeName: "連理の木の下で", bring: "帽子と水筒" })
+  );
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-1', 'evt-2', 'u-1', 'カワセミ太郎', 'registered')").run();
+  const db = sqliteObsDb(sqlite);
+  const joined = await handleEventConfirmOrJoinedRoute("evt-2", "joined", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db);
+  assert.equal(joined.status, 200);
+  const html = await joined.text();
+  assert.match(html, /参加予定です/);
+  assert.match(html, /data-ev-facts/);
+  assert.match(html, /連理の木の下で/);
+  assert.match(html, /帽子と水筒/);
+  assert.doesNotMatch(html, /参加の確認が完了しました/);
 });
