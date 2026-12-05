@@ -9,7 +9,7 @@ import {
 } from "./zukanTopPage";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
 
-export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked";
+export type OrgLinkStatus = "pending" | "approved" | "declined" | "cancelled" | "linked" | "unlinked";
 
 export type OrgLinkRequest = {
   id: string;
@@ -27,6 +27,7 @@ export type OrgLinkRequest = {
   receivedAt: string | null;
   decidedAt: string | null;
   linkedAt: string | null;
+  unlinkedAt: string | null;
 };
 
 export type AlbumShareRecord = {
@@ -177,6 +178,8 @@ export function renderOrgRequestApprovedPage(options: { lang: string; request: O
     ? `<a class="oa-btn" href="${prefix}/library">ライブラリへ戻る</a>`
     : `<form method="post" action="${prefix}/library/link/request/connect"><input type="hidden" name="id" value="${escapeHtml(request.id)}"><button class="oa-btn" type="submit">今すぐつなぐ</button></form>
 <a class="oa-btn sub" href="${prefix}/library">あとで</a>`;
+  const unlink = `<p class="oa-note">${linked ? "外すと、この団体とのつながりはライブラリに出なくなります。写真はあなたのライブラリに残ります。もう一度つなぐときは、お願いから始まります。" : "やめると、この許可は取り消されます。もう一度つなぐときは、お願いから始まります。"}</p>
+<form method="post" action="${prefix}/library/link/request/unlink"><input type="hidden" name="id" value="${escapeHtml(request.id)}"><button class="oa-text-danger" type="submit">つなぎを外す</button></form>`;
   return pageDoc(
     linked ? "つなぎました" : "許可されました",
     options.lang,
@@ -187,6 +190,7 @@ export function renderOrgRequestApprovedPage(options: { lang: string; request: O
 <p>「${escapeHtml(request.orgName)}」のホームページへ<br>${linked ? `写真 ${request.photoCount}枚をつなぎました。` : `写真 ${request.photoCount}枚をつなげるようになりました。`}</p>
 <div class="oa-row">${img}<div><strong>写真 ${request.photoCount}枚</strong><span>${escapeHtml(request.dateLabel)} ・ ${escapeHtml(request.placeName)}</span></div></div>
 ${actions}
+${unlink}
 </main>${tabs(prefix)}`
   );
 }
@@ -335,6 +339,7 @@ export async function handleZukanOrgLinkRoute(
     "/library/link/request",
     "/library/link/request/cancel",
     "/library/link/request/connect",
+    "/library/link/request/unlink",
     "/library/link/album",
     "/library/link/album/revoke",
   ];
@@ -395,6 +400,7 @@ export async function handleZukanOrgLinkRoute(
       receivedAt: null,
       decidedAt: null,
       linkedAt: null,
+      unlinkedAt: null,
     };
     await putJson(env, requestKey(session.userId, created.id), created);
     return redirect(`${prefix}/library/link/request?id=${created.id}`, 303);
@@ -402,7 +408,7 @@ export async function handleZukanOrgLinkRoute(
 
   if (nativePathname === "/library/link/request" && !isPost) {
     const found = await loadRequest();
-    if (!found || found.userId !== session.userId || found.status === "cancelled") return redirect(`${prefix}/library`);
+    if (!found || found.userId !== session.userId || found.status === "cancelled" || found.status === "unlinked") return redirect(`${prefix}/library`);
     if (found.status === "pending") return html(renderOrgRequestPendingPage({ lang, request: found }), 200, headers);
     if (found.status === "declined") return html(renderOrgRequestDeclinedPage({ lang, request: found }), 200, headers);
     return html(renderOrgRequestApprovedPage({ lang, request: found, linked: found.status === "linked" }), 200, headers);
@@ -425,6 +431,14 @@ export async function handleZukanOrgLinkRoute(
       await putJson(env, requestKey(session.userId, found.id), { ...found, status: "linked", linkedAt: new Date().toISOString() });
     }
     return redirect(`${prefix}/library/link/request?id=${found.id}`, 303);
+  }
+
+  if (nativePathname === "/library/link/request/unlink" && isPost) {
+    const found = await loadRequest();
+    if (found && found.userId === session.userId && (found.status === "approved" || found.status === "linked")) {
+      await putJson(env, requestKey(session.userId, found.id), { ...found, status: "unlinked", unlinkedAt: new Date().toISOString() });
+    }
+    return redirect(`${prefix}/library`, 303);
   }
 
   if (nativePathname === "/library/link/album/revoke" && isPost) {

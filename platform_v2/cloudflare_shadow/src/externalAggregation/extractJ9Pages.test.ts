@@ -98,14 +98,31 @@ const CSLETS_JSON = JSON.stringify([
   },
 ]);
 
-const HAMASVG_HTML = `<!DOCTYPE html><html><body>
-<div class="entry-content">
-  <h2>“はままつ案内人”新人養成講座 受講者募集のお知らせ</h2>
-  <p>新しい出会いと発見が待っています。</p>
-  <p>申込締切：令和7年1月10日</p>
-  <p>本文コピー禁止のダミー。</p>
-</div>
-</body></html>`;
+const HAMASVG_JSON = JSON.stringify([
+  {
+    id: 219,
+    date: "2026-10-04T20:06:22",
+    link: "https://www.hama-svg.jp/2026/10/04/shinjin-bosyu/",
+    title: { rendered: "「新人養成講座」受講者を募集します" },
+    content: {
+      rendered: "<p>令和8年度の受講者を募集します。</p><p>申込締切：2026年9月20日</p><p>本文コピー禁止のダミー。</p>",
+    },
+  },
+  {
+    id: 220,
+    date: "2026-10-05T10:00:00",
+    link: "https://www.hama-svg.jp/2026/10/05/oshirase/",
+    title: { rendered: "お知らせ" },
+    content: { rendered: "<p>新人養成講座の追加募集を行います。先着順です。</p><p>本文コピー禁止のダミー。</p>" },
+  },
+  {
+    id: 221,
+    date: "2026-10-06T10:00:00",
+    link: "https://www.hama-svg.jp/2026/10/06/kaiho/",
+    title: { rendered: "会報10月号" },
+    content: { rendered: "<p>活動報告を掲載しました。</p>" },
+  },
+]);
 
 const EVENT_MEDIC_HTML = `<!DOCTYPE html><html><body>
 <h1>ボランティア募集</h1>
@@ -222,26 +239,36 @@ test("J9-05 cslets reads WP REST recruitment posts and ignores other categories"
   assert.equal(J9_CSLETS_URL, J9_SOURCE_ADAPTERS["J9-05"]!.url);
 });
 
-test("J9-06 hama-svg extracts the training announcement with its deadline, or nothing", async () => {
-  const facts = await extractHamaSvgTraining(HAMASVG_HTML, "J9-06", T0);
-  assert.equal(facts.length, 1);
-  const fact = facts[0]!;
-  assert.equal(fact.title, "“はままつ案内人”新人養成講座 受講者募集のお知らせ");
-  assert.equal(fact.external_ref, `${new URL(J9_HAMASVG_URL).pathname}#yousei-kouza`);
-  assert.equal(fact.url, J9_HAMASVG_URL);
-  assert.equal(fact.category, J9_CATEGORY);
-  assert.equal(fact.organizer_name, "浜松観光ボランティアガイドの会");
-  assert.equal(fact.apply_deadline, "2025-01-10");
-  assert.ok(!JSON.stringify(fact).includes("本文コピー禁止"));
+test("J9-06 hama-svg reads WP REST posts and extracts the training announcement with its deadline, or nothing", async () => {
+  const facts = await extractHamaSvgTraining(HAMASVG_JSON, "J9-06", T0);
+  assert.equal(facts.length, 2);
+  const [first, second] = facts;
+  assert.equal(first!.title, "「新人養成講座」受講者を募集します");
+  assert.equal(first!.external_ref, "https://www.hama-svg.jp/2026/10/04/shinjin-bosyu/");
+  assert.equal(first!.url, "https://www.hama-svg.jp/2026/10/04/shinjin-bosyu/");
+  assert.equal(first!.category, J9_CATEGORY);
+  assert.equal(first!.organizer_name, "浜松観光ボランティアガイドの会");
+  assert.equal(first!.apply_deadline, "2026-09-20");
+  assert.equal(first!.starts_at, "2026-12-02");
 
+  assert.equal(second!.title, "お知らせ");
+  assert.equal(second!.url, "https://www.hama-svg.jp/2026/10/05/oshirase/");
+  assert.equal(second!.apply_deadline, null);
+
+  assert.ok(!JSON.stringify(facts).includes("本文コピー禁止"));
+  assert.equal(J9_HAMASVG_URL, "https://www.hama-svg.jp/wp-json/wp/v2/posts?per_page=20");
+  assert.equal(J9_SOURCE_ADAPTERS["J9-06"]!.url, J9_HAMASVG_URL);
+
+  assert.deepEqual(await extractHamaSvgTraining("[]", "J9-06", T0), []);
   assert.deepEqual(
-    await extractHamaSvgTraining("<html><body><h2>会報10月号</h2><p>活動報告</p></body></html>", "J9-06", T0),
+    await extractHamaSvgTraining(
+      JSON.stringify([{ id: 1, link: "https://www.hama-svg.jp/2026/09/25/news/", title: { rendered: "会報10月号" }, content: { rendered: "<p>活動報告</p>" } }]),
+      "J9-06",
+      T0,
+    ),
     [],
   );
-  assert.deepEqual(
-    await extractHamaSvgTraining("<html><body><h2>新人養成講座の記録</h2><p>昨年度終了しました。</p></body></html>", "J9-06", T0),
-    [],
-  );
+  assert.deepEqual(await extractHamaSvgTraining("<html>503</html>", "J9-06", T0), []);
 });
 
 test("J9-07 event-medic extracts the volunteer recruitment page as one opening", async () => {

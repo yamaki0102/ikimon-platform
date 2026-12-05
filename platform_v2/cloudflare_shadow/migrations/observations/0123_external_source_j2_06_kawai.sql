@@ -1,0 +1,1 @@
+INSERT OR IGNORE INTO ext_sources (source_id,name,operator,listing_url,method,terms_status,terms_note,enabled) VALUES ('J2-06','株式会社河合楽器製作所','株式会社河合楽器製作所','https://en-gage.net/kawai_saiyo/','selector','conditional','職種・勤務地・締切などの事実項目とリンクのみ。本文複製しない',1);

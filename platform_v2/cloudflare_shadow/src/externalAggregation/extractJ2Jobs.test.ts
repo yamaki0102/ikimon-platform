@@ -12,7 +12,7 @@ import { resolveVenue } from "./venueResolve";
 
 const fx = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const T0 = "2026-12-02T00:00:00.000Z";
-const REGISTERED = ["J2-01", "J2-03", "J2-04", "J2-05", "J2-07", "J2-08", "J2-09", "J2-10", "J2-13", "J2-14", "J2-15", "J2-16", "J2-102", "J2-112", "J2-117", "J2-122", "J2-148", "J2-123", "J2-156", "J2-185"];
+const REGISTERED = ["J2-01", "J2-02", "J2-03", "J2-04", "J2-05", "J2-07", "J2-08", "J2-09", "J2-10", "J2-13", "J2-14", "J2-15", "J2-16", "J2-102", "J2-112", "J2-117", "J2-122", "J2-148", "J2-123", "J2-156", "J2-185"];
 const run = (id: string, file: string, html = fx(file)) => J2_SOURCE_ADAPTERS[id]!.extract(html, id, T0);
 
 test("J2 adapters are registered with their source URLs", () => {
@@ -493,4 +493,139 @@ test("migration 0117 seeds the batch3 sources enabled with their adapter URLs", 
     assert.ok(String(row!.name).length > 0, id);
     assert.ok(String(row!.operator).length > 0, id);
   }
+});
+
+const YAMAHA_HTML = `
+<div id="rpt_GroupItem_customBg_0" class="greyBg">
+<div class="inner clearfix">
+<h3 class="tit">
+    <a id="rpt_GroupItem_lkb_Title_0" href="javascript:__doPostBack(&#39;rpt_GroupItem$ctl00$lkb_Title&#39;,&#39;&#39;)">ヤマハグローバルウェブプラットフォームの開発推進エンジニア</a></h3>
+<dl class="guidelines clearfix">
+<dt>職種</dt><dd class="non-displayPc"><dd>マーケティング・セールス ＞デジタルプラットフォーム</dd>
+<dt>勤務地</dt><dd class="non-displayPc"><dd>静岡県 ＞浜松市（本社地区）</dd><dd>神奈川県 ＞横浜市（みなとみらい）</dd>
+</dl>
+</div>
+</div>
+
+<div id="rpt_GroupItem_customBg_1" class="whiteBg">
+<div class="inner clearfix">
+<h3 class="tit">
+    <a id="rpt_GroupItem_lkb_Title_1" href="javascript:__doPostBack(&#39;rpt_GroupItem$ctl01$lkb_Title&#39;,&#39;&#39;)">横浜拠点のセールスエンジニア</a></h3>
+<dl class="guidelines clearfix">
+<dt>職種</dt><dd class="non-displayPc"><dd>営業 ＞法人営業</dd>
+<dt>勤務地</dt><dd class="non-displayPc"><dd>神奈川県 ＞横浜市（みなとみらい）</dd>
+</dl>
+</div>
+</div>`;
+
+test("Yamaha sonar list keeps only the card whose work location includes Hamamatsu", async () => {
+  const facts = await run("J2-02", "", YAMAHA_HTML);
+  assert.equal(facts.length, 1);
+  const job = facts[0]!;
+  assert.equal(job.kind, "job");
+  assert.equal(job.title, "ヤマハグローバルウェブプラットフォームの開発推進エンジニア");
+  assert.equal(job.category, "マーケティング・セールス ＞デジタルプラットフォーム");
+  assert.equal(job.venue_address, "静岡県 ＞浜松市（本社地区）");
+  assert.equal(job.url, "https://yamaha-recruiting.snar.jp/index.aspx");
+  assert.ok(job.external_ref.startsWith("snar_"));
+  assert.equal(job.apply_deadline, null);
+  assert.equal(job.ends_at, null);
+  assert.equal(job.organizer_name, "ヤマハ株式会社");
+  assert.equal(job.venue_name, "ヤマハ株式会社");
+  assert.equal(job.pay_text, null);
+  assert.equal(job.work_hours, null);
+  assert.equal(job.apply_required, true);
+});
+
+test("Yamaha sonar list without cards yields no jobs", async () => {
+  assert.deepEqual(await run("J2-02", "", "<html><body></body></html>"), []);
+});
+
+const KAWAI_HTML = `<!DOCTYPE html><html><body>
+<dl class="jobList">
+  <dt class="category" id="category01">中途採用</dt>
+  <dd class="dataArea">
+    <a class="linkKoma js_acceptLink" href="/kawai_saiyo/work_15772266/?via_recruit_page=1" target="_parent" rel="nofollow">
+      <div class="headArea jobTitle">
+        <h2 class="catch">電子楽器製品の生産技術担当</h2>
+      </div>
+      <div class="jobDataArea">
+        <div>
+          <dl class="dataSet">
+            <dt class="label label--income"><span class="text"></span></dt>
+            <dd class="data"><span class="index">月給&ensp;243,000円～<br/></span></dd>
+          </dl>
+          <dl class="dataSet">
+            <dt class="label label--area"><span class="text"></span></dt>
+            <dd class="data"><span class="index">静岡県浜松市<br/></span></dd>
+          </dl>
+          <dl class="dataSet">
+            <dt class="label label--time"><span class="text"></span></dt>
+            <dd class="data"><span class="index">09:00～17:45<br/></span></dd>
+          </dl>
+        </div>
+        <div class="date">最終更新日：2026/10/22<br/></div>
+      </div>
+    </a>
+  </dd>
+  <dd class="dataArea">
+    <a class="linkKoma js_acceptLink" href="/kawai_saiyo/work_18571162/?via_recruit_page=1" target="_parent" rel="nofollow">
+      <div class="headArea jobTitle">
+        <h2 class="catch">ピアノ・電子ピアノ販売業務&ensp;カワイショップ(青森県)</h2>
+      </div>
+      <div class="jobDataArea">
+        <div>
+          <dl class="dataSet">
+            <dt class="label label--income"><span class="text"></span></dt>
+            <dd class="data"><span class="index">月給&ensp;243,000円～<br/></span></dd>
+          </dl>
+          <dl class="dataSet">
+            <dt class="label label--area"><span class="text"></span></dt>
+            <dd class="data"><span class="index">青森県青森市<br/></span></dd>
+          </dl>
+          <dl class="dataSet">
+            <dt class="label label--time"><span class="text"></span></dt>
+            <dd class="data"><span class="index">09:00～17:45<br/></span></dd>
+          </dl>
+        </div>
+        <div class="date">最終更新日：2026/10/22<br/></div>
+      </div>
+    </a>
+  </dd>
+</dl>
+</body></html>`;
+
+test("Kawai en-gage cards keep only Hamamatsu postings with their list fields", async () => {
+  const facts = await run("J2-06", "", KAWAI_HTML);
+  assert.equal(facts.length, 1);
+  const job = facts[0]!;
+  assert.equal(job.kind, "job");
+  assert.equal(job.title, "電子楽器製品の生産技術担当");
+  assert.equal(job.venue_address, "静岡県浜松市");
+  assert.equal(job.pay_text, "月給 243,000円～");
+  assert.equal(job.work_hours, "09:00～17:45");
+  assert.equal(job.url, "https://en-gage.net/kawai_saiyo/work_15772266/");
+  assert.equal(job.external_ref, "work_15772266");
+  assert.equal(job.category, "中途採用");
+  assert.equal(job.organizer_name, "株式会社河合楽器製作所");
+  assert.equal(job.apply_deadline, null);
+  assert.equal(job.ends_at, null);
+  assert.equal(SOURCE_ADAPTERS["J2-06"]!.url, "https://en-gage.net/kawai_saiyo/");
+});
+
+test("Kawai en-gage page without cards yields no jobs", async () => {
+  assert.deepEqual(await run("J2-06", "", `<html><body><dl class="jobList"></dl></body></html>`), []);
+});
+
+test("migration 0123 seeds the Kawai source enabled with its adapter URL", () => {
+  const { sqlite } = migratedDb();
+  const row = sqlite.prepare("SELECT source_id,name,operator,listing_url,method,terms_status,terms_note,enabled FROM ext_sources WHERE source_id=?").get("J2-06") as Record<string, unknown> | undefined;
+  assert.ok(row);
+  assert.equal(row!.listing_url, J2_SOURCE_ADAPTERS["J2-06"]!.url);
+  assert.equal(row!.method, "selector");
+  assert.equal(row!.terms_status, "conditional");
+  assert.equal(row!.terms_note, "職種・勤務地・締切などの事実項目とリンクのみ。本文複製しない");
+  assert.equal(row!.enabled, 1);
+  assert.equal(row!.name, "株式会社河合楽器製作所");
+  assert.equal(row!.operator, "株式会社河合楽器製作所");
 });
