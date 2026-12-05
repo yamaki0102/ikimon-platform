@@ -6,7 +6,7 @@ import { runCanonicalizeJobs } from "./canonicalizeJobs";
 import { extractHamamatsuOdpf } from "./extractHamamatsuOdpf";
 import { extractHamamatsuOdpfJobs, HAMAMATSU_JOBS_FALLBACK_URL } from "./extractHamamatsuOdpfJobs";
 import { ingestFacts } from "./ingest";
-import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderRegionJobShelf } from "./jobs";
+import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderJobCard, renderRegionJobShelf } from "./jobs";
 import { JOB_DETAIL_CSS } from "./jobDetailPage";
 import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
@@ -82,7 +82,7 @@ test("switch on renders the shelf in deadline order with five visible, a reveal 
   assert.equal((html.match(/class="jb-card"[^>]* hidden/g) ?? []).length, 2);
   assert.match(html, /data-jobs-more>もっと見る（あと 2件）<\/button>/);
   assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_b"/);
-  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span><\/p>/);
+  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span>　取得日：2026年11月28日<\/p>/);
   assert.match(html, /<p class="jb-srcs" data-job-sources="1">掲載元 1つ：/);
   assert.match(html, /data-job-diff="pay">給与の表記が掲載元で違います（浜松市オープンデータ（イベント情報）：<span class="ev2-nw">時給1,250円<\/span>／求人サイトの募集ページ：<span class="ev2-nw">時給1,300円<\/span>）/);
   assert.doesNotMatch(html, /data-job-diff="deadline"/);
@@ -340,4 +340,11 @@ test("jobs list is not served while the jobs switch is off", async (t) => {
   const res = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "off"));
   const html = await res.text();
   assert.doesNotMatch(html, /data-region-jobs-list="1"/);
+});
+
+test("job card shows when the opening was collected, next to its sources", () => {
+  const card = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], last_seen_at: "2026-12-05T03:00:00+09:00", conflicts: [], href: "https://example.test/j9" });
+  assert.match(card, /掲載元 1つ：<span class="ev2-nw">浜松市<\/span>　取得日：2026年12月5日/);
+  const bare = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: null, place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j9" });
+  assert.doesNotMatch(bare, /取得日/);
 });
