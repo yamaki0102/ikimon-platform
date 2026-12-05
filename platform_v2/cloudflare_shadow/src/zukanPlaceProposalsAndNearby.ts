@@ -96,6 +96,8 @@ export async function loadNearbyPlacesForPlace(
   const centerLat = hasCenter ? (bbox.bbox_south! + bbox.bbox_north!) / 2 : null;
   const centerLng = hasCenter ? (bbox.bbox_west! + bbox.bbox_east!) / 2 : null;
 
+  // Fetch every candidate and rank by distance in code. Applying LIMIT in SQL
+  // before the distance is known could drop the nearest places.
   const others = await db
     .prepare(
       `SELECT
@@ -114,8 +116,7 @@ export async function loadNearbyPlacesForPlace(
         AND b.superseded_by_boundary_id IS NULL
        WHERE p.place_id != ?
          AND p.superseded_by_place_id IS NULL
-         AND p.public_profile_status != 'private'
-       LIMIT 30`
+         AND p.public_profile_status != 'private'`
     )
     .bind(placeId)
     .all<{
