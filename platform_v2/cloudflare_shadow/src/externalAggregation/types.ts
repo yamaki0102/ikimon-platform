@@ -26,6 +26,8 @@ export interface ExtractedFact {
   employment_type?: string | null;
   pay_text?: string | null;
   work_hours?: string | null;
+  detail_fetched_at?: string | null;
+  listing_key?: string | null;
   fetched_at: string;
 }
 

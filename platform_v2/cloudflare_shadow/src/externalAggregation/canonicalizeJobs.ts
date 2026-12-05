@@ -154,10 +154,10 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
     const blocked = blockedJobPattern(screenText);
     const status = allGone || blocked !== null ? "hidden" : deadline !== null && deadline < today ? "expired" : "active";
     await db.prepare(
-      `INSERT INTO ext_jobs (job_id,org_id,place_id,title,category,employment_type,pay_text,deadline_at,deadline_conflict,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO ext_jobs (job_id,org_id,place_id,title,category,employment_type,pay_text,deadline_at,deadline_conflict,status,city_unit_id,updated_at,summary_short) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(job_id) DO UPDATE SET org_id=excluded.org_id,place_id=excluded.place_id,title=excluded.title,category=excluded.category,employment_type=excluded.employment_type,
-         pay_text=excluded.pay_text,deadline_at=excluded.deadline_at,deadline_conflict=excluded.deadline_conflict,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at`,
-    ).bind(jobId, orgId, placeId, fact.title, firstOf(f => f.category) ?? "job", firstOf(f => f.employment_type), firstOf(f => f.pay_text), deadline, deadlines.length > 1 ? 1 : 0, status, venue.city_unit_id, nowIso).run();
+         pay_text=excluded.pay_text,deadline_at=excluded.deadline_at,deadline_conflict=excluded.deadline_conflict,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at,summary_short=excluded.summary_short`,
+    ).bind(jobId, orgId, placeId, fact.title, firstOf(f => f.category) ?? "job", firstOf(f => f.employment_type), firstOf(f => f.pay_text), deadline, deadlines.length > 1 ? 1 : 0, status, venue.city_unit_id, nowIso, (firstOf(f => f.quote) ?? "").slice(0, 200) || null).run();
     jobs++;
   }
 
