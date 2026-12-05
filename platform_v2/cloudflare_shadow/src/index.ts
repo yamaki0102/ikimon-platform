@@ -294,7 +294,7 @@ import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPl
 import { PLACE_CATEGORIES, isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
-import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadPrefectureJobList, loadRegionJobList, loadRegionJobShelf } from "./externalAggregation/jobs";
+import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadPrefectureJobList, loadRegionJobList, loadRegionJobShelf, type JobFilter } from "./externalAggregation/jobs";
 import { renderRegionJobsPage } from "./externalAggregation/regionJobsPage";
 import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
 import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
@@ -27129,10 +27129,15 @@ async function handleRegionJobsRoute(
 ): Promise<Response> {
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const cspNonce = createHtmlCspNonce();
+  const jobFilter: JobFilter = {
+    kind: url.searchParams.get("kind") === "volunteer" ? "volunteer" : url.searchParams.get("kind") === "work" ? "work" : null,
+    cat: (url.searchParams.get("cat") ?? "").trim().slice(0, 40) || null,
+    q: (url.searchParams.get("q") ?? "").trim().slice(0, 60) || null,
+  };
   if (level === "pref") {
-    const list = await loadPrefectureJobList(env.OBS_DB, area, new Date(), { hrefFor: (cityName: string) => regionPath(lang, cityName) });
+    const list = await loadPrefectureJobList(env.OBS_DB, area, new Date(), { hrefFor: (cityName: string) => regionPath(lang, cityName), filter: jobFilter });
     const cities = list.cities.map((c) => ({ name: c.name, count: c.count, href: `${regionPath(lang, c.name)}/jobs` }));
-    const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), scope: "pref", cities });
+    const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), scope: "pref", cities, filter: { groups: list.groups, applied: list.applied } });
     return new Response(request.method === "HEAD" ? null : page, {
       status: 200,
       headers: {
@@ -27144,10 +27149,10 @@ async function handleRegionJobsRoute(
       },
     });
   }
-  const list = await loadRegionJobList(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area) });
+  const list = await loadRegionJobList(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area), filter: jobFilter });
   const prefRow = await env.OBS_DB.prepare("SELECT p.name_ja AS name FROM admin_units c JOIN admin_units p ON p.level='pref' AND substr(c.code, 1, 2) = p.code WHERE c.level='city' AND c.name_ja=?1 LIMIT 1").bind(area).first<{ name: string }>().catch(() => null);
   const prefLink = prefRow?.name ? { href: `${regionPath(lang, prefRow.name)}/jobs`, label: lang === "ja" ? `${prefRow.name}の募集をすべて見る` : `All openings in ${prefRow.name}` } : null;
-  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), prefLink });
+  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), prefLink, filter: { groups: list.groups, applied: list.applied } });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {

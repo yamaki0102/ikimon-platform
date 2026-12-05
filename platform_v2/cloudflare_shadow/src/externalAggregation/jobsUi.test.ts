@@ -301,3 +301,30 @@ test("prefecture jobs page lists every opening in the prefecture and links down 
   const cityHtml = await city.text();
   assert.match(cityHtml, /data-region-jobs-pref="1" href="[^"]*\/regions\/jp\/shizuoka\/jobs">静岡県の募集をすべて見る</);
 });
+
+test("jobs list filters by kind, category group and keyword", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  sqlite.prepare("UPDATE ext_jobs SET category='医療・福祉' WHERE job_id IN ('xj_a','xj_c','xj_d')").run();
+  sqlite.prepare("UPDATE ext_jobs SET category='ボランティア募集' WHERE job_id='xj_e'").run();
+  const list = async (qs: string) => {
+    const res = await worker.fetch(new Request(`${REGION}/jobs${qs}`), envFor(db, "all"));
+    assert.equal(res.status, 200);
+    return res.text();
+  };
+  const vol = await list("?kind=volunteer");
+  assert.ok(vol.includes('data-job-id="xj_e"'));
+  assert.ok(!vol.includes('data-job-id="xj_a"'));
+  assert.match(vol, /絞り込み中です（1件）/);
+  const med = await list("?cat=" + encodeURIComponent("医療・福祉"));
+  assert.ok(med.includes('data-job-id="xj_a"') && med.includes('data-job-id="xj_c"') && med.includes('data-job-id="xj_d"'));
+  assert.ok(!med.includes('data-job-id="xj_b"'));
+  assert.match(med, /医療・福祉（3）/);
+  const kw = await list("?q=" + encodeURIComponent("介護"));
+  assert.ok(kw.includes('data-job-id="xj_c"'));
+  assert.ok(!kw.includes('data-job-id="xj_a"'));
+  const none = await list("?q=" + encodeURIComponent("存在しない言葉"));
+  assert.match(none, /data-region-empty="filtered"/);
+});
