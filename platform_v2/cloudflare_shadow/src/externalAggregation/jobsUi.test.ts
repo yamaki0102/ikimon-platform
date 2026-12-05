@@ -6,7 +6,7 @@ import { runCanonicalizeJobs } from "./canonicalizeJobs";
 import { extractHamamatsuOdpf } from "./extractHamamatsuOdpf";
 import { extractHamamatsuOdpfJobs, HAMAMATSU_JOBS_FALLBACK_URL } from "./extractHamamatsuOdpfJobs";
 import { ingestFacts } from "./ingest";
-import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderRegionJobShelf } from "./jobs";
+import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderJobCard, renderRegionJobShelf } from "./jobs";
 import { JOB_DETAIL_CSS } from "./jobDetailPage";
 import { seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
@@ -281,4 +281,11 @@ test("jobs list is not served while the jobs switch is off", async (t) => {
   const res = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "off"));
   const html = await res.text();
   assert.doesNotMatch(html, /data-region-jobs-list="1"/);
+});
+
+test("job card shows when the opening was collected, next to its sources", () => {
+  const card = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], last_seen_at: "2026-12-05T03:00:00+09:00", conflicts: [], href: "https://example.test/j9" });
+  assert.match(card, /掲載元 1つ：<span class="ev2-nw">浜松市<\/span>　取得日：2026年12月5日/);
+  const bare = renderJobCard("ja", { job_id: "j9", title: "職員募集", organizer_name: null, place_label: null, employment_type: null, pay_text: null, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j9" });
+  assert.doesNotMatch(bare, /取得日/);
 });
