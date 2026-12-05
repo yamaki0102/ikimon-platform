@@ -91,8 +91,8 @@ const baseDetail = (confirmedName = "ナミアゲハ"): ObservationFirstRecordDe
 test("SPECIES_READER_LAYER_ENABLED flag is default off", () => {
   const entry = PROTOTYPE_FLAGS.find((f) => f.flag === SPECIES_READER_LAYER_FLAG);
   assert.ok(entry);
-  assert.equal(speciesFlagMeta.staging, false);
-  assert.equal(speciesFlagMeta.production, false);
+  assert.equal(Object.hasOwn(speciesFlagMeta, "staging"), false);
+  assert.equal(Object.hasOwn(speciesFlagMeta, "production"), false);
 });
 
 test("validateSpeciesReaderOutput rejects toxic/edible/touch/rare terms and species mismatch", () => {

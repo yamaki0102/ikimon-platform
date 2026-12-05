@@ -277,8 +277,8 @@ test("backfill sleeps between distinct Overpass cells only", async () => {
 
 test("flag is off by default and registered; migration exists and is additive", () => {
   assert.equal(flagDef.flag, "PLACE_FACTS_ENABLED");
-  assert.equal(flagDef.staging, false);
-  assert.equal(flagDef.production, false);
+  assert.equal(Object.hasOwn(flagDef, "staging"), false);
+  assert.equal(Object.hasOwn(flagDef, "production"), false);
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "PLACE_FACTS_ENABLED"));
   const file = new URL("../migrations/observations/0094_observation_place_facts.sql", import.meta.url);
   assert.ok(existsSync(file));

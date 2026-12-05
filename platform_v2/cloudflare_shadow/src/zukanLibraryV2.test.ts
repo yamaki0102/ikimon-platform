@@ -27,11 +27,11 @@ function findChromiumExecutable(): string | null {
   return null;
 }
 
-test("LIBRARY_V2_ENABLED is default off in staging and production", () => {
+test("LIBRARY_V2_ENABLED carries no environment fields", () => {
   assert.equal(libraryV2Flag.flag, "LIBRARY_V2_ENABLED");
-  assert.equal(libraryV2Flag.staging, false);
-  assert.equal(libraryV2Flag.production, false);
-  assert.equal(PROTOTYPE_FLAGS.find((f) => f.flag === "LIBRARY_V2_ENABLED")?.stagingEnabled, false);
+  assert.equal(Object.hasOwn(libraryV2Flag, "staging"), false);
+  assert.equal(Object.hasOwn(libraryV2Flag, "production"), false);
+  assert.equal(Object.hasOwn(PROTOTYPE_FLAGS.find((f) => f.flag === "LIBRARY_V2_ENABLED") ?? {}, "stagingEnabled"), false);
 });
 
 test("groupObservationsIntoVisitsV2 splits by calendar day, >500m distance, and >3h time gap, and excludes audio from ZUKAN eligibility", () => {
