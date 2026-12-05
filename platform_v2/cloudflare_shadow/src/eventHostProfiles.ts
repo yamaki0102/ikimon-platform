@@ -535,6 +535,33 @@ export async function handleEventHostRespond(
   }
 }
 
+export async function handleEventHostRemove(
+  session: SessionLike,
+  obsDb: ObsDb,
+  sessionId: string,
+  hostId: string
+): Promise<Response> {
+  const actorUserId = activeUserId(session);
+  if (!actorUserId) return unauthorized(session);
+  try {
+    const ev = await obsDb
+      .prepare("SELECT organizer_user_id FROM observation_event_sessions WHERE session_id = ? LIMIT 1")
+      .bind(sessionId)
+      .first<{ organizer_user_id: string }>();
+    if (!ev) return json({ ok: false, error: "not_found" }, 404, NO_STORE);
+    if (ev.organizer_user_id !== actorUserId) return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+    const removed = await obsDb
+      .prepare("DELETE FROM observation_event_hosts WHERE host_id = ? AND session_id = ?")
+      .bind(hostId, sessionId)
+      .run();
+    const changes = (removed as { meta?: { changes?: number } }).meta?.changes;
+    if (changes === 0) return json({ ok: false, error: "not_found" }, 404, NO_STORE);
+    return json({ ok: true, hostId, removed: true }, 200, NO_STORE);
+  } catch {
+    return json({ ok: false, error: "hosts_unavailable" }, 503, NO_STORE);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // public read side
 
