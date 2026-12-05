@@ -166,7 +166,7 @@ async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<
   if (ids.length === 0) return out;
   try {
     const res = await db
-      .prepare(`SELECT session_id, COUNT(*) AS n FROM observation_event_participants WHERE session_id IN (${ids.map(() => "?").join(", ")}) GROUP BY session_id`)
+      .prepare(`SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (${ids.map(() => "?").join(", ")}) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id`)
       .bind(...ids)
       .all<{ session_id: string; n: number }>();
     for (const r of res.results ?? []) out.set(r.session_id, Number(r.n));

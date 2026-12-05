@@ -45,7 +45,7 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
   let participants: number | null = null;
   try {
     const counted = await db
-      .prepare("SELECT COUNT(*) AS n FROM observation_event_participants WHERE session_id = ?")
+      .prepare("SELECT COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id = ? AND role <> 'organizer' AND status <> 'cancelled'")
       .bind(eventId)
       .first<{ n: number }>();
     participants = counted ? Number(counted.n) : null;
