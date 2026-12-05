@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import test, { after } from "node:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { renderCloudflareRecordHtml } from "./index";
+import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { globalRecordEntryAsset } from "../../src/ui/siteShell";
 
 export type FakeCaps = {
@@ -108,10 +109,15 @@ export async function openRecord(options: {
   await context.addInitScript(FAKE_GEO);
   await context.addInitScript(`window.__camCaps = ${JSON.stringify(options.caps ?? FULL_CAPS)}; window.__camDeny = ${JSON.stringify(options.deny ?? null)};`);
   const asset = globalRecordEntryAsset();
+  const recordAsset = recordPageScriptAsset();
   await context.route("https://zukan.test/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === asset.path) {
       await route.fulfill({ status: 200, contentType: asset.contentType, body: asset.content });
+      return;
+    }
+    if (url.pathname === recordAsset.path) {
+      await route.fulfill({ status: 200, contentType: recordAsset.contentType, body: recordAsset.content });
       return;
     }
     if (url.pathname.endsWith("/record")) {
@@ -125,7 +131,7 @@ export async function openRecord(options: {
       return;
     }
     if (/\/api\/v1\/observations\/[^/]+\/photos\/upload$/.test(url.pathname)) {
-      api.uploads.push({ path: url.pathname, body: JSON.parse(route.request().postData() ?? "{}") });
+      api.uploads.push({ path: url.pathname, body: { position: Number(url.searchParams.get("position") ?? 0), mediaRole: url.searchParams.get("mediaRole") ?? "" } });
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
       return;
     }

@@ -115,6 +115,19 @@ test("the name page data carries the AI name, a community candidate and its agre
   assert.match(html, /1人が「合っている」と言っています/);
   assert.match(html, /コサギ/);
   assert.match(html, /data-np-form/);
+  assert.equal(item.currentNameFromAi, false);
+  assert.doesNotMatch(html, /AIの候補から入れました/);
+});
+
+test("the name page notes when the current name came from an AI candidate", async () => {
+  const f = await openFixture();
+  const data = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreStub, RECORD, session("user-9"));
+  assert.ok(data);
+  const item = data.items[0]!;
+  assert.equal(item.currentName, "コサギ");
+  assert.equal(item.currentNameFromAi, true);
+  const html = renderRecordNamePageBody({ prefix: "/ja", data });
+  assert.match(html, /AIの候補から入れました。違うと思ったら直せます。/);
 });
 
 test("the name page offers withdrawal on the viewer's own live revisions and labels self-withdrawn rows", async () => {

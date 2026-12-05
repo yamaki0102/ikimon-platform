@@ -8,6 +8,7 @@ export type RecordNamePageItem = {
   itemId: string;
   observationId: string | null;
   currentName: string | null;
+  currentNameFromAi: boolean;
   state: string;
   agreeCount: number;
   confirmers: string[];
@@ -91,6 +92,7 @@ export async function loadRecordNamePageData(
     .map((item) => {
       const currentName = item.current?.name?.vernacular ?? item.current?.name?.scientific ?? null;
       const live = item.revisions.filter((rev) => !rev.voided);
+      const currentNameFromAi = (item.current?.state ?? "ai_read") === "ai_read";
       const agreeCount = currentName ? live.filter((rev) => rev.action === "agree" && rev.name === currentName).length : 0;
       const confirmers = [
         ...new Set(
@@ -123,6 +125,7 @@ export async function loadRecordNamePageData(
         itemId: item.itemId,
         observationId: item.observationId,
         currentName,
+        currentNameFromAi,
         state: item.current?.state ?? "ai_read",
         agreeCount,
         confirmers,
@@ -274,6 +277,7 @@ export function renderRecordNamePageBody(options: { prefix: string; data: Record
       return `<section class="np-current">
 <div><span class="np-chip">${escapeHtml(stateLabel(item.state))}</span></div>
 <div class="np-name">${escapeHtml(item.currentName ?? "名前は未確認")}</div>
+${item.currentNameFromAi ? `<p class="np-context">AIの候補から入れました。違うと思ったら直せます。</p>` : ""}
 ${confirmersLine}${agreeLine}${actions}
 </section>
 ${aiSection}${communitySection}${form}${history}`;

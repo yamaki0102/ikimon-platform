@@ -533,7 +533,11 @@ function renderVisitCardHtml(visit: LibraryV2Visit, prefix: string, isEn = false
 
   const statusParts: string[] = [];
   if (visit.isPublic) statusParts.push(`<span class="zv2l-st pub">${ICONS.pubEye}<span>${isEn ? "Public" : "公開しています"}</span></span>`);
-  if (visit.zukanPublished) statusParts.push(`<span class="zv2l-st pub">${ICONS.book}<span>${isEn ? "In the field guide" : "図鑑に載せています"}</span></span>`);
+  if (visit.zukanPublished) {
+    const place = (visit.placeName ?? "").trim();
+    statusParts.push(`<span class="zv2l-st pub">${ICONS.book}<span>${isEn ? (place ? `In the ${place} field guide` : "In the field guide") : (place ? `${place}の図鑑に載っています` : "図鑑に載せています")}</span></span>`);
+  }
+  if (statusParts.length === 0) statusParts.push(`<span class="zv2l-st">${ICONS.lock}<span>${isEn ? "Only you can see this for now" : "まだ自分だけに見えています"}</span></span>`);
   const statusHtml = statusParts.length > 0
     ? `<div class="zv2l-status">${statusParts.join('')}</div>`
     : "";
