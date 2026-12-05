@@ -3,6 +3,7 @@ import test from "node:test";
 import worker from "../index";
 import type { Env } from "../core/env";
 import { EVENT_V2_CSS, renderEventShelfV2, titleUnits, type EventCardV2 } from "./eventCardV2";
+import { renderJobCard } from "./jobs";
 import { EVENT_DETAIL_V2_CSS } from "./eventDetailPage";
 import { EVENT_PURPOSE_FILTERS } from "./eventFacts";
 import { loadRegionEventList, renderRegionEventsPage } from "./regionEventsPage";
@@ -129,6 +130,13 @@ test("title units stay short enough to wrap on a phone screen", () => {
   const units = titleUnits(title);
   assert.equal(units.join(""), title);
   assert.ok(units.every((u) => [...u].length <= 10), units.join(" | "));
+});
+
+test("fact values longer than a chip stay wrappable instead of nowrap", () => {
+  const longPay = "高卒／月給205,000～255,000円 大卒／月給235,000～255,000円";
+  const card = renderJobCard("ja", { job_id: "j1", title: "職員募集", organizer_name: "浜松市", place_label: null, employment_type: "正職員", pay_text: longPay, deadline_at: null, source_names: ["浜松市"], conflicts: [], href: "https://example.test/j1" });
+  assert.match(card, /<span class="jb-f">高卒／月給205,000～255,000円/);
+  assert.match(card, /<span class="jb-f ev2-nw">正職員<\/span>/);
 });
 
 test("title units never split inside a word and rebuild the title", () => {
