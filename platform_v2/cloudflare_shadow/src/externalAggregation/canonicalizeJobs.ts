@@ -1,4 +1,5 @@
 import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
+import { blockedJobPattern } from "./jobSafetyScreen";
 import { loadAdminIndexForBbox } from "./adminLookup";
 import { HIDDEN_VENUE_NAME, orgType } from "./canonicalize";
 import type { ExtDb, ExtractedFact } from "./types";
@@ -149,7 +150,9 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
         .bind(orgId, `${norm}|${venue.city_unit_id ?? ""}`, rep.record_id).run();
     }
 
-    const status = allGone ? "hidden" : deadline !== null && deadline < today ? "expired" : "active";
+    const screenText = [fact.title, firstOf(f => f.category) ?? "", firstOf(f => f.quote) ?? ""].join(" ");
+    const blocked = blockedJobPattern(screenText);
+    const status = allGone || blocked !== null ? "hidden" : deadline !== null && deadline < today ? "expired" : "active";
     await db.prepare(
       `INSERT INTO ext_jobs (job_id,org_id,place_id,title,category,employment_type,pay_text,deadline_at,deadline_conflict,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(job_id) DO UPDATE SET org_id=excluded.org_id,place_id=excluded.place_id,title=excluded.title,category=excluded.category,employment_type=excluded.employment_type,
