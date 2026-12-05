@@ -80,6 +80,22 @@ test("F7 confirm and F8 joined render in zukanShell with field-name privacy noti
   assert.match(f8Html, /href="\/ja\/events\/evt-1\/day"/);
 });
 
+test("party size stepper starts from the stored size and the joined facts list it", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status, party_size) VALUES ('p-1', 'evt-1', 'u-1', 'カワセミ太郎', 'registered', 4)").run();
+
+  const f7Html = await (await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db)).text();
+  assert.match(f7Html, /data-ev-party/);
+  assert.match(f7Html, /<span data-ev-party-value>4<\/span>/);
+  assert.match(f7Html, /partySize: size/);
+
+  const f8Html = await (await handleEventConfirmOrJoinedRoute("evt-1", "joined", "ja", { userId: "u-1", displayName: "カワセミ太郎", banned: false }, db)).text();
+  assert.match(f8Html, /<dt>人数<\/dt><dd>4人<\/dd>/);
+
+  const guest = await (await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", null, db)).text();
+  assert.doesNotMatch(guest, /class="ze-party"/);
+});
+
 test("POST /api/v1/events/:id/confirm enforces 401 and ignores client userId/status", async (t) => {
   const { sqlite, db } = setupDb(t);
 
