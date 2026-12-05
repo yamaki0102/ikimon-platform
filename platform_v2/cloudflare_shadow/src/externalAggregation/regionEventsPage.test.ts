@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadRegionEventList, renderRegionEventsPage } from "./regionEventsPage";
-import { seedExt } from "./regionShelf.testkit";
+import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
+const SEED_BASE = Date.now();
+const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
+const okDay = day(0);
+const okLabel = `${Number(okDay.slice(5, 7))}月${Number(okDay.slice(8, 10))}日（${["日", "月", "火", "水", "木", "金", "土"][new Date(`${okDay}T12:00:00Z`).getUTCDay()]}）`;
+const fetchedDay = day(-8);
 const NOW = new Date("2026-11-28T03:00:00Z");
 
 function seedMore(sqlite: any, n: number) {
@@ -27,9 +32,9 @@ test("list groups by day, hides past and sourceless, no images", async () => {
   const list = await loadRegionEventList(db, "浜松市", NOW, {});
   assert.deepEqual(list.items.map((i) => i.event_id), ["e-ok"]);
   const html = renderRegionEventsPage({ list, area: "浜松市", lang: "ja", authenticated: false });
-  assert.match(html, /<h2 class="re-day">12月5日（土）<\/h2>/);
+  assert.ok(html.includes(`<h2 class="re-day">${okLabel}</h2>`));
   assert.match(html, /浜松市のまちの行事 \| ZUKAN/);
-  assert.match(html, /出典：浜松市オープンデータ（イベント情報）／取得日 2026-11-27/);
+  assert.ok(html.includes(`出典：浜松市オープンデータ（イベント情報）／取得日 ${fetchedDay}`));
   assert.match(html, /target="_blank" rel="noopener nofollow"/);
   assert.doesNotMatch(html, /出典なし|過去の行事|非表示|他市/);
   assert.doesNotMatch(html.slice(html.indexOf("data-region-events-page")), /<img/);

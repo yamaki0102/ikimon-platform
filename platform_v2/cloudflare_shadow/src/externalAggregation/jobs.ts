@@ -24,6 +24,8 @@ export type JobSourceRef = {
 
 export type JobConflict = { field: "pay" | "deadline"; values: { source_name: string; value: string }[] };
 
+export const isVolunteerCategory = (category: string | null | undefined): boolean => Boolean(category && category.includes("ボランティア"));
+
 export type JobCard = {
   job_id: string;
   title: string;
@@ -32,15 +34,20 @@ export type JobCard = {
   employment_type: string | null;
   pay_text: string | null;
   deadline_at: string | null;
+  category?: string | null;
   source_names: string[];
+  last_seen_at?: string | null;
   conflicts: JobConflict[];
   href: string;
 };
 
 export type RegionJobShelf = { items: JobCard[]; total: number };
 
-export const JOB_SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
-  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND})`;
+export const jobSourcedAt = (day: string) => `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+  LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
+  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND}
+  AND (f.last_success_at IS NULL OR date(f.last_success_at,'+9 hours')>=date(${day},'-7 days')))`;
+export const JOB_SOURCED = jobSourcedAt("?2");
 export const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
 
 type RecordRow = {
@@ -81,6 +88,11 @@ export function jobConflicts(refs: readonly JobSourceRef[]): JobConflict[] {
   return out;
 }
 
+export function fetchedLabel(lang: Lang, iso: string): string {
+  const p = jstParts(iso);
+  return lang === "ja" ? `${p.ymd.slice(0, 4)}年${p.month}月${p.day}日` : p.ymd;
+}
+
 export function dayLabel(lang: Lang, iso: string): string {
   const p = jstParts(iso);
   return lang === "ja" ? `${p.month}月${p.day}日` : `${p.month}/${p.day}`;
@@ -106,6 +118,7 @@ export async function loadRefs(db: Db, ids: readonly string[]): Promise<Map<stri
 type ShelfRow = {
   job_id: string;
   title: string;
+  category: string | null;
   employment_type: string | null;
   pay_text: string | null;
   deadline_at: string | null;
@@ -126,7 +139,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
     if (total <= 0) return empty;
     const limit = Math.max(1, cap);
     const rows = (await db.prepare(
-      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -145,7 +158,9 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
         employment_type: r.employment_type?.trim() || null,
         pay_text: r.pay_text?.trim() || null,
         deadline_at: r.deadline_at?.trim() || null,
+        category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
         conflicts: jobConflicts(list),
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
@@ -219,6 +234,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
 export type ExtJobDetail = {
   job_id: string;
   title: string;
+  category: string | null;
   organizer_name: string | null;
   venue_name: string | null;
   ward_name: string | null;
@@ -233,6 +249,7 @@ export type ExtJobDetail = {
 type DetailRow = {
   job_id: string;
   title: string;
+  category: string | null;
   employment_type: string | null;
   pay_text: string | null;
   deadline_at: string | null;
@@ -246,7 +263,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
   if (!/^xj_[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
   try {
     const row = await db.prepare(
-      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -262,6 +279,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
     return {
       job_id: row.job_id,
       title: row.title,
+      category: row.category?.trim() || null,
       organizer_name: row.organizer_name?.trim() || null,
       venue_name: row.place_name?.trim() || null,
       ward_name: row.ward_name?.trim() || null,
@@ -295,6 +313,7 @@ export const JOB_CSS = `
 .jb-facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .jb-f{display:inline-block;padding:2px 9px;font-size:14px;font-weight:700;color:#17211B;border:1.5px solid #55615A;border-radius:7px}
 .jb-diff{margin:9px 0 0;padding-left:10px;font-size:13.5px;font-weight:800;color:#17211B;border-left:4px solid #143F2E}
+.jb-kind{display:inline-block;margin:0 0 6px;padding:1px 7px;font-size:12.5px;font-weight:800;border-radius:7px;background:#143F2E;color:#F7F7F3}
 .jb-srcs{margin:8px 0 0;padding-top:8px;font-size:14px;font-weight:700;color:#55615A;border-top:1px solid #55615A}
 .jb-more{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin-top:12px;padding:0 16px;font:inherit;font-size:15.5px;font-weight:800;color:#143F2E;background:#F7F7F3;border:1.5px solid #143F2E;border-radius:14px;cursor:pointer}
 .jb-more[hidden]{display:none}
@@ -318,8 +337,10 @@ export function renderJobCard(lang: Lang, c: JobCard, hidden = false): string {
   const meta = [c.organizer_name, c.place_label].filter((v): v is string => Boolean(v)).map(nb).join(tr(lang, "・", " · "));
   const diffs = c.conflicts.map((x) => `<p class="jb-diff" data-job-diff="${x.field}">${conflictText(lang, x)}</p>`).join("");
   const n = c.source_names.length;
-  const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}</p>`;
-  return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${hidden ? " hidden" : ""}><h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
+  const seen = c.last_seen_at ? `${tr(lang, "　取得日：", " · Retrieved: ")}${esc(fetchedLabel(lang, c.last_seen_at))}` : "";
+  const srcs = `<p class="jb-srcs" data-job-sources="${n}">${tr(lang, `掲載元 ${n}つ：`, `${n} ${n === 1 ? "source" : "sources"}: `)}${c.source_names.map(nb).join(tr(lang, "・", " · "))}${seen}</p>`;
+  const kind = isVolunteerCategory(c.category) ? `<p class="jb-kind">${tr(lang, "ボランティア募集", "Volunteer opening")}</p>` : "";
+  return `<article class="jb-card" data-job-id="${esc(c.job_id)}"${hidden ? " hidden" : ""}>${kind}<h3 class="jb-ti"><a class="jb-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${meta ? `<p class="jb-org">${meta}</p>` : ""}${facts ? `<div class="jb-facts">${facts}</div>` : ""}${diffs}${srcs}</article>`;
 }
 
 export function renderRegionJobShelf(lang: Lang, data: RegionJobShelf | null | undefined): string {

@@ -51,6 +51,7 @@ export function renderRegionJobsPage(options: {
     ${cities}
     ${content}
     <p class="rj-note">${tr(L, "応募は、それぞれの元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not act as a job placement intermediary.")}</p>
+    <p class="rj-note">${tr(L, "条件についての照会や、掲載内容の誤り・訂正の申出は、各募集のページの案内、または画面右下の「報告・要望」から送ってください。", "For questions about conditions, or to report an error or ask for a correction, use the guidance on each opening's page or \"Report / Request\" at the bottom right.")}</p>
   </div>`;
   return shell({
     activeNav: "regions",
