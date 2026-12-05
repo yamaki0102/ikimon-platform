@@ -51,6 +51,32 @@ function createTestEnv() {
       public_area_label TEXT,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE public_map_snapshot_records_v1 (
+      snapshot_key TEXT NOT NULL,
+      occurrence_id TEXT NOT NULL,
+      visit_id TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      observed_year INTEGER NOT NULL,
+      taxon_group TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      is_ai_candidate INTEGER NOT NULL DEFAULT 0,
+      is_awaiting_id INTEGER NOT NULL DEFAULT 0,
+      locality_label TEXT NOT NULL DEFAULT '位置をぼかしています',
+      locality_scope TEXT NOT NULL DEFAULT 'blurred',
+      cell_1000 TEXT NOT NULL,
+      cell_3000 TEXT NOT NULL,
+      cell_10000 TEXT NOT NULL,
+      asset_count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (snapshot_key, occurrence_id)
+    );
+    CREATE TABLE public_map_snapshot_meta (
+      snapshot_key TEXT PRIMARY KEY,
+      generated_at TEXT NOT NULL,
+      source_sample_size INTEGER NOT NULL DEFAULT 0,
+      public_record_count INTEGER NOT NULL DEFAULT 0,
+      refreshed_by TEXT,
+      policy_json TEXT NOT NULL
+    );
     CREATE TABLE observation_data_rights (
       visit_id TEXT PRIMARY KEY,
       occurrence_id TEXT,
@@ -152,6 +178,21 @@ function addObservation(sqlite: Sqlite, id: string, lat: number | null, lng: num
     `INSERT INTO observations (observation_id, observed_at, partition_month, taxon_label, exact_lat, exact_lng, public_cell, visibility)
      VALUES (?, '2026-05-01T00:00:00Z', '2026-05', 'スズメ', ?, ?, 'cell-1', ?)`
   ).run(id, lat, lng, visibility);
+}
+
+function addAsset(sqlite: Sqlite, assetId: string, observationId: string, ready: boolean) {
+  sqlite.prepare(
+    `INSERT INTO asset_ledger (asset_id, observation_id, mime, processing_state, public_derivative_key, exif_scrub_state, public_ready_at, public_derivative_verified_at, public_derivative_metadata_json)
+     VALUES (?, ?, 'image/jpeg', 'uploaded', ?, ?, ?, ?, ?)`
+  ).run(
+    assetId,
+    observationId,
+    ready ? `pub/${assetId}.webp` : null,
+    ready ? "scrubbed" : null,
+    ready ? "2026-05-01T00:00:00Z" : null,
+    ready ? "2026-05-01T00:00:00Z" : null,
+    ready ? "{}" : null
+  );
 }
 
 function memberships(sqlite: Sqlite, recordId: string) {
@@ -337,4 +378,41 @@ test("derivation failure does not fail the readmodel refresh", async () => {
   sqlite.exec("UPDATE observations SET visibility = 'private' WHERE observation_id = 'obs-1'");
   await refreshPublicReadmodel("obs-1", env);
   assert.equal(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-1'").get(), undefined);
+});
+
+test("unready public assets retract the readmodel row, map snapshot and derived memberships", async () => {
+  const { sqlite, env } = createTestEnv();
+  addBoundary(sqlite, "b-a", "plc-a", [137, 34, 138, 35]);
+  addObservation(sqlite, "obs-1", 34.5, 137.5);
+  await refreshPublicReadmodel("obs-1", env);
+  assert.ok(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-1'").get());
+  assert.ok(sqlite.prepare("SELECT 1 FROM public_map_snapshot_records_v1 WHERE occurrence_id = 'occ:obs-1:0'").get());
+  assert.deepEqual(active(sqlite, "obs-1").map((row) => row.place_id), ["plc-a"]);
+
+  addAsset(sqlite, "asset-1", "obs-1", false);
+  await refreshPublicReadmodel("obs-1", env);
+
+  assert.equal(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-1'").get(), undefined);
+  assert.equal(sqlite.prepare("SELECT 1 FROM public_map_snapshot_records_v1 WHERE occurrence_id = 'occ:obs-1:0'").get(), undefined);
+  assert.equal(active(sqlite, "obs-1").length, 0);
+
+  sqlite.exec("UPDATE asset_ledger SET public_derivative_key = 'pub/asset-1.webp', exif_scrub_state = 'scrubbed', public_ready_at = '2026-05-01T00:00:00Z', public_derivative_verified_at = '2026-05-01T00:00:00Z', public_derivative_metadata_json = '{}' WHERE asset_id = 'asset-1'");
+  await refreshPublicReadmodel("obs-1", env);
+
+  assert.ok(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-1'").get());
+  assert.equal((sqlite.prepare("SELECT asset_count FROM readmodel_public_observations WHERE observation_id = 'obs-1'").get() as { asset_count: number } | undefined)?.asset_count, 1);
+  assert.ok(sqlite.prepare("SELECT 1 FROM public_map_snapshot_records_v1 WHERE occurrence_id = 'occ:obs-1:0'").get());
+  assert.deepEqual(active(sqlite, "obs-1").map((row) => row.place_id), ["plc-a"]);
+});
+
+test("a new record with unready public assets never gets a readmodel row", async () => {
+  const { sqlite, env } = createTestEnv();
+  addBoundary(sqlite, "b-a", "plc-a", [137, 34, 138, 35]);
+  addObservation(sqlite, "obs-new", 34.5, 137.5);
+  addAsset(sqlite, "asset-new", "obs-new", false);
+  await refreshPublicReadmodel("obs-new", env);
+
+  assert.equal(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-new'").get(), undefined);
+  assert.equal(sqlite.prepare("SELECT 1 FROM public_map_snapshot_records_v1 WHERE occurrence_id = 'occ:obs-new:0'").get(), undefined);
+  assert.equal(memberships(sqlite, "obs-new").length, 0);
 });
