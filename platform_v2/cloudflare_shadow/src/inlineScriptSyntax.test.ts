@@ -92,7 +92,7 @@ const invasiveRecord = {
   photoUrl: null,
 };
 
-const hubData = { displayName: "Hana", bio: "It's a bio", recordCount: 3, savedPlaceCount: 1, joinedEventCount: 1, unreadCount: 2, records: [] };
+const hubData = { displayName: "Hana", bio: "It's a bio", recordCount: 3, publicRecordCount: 2, savedPlaceCount: 1, joinedEventCount: 1, unreadCount: 2, records: [] };
 
 async function renders(lang: L): Promise<Array<[string, string]>> {
   const out: Array<[string, string]> = [];

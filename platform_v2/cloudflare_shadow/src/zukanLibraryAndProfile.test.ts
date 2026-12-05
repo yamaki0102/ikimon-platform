@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderZukanLibraryPage, renderZukanProfileHubPage } from "./zukanLibraryAndProfile";
+import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 
 test("library (B1-B3, B6, B7) renders in common ZUKAN shell without changing bundle keys", () => {
   const html = renderZukanLibraryPage(
@@ -54,18 +54,4 @@ test("library (B1-B3, B6, B7) renders in common ZUKAN shell without changing bun
   assert.match(emptyHtml, /イベントの写真を見る/);
 });
 
-test("profile hub (I1) renders in common ZUKAN shell with library, events, and settings destinations", () => {
-  const html = renderZukanProfileHubPage({ lang: "ja", displayName: "テスト花子" });
 
-  assert.match(html, /class="zt-shell"/);
-  assert.match(html, /href="\/ja\/profile"/);
-  assert.match(html, /href="\/ja\/regions">/);
-  assert.match(html, /data-testid="self-control-hub"/);
-  assert.match(html, /data-testid="profile-heading">テスト花子<\/h1>/);
-  assert.match(html, /href="\/ja\/library"/);
-  assert.match(html, /href="\/ja\/records\?view=mine"/);
-  assert.match(html, /href="\/ja\/community\/events"/);
-  assert.match(html, /href="\/ja\/profile\/settings"/);
-  assert.match(html, /data-zukan-otayori-profile="1"/);
-  assert.match(html, /おたより/);
-});

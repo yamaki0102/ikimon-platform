@@ -10,22 +10,22 @@ export const SEARCH_ICON_CALENDAR = '<svg viewBox="0 0 24 24" aria-hidden="true"
 const ICON_CHEV = '<svg class="zs-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 
 export const ZUKAN_SEARCH_CSS = `
-.zs{display:grid;gap:16px;min-width:0;max-width:720px;margin:0 auto;color:#17251b}
+.zs{display:grid;gap:16px;min-width:0;max-width:720px;margin:0 auto;color:#17211b}
 .zs svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .zs-head{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;min-height:56px}
 .zs-head h1{margin:0;text-align:center;font-size:1.25rem;line-height:1.4}
-.zs-back,.zs-back:visited{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;color:#17251b}
-.zs-bar{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 8px 0 16px;border-radius:999px;border:1px solid #dde2dc;background:#f6f7f3;box-shadow:0 1px 4px rgba(20,30,24,.08)}
-.zs-bar input{flex:1;min-width:0;border:0;background:transparent;font:inherit;font-size:1.0625rem;color:#17251b;min-height:48px;outline:none}
+.zs-back,.zs-back:visited{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;color:#17211b}
+.zs-bar{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 8px 0 16px;border-radius:999px;border:1px solid #dde2dc;background:#f7f7f3;box-shadow:0 1px 4px rgba(20,30,24,.08)}
+.zs-bar input{flex:1;min-width:0;border:0;background:transparent;font:inherit;font-size:1.0625rem;color:#17211b;min-height:48px;outline:none}
 .zs-bar:focus-within{outline:3px solid #143F2E;outline-offset:2px}
 .zs-mic{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:#143F2E;cursor:pointer}
 .zs-h2{margin:8px 0 0;font-size:1.25rem;line-height:1.4}
 .zs-chips{display:flex;flex-wrap:wrap;gap:10px}
-.zs-chip,.zs-chip:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid #dde2dc;border-radius:999px;background:#fff;color:#17251b;font-weight:700;text-decoration:none}
+.zs-chip,.zs-chip:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border:1px solid #dde2dc;border-radius:999px;background:#fff;color:#17211b;font-weight:700;text-decoration:none}
 .zs-chip.is-active,.zs-chip.is-active:visited{background:#143F2E;border-color:#143F2E;color:#fff}
 .zs-tabs{flex-wrap:nowrap;overflow-x:auto;gap:8px;scrollbar-width:none}.zs-tabs .zs-chip{padding:0 16px;white-space:nowrap}
 .zs-list{margin:0;padding:0;list-style:none;display:grid}
-.zs-row,.zs-row:visited{display:flex;align-items:center;gap:14px;min-height:84px;padding:12px 0;border-bottom:1px solid #dde2dc;color:#17251b;text-decoration:none}
+.zs-row,.zs-row:visited{display:flex;align-items:center;gap:14px;min-height:84px;padding:12px 0;border-bottom:1px solid #dde2dc;color:#17211b;text-decoration:none}
 .zs-thumb{flex:none;width:64px;height:64px;border-radius:14px;overflow:hidden;background:#e8f0ea;display:grid;place-items:center}.zs-thumb img{display:block;width:100%;height:100%;object-fit:cover}
 .zs-body{flex:1;min-width:0}.zs-body strong{display:block;font-size:1.0625rem;line-height:1.4;overflow-wrap:anywhere}.zs-body small{display:block;margin-top:2px;font-size:.9375rem;color:#55615a;overflow-wrap:anywhere}
 .zs-badge{flex:none;padding:6px 14px;border-radius:999px;background:#f1f3ee;color:#3d4a42;font-weight:700;font-size:.9375rem}
@@ -37,7 +37,7 @@ mark{background:#f6d90f;color:inherit;border-radius:3px;padding:0 1px}
 .zs-empty h2{margin:6px 0 0;font-size:1.25rem}.zs-empty p{margin:0;color:#55615a}
 .zs-btn,.zs-btn:visited{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:10px 18px;border:1.5px solid #143F2E;border-radius:16px;background:#fff;color:#143F2E;font:inherit;font-weight:700;text-decoration:none}
 .zs-seasons{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.zs-season,.zs-season:visited{display:grid;gap:2px;justify-items:center;padding:12px 6px;border:1px solid #dde2dc;border-radius:16px;background:#fff;color:#17251b;text-decoration:none}
+.zs-season,.zs-season:visited{display:grid;gap:2px;justify-items:center;padding:12px 6px;border:1px solid #dde2dc;border-radius:16px;background:#fff;color:#17211b;text-decoration:none}
 .zs-season span{font-size:.8125rem;color:#55615a}
 .zs-season.is-active,.zs-season.is-active:visited{background:#143F2E;border-color:#143F2E;color:#fff}.zs-season.is-active span{color:rgba(255,255,255,.85)}
 .zs :focus-visible{outline:3px solid currentColor;outline-offset:3px}

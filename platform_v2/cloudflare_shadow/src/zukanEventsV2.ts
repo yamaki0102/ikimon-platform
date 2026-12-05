@@ -540,6 +540,25 @@ function guideHtml(ev: EventsV2Event, en = false): string {
     .join("")}</dl></section>`;
 }
 
+async function loadPreviousEvent(db: Env["OBS_DB"], ev: EventsV2Event): Promise<EventsV2Event | null> {
+  if (!ev.fieldId) return null;
+  try {
+    const row = await db
+      .prepare(
+        `SELECT session_id FROM observation_event_sessions
+          WHERE field_id = ? AND organizer_user_id = ? AND session_id <> ? AND started_at < ?
+            AND event_code IS NOT NULL AND trim(event_code) <> ''
+          ORDER BY started_at DESC LIMIT 1`
+      )
+      .bind(ev.fieldId, ev.organizerUserId, ev.sessionId, ev.startedAt)
+      .first<{ session_id: string }>();
+    if (!row?.session_id) return null;
+    return await loadEventsV2Event(db, row.session_id);
+  } catch {
+    return null;
+  }
+}
+
 async function loadNextEvent(db: Env["OBS_DB"], ev: EventsV2Event): Promise<{ sessionId: string; title: string; startedAt: string; endedAt: string | null } | null> {
   if (!ev.fieldId) return null;
   try {
@@ -694,7 +713,32 @@ export async function handleEventsV2Detail(
 
   if (phase === "upcoming") {
     primary = member ? "" : joinBtn;
-    sectionsHtml = `${factsAndHostsHtml}${guideHtml(ev, en)}${flowHtml}${summaryHtml}`;
+    const prev = await loadPreviousEvent(db, ev);
+    let prevHtml = "";
+    if (prev) {
+      let prevMember = isOrganizer;
+      if (userId && !prevMember) {
+        try {
+          const p = await db
+            .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1")
+            .bind(prev.sessionId, userId)
+            .first<{ ok: number }>();
+          prevMember = Boolean(p);
+        } catch { /* optional */ }
+      }
+      const prevRecs = await loadEventsV2Records(db, prev, userId, prevMember);
+      const photoCount = prevRecs.records.filter((r) => r.photoUrl).length;
+      if (prevRecs.recordCount > 0) {
+        const prevTiming = eventTiming(prev, en ? "en" : "ja");
+        const meta = [
+          prevTiming.dateLabel,
+          en ? `${photoCount} ${photoCount === 1 ? "photo" : "photos"}` : `写真 ${photoCount}枚`,
+          prev.participants > 0 ? (en ? `${prev.participants} ${prev.participants === 1 ? "participant" : "participants"}` : `参加 ${prev.participants}人`) : "",
+        ].filter(Boolean).join(en ? " · " : " ・ ");
+        prevHtml = `<section class="zev-sec" data-event-previous="1"><h2>${t("前回のアルバム", "From last time")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(prev.sessionId)}/album`)}"><span class="ze-row-body"><strong>${escapeHtml(prev.title)}</strong><small>${escapeHtml(meta)}</small></span>${CHEV}</a></section>`;
+      }
+    }
+    sectionsHtml = `${factsAndHostsHtml}${guideHtml(ev, en)}${flowHtml}${summaryHtml}${prevHtml}`;
   } else if (phase === "today") {
     const startMs = Date.parse(ev.startedAt);
     const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
