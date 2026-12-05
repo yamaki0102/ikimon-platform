@@ -172,9 +172,9 @@ test("a job whose only source is stale is hidden from the shelf and the detail",
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_one", title: "単一出典", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  seedJobs(sqlite, [{ id: "xj_one", title: "単一出典", deadline: day(30), refs: [{ source: "S1" }] }]);
   assert.deepEqual(await shelfIds(db), ["xj_one"]);
-  setSuccess(sqlite, "S1", "2026-11-20T00:00:00Z");
+  setSuccess(sqlite, "S1", `${day(-20)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), []);
   assert.equal(await loadExtJobDetail(db, "xj_one", NOW), null);
 });
@@ -183,11 +183,11 @@ test("a job stays visible while one of its two sources is fresh", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_two", title: "二つの出典", deadline: "2026-12-30", refs: [{ source: "S1" }, { source: "S2" }] }]);
-  setSuccess(sqlite, "S1", "2026-11-10T00:00:00Z");
-  setSuccess(sqlite, "S2", "2026-11-29T00:00:00Z");
+  seedJobs(sqlite, [{ id: "xj_two", title: "二つの出典", deadline: day(30), refs: [{ source: "S1" }, { source: "S2" }] }]);
+  setSuccess(sqlite, "S1", `${day(-25)}T00:00:00Z`);
+  setSuccess(sqlite, "S2", `${day(-6)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), ["xj_two"]);
-  setSuccess(sqlite, "S2", "2026-11-11T00:00:00Z");
+  setSuccess(sqlite, "S2", `${day(-24)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), []);
 });
 
@@ -195,7 +195,7 @@ test("a source without a recorded success never makes a job stale", async (t) =>
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_null", title: "成功記録なし", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  seedJobs(sqlite, [{ id: "xj_null", title: "成功記録なし", deadline: day(30), refs: [{ source: "S1" }] }]);
   assert.deepEqual(await shelfIds(db), ["xj_null"]);
   setSuccess(sqlite, "S1", null);
   assert.deepEqual(await shelfIds(db), ["xj_null"]);
@@ -205,14 +205,14 @@ test("a job is visible when the last success was 6 days ago and hidden at 8 days
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
-  seedJobs(sqlite, [{ id: "xj_age", title: "経過日数", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
-  setSuccess(sqlite, "S1", "2026-11-24T00:00:00Z");
+  seedJobs(sqlite, [{ id: "xj_age", title: "経過日数", deadline: day(30), refs: [{ source: "S1" }] }]);
+  setSuccess(sqlite, "S1", `${day(-11)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), ["xj_age"]);
-  setSuccess(sqlite, "S1", "2026-11-23T00:00:00Z");
+  setSuccess(sqlite, "S1", `${day(-12)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), ["xj_age"]);
-  setSuccess(sqlite, "S1", "2026-11-22T00:00:00Z");
+  setSuccess(sqlite, "S1", `${day(-13)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), []);
-  setSuccess(sqlite, "S1", "2026-11-22T15:30:00Z");
+  setSuccess(sqlite, "S1", `${day(-13)}T15:30:00Z`);
   assert.deepEqual(await shelfIds(db), ["xj_age"]);
 });
 
