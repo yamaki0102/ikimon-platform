@@ -37,6 +37,8 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
     const nowMs = deps.now ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const cutoff = new Date(nowMs - MIN_REFETCH_MS).toISOString();
+    const dayCutoff = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const weekCutoff = new Date(nowMs - 168 * 60 * 60 * 1000).toISOString();
     const fetchImpl: FetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
     const adapterIds = Object.keys(SOURCE_ADAPTERS).map((id) => `'${id.replace(/'/g, "''")}'`).join(",");
     const staleExpr = adapterIds
@@ -45,9 +47,9 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
     const due = (await env.OBS_DB.prepare(
       `SELECT s.source_id,s.listing_url,s.method,f.etag,f.last_modified,(${staleExpr}) AS force_refresh FROM ext_sources s
        LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
-       WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (f.last_fetched_at IS NULL OR f.last_fetched_at<? OR (${staleExpr}))
+       WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (f.last_fetched_at IS NULL OR datetime(f.last_fetched_at)<=datetime(CASE WHEN COALESCE(f.consecutive_errors,0)<=2 THEN ? WHEN COALESCE(f.consecutive_errors,0)<=5 THEN ? ELSE ? END) OR (${staleExpr}))
        ORDER BY (${staleExpr}) DESC, f.last_fetched_at IS NOT NULL, f.last_fetched_at, s.source_id LIMIT ?`,
-    ).bind(cutoff, MAX_SOURCES_PER_TICK).all<ExtSourceRow & { force_refresh?: number }>()).results;
+    ).bind(cutoff, dayCutoff, weekCutoff, MAX_SOURCES_PER_TICK).all<ExtSourceRow & { force_refresh?: number }>()).results;
     for (const source of due) {
       let status = "error";
       let etag: string | null = source.etag;
@@ -73,9 +75,9 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
         status = "error:exception";
       }
       await env.OBS_DB.prepare(
-        `INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status) VALUES (?,?,?,?,?)
-         ON CONFLICT(source_id) DO UPDATE SET last_fetched_at=excluded.last_fetched_at,etag=excluded.etag,last_modified=excluded.last_modified,last_status=excluded.last_status`,
-      ).bind(source.source_id, nowIso, etag, lastModified, status).run();
+        `INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,consecutive_errors) VALUES (?,?,?,?,?,CASE WHEN ? LIKE 'error%' OR ?='robots_blocked' THEN 1 ELSE 0 END)
+         ON CONFLICT(source_id) DO UPDATE SET last_fetched_at=excluded.last_fetched_at,etag=excluded.etag,last_modified=excluded.last_modified,last_status=excluded.last_status,consecutive_errors=CASE WHEN excluded.last_status LIKE 'error%' OR excluded.last_status='robots_blocked' THEN ext_fetch_state.consecutive_errors+1 ELSE 0 END`,
+      ).bind(source.source_id, nowIso, etag, lastModified, status, status, status).run();
     }
     await runCanonicalize(env.OBS_DB, nowMs, CANONICALIZE_LIMIT);
     await runCanonicalizeJobs(env.OBS_DB, nowMs, CANONICALIZE_LIMIT).catch(() => undefined);
