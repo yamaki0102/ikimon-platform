@@ -1918,6 +1918,38 @@ const whyReading = (rank: string | null) => readingOf([readingMedia("a1", { foun
 const whyHtml = (d: ObservationFirstRecordDetail, rank: string | null, extra: Record<string, unknown> = {}) =>
   renderObservationFirstRecordDetailHtml(d, { ...perMediaBase, media: photoMedia("a1"), recordPage: { reading: whyReading(rank), protectedRecord: false }, ...extra });
 
+test("region link: a feature-only reading hides the wildlife link when the AI payload has no record class", () => {
+  const links = { regionOn: true, areaLabel: "浜松市" };
+  const featureOnly = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: null, detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { found: [readingFeature("pavement", "舗装"), readingFeature("building", "建物")] })]), protectedRecord: false },
+  });
+  assert.doesNotMatch(featureOnly, /data-of-link="region"/);
+
+  const withOrganism = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: null, detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { found: [whyOrganism("species"), readingFeature("building", "建物")] })]), protectedRecord: false },
+  });
+  assert.match(withOrganism, /data-of-link="region"/);
+  assert.match(withOrganism, /浜松市の生きもの/);
+
+  const placeOnly = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: null, detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { place: { ...emptyReadingPlace(), place_type: readingPlace("place_type", "urban", "まちなか") }, placeRead: true })]), protectedRecord: false },
+  });
+  assert.match(placeOnly, /data-of-link="region"/);
+
+  const payloadWins = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: "organism", detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { found: [readingFeature("building", "建物")] })]), protectedRecord: false },
+  });
+  assert.match(payloadWins, /data-of-link="region"/);
+});
+
 test("record page rationale: switch off stays byte-identical and renders no details", () => {
   const media = photoMedia("a1");
   const off = renderObservationFirstRecordDetailHtml(perMediaOwnerless, { ...perMediaBase, media });

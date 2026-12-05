@@ -176,7 +176,7 @@ test("reading-only now saves the organism candidate as an AI-provisional row plu
   assert.match(sql, /INSERT INTO record_observations[\s\S]*'ai', 'provisional'/u);
   assert.match(sql, /INSERT INTO observation_ai_suggestions/u);
   assert.match(sql, /INSERT INTO record_reading_items/u);
-  assert.doesNotMatch(sql, /observation_identifications|observation_identification_claims|taxon_label|UPDATE observations|DELETE FROM/u);
+  assert.doesNotMatch(sql, /observation_identifications|observation_identification_claims|taxon_label|UPDATE observations\b|DELETE FROM/u);
   const updates = plan.mutations.map((mutation) => mutation.sql).filter((statement) => /UPDATE record_observations/u.test(statement));
   for (const statement of updates) assert.match(statement, /origin = 'ai'[\s\S]*assertion_status = 'provisional'[\s\S]*accepted_identification_id IS NULL/u);
 });

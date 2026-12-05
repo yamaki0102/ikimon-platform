@@ -5615,16 +5615,11 @@ export const worker = {
         return handleMapExploreRoute(url, viewLang, session, env.OBS_DB);
       }
 
-      const eventGalleryShareMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/(gallery|share)$/);
-      if ((request.method === "GET" || request.method === "HEAD") && eventGalleryShareMatch?.[2] && eventGalleryShareMatch?.[3]) {
-        const viewLang = (eventGalleryShareMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
-        const view = eventGalleryShareMatch[3] as "gallery" | "share";
-        if (view === "gallery") {
-          const prefix = viewLang === "ja" ? "/ja" : `/${viewLang}`;
-          return new Response(null, { status: 302, headers: { location: `${prefix}/events/${eventGalleryShareMatch[2]}/preview`, "cache-control": "no-store" } });
-        }
+      const eventShareMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/([^/]+)\/share$/);
+      if ((request.method === "GET" || request.method === "HEAD") && eventShareMatch?.[2]) {
+        const viewLang = (eventShareMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
-        return handleEventAlbumOrShareRoute(decodeURIComponent(eventGalleryShareMatch[2]), view, url.origin, viewLang, session, env.OBS_DB);
+        return handleEventAlbumOrShareRoute(decodeURIComponent(eventShareMatch[2]), "share", url.origin, viewLang, session, env.OBS_DB);
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/ui-kpi/events") {
