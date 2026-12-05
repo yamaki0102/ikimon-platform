@@ -228,7 +228,7 @@ export function renderPlaceE(input: PlaceEInput): string {
     : "";
 
   const hostLink = input.nocosilEventHref ? `<p class="pe-host" data-pe-host-event><a href="${e(input.nocosilEventHref)}" rel="noopener">${e(c.hostEvent)}</a></p>` : "";
-  const regionHtml = input.regionLink ? `<p class="pe-host" data-pe-region><a href="${e(input.regionLink.href)}">${e(input.regionLink.label)}</a> <a data-pe-events href="${e(`${input.regionLink.href}/events`)}">${/^\/ja/.test(input.regionLink.href) ? "この地域のイベント" : "Events in this region"}</a></p>` : "";
+  const regionHtml = input.regionLink ? `<p class="pe-host" data-pe-region><a href="${e(input.regionLink.href)}">${e(input.regionLink.label)}</a> <a data-pe-events href="${e(`${input.regionLink.href}/events`)}">${input.lang === "ja" ? "この地域のイベント" : "Events in this region"}</a></p>` : "";
   let main: string;
   if (!input.hasRecords) {
     const empty = !input.suppressed && input.recordCount === 0;
