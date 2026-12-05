@@ -157,6 +157,62 @@ test("jobs without any usable source are never shown", async (t) => {
   assert.deepEqual(shelf.items.map((i) => i.job_id), ["xj_ok"]);
 });
 
+function setSuccess(sqlite: any, source: string, at: string | null) {
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,last_status,last_success_at) VALUES (?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_success_at=excluded.last_success_at").run(source, "2026-11-30T00:00:00Z", "ok", at);
+}
+
+async function shelfIds(db: any): Promise<string[]> {
+  return (await loadRegionJobShelf(db, "浜松市", NOW, { hrefBase: "/x" })).items.map((i) => i.job_id);
+}
+
+test("a job whose only source is stale is hidden from the shelf and the detail", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_one", title: "単一出典", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  assert.deepEqual(await shelfIds(db), ["xj_one"]);
+  setSuccess(sqlite, "S1", "2026-11-20T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), []);
+  assert.equal(await loadExtJobDetail(db, "xj_one", NOW), null);
+});
+
+test("a job stays visible while one of its two sources is fresh", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_two", title: "二つの出典", deadline: "2026-12-30", refs: [{ source: "S1" }, { source: "S2" }] }]);
+  setSuccess(sqlite, "S1", "2026-11-10T00:00:00Z");
+  setSuccess(sqlite, "S2", "2026-11-29T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), ["xj_two"]);
+  setSuccess(sqlite, "S2", "2026-11-11T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), []);
+});
+
+test("a source without a recorded success never makes a job stale", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_null", title: "成功記録なし", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  assert.deepEqual(await shelfIds(db), ["xj_null"]);
+  setSuccess(sqlite, "S1", null);
+  assert.deepEqual(await shelfIds(db), ["xj_null"]);
+});
+
+test("a job is visible when the last success was 6 days ago and hidden at 8 days", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_age", title: "経過日数", deadline: "2026-12-30", refs: [{ source: "S1" }] }]);
+  setSuccess(sqlite, "S1", "2026-11-24T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
+  setSuccess(sqlite, "S1", "2026-11-23T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
+  setSuccess(sqlite, "S1", "2026-11-22T00:00:00Z");
+  assert.deepEqual(await shelfIds(db), []);
+  setSuccess(sqlite, "S1", "2026-11-22T15:30:00Z");
+  assert.deepEqual(await shelfIds(db), ["xj_age"]);
+});
+
 const HEADER = ["都道府県コード又は市区町村コード", "NO", "市区町村名", "イベント名", "開始日", "終了日", "説明", "連絡先名称", "連絡先電話番号", "主催者", "場所名称", "住所", "緯度", "経度", "URL", "カテゴリー", "参加申込終了日", "参加申込方法", "公開日"];
 const jrow = (no: string, title: string, deadline: string, cat = "職員募集", url = "https://www.city.hamamatsu.shizuoka.jp/x.html", org = "") =>
   ["221309", no, "浜松市", title, "2026-12-01", "", "説明本文は転載禁止", "教職員課", "(053)457-2414", org, "イーステージオフィス棟", "浜松市中央区中央一丁目2-1", "34.711628", "137.734748", url, cat, deadline, "申込必要 窓口へ", "2026-11-01"];

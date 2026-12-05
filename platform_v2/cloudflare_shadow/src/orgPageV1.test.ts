@@ -80,6 +80,10 @@ function setupOrgDb(t: test.TestContext): { sqlite: DatabaseSync; db: OrgPageDb 
       terms_status TEXT NOT NULL DEFAULT 'conditional',
       enabled INTEGER NOT NULL DEFAULT 1
     );
+    CREATE TABLE ext_fetch_state (
+      source_id TEXT PRIMARY KEY,
+      last_success_at TEXT
+    );
     CREATE TABLE ext_source_records (
       record_id TEXT PRIMARY KEY,
       source_id TEXT NOT NULL,

@@ -1,6 +1,6 @@
-import { REP, SOURCED } from "./externalAggregation/eventFacts";
+import { REP, SOURCED, jstDay } from "./externalAggregation/eventFacts";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
-import { JOB_SOURCED } from "./externalAggregation/jobs";
+import { jobSourcedAt } from "./externalAggregation/jobs";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shareScript, shell, tr } from "./invasiveMapV1";
 import { isPlaceCategoryId, placeCategoryDef } from "./placeCategories";
 import { PUBLIC_PLACE_PREDICATE } from "./regionTownPage";
@@ -258,10 +258,10 @@ export async function loadOrgPageV1Data(
        LEFT JOIN ext_orgs o ON o.org_id = j.org_id
       WHERE p.zukan_place_id IN (${marks})
         AND j.status = 'active'
-        AND ${JOB_SOURCED}
+        AND ${jobSourcedAt(`?${allPlaceIds.length + 1}`)}
       ORDER BY COALESCE(j.deadline_at, j.updated_at) DESC, j.job_id DESC
       LIMIT 40`,
-  ).bind(...allPlaceIds).all<{
+  ).bind(...allPlaceIds, jstDay(new Date())).all<{
     job_id: string;
     title: string;
     employment_type: string | null;
