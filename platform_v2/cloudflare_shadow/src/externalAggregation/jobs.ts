@@ -40,8 +40,11 @@ export type JobCard = {
 
 export type RegionJobShelf = { items: JobCard[]; total: number };
 
-export const JOB_SOURCED = `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
-  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND})`;
+export const jobSourcedAt = (day: string) => `EXISTS (SELECT 1 FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+  LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
+  WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND}
+  AND (f.last_success_at IS NULL OR date(f.last_success_at,'+9 hours')>=date(${day},'-7 days')))`;
+export const JOB_SOURCED = jobSourcedAt("?2");
 export const JOB_ACTIVE = `j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2)`;
 
 type RecordRow = {
