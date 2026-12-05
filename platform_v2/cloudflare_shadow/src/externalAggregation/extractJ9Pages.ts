@@ -13,7 +13,7 @@ export const J9_SANCTUARY_URL = "https://www.sanctuarynpo.jp/activity/";
 export const J9_EXOTIC_CLUB_URL = "https://exoticclub.jimdofree.com/";
 export const J9_NPOCKET_URL = "http://www.n-pocket.jp/contribution/";
 export const J9_CSLETS_URL = "https://cslets.net/wp/wp-json/wp/v2/news?news-category=9&per_page=100";
-export const J9_HAMASVG_URL = "http://www.hama-svg.jp/index-2.html";
+export const J9_HAMASVG_URL = "https://www.hama-svg.jp/wp-json/wp/v2/posts?per_page=20";
 export const J9_EVENT_MEDIC_URL = "https://www.event-medic.jp/home/recruit/volunteers/";
 export const J9_NORDERSTADT_URL =
   "https://svnorderstadt.jp/%e3%82%b5%e3%83%83%e3%82%ab%e3%83%bc%e3%81%ab%e9%96%a2%e3%81%99%e3%82%8b%e4%ba%8b%e6%a5%ad/";
@@ -335,49 +335,43 @@ export async function extractHamaSvgTraining(
   sourceId: string,
   fetchedAt: string,
 ): Promise<ExtractedFact[]> {
-  const text = stripHtml(body);
-  const key = "新人養成講座";
-  let found = -1;
-  for (let index = text.indexOf(key); index >= 0; index = text.indexOf(key, index + key.length)) {
-    const window = text.slice(Math.max(0, index - 120), index + key.length + 320);
-    if (/募集/u.test(window)) {
-      found = index;
-      break;
-    }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body.replace(/^\uFEFF/, ""));
+  } catch {
+    return [];
   }
-  if (found < 0) return [];
+  if (!Array.isArray(parsed)) return [];
 
-  let title: string | null = null;
-  const headingRe = /<h([1-4])[^>]*>([\s\S]*?)<\/h\1>/giu;
-  for (let match = headingRe.exec(body); match; match = headingRe.exec(body)) {
-    const heading = stripHtml(match[2]!);
-    if (heading.includes(key) && /募集/u.test(heading)) {
-      title = clean(heading, 200);
-      break;
-    }
-  }
-  if (!title) {
-    for (let match = headingRe.exec(body); match; match = headingRe.exec(body)) {
-      const heading = stripHtml(match[2]!);
-      if (heading.includes(key)) {
-        title = clean(heading, 200);
-        break;
-      }
-    }
-  }
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
 
-  const window = text.slice(Math.max(0, found - 160), found + key.length + 400);
-  return [
-    buildFact({
-      sourceId,
-      externalRef: `${pathOf(J9_HAMASVG_URL)}#yousei-kouza`,
-      url: J9_HAMASVG_URL,
-      title: title ?? "はままつ案内人 新人養成講座 受講者募集",
-      fetchedAt,
-      organizerName: "浜松観光ボランティアガイドの会",
-      deadline: findDeadline(window),
-    }),
-  ];
+  for (const item of parsed) {
+    if (!isRecord(item)) continue;
+    const rawTitle = isRecord(item.title) ? item.title.rendered : undefined;
+    if (typeof rawTitle !== "string") continue;
+    const title = clean(stripHtml(rawTitle), 200);
+    const rawContent = isRecord(item.content) ? item.content.rendered : undefined;
+    const text = typeof rawContent === "string" ? stripHtml(rawContent) : "";
+    if (!title || (!title.includes("養成講座") && !text.includes("養成講座"))) continue;
+
+    const url = resolveUrl(item.link, J9_HAMASVG_URL);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+
+    facts.push(
+      buildFact({
+        sourceId,
+        externalRef: url,
+        url,
+        title,
+        fetchedAt,
+        organizerName: "浜松観光ボランティアガイドの会",
+        deadline: findDeadline(text),
+      }),
+    );
+  }
+  return facts;
 }
 
 /** J9-07 イベントメディック: ボランティア募集ページの要項を1件。 */
