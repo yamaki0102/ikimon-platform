@@ -35,6 +35,7 @@ import {
   consumeGuestIssueSourceSlot,
   extractGuestIssueSourceHash,
   findActiveGuestPass,
+  GuestIssueRateLimitError,
   isGuestPostingEnabled,
   issueGuestPass,
   normalizeGuestDestination,
@@ -4840,9 +4841,12 @@ export const worker = {
         }
         let issued: { passId: string; rawToken: string; expiresAt: number };
         try {
-          issued = await issueGuestPass(env.OBS_DB, { destination, sourceHash, now });
+          issued = await issueGuestPass(env.OBS_DB, { destination, sourceHash, now, hourlyLimits: {} });
         } catch (error) {
           await releaseGuestIssueSourceSlot(env.OBS_DB, sourceHash, now).catch(() => undefined);
+          if (error instanceof GuestIssueRateLimitError) {
+            return json({ ok: false, error: error.code }, 429, { "cache-control": "no-store" });
+          }
           throw error;
         }
         const secure = url.protocol === "https:";
