@@ -33,7 +33,7 @@ function seedJobs(sqlite: any, jobs: Seed[]) {
     for (const r of j.refs) {
       const rid = `r-${j.id}-${r.source}`;
       sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
-        .run(rid, r.source, rid, r.url ?? `https://src.example/${j.id}/${r.source}`, "job", JSON.stringify({ starts_at: "2026-11-20", apply_deadline: r.deadline ?? j.deadline, pay_text: r.pay ?? null, work_hours: r.hours ?? null, description: "BODYCOPY", image_url: "https://ext.example/leak.jpg" }), "h", "2026-11-20", "2026-11-28T01:00:00Z");
+        .run(rid, r.source, rid, r.url ?? `https://src.example/${j.id}/${r.source}`, "job", JSON.stringify({ starts_at: "2026-11-20", apply_deadline: r.deadline ?? j.deadline, pay_text: r.pay ?? null, work_hours: r.hours ?? null, description: "BODYCOPY", image_url: "https://ext.example/leak.jpg" }), "h", "2026-11-20", `${day(-6)}T01:00:00Z`);
       sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('job',?,?,'official')").run(j.id, rid);
     }
   }
@@ -82,7 +82,9 @@ test("switch on renders the shelf in deadline order with five visible, a reveal 
   assert.equal((html.match(/class="jb-card"[^>]* hidden/g) ?? []).length, 2);
   assert.match(html, /data-jobs-more>もっと見る（あと 2件）<\/button>/);
   assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_b"/);
-  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span>　取得日：2026年11月28日<\/p>/);
+  assert.match(html, /<p class="jb-srcs" data-job-sources="2">掲載元 2つ：<span class="ev2-nw">浜松市オープンデータ（イベント情報）<\/span>・<span class="ev2-nw">求人サイトの募集ページ<\/span>/);
+  const seenDay = day(-6);
+  assert.ok(html.includes(`取得日：${+seenDay.slice(0, 4)}年${+seenDay.slice(5, 7)}月${+seenDay.slice(8, 10)}日`), "card shows the day the opening was collected");
   assert.match(html, /<p class="jb-srcs" data-job-sources="1">掲載元 1つ：/);
   assert.match(html, /data-job-diff="pay">給与の表記が掲載元で違います（浜松市オープンデータ（イベント情報）：<span class="ev2-nw">時給1,250円<\/span>／求人サイトの募集ページ：<span class="ev2-nw">時給1,300円<\/span>）/);
   assert.doesNotMatch(html, /data-job-diff="deadline"/);
@@ -191,14 +193,28 @@ test("a job stays visible while one of its two sources is fresh", async (t) => {
   assert.deepEqual(await shelfIds(db), []);
 });
 
-test("a source without a recorded success never makes a job stale", async (t) => {
+test("a source without a recorded success is judged by when its records were last seen", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);
   seedJobs(sqlite, [{ id: "xj_null", title: "成功記録なし", deadline: day(30), refs: [{ source: "S1" }] }]);
-  assert.deepEqual(await shelfIds(db), ["xj_null"]);
   setSuccess(sqlite, "S1", null);
+  sqlite.prepare("UPDATE ext_source_records SET last_seen_at=? WHERE source_id='S1'").run(`${day(-6)}T00:00:00Z`);
   assert.deepEqual(await shelfIds(db), ["xj_null"]);
+  sqlite.prepare("UPDATE ext_source_records SET last_seen_at=? WHERE source_id='S1'").run(`${day(-20)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), []);
+});
+
+test("the fallback uses the newest record of the source, not the job's own record", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [{ id: "xj_fb", title: "補完の最大値", deadline: day(30), refs: [{ source: "S1" }] }]);
+  setSuccess(sqlite, "S1", null);
+  sqlite.prepare("UPDATE ext_source_records SET last_seen_at=? WHERE source_id='S1'").run(`${day(-20)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), []);
+  sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES ('r-fresh-other','S1','x','https://x/other','event','{}','h','2026-11-20',?)").run(`${day(-6)}T00:00:00Z`);
+  assert.deepEqual(await shelfIds(db), ["xj_fb"]);
 });
 
 test("a job is visible when the last success was 6 days ago and hidden at 8 days", async (t) => {
@@ -260,6 +276,7 @@ test("ingest and canonicalize turn job facts into ext_jobs that the shelf reads,
   assert.equal(shelf.items[0]!.place_label, "中央区");
   assert.deepEqual((await runCanonicalizeJobs(db, nowMs)).jobs, 0);
   await runCanonicalizeJobs(db, Date.parse("2027-03-01T00:00:00Z"));
+  setSuccess(sqlite, "E1", "2027-02-25T00:00:00Z");
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs WHERE status='active' AND deadline_at IS NOT NULL").get() as any).n, 0);
   assert.equal((await loadRegionJobShelf(db, "浜松市", new Date("2027-03-01T00:00:00Z"), { hrefBase: "/x" })).total, 1);
 });
