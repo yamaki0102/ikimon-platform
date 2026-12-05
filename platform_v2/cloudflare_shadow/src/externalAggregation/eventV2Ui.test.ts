@@ -124,6 +124,13 @@ test("detail page has one primary button, real map data, no quote frame, no exte
   assert.equal((await worker.fetch(new Request(`${REGION}/events/xe_free`), envFor(db, "off"))).status, 404);
 });
 
+test("title units stay short enough to wrap on a phone screen", () => {
+  const title = "【週30時間勤務】浜松市会計年度任用職員（保育士、看護教員、歯科衛生士、心理相談）の募集";
+  const units = titleUnits(title);
+  assert.equal(units.join(""), title);
+  assert.ok(units.every((u) => [...u].length <= 10), units.join(" | "));
+});
+
 test("title units never split inside a word and rebuild the title", () => {
   for (const title of ["蜆塚公園の落ち葉プール作り", "雨の日の室内プラネタリウム特別投影", "佐鳴湖の冬鳥をみる会", "Winter Bird Watching 2026 in 浜松"]) {
     const units = titleUnits(title);
