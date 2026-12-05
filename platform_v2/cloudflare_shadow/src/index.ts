@@ -29344,6 +29344,29 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
   const isAwaitingId = resolvedTaxon.isAwaitingId;
   const displayName = resolvedTaxon.displayName;
 
+  const relatedObservations = relatedEntries.map((entry) => publicObservationDetailRelatedItem(
+    entry.row,
+    relatedPhotoUrls.get(entry.row.observation_id) ?? null,
+    entry.disclosure
+  ));
+  const weakRelated = relatedObservations.filter((item) => item.isAwaitingId || isWeakTaxonLabel(item.displayName) || item.displayName === NEUTRAL_TAXON_FALLBACK_JA);
+  if (weakRelated.length > 0) {
+    const resolvedRelated = await resolveTaxonNamesForObservations(
+      env.OBS_DB as never,
+      weakRelated.map((item) => ({ observationId: item.visitId })),
+    ).catch(() => null);
+    if (resolvedRelated) {
+      for (const item of weakRelated) {
+        const resolved = resolvedRelated.get(item.visitId);
+        if (!resolved) continue;
+        if (resolved.displayName && resolved.displayName !== NEUTRAL_TAXON_FALLBACK_JA) {
+          if (item.isAwaitingId) item.isAiCandidate = true;
+          item.displayName = resolved.displayName;
+        }
+      }
+    }
+  }
+
   const detailLocationLabel = row.public_cell === "unknown"
     ? "場所未設定"
     : row.public_cell === "hidden"
@@ -29400,11 +29423,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     },
     environmentRecord,
     mediaRegions,
-    relatedObservations: relatedEntries.map((entry) => publicObservationDetailRelatedItem(
-      entry.row,
-      relatedPhotoUrls.get(entry.row.observation_id) ?? null,
-      entry.disclosure
-    )),
+    relatedObservations,
     datasetLicense: row.dataset_license ?? null,
     mediaLicense: row.media_license ?? null,
     licenseText: formatPublicObservationLicenseText(row.dataset_license ?? null, row.media_license ?? null),
