@@ -33,6 +33,7 @@ export type RegionSurfaceData = {
   categories?: RegionCategories | null;
   season?: RegionSeasonData | null;
   townShelf?: import("./regionTownPage").CityTownShelf | null;
+  recentPhotos?: readonly { id: string; photoUrl: string; label: string | null }[];
 };
 export type RegionCell = { cell: string; count: number };
 
@@ -137,6 +138,16 @@ export async function loadRegionSurfaceData(
       invasiveSlug: classifyInvasive(name)?.learnSlug ?? null,
     };
   });
+  const recentIds = rows.slice(0, 24).map((r) => r.observation_id).filter((id) => !photos.has(id));
+  const recentPhotoMap = recentIds.length ? await photoLoader(recentIds).catch(() => new Map<string, string>()) : new Map<string, string>();
+  const recentPhotos: { id: string; photoUrl: string; label: string | null }[] = [];
+  for (const r of rows) {
+    if (recentPhotos.length >= 8) break;
+    const url = photos.get(r.observation_id) ?? recentPhotoMap.get(r.observation_id);
+    if (!url || recentPhotos.some((x) => x.photoUrl === url)) continue;
+    const label = !isWeakTaxonLabel(r.taxon_label) ? String(r.taxon_label).normalize("NFKC").trim() || null : null;
+    recentPhotos.push({ id: r.observation_id, photoUrl: url, label });
+  }
   const placeRows = await safeAll(() => db.prepare(
     `SELECT place_id, canonical_name, locality_label, place_kind FROM places WHERE ${PLACE_AREA_SQL} ORDER BY canonical_name LIMIT 5`,
   ).bind(area).all<{ place_id: string; canonical_name: string; locality_label: string | null; place_kind: string }>());
@@ -156,6 +167,7 @@ export async function loadRegionSurfaceData(
     species,
     places: placeRows.map((p) => ({ id: p.place_id, name: p.canonical_name, locality: p.locality_label, kind: p.place_kind })),
     placeTotal: counts.places,
+    recentPhotos,
     events: eventRows.map((e) => ({ id: e.session_id, title: e.title, startedAt: e.started_at })),
     eventTotal: Number(eventCount?.n ?? 0),
   };
@@ -224,6 +236,10 @@ export const EXTRA_CSS = `
 .rs-stats{display:flex;gap:24px;margin:16px 0 0;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .rs-stat b{display:block;font-size:22px;font-weight:800;color:var(--ink)}
 .rs-stat span{display:block;font-size:14px;color:var(--muted);white-space:nowrap}
+.rs-strip{display:flex;gap:10px;margin:18px 0 0;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
+.rs-strip a{position:relative;flex:none;width:168px;border-radius:14px;overflow:hidden;text-decoration:none;background:var(--surface)}
+.rs-strip img{display:block;width:168px;height:126px;object-fit:cover}
+.rs-strip span{position:absolute;left:0;right:0;bottom:0;padding:14px 10px 7px;font-size:13px;font-weight:700;color:#fff;background:linear-gradient(180deg,rgba(8,18,12,0),rgba(8,18,12,.72));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rs-cta{margin-top:16px}
 .rs-cta .iv-btn{margin-top:0;width:100%;max-width:420px}
 .rs-all{display:inline-flex;align-items:center;min-height:44px;color:var(--green);font-weight:700;font-size:14.5px;text-decoration:none;white-space:nowrap}
@@ -309,7 +325,13 @@ export function renderRegionSurfacePage(options: {
   if (jobCount > 0) stats.push(`<div class="rs-stat"><b>${jobCount}</b><span>${tr(L, "募集", "Openings")}</span></div>`);
   if (townCount > 0) stats.push(`<div class="rs-stat"><b>${townCount}</b><span>${tr(L, "町", "Towns")}</span></div>`);
 
-  const categoriesHtml = renderRegionCategoryEntrances(L, base, data.categories, data.recordTotal);
+  const photoPool: string[] = [];
+  for (const rp of data.recentPhotos ?? []) if (!photoPool.includes(rp.photoUrl)) photoPool.push(rp.photoUrl);
+  for (const sp of data.species) if (sp.photoUrl && !photoPool.includes(sp.photoUrl)) photoPool.push(sp.photoUrl);
+  const categoriesHtml = renderRegionCategoryEntrances(L, base, data.categories, data.recordTotal, photoPool);
+  const stripHtml = (data.recentPhotos ?? []).length > 0
+    ? `<section data-region-recent-photos="1"><div class="rs-shelf-h"><h2>${tr(L, "最近の記録", "Recent records")}</h2></div><div class="rs-strip">${(data.recentPhotos ?? []).map((rp) => `<a href="${esc(`${prefix}/observations/${encodeURIComponent(rp.id)}`)}"><img src="${esc(rp.photoUrl)}" alt="" loading="lazy" width="168" height="126">${rp.label ? `<span>${esc(rp.label)}</span>` : ""}</a>`).join("")}</div></section>`
+    : "";
   const shelves: string[] = [];
   if (data.townShelf && data.townShelf.items.length > 0) {
     const row = (t: { code: string; name: string; records: number; places: number }) => {
@@ -380,6 +402,7 @@ export function renderRegionSurfacePage(options: {
     ${stats.length ? `<div class="rs-stats">${stats.join("")}</div>` : ""}
     <div class="rs-cta"><a class="iv-btn" href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
     ${quickNav}
+    ${stripHtml}
     ${categoriesHtml}
     ${shelves.join("")}
     ${speciesLink}
