@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "./index";
 import type { Env } from "./core/env";
-import { seedExt } from "./externalAggregation/regionShelf.testkit";
+import { extSeedDay, seedExt } from "./externalAggregation/regionShelf.testkit";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 import { loadCityTownShelf, loadTownPageData, loadTownRef, renderTownPage, townFaceName, townPageHasContent } from "./regionTownPage";
 
-const NOW = new Date("2026-11-30T03:00:00Z");
+const SEED_BASE = Date.now();
+const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
+const NOW = new Date(`${day(-5)}T03:00:00Z`);
 const TOWN = "221350010";
 const CITY_URL = "https://zukan.earth/ja/regions/jp/shizuoka/hamamatsu";
 const TOWN_URL = `${CITY_URL}/town/${TOWN}`;
@@ -37,11 +39,11 @@ function seedPlace(sqlite: any, id: string, name: string, o: { town?: string | n
 
 function seedTownExt(sqlite: any, opts: { jobs?: boolean } = {}) {
   sqlite.prepare("INSERT INTO ext_places (place_id,name,admin_unit_id,city_unit_id,created_at) VALUES ('pt','都田公民館','221350010','22130','x')").run();
-  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,status,city_unit_id,updated_at) VALUES ('e-town','o1','pt','都田の朝市','2026-12-14T09:30:00+09:00','active','22130','x')").run();
+  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,status,city_unit_id,updated_at) VALUES ('e-town','o1','pt','都田の朝市',?,'active','22130','x')").run(`${day(9)}T09:30:00+09:00`);
   sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES ('r-et','S1','e-town','https://src.example/e-town','event',?,'h','2026-11-20','2026-11-27T01:00:00Z')").run(JSON.stringify({ image_url: "https://ext.example/leak.jpg" }));
   sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event','e-town','r-et','official')").run();
   if (opts.jobs) {
-    sqlite.prepare("INSERT INTO ext_jobs (job_id,org_id,place_id,title,category,deadline_at,status,city_unit_id,updated_at) VALUES ('xj_t','o1','pt','都田の手伝い','job','2026-12-20','active','22130','x')").run();
+    sqlite.prepare("INSERT INTO ext_jobs (job_id,org_id,place_id,title,category,deadline_at,status,city_unit_id,updated_at) VALUES ('xj_t','o1','pt','都田の手伝い','job',?,'active','22130','x')").run(day(15));
     for (const s of ["S1", "S2"]) {
       sqlite.prepare("INSERT OR IGNORE INTO ext_sources (source_id,name,listing_url,method,enabled) VALUES ('S2','求人サイトの募集ページ','https://y/','csv',1)").run();
       sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,'job',?,'h','2026-11-20','2026-11-28T01:00:00Z')").run(`r-xj-${s}`, s, `xj-${s}`, `https://src.example/xj/${s}`, JSON.stringify({ image_url: "https://ext.example/job.jpg" }));
@@ -68,7 +70,7 @@ function seedAll(sqlite: any, o: { jobs?: boolean } = {}) {
   seedPlace(sqlite, "pl4", "下書きの場所", { status: "draft" });
   seedPlace(sqlite, "pl5", "他の町の場所", { town: "221350020" });
   seedPlace(sqlite, "pl6", "統合済みの場所", { superseded: "pl1" });
-  sqlite.prepare("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,field_id) VALUES ('s1','C1','冬の観察会','u1','2026-12-21T01:00:00Z','pl1')").run();
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id,event_code,title,organizer_user_id,started_at,field_id) VALUES ('s1','C1','冬の観察会','u1',?,'pl1')").run(`${day(16)}T01:00:00Z`);
   seedTownExt(sqlite, o);
 }
 
