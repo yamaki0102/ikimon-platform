@@ -48,7 +48,7 @@ test("renderZukanTopPage logged-out renders owner hero photos, waitlist CTA, and
   });
   assert.match(html, /撮ると、まちの今が図鑑になる。/);
   assert.match(html, /新規登録（無料）/);
-  assert.match(html, /写真は最初、自分だけに見えます/);
+  assert.match(html, /写真は、安全の確認を通ると、まちの図鑑に載ります/);
   assert.match(html, /公開されている場所の図鑑/);
   assert.match(html, /記録 128件/);
   assert.match(html, /近くのイベントを見る/);

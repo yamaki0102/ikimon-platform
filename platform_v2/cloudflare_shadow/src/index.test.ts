@@ -33767,7 +33767,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
     assert.equal(prodRes.headers.get("x-ikimon-cloudflare-native"), "zukan-top-v2", topUrl);
     const prodHtml = await prodRes.text();
     assert.match(prodHtml, /新規登録（無料）/, topUrl);
-    assert.match(prodHtml, /写真は最初、自分だけに見えます/, topUrl);
+    assert.match(prodHtml, /写真は、安全の確認を通ると、まちの図鑑に載ります/, topUrl);
     assert.match(prodHtml, /<img src="\/assets\/brand\/zukan-lockup\.svg"/, topUrl);
     assert.match(prodHtml, /data-zk-hero="designed"/, topUrl);
     assert.match(prodHtml, /\.zt-main>\*,\.zt-shell>\*\{min-width:0\}/, topUrl);
@@ -33797,7 +33797,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.equal(welcome.status, 200);
   const welcomeHtml = await welcome.text();
   assert.match(welcomeHtml, /data-zukan-welcome-invite="onboarding"/);
-  assert.match(welcomeHtml, /最初は、/);
+  assert.match(welcomeHtml, /安全の確認を通ると、/);
   assert.match(welcomeHtml, /href="\/ja\/welcome\?step=3"/);
   const missingInvite = await worker.fetch(new Request("https://zukan.earth/ja/invite/no-such-code"), prodEnv);
   assert.equal(missingInvite.status, 404);

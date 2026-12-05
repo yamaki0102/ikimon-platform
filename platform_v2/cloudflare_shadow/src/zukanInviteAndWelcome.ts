@@ -103,13 +103,13 @@ export async function resolveInviteTarget(
 const WELCOME_STEPS = {
   ja: [
     { icon: "camera", title: "撮った写真は、\n場所と日付でたまります", body: "カメラで撮るだけ。あとから見返したり、その場所の図鑑に載せたりできます。" },
-    { icon: "lock", title: "最初は、\n自分だけに見えます", body: "撮った写真は非公開で保存されます。公開するかどうかは、あとから自分で選べます。" },
-    { icon: "book", title: "載せたいものだけ、\n図鑑に載せられます", body: "見返して、載せたい写真だけを選びます。観察会や場所の図鑑につなぐこともできます。" },
+    { icon: "book", title: "安全の確認を通ると、\n図鑑に載ります", body: "撮った写真は、安全の確認を通ると、まちの図鑑に載ります。" },
+    { icon: "lock", title: "自分だけにも、\n変えられます", body: "載せたくない写真は、自分だけに見えるように変えられます。あとから戻すこともできます。" },
   ],
   en: [
     { icon: "camera", title: "Photos pile up\nby place and date", body: "Just take a photo. Look back later, or add it to the place's ZUKAN." },
-    { icon: "lock", title: "At first, only\nyou can see them", body: "Photos are saved privately. You choose later whether to publish." },
-    { icon: "book", title: "Add only what\nyou choose", body: "Review, then pick the photos to add. You can also link them to events and places." },
+    { icon: "book", title: "Pass the safety check,\njoin the guide", body: "Once a photo passes the safety check, it joins the town field guide." },
+    { icon: "lock", title: "Switch back to\nprivate anytime", body: "If you do not want a photo in the guide, switch it to private. You can switch it back later." },
   ],
 } as const;
 
