@@ -151,7 +151,7 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
 })();`;
   return `<style>${FEEDBACK_CSS}</style>
 <div data-fb-root>
-  <button type="button" class="zt-fb-pill" data-fb-open aria-haspopup="dialog">？ ${esc(t.pill)}</button>
+  <button type="button" class="zt-fb-pill" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
   <div class="zt-fb-back" data-fb-back hidden></div>
   <section class="zt-fb-sheet" data-fb-sheet hidden role="dialog" aria-modal="true" aria-label="${esc(t.title)}">
     <div data-fb-form>

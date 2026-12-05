@@ -1,4 +1,5 @@
 import { normalizePlaceSearchText } from "../../src/services/placeDomain";
+import { countPlacePublicRecordsAndPhotos } from "./zukanPlaceRecordsAndPhotos";
 
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
@@ -298,7 +299,22 @@ export async function handleSearchNearbyRecordPlaces(url: URL, db: D1PlaceDb): P
     list.sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
   }
 
-  return jsonResponse({ ok: true, places: list.slice(0, 10) }, 200);
+  // The place page's record set (public snapshot rows scoped to the place geometry +
+  // confirmed memberships, minus excluded memberships, deduped per visit) is already
+  // loaded per place by countPlacePublicRecordsAndPhotos. Reuse it and count only the
+  // candidates that are actually returned, so the row shows the same number as the
+  // place page. Its incomplete handling is the place page's own: the loaded size is
+  // reported as-is instead of being forced to 0.
+  const candidates = list.slice(0, 10);
+  const countDb = db as unknown as Parameters<typeof countPlacePublicRecordsAndPhotos>[0];
+  const places = await Promise.all(
+    candidates.map(async (place) => {
+      const counts = await countPlacePublicRecordsAndPhotos(countDb, place.placeId);
+      return { ...place, recordCount: counts.records };
+    })
+  );
+
+  return jsonResponse({ ok: true, places }, 200);
 }
 
 export async function handleCreateRecordPlace(
