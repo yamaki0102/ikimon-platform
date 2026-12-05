@@ -70,7 +70,7 @@ import {
   handleNearbyEventsApi,
   handleNearbyEventsPageRoute,
 } from "./zukanEventsNearbyAndDetails";
-import { loadPlaceBoundaries } from "./placeBoundary";
+import { loadPlaceBoundaryEntries } from "./placeBoundary";
 import { handleMapPlaceSummaryApi } from "./zukanMapPlaceSummary";
 import { handleMapExploreRoute, handleMapPlacesBoundsApi, mapPlaceCardFromProfile, type MapPlaceCardExtras } from "./zukanMapView";
 import { handleEventAlbumOrShareRoute } from "./zukanEventAlbumAndShare";
@@ -2868,7 +2868,9 @@ async function getGlobalPlaceDetailPage(
   const ownerRecords = authenticated && session && e2On
     ? await loadOwnerPlaceRecordSummary(env.OBS_DB, canonicalPlaceId, session.userId)
     : null;
-  const boundary = (await loadPlaceBoundaries(env.OBS_DB, [canonicalPlaceId]).catch(() => new Map())).get(canonicalPlaceId) ?? null;
+  const boundaryEntry = (await loadPlaceBoundaryEntries(env.OBS_DB, [canonicalPlaceId]).catch(() => new Map())).get(canonicalPlaceId) ?? null;
+  const boundary = boundaryEntry?.geometry ?? null;
+  const boundarySource = boundaryEntry?.source ?? null;
   const v4Exposed = profile.policy?.publicLocationMode === "place";
   const v4Data = v4On ? await loadPlaceV4Data({
     env, placeId: canonicalPlaceId, name: profile.place.name, placeKind: profile.place.type, lang,
@@ -2891,6 +2893,7 @@ async function getGlobalPlaceDetailPage(
     profile,
     lang,
     boundary,
+    boundarySource,
     savedItem: v4GuestPreview ? null : savedItem,
     ...(ownerRecords && ownerRecords.count > 0 ? { ownerRecords } : {}),
     savedStateAvailable,
