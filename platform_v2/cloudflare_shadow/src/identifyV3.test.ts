@@ -57,11 +57,11 @@ test("split-rules operator gate admits read-only principals and rejects an ordin
   assert.equal(await status("user_acceptance_verifier"), 200);
 });
 
-test("IDENTIFY_V3_ENABLED flag defaults to off in staging and production", () => {
+test("IDENTIFY_V3_ENABLED flag carries no environment fields", () => {
   assert.equal(identifyV3Flag.flag, "IDENTIFY_V3_ENABLED");
-  assert.equal(identifyV3Flag.staging, false);
-  assert.equal(identifyV3Flag.production, false);
-  assert.equal(PROTOTYPE_FLAGS.find((f) => f.flag === "IDENTIFY_V3_ENABLED")?.stagingEnabled, false);
+  assert.equal(Object.hasOwn(identifyV3Flag, "staging"), false);
+  assert.equal(Object.hasOwn(identifyV3Flag, "production"), false);
+  assert.equal(Object.hasOwn(PROTOTYPE_FLAGS.find((f) => f.flag === "IDENTIFY_V3_ENABLED") ?? {}, "stagingEnabled"), false);
 });
 
 test("3-tier skill resolution: closest taxon node wins and fine skill flows before broad and some", () => {

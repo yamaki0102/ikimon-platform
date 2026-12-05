@@ -102,13 +102,13 @@ function setupHamamatsuDb(t: test.TestContext) {
   return sqliteObsDb(sqlite);
 }
 
-test("MAP_V2_ENABLED is default off in both staging and production", () => {
+test("MAP_V2_ENABLED carries no environment fields", () => {
   assert.equal(mapV2Flag.flag, "MAP_V2_ENABLED");
-  assert.equal(mapV2Flag.staging, false);
-  assert.equal(mapV2Flag.production, false);
+  assert.equal(Object.hasOwn(mapV2Flag, "staging"), false);
+  assert.equal(Object.hasOwn(mapV2Flag, "production"), false);
   const reg = PROTOTYPE_FLAGS.find((f) => f.flag === "MAP_V2_ENABLED");
   assert.ok(reg);
-  assert.equal(reg.stagingEnabled, false);
+  assert.equal(Object.hasOwn(reg, "stagingEnabled"), false);
 });
 
 test("/api/v1/map/places?v2=1 loads 310+ places, hides ownCount when logged out, filters 0-record when taxon_group set, and supports name search q", async (t) => {

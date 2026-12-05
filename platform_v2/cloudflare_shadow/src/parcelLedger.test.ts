@@ -40,8 +40,8 @@ const noBlock = async () => false;
 
 test("flag is registered, off by default", () => {
   assert.equal(flagDef.flag, "PARCEL_LEDGER_ENABLED");
-  assert.equal(flagDef.production, false);
-  assert.equal(flagDef.staging, false);
+  assert.equal(Object.hasOwn(flagDef, "production"), false);
+  assert.equal(Object.hasOwn(flagDef, "staging"), false);
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "PARCEL_LEDGER_ENABLED"));
 });
 

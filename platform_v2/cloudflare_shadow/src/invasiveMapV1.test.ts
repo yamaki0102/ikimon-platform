@@ -40,11 +40,11 @@ const SOURCE: InvasiveSourceRow[] = [
   row("f1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-27T05:00:00Z"),
 ];
 
-test("INVASIVE_MAP_V1_ENABLED is registered and default off", () => {
+test("INVASIVE_MAP_V1_ENABLED is registered and carries no environment fields", () => {
   assert.equal(invasiveFlag.flag, "INVASIVE_MAP_V1_ENABLED");
-  assert.equal(invasiveFlag.staging, false);
-  assert.equal(invasiveFlag.production, false);
-  assert.equal(PROTOTYPE_FLAGS.find((f) => f.flag === "INVASIVE_MAP_V1_ENABLED")?.stagingEnabled, false);
+  assert.equal(Object.hasOwn(invasiveFlag, "staging"), false);
+  assert.equal(Object.hasOwn(invasiveFlag, "production"), false);
+  assert.equal(Object.hasOwn(PROTOTYPE_FLAGS.find((f) => f.flag === "INVASIVE_MAP_V1_ENABLED") ?? {}, "stagingEnabled"), false);
 });
 
 test("public records keep only confirmed invasive names, drop hidden and under-24h records, and agree with the map filter", () => {

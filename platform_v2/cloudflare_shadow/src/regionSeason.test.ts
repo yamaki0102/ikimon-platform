@@ -32,7 +32,7 @@ const peakRows = (sqlite: any, place: string) => sqlite.prepare("SELECT month, s
 test("flag is registered in zukan_region and off by default", () => {
   assert.equal(flagDef.flag, "REGION_SEASON_ENABLED");
   assert.equal(flagDef.lane, "zukan_region");
-  assert.equal(flagDef.production, false);
+  assert.equal(Object.hasOwn(flagDef, "production"), false);
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "REGION_SEASON_ENABLED"));
 });
 

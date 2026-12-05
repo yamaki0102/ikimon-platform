@@ -16,11 +16,11 @@ export async function generateFlags({ root = process.cwd(), check = false } = {}
     const source = await readFile(join(directory, file), "utf8");
     const transpiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
     const entry = await import(`data:text/javascript;base64,${Buffer.from(transpiled, "utf8").toString("base64")}`);
+    for (const key of ['staging', 'production']) if (entry[key] !== undefined && typeof entry[key] !== 'boolean') throw new Error(`${file}: invalid ${key}`);
     for (const key of ['flag', 'feature', 'lane', 'path']) {
       if (typeof entry[key] !== 'string' || !entry[key] || /[|\r\n]/u.test(entry[key])) throw new Error(`${file}: invalid ${key}`);
     }
     if (entry.flag !== basename(file, '.ts') || !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(entry.flag)) throw new Error(`${file}: flag must match filename`);
-    for (const key of ['staging', 'production']) if (typeof entry[key] !== 'boolean') throw new Error(`${file}: invalid ${key}`);
     const scopes = entry.scopes ?? allScopes;
     if (!Array.isArray(scopes) || !scopes.length || new Set(scopes).size !== scopes.length || scopes.some(scope => !allScopes.includes(scope))) throw new Error(`${file}: invalid scopes`);
     definitions.push({ ...entry, scopes });
@@ -30,7 +30,7 @@ export async function generateFlags({ root = process.cwd(), check = false } = {}
   const names = new Set(definitions.map(entry => entry.flag));
   const generated = new Map();
   const imports = definitions.map((entry, index) => `import * as flag${index} from "./${entry.flag}";\n`).join('');
-  generated.set('src/flags/index.generated.ts', `${imports}${imports ? '\n' : ''}export const FLAG_DEFINITIONS = [\n${definitions.map((entry, index) => `  { ...flag${index}, scopes: ${JSON.stringify(entry.scopes)} },\n`).join('')}] as const;\n\nexport const PROTOTYPE_FLAGS = [\n${definitions.map((entry, index) => `  { flag: flag${index}.flag, feature: flag${index}.feature, lane: flag${index}.lane, path: flag${index}.path${entry.staging ? "" : `, stagingEnabled: flag${index}.staging`} },\n`).join('')}] as const;\n`);
+  generated.set('src/flags/index.generated.ts', `${imports}${imports ? '\n' : ''}export const FLAG_DEFINITIONS = [\n${definitions.map((entry, index) => `  { ...flag${index}, scopes: ${JSON.stringify(entry.scopes)} },\n`).join('')}] as const;\n\nexport const PROTOTYPE_FLAGS = [\n${definitions.map((entry, index) => `  { flag: flag${index}.flag, feature: flag${index}.feature, lane: flag${index}.lane, path: flag${index}.path${entry.staging === false ? `, stagingEnabled: flag${index}.staging` : ""} },\n`).join('')}] as const;\n`);
   for (const file of configs) {
     const path = file;
     const source = await readFile(join(root, path), 'utf8');
