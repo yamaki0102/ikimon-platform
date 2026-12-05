@@ -88,6 +88,52 @@ test("Hamamatsu Medical University list dedupes and stays on its own host", asyn
   assert.equal(new Set(facts.map(f => f.external_ref)).size, 2);
 });
 
+const hamaMedTable = (rows: string): string =>
+  `<html><head><title>採用情報｜国立大学法人 浜松医科大学</title></head><body><main><table><tbody>${rows}</tbody></table></main></body></html>`;
+
+test("Hamamatsu Medical University reads the employment form and Reiwa deadline from its row", async () => {
+  const html = hamaMedTable(`
+<tr>
+  <td><a href="/jobs/seizinkangojyunkyo.html">臨床看護学講座（成人看護学）</a></td>
+  <td>常勤</td>
+  <td>令和9年1月18日(月)正午【必着】</td>
+</tr>`);
+  const facts = await run("J2-07", "inline-hama-med.html", html);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "臨床看護学講座（成人看護学）");
+  assert.equal(facts[0]!.employment_type, "常勤");
+  assert.equal(facts[0]!.apply_deadline, "2027-01-18");
+  assert.equal(facts[0]!.ends_at, null);
+});
+
+test("Hamamatsu Medical University keeps the whole part-timer employment text and no date for rolling recruitment", async () => {
+  const html = hamaMedTable(`
+<tr>
+  <td><a href="/jobs/kangojosyu.html">看護部看護助手</a></td>
+  <td>非常勤（パートタイマー職員）</td>
+  <td>随時募集※定員に達し次第終了</td>
+</tr>`);
+  const facts = await run("J2-07", "inline-hama-med.html", html);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.employment_type, "非常勤（パートタイマー職員）");
+  assert.equal(facts[0]!.apply_deadline, null);
+});
+
+test("Hamamatsu Medical University accepts the hospital nursing vacancy path", async () => {
+  const html = hamaMedTable(`
+<tr>
+  <td><a href="https://www.hama-med.ac.jp/hos/vacancies/nursing/nursing5.html">看護部看護師</a></td>
+</tr>`);
+  const facts = await run("J2-07", "inline-hama-med.html", html);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.url, "https://www.hama-med.ac.jp/hos/vacancies/nursing/nursing5.html");
+  assert.equal(facts[0]!.external_ref, "/hos/vacancies/nursing/nursing5.html");
+  assert.equal(facts[0]!.title, "看護部看護師");
+  assert.equal(facts[0]!.category, "大学職員");
+  assert.equal(facts[0]!.employment_type, null);
+  assert.equal(facts[0]!.apply_deadline, null);
+});
+
 test("Tenryu Kohseikai list keeps only cards located in Hamamatsu", async () => {
   const facts = await run("J2-08", "j2-08-tenryu.html");
   assert.equal(facts.length, 1);

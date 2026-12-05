@@ -150,27 +150,66 @@ async function extractHmedc(html: string, sourceId: string, fetchedAt: string): 
 const HAMA_MED_URL = "https://www.hama-med.ac.jp/jobs/index.html";
 const HAMA_MED_ORIGIN = "https://www.hama-med.ac.jp";
 
+const hamaMedCells = (row: string): string[] => {
+  const out: string[] = [];
+  const re = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+  for (let m = re.exec(row); m; m = re.exec(row)) out.push(m[0]!);
+  return out;
+};
+
+const hamaMedOtherCells = (row: string, pathname: string): string[] => hamaMedCells(row)
+  .filter(cell => {
+    const re = /<a\b[^>]*href=["']([^"']+)["']/gi;
+    for (let m = re.exec(cell); m; m = re.exec(cell)) {
+      if (pathOf(decodeEntities(m[1]!), HAMA_MED_URL) === pathname) return false;
+    }
+    return true;
+  })
+  .map(cell => stripTags(cell));
+
+const hamaMedDeadline = (cells: string[]): string | null => {
+  for (const text of cells) {
+    const m = /令和\s*(\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(text);
+    if (m) return `${2018 + Number(m[1])}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`;
+  }
+  for (const text of cells) {
+    const m = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(text);
+    if (m) return `${m[1]}-${m[2]!.padStart(2, "0")}-${m[3]!.padStart(2, "0")}`;
+  }
+  return null;
+};
+
 async function extractHamaMed(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
   if (!html.includes("浜松")) return [];
   const facts: ExtractedFact[] = [];
   const seen = new Set<string>();
-  for (const a of anchors(html)) {
-    let parsed: URL;
-    try { parsed = new URL(a.href, HAMA_MED_URL); } catch { continue; }
-    if (parsed.hostname !== "www.hama-med.ac.jp") continue;
-    if (parsed.pathname.indexOf("/jobs/") !== 0 || !parsed.pathname.endsWith(".html")) continue;
-    if (parsed.pathname.endsWith("/jobs/index.html")) continue;
-    if (!a.label || a.label === "採用情報") continue;
-    const ref = parsed.pathname;
-    if (seen.has(ref)) continue;
-    seen.add(ref);
-    facts.push({
-      kind: "job", source_id: sourceId, external_ref: ref, url: parsed.toString(), title: a.label,
-      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
-      venue_name: "浜松医科大学", venue_address: "静岡県浜松市", lat: null, lng: null,
-      organizer_name: "国立大学法人 浜松医科大学", category: "大学職員", employment_type: null,
-      apply_required: true, fetched_at: fetchedAt,
-    });
+  const rows: string[] = [];
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let m = rowRe.exec(html); m; m = rowRe.exec(html)) rows.push(m[1]!);
+  for (const row of rows.length > 0 ? rows : [html]) {
+    for (const a of anchors(row)) {
+      let parsed: URL;
+      try { parsed = new URL(a.href, HAMA_MED_URL); } catch { continue; }
+      if (parsed.hostname !== "www.hama-med.ac.jp") continue;
+      const jobPath = parsed.pathname.indexOf("/jobs/") === 0;
+      const nursingPath = parsed.pathname.indexOf("/hos/vacancies/") === 0;
+      if ((!jobPath && !nursingPath) || !parsed.pathname.endsWith(".html")) continue;
+      if (parsed.pathname.endsWith("/jobs/index.html")) continue;
+      if (!a.label || a.label === "採用情報") continue;
+      const ref = parsed.pathname;
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      const cells = hamaMedOtherCells(row, ref);
+      const employment = cells.find(text => /常勤|非常勤|特任/u.test(text)) ?? null;
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: ref, url: parsed.toString(), title: a.label,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: "浜松医科大学", venue_address: "静岡県浜松市", lat: null, lng: null,
+        organizer_name: "国立大学法人 浜松医科大学", category: "大学職員", employment_type: employment,
+        apply_deadline: hamaMedDeadline(cells),
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
   }
   return facts;
 }

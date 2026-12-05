@@ -74,10 +74,11 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
       } catch {
         status = "error:exception";
       }
+      const succeeded = status === "ok" || status === "not_modified" ? nowIso : null;
       await env.OBS_DB.prepare(
-        `INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,consecutive_errors) VALUES (?,?,?,?,?,CASE WHEN ? LIKE 'error%' OR ?='robots_blocked' THEN 1 ELSE 0 END)
-         ON CONFLICT(source_id) DO UPDATE SET last_fetched_at=excluded.last_fetched_at,etag=excluded.etag,last_modified=excluded.last_modified,last_status=excluded.last_status,consecutive_errors=CASE WHEN excluded.last_status LIKE 'error%' OR excluded.last_status='robots_blocked' THEN ext_fetch_state.consecutive_errors+1 ELSE 0 END`,
-      ).bind(source.source_id, nowIso, etag, lastModified, status, status, status).run();
+        `INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,last_success_at,consecutive_errors) VALUES (?,?,?,?,?,?,CASE WHEN ? LIKE 'error%' OR ?='robots_blocked' THEN 1 ELSE 0 END)
+         ON CONFLICT(source_id) DO UPDATE SET last_fetched_at=excluded.last_fetched_at,etag=excluded.etag,last_modified=excluded.last_modified,last_status=excluded.last_status,last_success_at=COALESCE(excluded.last_success_at,ext_fetch_state.last_success_at),consecutive_errors=CASE WHEN excluded.last_status LIKE 'error%' OR excluded.last_status='robots_blocked' THEN ext_fetch_state.consecutive_errors+1 ELSE 0 END`,
+      ).bind(source.source_id, nowIso, etag, lastModified, status, succeeded, status, status).run();
     }
     await runCanonicalize(env.OBS_DB, nowMs, CANONICALIZE_LIMIT);
     await runCanonicalizeJobs(env.OBS_DB, nowMs, CANONICALIZE_LIMIT).catch(() => undefined);

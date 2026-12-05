@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadRegionEventShelfV2, loadRegionExternalEvents, renderRegionExternalShelf } from "./regionShelf";
-import { seedExt } from "./regionShelf.testkit";
+import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
+const SEED_BASE = Date.now();
+const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
+const fetchedDay = day(-8);
+const fetchedMd = `${Number(fetchedDay.slice(5, 7))}月${Number(fetchedDay.slice(8, 10))}日`;
 const NOW = new Date("2026-11-28T03:00:00Z");
 
 test("shelf loads only sourced, current, active events of the area", async () => {
@@ -14,13 +18,13 @@ test("shelf loads only sourced, current, active events of the area", async () =>
   assert.equal(r.total, 1);
   assert.equal(r.items[0]!.venue_name, "市民会館（中央区）");
   assert.equal(r.items[0]!.organizer_name, "浜松市みどり課");
-  assert.equal(r.items[0]!.fetched_at, "2026-11-27T01:00:00Z");
+  assert.equal(r.items[0]!.fetched_at, `${fetchedDay}T01:00:00Z`);
   const html = renderRegionExternalShelf("ja", r);
   assert.match(html, /data-region-shelf="ext-events"/);
   assert.match(html, /まちの行事/);
   assert.match(html, /rel="noopener nofollow"/);
   assert.match(html, /市や施設のページから集めた行事です/);
-  assert.match(html, /出典：浜松市オープンデータ（イベント情報）<span class="rs-nb">（11月27日に取得）<\/span>/);
+  assert.ok(html.includes(`出典：浜松市オープンデータ（イベント情報）<span class="rs-nb">（${fetchedMd}に取得）</span>`));
   assert.match(html, /<a href="https?:\/\/[^"]+" target="_blank" rel="noopener nofollow">元のページへ ›<\/a>/);
   assert.match(html, /申し込みは、それぞれの元のページからお願いします。/);
   assert.equal(html.match(/data-region-ext-source/g)?.length, 1);
@@ -29,7 +33,7 @@ test("shelf loads only sourced, current, active events of the area", async () =>
   assert.doesNotMatch(html, /<img/);
   const en = renderRegionExternalShelf("en", r);
   assert.match(en, /Events in town/);
-  assert.match(en, /Source: .*retrieved 2026-11-27/);
+  assert.match(en, new RegExp(`Source: .*retrieved ${fetchedDay}`));
   assert.match(en, /Original page ›/);
   assert.match(en, /Apply on the original page\./);
 });

@@ -2,7 +2,7 @@ import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "../invasiveMapV1";
 import { EXTRA_CSS } from "../regionSurfaceV1";
 import { regionPath, regionPathNoLang } from "../regionSlugs";
 import { esc, jstParts, nb, renderTitleUnits } from "./eventCardV2";
-import { conflictText, dayLabel, jobConflicts, type ExtJobDetail } from "./jobs";
+import { conflictText, dayLabel, isVolunteerCategory, jobConflicts, type ExtJobDetail } from "./jobs";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 
@@ -30,6 +30,7 @@ export const JOB_DETAIL_CSS = `
 .jbd-smeta{margin:2px 0 0;font-size:13.5px;color:#55615A}
 .jbd-slink{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:800;color:#143F2E;text-decoration:underline}
 .jbd-note{margin:16px 0 0;font-size:13.5px;color:#55615A}
+.jbd-inq{margin:8px 0 0;font-size:14.5px;line-height:1.7;color:#17211B}
 .jbd-line{margin:14px 0 0;font-size:13px;color:#55615A}
 `;
 
@@ -86,7 +87,7 @@ export function renderExtJobDetailPage(options: {
   const body = `<div class="iv-col rs-col jbd" data-ext-job-detail="${esc(d.job_id)}">
     ${headBar(base, L)}
     <p class="jbd-crumb"><a href="${esc(`${prefix}/regions`)}">${tr(L, "地域から探す", "Explore by region")}</a> › <a href="${esc(base)}">${esc(area)}</a> › <b>${tr(L, "募集", "Openings")}</b></p>
-    <span class="jbd-badge">${tr(L, "外部の募集", "External opening")}</span>
+    <span class="jbd-badge">${isVolunteerCategory(d.category) ? tr(L, "ボランティア募集", "Volunteer opening") : tr(L, "外部の募集", "External opening")}</span>
     <h1 class="jbd-h1">${renderTitleUnits(d.title)}</h1>
     ${d.organizer_name ? `<p class="jbd-org" data-jbd-org="1">${nb(d.organizer_name)}</p>` : ""}
     ${options.saveHtml ? `<div class="jbd-save">${options.saveHtml}</div>` : ""}
@@ -95,6 +96,8 @@ export function renderExtJobDetailPage(options: {
     <a class="jbd-btn-main" data-jbd-primary="1" href="${esc(primary.url)}" target="_blank" rel="noopener nofollow">${tr(L, "出典元へ", "Go to the source")}</a>
     ${sources}
     ${srcLine}
+    <h2 class="jbd-h2">${tr(L, "条件の照会と、訂正・苦情の申出", "Questions about conditions, corrections and complaints")}</h2>
+    <p class="jbd-inq">${tr(L, "賃金・業務内容・住所・連絡先など、ここに出ていない条件は、出典元のページで確認できます。ZUKANでも照会に応じます。掲載内容の誤りや訂正、掲載の停止の申出は、画面右下の「報告・要望」から送ってください。確認して対応します。", "Conditions not shown here, such as pay, duties, address and contact details, are on the source page. ZUKAN also answers inquiries. To report an error or ask for a correction or removal, use \"Report / Request\" at the bottom right of this page. We will check it and respond.")}</p>
     <p class="jbd-note">${tr(L, "応募は元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not broker employment.")}</p>
     <p class="jbd-note"><a href="${esc(`/${L}/jobs/about`)}">${tr(L, "募集の掲載について", "About these listings")}</a></p>
   </div>`;

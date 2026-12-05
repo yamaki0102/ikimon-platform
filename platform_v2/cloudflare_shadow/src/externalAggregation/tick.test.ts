@@ -162,3 +162,18 @@ test("error responses increase consecutive_errors and ok resets it", async () =>
   assert.equal(row.last_status, "ok");
   assert.equal(row.consecutive_errors, 0);
 });
+
+test("last_success_at is set on ok and not_modified and kept on errors", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E1'");
+  const t0 = Date.parse("2026-12-01T00:00:00Z");
+  const read = () => sqlite.prepare("SELECT last_status,last_success_at FROM ext_fetch_state WHERE source_id='E1'").get() as any;
+  const okFetch = async (u: string) => (u.endsWith("robots.txt") ? new Response("", { status: 404 }) : new Response(JSON.stringify(SAMPLE), { status: 200 }));
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl: okFetch, now: t0 });
+  assert.equal(read().last_success_at, new Date(t0).toISOString());
+  const t1 = t0 + 3 * 24 * 60 * 60 * 1000;
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl: async () => { throw new Error("net"); }, now: t1 });
+  assert.ok(String(read().last_status).startsWith("error"));
+  assert.equal(read().last_success_at, new Date(t0).toISOString());
+});
