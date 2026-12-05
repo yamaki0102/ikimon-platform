@@ -958,7 +958,7 @@ async function createFieldNotebookFromBody(
   obsDb: ObsDb,
   coreDb: CoreDb | undefined,
   lang: NotebookLang,
-  options: { defaultIntakeChannel?: NotebookIntakeChannel; scopeCheck?: NotebookCreateScopeCheck } = {}
+  options: { defaultIntakeChannel?: NotebookIntakeChannel; scopeCheck?: NotebookCreateScopeCheck; importBatchId?: string } = {}
 ): Promise<NotebookCreateOutcome> {
   const eventSessionId = cleanNullableId(body.eventSessionId);
   if (eventSessionId === "invalid") return createFailure(400, "invalid_event_session_id");
@@ -1120,6 +1120,7 @@ async function createFieldNotebookFromBody(
       piiCheckStatus: pii.status,
       safetyGateStatus: safety.status,
       sensitiveSpeciesTier: safety.tier,
+      ...(options.importBatchId ? { importBatchId: options.importBatchId } : {}),
     }),
   ]);
 
@@ -3041,6 +3042,7 @@ export async function handleFieldNotebooksImport(
     return null;
   };
 
+  const importBatchId = newId("nbi");
   const results: Array<Record<string, unknown>> = [];
   let created = 0;
   for (let index = 0; index < items.length; index += 1) {
@@ -3054,6 +3056,7 @@ export async function handleFieldNotebooksImport(
       outcome = await createFieldNotebookFromBody(item as Record<string, unknown>, session, userId, obsDb, coreDb, lang, {
         defaultIntakeChannel: "json_api",
         scopeCheck,
+        importBatchId,
       });
     } catch {
       outcome = createFailure(500, "notebook_unavailable");
@@ -3077,7 +3080,93 @@ export async function handleFieldNotebooksImport(
   return json(
     {
       ok: true,
+      importBatchId,
       summary: { total: items.length, created, failed: items.length - created },
+      results,
+    },
+    200,
+    NO_STORE
+  );
+}
+
+export async function handleFieldNotebooksImportRevert(
+  _request: Request,
+  session: NotebookSessionLike,
+  obsDb: ObsDb,
+  importBatchId: string
+): Promise<Response> {
+  const userId = activeUserId(session);
+  if (!userId) return unauthorized(session);
+
+  const found = await obsDb
+    .prepare(
+      `SELECT entry_id, actor_user_id
+         FROM field_notebook_audit
+        WHERE action = 'create' AND json_extract(detail_json, '$.importBatchId') = ?
+        ORDER BY entry_id ASC`
+    )
+    .bind(importBatchId)
+    .all<{ entry_id: string; actor_user_id: string }>();
+  const imported = found.results ?? [];
+  if (imported.length === 0) return json({ ok: false, error: "import_not_found" }, 404, NO_STORE);
+  if (imported.some((row) => row.actor_user_id !== userId)) {
+    return json({ ok: false, error: "forbidden" }, 403, NO_STORE);
+  }
+
+  const actorLabel = (session?.displayName ?? "").trim();
+  const statements = imported.flatMap(({ entry_id: entryId }) => {
+    const auditId = newId("nba");
+    return [
+      obsDb
+        .prepare(
+          `INSERT INTO field_notebook_audit (audit_id, entry_id, actor_user_id, actor_label, action, detail_json)
+           SELECT ?, e.entry_id, ?, ?, 'withdraw', ?
+             FROM field_notebook_entries e
+            WHERE e.entry_id = ?
+              AND e.publication_state = 'draft'
+              AND NOT EXISTS (SELECT 1 FROM field_notebook_audit a WHERE a.entry_id = e.entry_id AND a.action <> 'create')
+              AND NOT EXISTS (SELECT 1 FROM field_notebook_pages p WHERE p.entry_id = e.entry_id)
+              AND NOT EXISTS (SELECT 1 FROM field_notebook_observation_links l WHERE l.entry_id = e.entry_id)`
+        )
+        .bind(auditId, userId, actorLabel, JSON.stringify({ operation: "import_revert", importBatchId }), entryId),
+      obsDb
+        .prepare(
+          `UPDATE field_notebook_entries
+              SET publication_state = 'withdrawn',
+                  visibility_scope = 'private',
+                  withdrawn_at = CURRENT_TIMESTAMP,
+                  updated_at = CURRENT_TIMESTAMP
+            WHERE entry_id = ?
+              AND EXISTS (SELECT 1 FROM field_notebook_audit WHERE audit_id = ?)`
+        )
+        .bind(entryId, auditId),
+    ];
+  });
+  const outcomes = await obsDb.batch(statements);
+
+  const results: Array<{ entryId: string; outcome: "withdrawn" | "already_withdrawn" | "kept_modified" }> = [];
+  for (let index = 0; index < imported.length; index += 1) {
+    const entryId = imported[index]!.entry_id;
+    const updateResult = outcomes[index * 2 + 1] as { meta?: { changes?: number } } | undefined;
+    if (Number(updateResult?.meta?.changes ?? 0) > 0) {
+      results.push({ entryId, outcome: "withdrawn" });
+      continue;
+    }
+    const current = await loadEntryRow(obsDb, entryId);
+    results.push({ entryId, outcome: current?.publication_state === "withdrawn" ? "already_withdrawn" : "kept_modified" });
+  }
+  const count = (outcome: (typeof results)[number]["outcome"]) => results.filter((r) => r.outcome === outcome).length;
+
+  return json(
+    {
+      ok: true,
+      importBatchId,
+      summary: {
+        total: results.length,
+        withdrawn: count("withdrawn"),
+        alreadyWithdrawn: count("already_withdrawn"),
+        keptModified: count("kept_modified"),
+      },
       results,
     },
     200,
