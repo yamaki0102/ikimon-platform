@@ -24,8 +24,8 @@ test("12 categories defined with at most 3 examples each", () => {
 test("flag is registered in zukan_region and off by default", () => {
   assert.equal(flagDef.flag, "PLACE_CATEGORIES_ENABLED");
   assert.equal(flagDef.lane, "zukan_region");
-  assert.equal(flagDef.staging, false);
-  assert.equal(flagDef.production, false);
+  assert.equal(Object.hasOwn(flagDef, "staging"), false);
+  assert.equal(Object.hasOwn(flagDef, "production"), false);
   assert.ok(PROTOTYPE_FLAGS.some((f) => f.flag === "PLACE_CATEGORIES_ENABLED"));
 });
 
@@ -279,8 +279,8 @@ test("2nd-level subfilter (2階層目) renders behind allowlist flag, keeps OFF 
   const subFlag = await import("./flags/PLACE_CATEGORY_SUBFILTER_ENABLED");
   assert.equal(subFlag.flag, "PLACE_CATEGORY_SUBFILTER_ENABLED");
   assert.equal(subFlag.lane, "zukan_region");
-  assert.equal(subFlag.staging, false);
-  assert.equal(subFlag.production, false);
+  assert.equal(Object.hasOwn(subFlag, "staging"), false);
+  assert.equal(Object.hasOwn(subFlag, "production"), false);
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seedExt(sqlite);

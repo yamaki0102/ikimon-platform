@@ -121,7 +121,7 @@ test("SEARCH_V2_ENABLED is default off in staging and production", async () => {
   const { PROTOTYPE_FLAGS } = await import("./flags/index.generated");
   const f = PROTOTYPE_FLAGS.find((x) => x.flag === "SEARCH_V2_ENABLED");
   assert.ok(f);
-  assert.equal((f as { stagingEnabled?: boolean }).stagingEnabled, false);
+  assert.equal(Object.hasOwn(f ?? {}, "stagingEnabled"), false);
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /searchV2On\(env, session\)\) return handleSearchExploreV2Route/);

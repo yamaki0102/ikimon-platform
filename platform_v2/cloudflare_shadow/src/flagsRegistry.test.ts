@@ -179,11 +179,11 @@ test("rollout.mjs refuses a config without exactly one rollout variable", async 
   assert.match(rollout(root, "list", "--config", config).stderr, /must be an object/u);
 });
 
-test("guest top v2 flag is registered off for every environment and rolled out to the measurement viewer only", async () => {
+test("guest top v2 flag carries no environment fields and is rolled out to the measurement viewer only", async () => {
   const entry = await import("./flags/GUEST_TOP_V2_PROTOTYPE_ENABLED");
   assert.equal(entry.flag, "GUEST_TOP_V2_PROTOTYPE_ENABLED");
-  assert.equal(entry.staging, false);
-  assert.equal(entry.production, false);
+  assert.equal(Object.hasOwn(entry, "staging"), false);
+  assert.equal(Object.hasOwn(entry, "production"), false);
   const config = parse(await read(process.cwd(), "wrangler.jsonc"));
   for (const vars of [config.vars, config.env.shadow.vars, config.env.staging.vars, config.env.production.vars]) assert.equal(vars.GUEST_TOP_V2_PROTOTYPE_ENABLED, undefined);
   const rollouts = JSON.parse(config.env.production.vars.ZUKAN_FEATURE_ROLLOUTS);

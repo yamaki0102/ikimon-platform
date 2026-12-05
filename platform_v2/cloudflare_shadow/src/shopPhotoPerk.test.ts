@@ -194,8 +194,8 @@ function sessionOf(userId: string, roleName: string): SessionSnapshot {
 test("SHOP_PHOTO_PERK_ENABLED is default off in prototype flags and returns 404 when disabled", async (t) => {
   const entry = PROTOTYPE_FLAGS.find((f) => f.flag === "SHOP_PHOTO_PERK_ENABLED");
   assert.ok(entry);
-  assert.equal(shopPerkFlagMeta.staging, false);
-  assert.equal(shopPerkFlagMeta.production, false);
+  assert.equal(Object.hasOwn(shopPerkFlagMeta, "staging"), false);
+  assert.equal(Object.hasOwn(shopPerkFlagMeta, "production"), false);
 
   const { env } = await setupEnv(t, "false");
   for (const req of [
