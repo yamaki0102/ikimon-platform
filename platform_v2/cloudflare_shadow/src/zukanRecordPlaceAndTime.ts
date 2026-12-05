@@ -176,7 +176,7 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
           const span = document.createElement("span");
           span.textContent =
             (p.localityLabel ? p.name + "（" + p.localityLabel + "）" : p.name) +
-            (typeof p.distanceKm === "number" ? "（現在地から " + p.distanceKm + "km）" : "");
+            (typeof p.distanceKm === "number" || typeof p.recordCount === "number" ? "（" + (typeof p.distanceKm === "number" ? "現在地から " + p.distanceKm + "km" : "") + (typeof p.distanceKm === "number" && typeof p.recordCount === "number" ? " ・ " : "") + (typeof p.recordCount === "number" ? "記録 " + p.recordCount + "件" : "") + "）" : "");
           const pick = document.createElement("button");
           pick.type = "button";
           pick.textContent = "ここを選ぶ";
