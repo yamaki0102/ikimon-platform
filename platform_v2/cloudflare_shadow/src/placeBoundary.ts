@@ -107,9 +107,33 @@ export function renderPlaceBoundarySection(geometry: PlaceBoundaryGeometry | nul
       .map(([lng, lat]) => `${fmt(pad + (lng - minLng) * kx * scale)} ${fmt(pad + (maxLat - lat) * scale)}`)
       .join("L") + "Z",
   ).join("")).join("");
-  const title = lang === "ja" ? "この場所の範囲" : "Area of this place";
+  const widthM = w * 111319.49;
+  const heightM = h * 111132.92;
+  let areaM2 = 0;
+  for (const poly of polys) {
+    poly.forEach((ring, ringIndex) => {
+      let sum = 0;
+      const pts = ring.filter((pt): pt is [number, number] => pt[0] !== undefined && pt[1] !== undefined);
+      for (let i = 0; i < pts.length; i++) {
+        const [x1, y1] = pts[i]!;
+        const [x2, y2] = pts[(i + 1) % pts.length]!;
+        sum += (x1 * kx * 111319.49) * (y2 * 111132.92) - (x2 * kx * 111319.49) * (y1 * 111132.92);
+      }
+      areaM2 += (ringIndex === 0 ? Math.abs(sum / 2) : -Math.abs(sum / 2));
+    });
+  }
+  const roundDist = (m: number): string => (m >= 100 ? String(Math.round(m / 10) * 10) : String(Math.round(m)));
+  const areaLabel = areaM2 >= 10000
+    ? `${(areaM2 / 10000).toFixed(1)} ha`
+    : `${Math.round(areaM2 / 10) * 10} m²`;
+  const ja = lang === "ja";
+  const title = ja ? "この場所の範囲" : "Area of this place";
   const label = `${title}: ${name}`;
-  return `<section class="pbd" data-place-boundary aria-label="${escapeHtml(title)}"><style>.pbd{margin:24px 20px 0;padding:16px;border:1px solid #dde2dc;border-radius:16px;background:#fff;max-width:1080px;box-sizing:border-box}@media(min-width:1160px){.pbd{margin-left:auto;margin-right:auto}}.pbd h2{margin:0 0 10px;font-size:1.125rem;line-height:1.5}.pbd svg{display:block;width:100%;max-width:420px;max-height:320px;height:auto;margin:0 auto;background:#f3f6f2;border-radius:12px}</style><h2>${escapeHtml(title)}</h2><svg viewBox="0 0 ${vw} ${vh}" role="img" aria-label="${escapeHtml(label)}"><path d="${d}" fill="#143f2e" fill-opacity="0.08" stroke="#143f2e" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/></svg></section>`;
+  const caption = ja
+    ? `東西 約${roundDist(widthM)}m × 南北 約${roundDist(heightM)}m・面積 約${areaLabel}。この輪郭の内側が、この場所の範囲です。`
+    : `About ${roundDist(widthM)} m east-west by ${roundDist(heightM)} m north-south, area about ${areaLabel}. The outline is the area of this place.`;
+  const north = `<g aria-hidden="true"><path d="M${vw - 22} 26 L${vw - 16} 12 L${vw - 10} 26 L${vw - 16} 21 Z" fill="#55615a"/><text x="${vw - 16}" y="38" text-anchor="middle" font-size="9" fill="#55615a">N</text></g>`;
+  return `<section class="pbd" data-place-boundary aria-label="${escapeHtml(title)}"><style>.pbd{margin:24px 20px 0;padding:16px;border:1px solid #dde2dc;border-radius:16px;background:#fff;max-width:1080px;box-sizing:border-box}@media(min-width:1160px){.pbd{margin-left:auto;margin-right:auto}}.pbd h2{margin:0 0 10px;font-size:1.125rem;line-height:1.5}.pbd svg{display:block;width:100%;max-width:420px;max-height:320px;height:auto;margin:0 auto;background:#f3f6f2;border-radius:12px}.pbd-cap{margin:10px auto 0;max-width:420px;font-size:.875rem;line-height:1.6;color:#55615a}</style><h2>${escapeHtml(title)}</h2><svg viewBox="0 0 ${vw} ${vh}" role="img" aria-label="${escapeHtml(label)}"><path d="${d}" fill="#143f2e" fill-opacity="0.08" stroke="#143f2e" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"/>${north}</svg><p class="pbd-cap">${escapeHtml(caption)}</p></section>`;
 }
 
 export type PlaceMapV4Input = {

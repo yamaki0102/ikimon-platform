@@ -58,6 +58,9 @@ test("section renders svg outline only with polygon", () => {
   assert.match(html, /data-place-boundary/);
   assert.match(html, /この場所の範囲/);
   assert.match(html, /stroke="#143f2e" stroke-width="2"/);
+  assert.match(html, /東西 約\d+m × 南北 約\d+m・面積 約/);
+  assert.match(html, /この輪郭の内側が、この場所の範囲です/);
+  assert.match(html, />N<\/text>/);
   assert.equal(renderPlaceBoundarySection(null, "ja", "x"), "");
 });
 
