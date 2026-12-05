@@ -6,7 +6,7 @@ import { HAMAMATSU_ODPF_EXTRACT_V } from "./extractHamamatsuOdpf";
 import { extractJsonLd } from "./extractJsonLd";
 import { extractRss } from "./extractRss";
 import { fetchSource, type FetchImpl, type FetchOutcome } from "./fetchSource";
-import { enrichJobDetails } from "./detailEnrich";
+import { enrichJobDetails, enrichStoredJobDetails } from "./detailEnrich";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 import { ingestFacts, touchSourceRecords } from "./ingest";
 import type { ExternalAggregationEnv, ExtractedFact, ExtSourceRow } from "./types";
@@ -72,6 +72,8 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
           await ingestFacts(env.OBS_DB, source.source_id, facts, nowIso);
         } else if (out.status === "not_modified") {
           await touchSourceRecords(env.OBS_DB, source.source_id, nowIso);
+          const caughtUp = await enrichStoredJobDetails(env.OBS_DB, reqSource, fetchImpl, nowIso).catch(() => []);
+          if (caughtUp.length) await ingestFacts(env.OBS_DB, source.source_id, caughtUp, nowIso);
         }
       } catch {
         status = "error:exception";

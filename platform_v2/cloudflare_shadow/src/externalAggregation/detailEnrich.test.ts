@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { enrichJobDetails, parseJobDetail } from "./detailEnrich";
+import { enrichJobDetails, enrichStoredJobDetails, parseJobDetail } from "./detailEnrich";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact, ExtSourceRow } from "./types";
 
@@ -80,4 +80,27 @@ test("the per-run budget caps detail fetches and failures leave the fact untouch
   const bad = await enrichJobDetails(db as never, SRC, [jobFact("bad", "落ちる募集")], fetchImpl as never, NOW, 3);
   assert.equal(bad[0]!.detail_fetched_at, undefined);
   assert.equal(bad[0]!.pay_text, undefined);
+});
+
+test("stored openings without details are caught up even when the listing is unchanged", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  const plain = jobFact("s1", "看護師");
+  const done = { ...jobFact("s2", "事務員"), detail_fetched_at: NOW, listing_key: "x" };
+  for (const f of [plain, done]) {
+    sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at,gone_at) VALUES (?,?,?,?,?,?,?,?,?,NULL)")
+      .run(`xr_${f.external_ref}`, "J2-07", f.external_ref, f.url, "job", JSON.stringify(f), "h", NOW, NOW);
+  }
+  let detailCalls = 0;
+  const fetchImpl = async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /", { status: 200 });
+    detailCalls++;
+    return new Response(DETAIL_HTML, { status: 200 });
+  };
+  const out = await enrichStoredJobDetails(db as never, SRC, fetchImpl as never, "2026-12-07T00:00:00Z");
+  assert.equal(detailCalls, 1);
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.external_ref, "s1");
+  assert.ok(out[0]!.pay_text?.includes("255,800"));
 });

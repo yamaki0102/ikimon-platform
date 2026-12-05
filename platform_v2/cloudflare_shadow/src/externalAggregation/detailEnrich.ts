@@ -130,3 +130,24 @@ export async function enrichJobDetails(
   }
   return out;
 }
+
+export async function enrichStoredJobDetails(
+  db: ExtDb,
+  source: ExtSourceRow,
+  fetchImpl: FetchImpl,
+  nowIso: string,
+  budget: number = DETAIL_ENRICH_BUDGET,
+): Promise<ExtractedFact[]> {
+  if (!DETAIL_SOURCES.has(source.source_id)) return [];
+  const rows = (await db.prepare("SELECT raw_json FROM ext_source_records WHERE source_id=? AND kind='job' AND gone_at IS NULL").bind(source.source_id).all<{ raw_json: string }>()).results ?? [];
+  const facts: ExtractedFact[] = [];
+  for (const r of rows) {
+    try {
+      const f = JSON.parse(r.raw_json) as ExtractedFact;
+      if (!f.detail_fetched_at) facts.push(f);
+    } catch { }
+  }
+  if (!facts.length) return [];
+  const enriched = await enrichJobDetails(db, source, facts, fetchImpl, nowIso, budget);
+  return enriched.filter((f) => f.detail_fetched_at);
+}
