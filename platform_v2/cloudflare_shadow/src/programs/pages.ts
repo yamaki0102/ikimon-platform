@@ -946,7 +946,7 @@ function observationEventCapacity(config: Record<string, unknown>): number | nul
 
 async function countObservationEventActiveParticipants(env: Env, sessionId: string): Promise<number> {
   const row = await env.OBS_DB.prepare(
-    "SELECT COUNT(*) AS count FROM observation_event_participants WHERE session_id = ? AND role <> 'organizer' AND status <> 'cancelled'"
+    "SELECT COALESCE(SUM(party_size), 0) AS count FROM observation_event_participants WHERE session_id = ? AND role <> 'organizer' AND status <> 'cancelled'"
   ).bind(sessionId).first<{ count: number }>().catch(() => null);
   return Number(row?.count ?? 0);
 }

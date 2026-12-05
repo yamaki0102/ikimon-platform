@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import { handleEventsV2Detail, handleEventsV2List, parseEventsV2Schedule } from "./zukanEventsV2";
+import { loadEventCore } from "./zukanEventUi";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 
 import type { SessionSnapshot } from "./core/shared";
@@ -50,7 +51,7 @@ function fixture(t: test.TestContext, empty = false) {
       config_json TEXT NOT NULL DEFAULT '{}', field_id TEXT, template_source_session_id TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
-    CREATE TABLE observation_event_participants (participant_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id TEXT, display_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'registered', checked_in_at TEXT);
+    CREATE TABLE observation_event_participants (participant_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id TEXT, display_name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'participant', status TEXT NOT NULL DEFAULT 'registered', party_size INTEGER NOT NULL DEFAULT 1, checked_in_at TEXT);
     CREATE TABLE observation_event_live_events (live_event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'all', actor_user_id TEXT, actor_guest_token TEXT, team_id TEXT, payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT);
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, visibility TEXT, emergency_hidden INTEGER DEFAULT 0);
@@ -189,6 +190,23 @@ test("list: date order, place, participants, distance, QA hidden", async (t) => 
   assert.match(found, /二つ目の朝市/);
   assert.ok(!found.includes("一つ目のクリーン作戦"));
   assert.match(html, /先月の朝市/);
+});
+
+test("participant counts sum party_size excluding the organizer and cancelled rows", async (t) => {
+  const { db, sqlite } = fixture(t);
+  sqlite.exec(`
+    UPDATE observation_event_participants SET party_size = 2 WHERE participant_id = 'p1';
+    INSERT INTO observation_event_participants (participant_id, session_id, user_id, role, status, party_size) VALUES
+      ('p-org', 'up2', 'org', 'organizer', 'registered', 5),
+      ('p-cancel', 'up2', 'u3', 'participant', 'cancelled', 3);
+  `);
+  const html = await (await handleEventsV2List(new URL("https://x.test/ja/community/events?lat=35.0&lng=139.0"), "ja", null, db)).text();
+  assert.match(html, /3人が参加します（定員15人）/);
+  assert.match(html, /1人が参加します（定員15人）/);
+  assert.doesNotMatch(html, /10人が参加します/);
+  const detail = await (await handleEventsV2Detail("up2", "ja", null, db)).text();
+  assert.match(detail, /3人が参加します（定員15人）/);
+  assert.equal((await loadEventCore(db, "up2"))?.participants, 3);
 });
 
 test("detail upcoming: meeting point, bring, flow, join button", async (t) => {

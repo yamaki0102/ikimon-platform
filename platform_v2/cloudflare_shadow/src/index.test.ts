@@ -31821,7 +31821,7 @@ test("Ryuyo campaign applications use one optional-name participant from preregi
   const { env } = createEnv();
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql", "0120_event_participant_party_size.sql"]) {
     obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   Object.assign(env, { OBS_DB: obs });
@@ -31946,7 +31946,7 @@ test("Ryuyo campaign listing requires current field or strict native administrat
   const { env, core } = createEnv();
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql"]) obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0120_event_participant_party_size.sql"]) obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   Object.assign(env, { OBS_DB: obs });
   const origin = "https://ikimon.life";
   const send = async (path: string, method = "GET", cookie = "", body?: unknown, requestOrigin = origin) => {
@@ -32038,7 +32038,7 @@ test("discovery native routes preserve draft, production self-service, private r
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
   obs.sqlite.exec("PRAGMA foreign_keys = ON");
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0029_observation_event_recap_capsule_report.sql", "0065_observation_rally_submission_idempotency.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0029_observation_event_recap_capsule_report.sql", "0065_observation_rally_submission_idempotency.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql", "0120_event_participant_party_size.sql"]) {
     obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   Object.assign(env, { OBS_DB: obs });
@@ -34777,7 +34777,7 @@ test("observation event capacity returns remaining slots and rejects 3rd applica
   const { env } = createEnv();
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql", "0120_event_participant_party_size.sql"]) {
     obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   Object.assign(env, { OBS_DB: obs });
@@ -34858,6 +34858,42 @@ test("observation event capacity returns remaining slots and rejects 3rd applica
   assert.equal(apply3.data.error, "event_capacity_full");
   assert.equal(apply3.data.capacity, 2);
   assert.equal(apply3.data.remaining, 0);
+
+  const created2 = await send("/api/v1/observation-events", "POST", ownerCookie, {
+    title: "家族で参加する観察会",
+    event_code: "CAP2PARTY",
+    plan: "public",
+    field_id: RYUYO_FIELD_ID,
+    started_at: new Date(Date.now() + 3_600_000).toISOString(),
+    ended_at: new Date(Date.now() + 7_200_000).toISOString()
+  });
+  assert.equal(created2.response.status, 201, JSON.stringify(created2.data));
+  const sessionId2 = created2.data.sessionId as string;
+  obs.sqlite.prepare("UPDATE observation_event_sessions SET config_json = ? WHERE session_id = ?").run(
+    JSON.stringify({
+      guest_media_enabled: true,
+      discovery_journal: { version: "event-discovery-v1", enabled: true, max_photos: 3, gallery: "unlisted" },
+      discovery_campaign: { version: "ryuyo-campaign-v1", listed: false, applications_open: true },
+      public_page: { capacity: 3 },
+      event_template: { contract_version: "event-template-v1", key: "ryuyo" }
+    }),
+    sessionId2
+  );
+  const api2 = `/api/v1/observation-events/${sessionId2}`;
+  const partyStatus0 = await send(api2 + "/application");
+  assert.equal(partyStatus0.data.remaining, 3, JSON.stringify(partyStatus0.data));
+  const partyApply1 = await send(api2 + "/application", "POST", user1Cookie, { display_name: "家族の参加者1" });
+  assert.equal(partyApply1.response.status, 201, JSON.stringify(partyApply1.data));
+  assert.equal(partyApply1.data.remaining, 2);
+  obs.sqlite.prepare("UPDATE observation_event_participants SET party_size = 2 WHERE session_id = ? AND user_id = ?").run(sessionId2, "cap-user-1");
+  assert.equal((await send(api2 + "/application", "GET", user3Cookie)).data.remaining, 1);
+  const partyApply2 = await send(api2 + "/application", "POST", user2Cookie, { display_name: "家族の参加者2" });
+  assert.equal(partyApply2.response.status, 201, JSON.stringify(partyApply2.data));
+  assert.equal(partyApply2.data.remaining, 0);
+  const partyApply3 = await send(api2 + "/application", "POST", user3Cookie, { display_name: "家族の参加者3" });
+  assert.equal(partyApply3.response.status, 409, JSON.stringify(partyApply3.data));
+  assert.equal(partyApply3.data.error, "event_capacity_full");
+  assert.equal(partyApply3.data.remaining, 0);
 });
 
 test("event console shows participant/photo counts and persists config_json.nextEventNote with 401/403 guards", async () => {
@@ -35010,7 +35046,7 @@ test("takeaway page links to public place records only when explicitly configure
   const { env } = createEnv();
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0047_place_memory_runtime.sql", "0068_universal_place_atlas.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0047_place_memory_runtime.sql", "0068_universal_place_atlas.sql", "0071_observation_event_guest_media.sql", "0074_observation_event_discoveries.sql", "0075_observation_event_discovery_gemini_notice.sql", "0120_event_participant_party_size.sql"]) {
     obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   const placeDb = new Proxy(obs, {
@@ -35308,7 +35344,7 @@ test("observation event 3-tier record visibility enforces auth, rare exclusion, 
   const { env } = createEnv();
   const obs = new DiscoveryRouteSqliteD1();
   t.after(() => obs.sqlite.close());
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0039_field_manager_runtime.sql", "0120_event_participant_party_size.sql"]) {
     obs.sqlite.exec(await readFile(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   const eventDb = new Proxy(obs, {
