@@ -114,12 +114,12 @@ type ShelfRow = {
   organizer_name: string | null;
 };
 
-export type JobFilter = { kind: "work" | "volunteer" | null; cat: string | null; q: string | null };
+export type JobFilter = { kind: "work" | "volunteer" | null; cat: string | null; q: string | null; ward: string | null };
 export type JobCatGroup = { name: string; count: number };
-export type JobListResult = RegionJobShelf & { groups: JobCatGroup[]; applied: JobFilter };
+export type JobListResult = RegionJobShelf & { groups: JobCatGroup[]; wards: JobCatGroup[]; applied: JobFilter };
 
 const CAT_GROUP_SQL = `CASE WHEN instr(j.category, '＞') > 0 THEN trim(substr(j.category, 1, instr(j.category, '＞') - 1)) ELSE trim(COALESCE(j.category, '')) END`;
-const NO_FILTER: JobFilter = { kind: null, cat: null, q: null };
+const NO_FILTER: JobFilter = { kind: null, cat: null, q: null, ward: null };
 
 async function loadJobCatGroups(db: Db, scopeSql: string, scopeBind: string, day: string): Promise<JobCatGroup[]> {
   try {
@@ -132,8 +132,8 @@ async function loadJobCatGroups(db: Db, scopeSql: string, scopeBind: string, day
   }
 }
 
-function jobFilterParts(filter: JobFilter, groups: JobCatGroup[], firstBind: number): { sql: string; binds: string[]; applied: JobFilter } {
-  const applied: JobFilter = { kind: filter.kind, cat: filter.cat && groups.some((g) => g.name === filter.cat) ? filter.cat : null, q: filter.q };
+function jobFilterParts(filter: JobFilter, groups: JobCatGroup[], firstBind: number, wards: JobCatGroup[] = []): { sql: string; binds: string[]; applied: JobFilter } {
+  const applied: JobFilter = { kind: filter.kind, cat: filter.cat && groups.some((g) => g.name === filter.cat) ? filter.cat : null, q: filter.q, ward: filter.ward && wards.some((w) => w.name === filter.ward) ? filter.ward : null };
   const parts: string[] = [];
   const binds: string[] = [];
   let at = firstBind;
@@ -141,21 +141,34 @@ function jobFilterParts(filter: JobFilter, groups: JobCatGroup[], firstBind: num
   if (applied.kind === "work") parts.push("COALESCE(j.category, '') NOT LIKE '%ボランティア%'");
   if (applied.cat) { parts.push(`${CAT_GROUP_SQL} = ?${at}`); binds.push(applied.cat); at += 1; }
   if (applied.q) { parts.push(`(instr(j.title, ?${at}) > 0 OR instr(COALESCE(j.category, ''), ?${at}) > 0 OR instr(COALESCE(o.display_name, ''), ?${at}) > 0)`); binds.push(applied.q); at += 1; }
+  if (applied.ward) { parts.push(`w.name_ja = ?${at}`); binds.push(applied.ward); at += 1; }
   return { sql: parts.length ? ` AND ${parts.join(" AND ")}` : "", binds, applied };
 }
 
-async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: number, filter?: JobFilter | null): Promise<RegionJobShelf & { groups?: JobCatGroup[]; applied?: JobFilter }> {
+async function loadJobWards(db: Db, cityCode: string, day: string): Promise<JobCatGroup[]> {
+  try {
+    const rows = (await db.prepare(
+      `SELECT w.name_ja AS grp, COUNT(*) AS n FROM ext_jobs j JOIN ext_places p ON p.place_id=j.place_id JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' WHERE j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} GROUP BY w.name_ja ORDER BY n DESC, w.name_ja ASC`,
+    ).bind(cityCode, day).all<{ grp: string; n: number }>()).results ?? [];
+    return rows.map((r) => ({ name: r.grp, count: Number(r.n) }));
+  } catch {
+    return [];
+  }
+}
+
+async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: number, filter?: JobFilter | null): Promise<RegionJobShelf & { groups?: JobCatGroup[]; wards?: JobCatGroup[]; applied?: JobFilter }> {
   const empty: RegionJobShelf = { items: [], total: 0 };
   try {
     const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
     if (!city) return empty;
     const day = jstDay(now);
     const groups = filter ? await loadJobCatGroups(db, "j.city_unit_id=?1", city.code, day) : [];
-    const fp = filter ? jobFilterParts(filter, groups, 3) : { sql: "", binds: [] as string[], applied: NO_FILTER };
+    const wards = filter ? await loadJobWards(db, city.code, day) : [];
+    const fp = filter ? jobFilterParts(filter, groups, 3, wards) : { sql: "", binds: [] as string[], applied: NO_FILTER };
     const where = `j.city_unit_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}${fp.sql}`;
-    const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j LEFT JOIN ext_orgs o ON o.org_id=j.org_id WHERE ${where}`).bind(city.code, day, ...fp.binds).first<{ n: number }>();
+    const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j LEFT JOIN ext_orgs o ON o.org_id=j.org_id LEFT JOIN ext_places p ON p.place_id=j.place_id LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' WHERE ${where}`).bind(city.code, day, ...fp.binds).first<{ n: number }>();
     const total = Number(totalRow?.n ?? 0);
-    if (total <= 0) return filter ? { ...empty, groups, applied: fp.applied } : empty;
+    if (total <= 0) return filter ? { ...empty, groups, wards, applied: fp.applied } : empty;
     const limit = Math.max(1, cap);
     const rows = (await db.prepare(
       `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
@@ -182,7 +195,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
     }).filter((c) => c.source_names.length > 0);
-    return filter ? { items, total: Math.max(total, items.length), groups, applied: fp.applied } : { items, total: Math.max(total, items.length) };
+    return filter ? { items, total: Math.max(total, items.length), groups, wards, applied: fp.applied } : { items, total: Math.max(total, items.length) };
   } catch {
     return empty;
   }
@@ -195,7 +208,7 @@ export async function loadRegionJobShelf(db: Db, area: string, now: Date = new D
 
 export async function loadRegionJobList(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; filter?: JobFilter | null }): Promise<JobListResult> {
   const r = await loadJobs(db, area, now, options.hrefBase, JOB_LIST_LOAD, options.filter ?? null);
-  return { items: r.items, total: r.total, groups: r.groups ?? [], applied: r.applied ?? NO_FILTER };
+  return { items: r.items, total: r.total, groups: r.groups ?? [], wards: r.wards ?? [], applied: r.applied ?? NO_FILTER };
 }
 
 export type PrefectureJobList = RegionJobShelf & { cities: { name: string; count: number }[]; groups: JobCatGroup[]; applied: JobFilter };
@@ -210,7 +223,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
     const day = jstDay(now);
     const scopeWhere = `j.city_unit_id LIKE ?1 || '%' AND ${JOB_ACTIVE} AND ${JOB_SOURCED}`;
     const groups = await loadJobCatGroups(db, "j.city_unit_id LIKE ?1 || '%'", pref.code, day);
-    const fp = jobFilterParts(options.filter ?? NO_FILTER, groups, 3);
+    const fp = jobFilterParts({ ...(options.filter ?? NO_FILTER), ward: null }, groups, 3);
     const where = `${scopeWhere}${fp.sql}`;
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j LEFT JOIN ext_orgs o ON o.org_id=j.org_id WHERE ${where}`).bind(pref.code, day, ...fp.binds).first<{ n: number }>();
     const total = Number(totalRow?.n ?? 0);

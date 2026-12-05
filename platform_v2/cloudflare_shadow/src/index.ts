@@ -27133,6 +27133,7 @@ async function handleRegionJobsRoute(
     kind: url.searchParams.get("kind") === "volunteer" ? "volunteer" : url.searchParams.get("kind") === "work" ? "work" : null,
     cat: (url.searchParams.get("cat") ?? "").trim().slice(0, 40) || null,
     q: (url.searchParams.get("q") ?? "").trim().slice(0, 60) || null,
+    ward: level === "city" ? (url.searchParams.get("ward") ?? "").trim().slice(0, 20) || null : null,
   };
   if (level === "pref") {
     const list = await loadPrefectureJobList(env.OBS_DB, area, new Date(), { hrefFor: (cityName: string) => regionPath(lang, cityName), filter: jobFilter });
@@ -27152,7 +27153,7 @@ async function handleRegionJobsRoute(
   const list = await loadRegionJobList(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area), filter: jobFilter });
   const prefRow = await env.OBS_DB.prepare("SELECT p.name_ja AS name FROM admin_units c JOIN admin_units p ON p.level='pref' AND substr(c.code, 1, 2) = p.code WHERE c.level='city' AND c.name_ja=?1 LIMIT 1").bind(area).first<{ name: string }>().catch(() => null);
   const prefLink = prefRow?.name ? { href: `${regionPath(lang, prefRow.name)}/jobs`, label: lang === "ja" ? `${prefRow.name}の募集をすべて見る` : `All openings in ${prefRow.name}` } : null;
-  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), prefLink, filter: { groups: list.groups, applied: list.applied } });
+  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), prefLink, filter: { groups: list.groups, wards: list.wards, applied: list.applied } });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {

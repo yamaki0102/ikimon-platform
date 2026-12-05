@@ -30,7 +30,7 @@ export function renderRegionJobsPage(options: {
   scope?: "city" | "pref";
   cities?: { name: string; href: string; count: number }[];
   prefLink?: { href: string; label: string } | null;
-  filter?: { groups: JobCatGroup[]; applied: JobFilter } | null;
+  filter?: { groups: JobCatGroup[]; wards?: JobCatGroup[]; applied: JobFilter } | null;
 }): string {
   const { list, area } = options;
   const L = options.lang;
@@ -48,24 +48,27 @@ export function renderRegionJobsPage(options: {
     ? `<a class="rs-all" data-region-jobs-pref="1" href="${esc(options.prefLink.href)}">${esc(options.prefLink.label)}</a>`
     : "";
   const F = options.filter ?? null;
-  const anyFilter = Boolean(F && (F.applied.kind || F.applied.cat || F.applied.q));
-  const hrefWith = (over: { kind?: JobFilter["kind"]; cat?: string | null; q?: string | null }): string => {
+  const anyFilter = Boolean(F && (F.applied.kind || F.applied.cat || F.applied.q || F.applied.ward));
+  const hrefWith = (over: { kind?: JobFilter["kind"]; cat?: string | null; q?: string | null; ward?: string | null }): string => {
     if (!F) return self;
     const kind = over.kind !== undefined ? over.kind : F.applied.kind;
     const cat = over.cat !== undefined ? over.cat : F.applied.cat;
     const q = over.q !== undefined ? over.q : F.applied.q;
+    const ward = over.ward !== undefined ? over.ward : F.applied.ward;
     const p = new URLSearchParams();
     if (kind) p.set("kind", kind);
     if (cat) p.set("cat", cat);
     if (q) p.set("q", q);
+    if (ward) p.set("ward", ward);
     const s = p.toString();
     return s ? `${self}?${s}` : self;
   };
   const chip = (href: string, label: string, on: boolean): string => `<a class="rj-chip" href="${esc(href)}"${on ? ` aria-current="true"` : ""}>${esc(label)}</a>`;
   const filterUi = F
-    ? `<form class="rj-search" method="get" action="${esc(self)}"><input class="rj-q" type="search" name="q" value="${esc(F.applied.q ?? "")}" placeholder="${tr(L, "募集を探す（仕事の名前・団体・分類）", "Search openings (title, organization, category)")}" aria-label="${tr(L, "募集を探す", "Search openings")}">${F.applied.kind ? `<input type="hidden" name="kind" value="${esc(F.applied.kind)}">` : ""}${F.applied.cat ? `<input type="hidden" name="cat" value="${esc(F.applied.cat)}">` : ""}<button class="rj-go" type="submit">${tr(L, "探す", "Search")}</button></form>`
+    ? `<form class="rj-search" method="get" action="${esc(self)}"><input class="rj-q" type="search" name="q" value="${esc(F.applied.q ?? "")}" placeholder="${tr(L, "募集を探す（仕事の名前・団体・分類）", "Search openings (title, organization, category)")}" aria-label="${tr(L, "募集を探す", "Search openings")}">${F.applied.kind ? `<input type="hidden" name="kind" value="${esc(F.applied.kind)}">` : ""}${F.applied.cat ? `<input type="hidden" name="cat" value="${esc(F.applied.cat)}">` : ""}${F.applied.ward ? `<input type="hidden" name="ward" value="${esc(F.applied.ward)}">` : ""}<button class="rj-go" type="submit">${tr(L, "探す", "Search")}</button></form>`
       + `<div class="rj-kinds">${chip(hrefWith({ kind: null }), tr(L, "すべて", "All"), !F.applied.kind)}${chip(hrefWith({ kind: "work" }), tr(L, "仕事の募集", "Jobs"), F.applied.kind === "work")}${chip(hrefWith({ kind: "volunteer" }), tr(L, "ボランティア", "Volunteer"), F.applied.kind === "volunteer")}</div>`
       + (F.groups.length ? `<div class="rj-kinds">${chip(hrefWith({ cat: null }), tr(L, "分類はすべて", "All categories"), !F.applied.cat)}${F.groups.map((g) => chip(hrefWith({ cat: g.name }), `${g.name}（${g.count}）`, F.applied.cat === g.name)).join("")}</div>` : "")
+      + (F.wards && F.wards.length >= 2 ? `<div class="rj-kinds">${chip(hrefWith({ ward: null }), tr(L, "地区はすべて", "All districts"), !F.applied.ward)}${F.wards.map((w) => chip(hrefWith({ ward: w.name }), `${w.name}（${w.count}）`, F.applied.ward === w.name)).join("")}</div>` : "")
       + (anyFilter ? `<p class="rj-fstate">${tr(L, `絞り込み中です（${list.total}件）`, `Filtered (${list.total})`)} <a href="${esc(self)}">${tr(L, "すべて表示", "Show all")}</a></p>` : "")
     : "";
   const content = cards
