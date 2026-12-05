@@ -405,7 +405,7 @@ test("volunteer openings are marked as such and never dressed as employment", ()
 });
 
 test("job detail carries the inquiry and correction route, and the volunteer badge", () => {
-  const base = { job_id: "xj_v1", title: "海岸清掃の手伝い", organizer_name: "浜松市", venue_name: null, ward_name: null, city_name: "浜松市", employment_type: null, pay_text: null, work_hours: null, deadline_at: null, sources: [{ source_id: "S1", source_name: "浜松市", url: "https://example.test/src", posted_at: null, last_seen_at: "2026-12-05T00:00:00+09:00", deadline_at: null, pay_text: null, employment_type: null, work_hours: null }] };
+  const base = { job_id: "xj_v1", title: "海岸清掃の手伝い", organizer_name: "浜松市", venue_name: null, ward_name: null, city_name: "浜松市", employment_type: null, pay_text: null, work_hours: null, deadline_at: null, summary_short: null, sources: [{ source_id: "S1", source_name: "浜松市", url: "https://example.test/src", posted_at: null, last_seen_at: "2026-12-05T00:00:00+09:00", deadline_at: null, pay_text: null, employment_type: null, work_hours: null }] };
   const vol = renderExtJobDetailPage({ authenticated: false, detail: { ...base, category: "ボランティア募集" }, area: "浜松市", lang: "ja" });
   assert.match(vol, /jbd-badge">ボランティア募集</);
   assert.match(vol, /条件の照会と、訂正・苦情の申出/);
@@ -413,6 +413,9 @@ test("job detail carries the inquiry and correction route, and the volunteer bad
   assert.match(vol, /掲載の停止の申出は、画面右下の「報告・要望」から/);
   const emp = renderExtJobDetailPage({ authenticated: false, detail: { ...base, category: "職員募集" }, area: "浜松市", lang: "ja" });
   assert.match(emp, /jbd-badge">外部の募集</);
+  assert.ok(!emp.includes('class="jbd-sum"'));
+  const withDuties = renderExtJobDetailPage({ authenticated: false, detail: { ...base, category: "職員募集", summary_short: "窓口での受付と電話対応" }, area: "浜松市", lang: "ja" });
+  assert.match(withDuties, /<h2>業務内容<\/h2><p>窓口での受付と電話対応<\/p>/);
 });
 
 test("job card shows when the opening was collected, next to its sources", () => {
