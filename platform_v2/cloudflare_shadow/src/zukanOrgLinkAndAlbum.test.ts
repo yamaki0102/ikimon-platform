@@ -319,3 +319,18 @@ test("J8: 全部が非公開なら共有リンクを作らない", async () => {
   assert.doesNotMatch(created.headers.get("location") ?? "", /token=/);
   assert.equal([...store.keys()].filter((k) => k.startsWith("observation-share-links/")).length, 0);
 });
+
+test("J9: approved と linked のページに、影響の説明つきで「つなぎを外す」が出る", async () => {
+  for (const status of ["approved", "linked"] as const) {
+    const { env, store, cookie } = setup();
+    const { id, key } = await createRequest(env, cookie);
+    store.set(key, JSON.stringify({ ...JSON.parse(store.get(key)!), status, receivedAt: "2026-11-24T11:13:00.000Z", linkedAt: status === "linked" ? "2026-11-24T12:00:00.000Z" : null }));
+    const res = await worker.fetch(new Request(`${base}/ja/library/link/request?id=${id}`, { headers: { cookie } }), env);
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.match(body, /action="\/ja\/library\/link\/request\/unlink"/);
+    assert.match(body, /つなぎを外す/);
+    assert.match(body, /もう一度つなぐときは、お願いから始まります/);
+    assert.match(body, status === "linked" ? /写真はあなたのライブラリに残ります/ : /この許可は取り消されます/);
+  }
+});

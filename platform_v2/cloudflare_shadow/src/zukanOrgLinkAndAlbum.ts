@@ -178,6 +178,8 @@ export function renderOrgRequestApprovedPage(options: { lang: string; request: O
     ? `<a class="oa-btn" href="${prefix}/library">ライブラリへ戻る</a>`
     : `<form method="post" action="${prefix}/library/link/request/connect"><input type="hidden" name="id" value="${escapeHtml(request.id)}"><button class="oa-btn" type="submit">今すぐつなぐ</button></form>
 <a class="oa-btn sub" href="${prefix}/library">あとで</a>`;
+  const unlink = `<p class="oa-note">${linked ? "外すと、この団体とのつながりはライブラリに出なくなります。写真はあなたのライブラリに残ります。もう一度つなぐときは、お願いから始まります。" : "やめると、この許可は取り消されます。もう一度つなぐときは、お願いから始まります。"}</p>
+<form method="post" action="${prefix}/library/link/request/unlink"><input type="hidden" name="id" value="${escapeHtml(request.id)}"><button class="oa-text-danger" type="submit">つなぎを外す</button></form>`;
   return pageDoc(
     linked ? "つなぎました" : "許可されました",
     options.lang,
@@ -188,6 +190,7 @@ export function renderOrgRequestApprovedPage(options: { lang: string; request: O
 <p>「${escapeHtml(request.orgName)}」のホームページへ<br>${linked ? `写真 ${request.photoCount}枚をつなぎました。` : `写真 ${request.photoCount}枚をつなげるようになりました。`}</p>
 <div class="oa-row">${img}<div><strong>写真 ${request.photoCount}枚</strong><span>${escapeHtml(request.dateLabel)} ・ ${escapeHtml(request.placeName)}</span></div></div>
 ${actions}
+${unlink}
 </main>${tabs(prefix)}`
   );
 }
