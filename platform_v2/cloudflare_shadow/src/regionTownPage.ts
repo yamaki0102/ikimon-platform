@@ -1,6 +1,6 @@
 import { EXT_SHELF_CSS, renderRegionExternalShelf, type ExtEventCard, type RegionExternalEvents } from "./externalAggregation/regionShelf";
 import { REP, SOURCED, jstDay } from "./externalAggregation/eventFacts";
-import { JOB_ACTIVE, JOB_CSS, JOB_SHELF_LOAD, JOB_SHELF_SCRIPT, JOB_SOURCED, jobConflicts, loadRefs, renderRegionJobShelf, type JobCard, type RegionJobShelf } from "./externalAggregation/jobs";
+import { JOB_ACTIVE, JOB_GATE, JOB_CSS, JOB_SHELF_LOAD, JOB_SHELF_SCRIPT, JOB_SOURCED, jobConflicts, loadRefs, renderRegionJobShelf, type JobCard, type RegionJobShelf } from "./externalAggregation/jobs";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shareScript, shell, tr } from "./invasiveMapV1";
 import { isPlaceCategoryId, placeCategoryDef } from "./placeCategories";
 import { PUBLIC_RECORD_FROM_SQL, isHigherRankName } from "./regionCounts";
@@ -200,7 +200,7 @@ export async function loadTownPageData(
 async function loadTownJobShelf(db: Db, code: string, day: string, hrefBase: string): Promise<RegionJobShelf> {
   const empty: RegionJobShelf = { items: [], total: 0 };
   try {
-    const where = `p.admin_unit_id = ?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED}`;
+    const where = `p.admin_unit_id = ?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}`;
     const total = Number((await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j JOIN ext_places p ON p.place_id = j.place_id WHERE ${where}`).bind(code, day).first<{ n: number }>())?.n ?? 0);
     if (total <= 0) return empty;
     const rows = (await db.prepare(

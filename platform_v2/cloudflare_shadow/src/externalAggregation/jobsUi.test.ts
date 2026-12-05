@@ -193,6 +193,25 @@ test("a job stays visible while one of its two sources is fresh", async (t) => {
   assert.deepEqual(await shelfIds(db), []);
 });
 
+test("jobs without an employer name or a city are not published", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [
+    { id: "xj_ok2", title: "揃っている募集", deadline: day(30), refs: [{ source: "S1" }] },
+    { id: "xj_nocity", title: "市区町村なし", deadline: day(30), refs: [{ source: "S1" }] },
+    { id: "xj_noorg", title: "募集主なし", deadline: day(30), refs: [{ source: "S1" }], org: "none" },
+    { id: "xj_noname", title: "名称が空", deadline: day(30), refs: [{ source: "S1" }] },
+  ]);
+  sqlite.prepare("UPDATE ext_jobs SET city_unit_id=NULL WHERE job_id='xj_nocity'").run();
+  sqlite.prepare("INSERT INTO ext_orgs (org_id,org_type,display_name,created_at,updated_at) VALUES ('o_noname','company','', 'x','x')").run();
+  sqlite.prepare("UPDATE ext_jobs SET org_id='o_noname' WHERE job_id='xj_noname'").run();
+  assert.deepEqual(await shelfIds(db), ["xj_ok2"]);
+  assert.equal(await loadExtJobDetail(db, "xj_nocity", NOW), null);
+  assert.equal(await loadExtJobDetail(db, "xj_noorg", NOW), null);
+  assert.equal(await loadExtJobDetail(db, "xj_noname", NOW), null);
+});
+
 test("a source without a recorded success is judged by when its records were last seen", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
