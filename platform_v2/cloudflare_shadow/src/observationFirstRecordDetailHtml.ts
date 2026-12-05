@@ -516,6 +516,19 @@ function nonBiotaKindLabel(recordClass: string | null | undefined, lang: Observa
   }
 }
 
+// The AI review payload does not cover every record: imported and
+// reading-only records carry their classification only in the reading
+// items. When the payload has no record class, a reading that found
+// features but no organism still positively says the subject is not a
+// living thing, so the region wildlife link stays off those records too.
+function readingDerivedRecordClass(reading: RecordReading | null | undefined): string | null {
+  if (!reading) return null;
+  const found = [...reading.recordLevel.found, ...reading.media.flatMap((media) => media.found)];
+  if (found.length === 0) return null;
+  if (found.some((item) => item.kind === "organism")) return null;
+  return found.some((item) => item.kind === "feature") ? "object" : null;
+}
+
 function resolveCoarseAiAssessment(
   detail: ObservationFirstRecordDetail,
   presentation: ObservationFirstRecordPresentation,
@@ -1790,7 +1803,7 @@ export function renderObservationFirstRecordDetailHtml(
   const inlineSaved = !detail.owner && !showSavedFab ? presentation.savedControlHtml ?? "" : "";
   const savedBlock = shareLink || inlineSaved ? `<div class="of-actions">${shareLink}${inlineSaved}</div>` : "";
   const detailLinks = presentation.detailLinks && detail.visibility === "public"
-    ? observationDetailLinks({ lang, speciesName: presentation.titleStatus === "proposed" || presentation.titleIsFallback ? null : confirmedSummaryName, recordClass: presentation.recordClass, ...presentation.detailLinks })
+    ? observationDetailLinks({ lang, speciesName: presentation.titleStatus === "proposed" || presentation.titleIsFallback ? null : confirmedSummaryName, ...presentation.detailLinks, recordClass: presentation.recordClass ?? readingDerivedRecordClass(presentation.recordPage?.reading) })
     : null;
   const linksBlock = detailLinks && (detailLinks.species || detailLinks.region || detailLinks.place)
     ? `<nav class="of-links" aria-label="${escapeHtml(copy.linksLabel)}">${detailLinks.species ? `<a href="${escapeHtml(detailLinks.species.href)}" data-of-link="species">${escapeHtml(copy.linkSpecies.replace("{name}", detailLinks.species.name))}</a>` : ""}${detailLinks.region ? `<a href="${escapeHtml(detailLinks.region.href)}" data-of-link="region">${escapeHtml(copy.linkRegion.replace("{area}", detailLinks.region.area))}</a>` : ""}${detailLinks.place ? `<a href="${escapeHtml(detailLinks.place.href)}" data-of-link="place">${escapeHtml(copy.linkPlace.replace("{place}", detailLinks.place.name))}</a>` : ""}</nav>`
