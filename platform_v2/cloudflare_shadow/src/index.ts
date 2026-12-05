@@ -295,6 +295,7 @@ import { PLACE_CATEGORIES, isPlaceCategoryId } from "./placeCategories";
 import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
 import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadPrefectureJobList, loadRegionJobList, loadRegionJobShelf, type JobFilter } from "./externalAggregation/jobs";
+import { renderJobsAboutPage } from "./externalAggregation/jobsAboutPage";
 import { renderRegionJobsPage } from "./externalAggregation/regionJobsPage";
 import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
 import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
@@ -3723,6 +3724,13 @@ export const worker = {
 
       const placeMemoryResponse = await handlePlaceMemoryRuntime(request, url, env);
       if (placeMemoryResponse) return placeMemoryResponse;
+
+      const jobsAboutMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/jobs\/about\/?$/);
+      if ((request.method === "GET" || request.method === "HEAD") && jobsAboutMatch) {
+        const viewLang = (jobsAboutMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (extJobsOn(env, session)) return handleJobsAboutRoute(request, env, session, viewLang);
+      }
 
       const workOpportunityResponse = await handleWorkOpportunityRequest(request, url, env.CORE_DB);
       if (workOpportunityResponse) return workOpportunityResponse;
@@ -27115,6 +27123,26 @@ async function handleRegionEventsRoute(
       "cache-control": savedFilters ? "private, no-store" : "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-events-v1",
+    },
+  });
+}
+
+async function handleJobsAboutRoute(
+  request: Request,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  lang: "ja" | "en" | "es" | "pt-br",
+): Promise<Response> {
+  const cspNonce = createHtmlCspNonce();
+  const page = renderJobsAboutPage({ lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : page, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "jobs-about-v1",
     },
   });
 }

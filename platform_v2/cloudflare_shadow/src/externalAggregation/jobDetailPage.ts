@@ -99,6 +99,7 @@ export function renderExtJobDetailPage(options: {
     <h2 class="jbd-h2">${tr(L, "条件の照会と、訂正・苦情の申出", "Questions about conditions, corrections and complaints")}</h2>
     <p class="jbd-inq">${tr(L, "賃金・業務内容・住所・連絡先など、ここに出ていない条件は、出典元のページで確認できます。ZUKANでも照会に応じます。掲載内容の誤りや訂正、掲載の停止の申出は、画面右下の「報告・要望」から送ってください。確認して対応します。", "Conditions not shown here, such as pay, duties, address and contact details, are on the source page. ZUKAN also answers inquiries. To report an error or ask for a correction or removal, use \"Report / Request\" at the bottom right of this page. We will check it and respond.")}</p>
     <p class="jbd-note">${tr(L, "応募は元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not broker employment.")}</p>
+    <p class="jbd-note"><a href="${esc(`/${L}/jobs/about`)}">${tr(L, "募集の掲載について", "About these listings")}</a></p>
   </div>`;
 
   return shell({

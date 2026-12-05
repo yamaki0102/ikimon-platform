@@ -86,6 +86,7 @@ export function renderRegionJobsPage(options: {
     ${filterUi}
     ${content}
     <p class="rj-note">${tr(L, "応募は、それぞれの元のページからお願いします。ZUKANは職業紹介の仲介はしません。", "Apply on the original page. ZUKAN does not act as a job placement intermediary.")}</p>
+    <p class="rj-note"><a href="${esc(`/${L}/jobs/about`)}">${tr(L, "募集の掲載について（表示の仕組みと、申出の窓口）", "About these listings (how they are shown, and where to send corrections)")}</a></p>
   </div>`;
   return shell({
     activeNav: "regions",

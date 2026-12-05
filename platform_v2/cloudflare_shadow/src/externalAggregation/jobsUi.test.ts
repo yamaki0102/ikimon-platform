@@ -448,3 +448,27 @@ test("jobs list narrows to a chosen district (ward)", async (t) => {
   assert.match(html, /浜名区（1）/);
   assert.match(html, /中央区（6）/);
 });
+
+test("jobs about page answers the public questions and carries the business information", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, SEEDS);
+  const res = await worker.fetch(new Request("https://zukan.earth/ja/jobs/about"), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-jobs-about="1"/);
+  for (const q of ["なぜ求人を載せているのですか", "子ども向けの機会もありますか", "求人情報はどこから集めているのですか", "給与など条件が書いていない求人があるのはなぜですか", "情報が古い・間違っているときはどうなりますか", "表示順はどう決めていますか", "ここから応募できますか", "団体・事業者が自分の情報を載せたいときは"]) {
+    assert.ok(html.includes(q), q);
+  }
+  assert.match(html, /ENJOY LIFE/);
+  assert.match(html, /出典と、収集した日を表示しています/);
+  assert.match(html, /ZUKANでも照会に応じます/);
+  assert.match(html, /訂正するか、掲載を止めます/);
+  assert.match(html, /「合う順」/);
+  assert.match(html, /職業紹介の仲介はしません/);
+  assert.match(html, /ノコシルから/);
+  const list = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"));
+  const listHtml = await list.text();
+  assert.match(listHtml, /href="\/ja\/jobs\/about"/);
+});
