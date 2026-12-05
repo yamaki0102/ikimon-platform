@@ -63,7 +63,7 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
             <p>${t("地図から、公開されている場所を探せます。", "You can find public places from the map.")}<a class="zg2-link" href="${prefix}/map">${t("地図を開く", "Open the map")}</a></p>
           </div>
         </div>
-        <p class="zg2-foot">${t("写真は最初、自分だけに見えます。公開する場所は自分で選べます。", "Photos are visible only to you at first. You choose which places to make public.")}</p>
+        <p class="zg2-foot">${t("写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。", "Once a photo passes the safety check, it joins the town field guide. You can switch it back to private anytime.")}</p>
       </section>
 
       <section class="zg2-band zg2-future" aria-labelledby="zg2-future">
@@ -85,7 +85,7 @@ export function renderGuestTopV2Main(options: { prefix: string; places: GuestTop
         <div class="zg2-join-grid">
           <div class="zg2-card">
             <h3>${t("使ってみたい方へ", "Want to try it?")}</h3>
-            <p>${t("登録は開いています。写真は自分だけに見える状態から始まります。", "Registration is open. Your photos start out visible only to you.")}</p>
+            <p>${t("登録は開いています。写真は、安全の確認を通ると、まちの図鑑に載ります。", "Registration is open. Once a photo passes the safety check, it joins the town field guide.")}</p>
             <a class="zg2-btn" href="${prefix}/register">${t("登録する", "Sign up")}</a>
           </div>
           <div class="zg2-card">

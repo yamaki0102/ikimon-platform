@@ -1160,7 +1160,7 @@ export function renderZukanTopPage(
     <div class="zk-cta">
       <a class="zk-btn-primary" href="${prefix}/register">${isEn ? "Sign up (free)" : "新規登録（無料）"}</a>
       <a class="zk-btn-secondary" href="${prefix}/login">${isEn ? "Sign in" : "ログイン"}</a>
-      <p class="zk-cta-note">${isEn ? "Photos are visible only to you at first. You choose which places to make public." : "写真は最初、自分だけに見えます。公開する場所は自分で選べます。"}</p>
+      <p class="zk-cta-note">${isEn ? "Once a photo passes the safety check, it joins the town field guide. You can switch it back to private anytime." : "写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。"}</p>
     </div>
     ${placeRows}
     <nav class="zk-more-links" aria-label="${isEn ? "Explore" : "見てみる"}">
