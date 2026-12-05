@@ -22,8 +22,14 @@ export type ObservationDetailLinkInput = {
   speciesOn?: boolean;
   areaLabel?: string | null;
   regionOn?: boolean;
+  recordClass?: string | null;
   place?: { id: string; name: string } | null;
 };
+
+// The region link promises the area's wildlife. When the record's own
+// classification positively says the subject is not a living thing, the
+// link does not belong on the record. Unclassified records keep it.
+const NON_LIVING_RECORD_CLASSES: ReadonlySet<string> = new Set(["object", "document", "person", "food"]);
 
 export type ObservationDetailLinks = {
   species: { href: string; name: string } | null;
@@ -41,7 +47,7 @@ export function observationDetailLinks(input: ObservationDetailLinkInput): Obser
     }
   }
   let region: ObservationDetailLinks["region"] = null;
-  if (input.regionOn) {
+  if (input.regionOn && !(input.recordClass && NON_LIVING_RECORD_CLASSES.has(input.recordClass))) {
     const key = regionKeyFromLabel(input.areaLabel);
     if (key) region = { href: regionPath(input.lang, key), area: key };
   }
