@@ -70,10 +70,10 @@ test("species link appears for a confirmed accepted name and is absent for coars
 });
 
 test("region link is suppressed when the record is classified as a non-living subject", () => {
-  for (const recordClass of ["object", "document", "person", "food"]) {
+  for (const recordClass of ["object", "document", "person", "food", "environment", "environment_landscape"]) {
     assert.equal(observationDetailLinks({ lang: "ja", areaLabel: "静岡県浜松市", regionOn: true, recordClass }).region, null, recordClass);
   }
-  for (const recordClass of ["organism", "mixed", "environment", "unknown", null, undefined]) {
+  for (const recordClass of ["organism", "mixed", "unknown", null, undefined]) {
     assert.ok(observationDetailLinks({ lang: "ja", areaLabel: "静岡県浜松市", regionOn: true, recordClass }).region, String(recordClass));
   }
 });

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { renderPlaceFactsHtml } from "./placeFacts";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { ObservationFirstRecordDetail } from "./cloudflareObservationReadModel";
 import type { OwnerPublicationReturn } from "../../src/services/publicationSyndication";
 import { isObservationDetectionEvidence, renderObservationFirstRecordDetailHtml, resolveObservationFirstDetectionState } from "./observationFirstRecordDetailHtml";
-import { resolveLiveSignboardTitle } from "./index";
+import worker, { resolveLiveSignboardTitle } from "./index";
+import { sha256Hex, textToArrayBuffer } from "./core/http";
+import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 import { publicObservationAiFeedback } from "./publicObservationAiPresentation";
 import { recordsDiscoveryDetailHref } from "./recordsDiscoveryContext";
 import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
@@ -1946,6 +1950,16 @@ test("region link: a feature-only reading hides the wildlife link when the AI pa
   assert.match(payloadWins, /data-of-link="region"/);
 });
 
+test("region link: an environment-classed record hides the wildlife link", () => {
+  const links = { regionOn: true, areaLabel: "浜松市" };
+  const html = renderObservationFirstRecordDetailHtml(perMediaOwnerless, {
+    ...perMediaBase, recordClass: "environment", detailLinks: links,
+    media: photoMedia("a1"),
+    recordPage: { reading: readingOf([readingMedia("a1", { found: [readingFeature("pavement", "舗装"), readingFeature("building", "建物")] })]), protectedRecord: false },
+  });
+  assert.doesNotMatch(html, /data-of-link="region"/);
+});
+
 test("record page rationale: switch off stays byte-identical and renders no details", () => {
   const media = photoMedia("a1");
   const off = renderObservationFirstRecordDetailHtml(perMediaOwnerless, { ...perMediaBase, media });
@@ -2471,3 +2485,216 @@ test("capture info values keep to one line: narrow label column and no mid-phras
   assert.match(html, /\.of-place-edit \.of-ie-tap\{display:flex;width:100%;/);
 });
 
+
+const REPLACE_RECORD = "replace-media-record";
+const REPLACE_ORGANISM = "11111111-1111-4111-8111-111111111111";
+const REPLACE_ORIGIN = "https://shadow.test";
+const REPLACE_JPEG = Buffer.from(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDkqKKK4zwz/9k=",
+  "base64"
+);
+const REPLACE_WEBP = Buffer.from(
+  "UklGRjQAAABXRUJQVlA4ICgAAABwAQCdASoCAAIAAUAmJZgCdAF1AAD+8PorXFzZEUf/CtfytfytW+AA",
+  "base64"
+);
+
+const replaceMigrationsRoot = new URL("../migrations/", import.meta.url);
+const applyReplaceMigrations = (db: DatabaseSync, dir: string, only?: string[]) => {
+  const root = new URL(`${dir}/`, replaceMigrationsRoot);
+  for (const file of readdirSync(root).filter((name) => name.endsWith(".sql") && (!only || only.some((prefix) => name.startsWith(prefix)))).sort()) {
+    db.exec(readFileSync(new URL(file, root), "utf8"));
+  }
+};
+
+function replaceDbShim(db: DatabaseSync) {
+  return {
+    prepare(sql: string) {
+      return {
+        bind(...values: unknown[]) {
+          const params = values as Array<string | number | null>;
+          return {
+            sql,
+            values: params,
+            first: async () => db.prepare(sql).get(...params) ?? null,
+            all: async () => ({ results: db.prepare(sql).all(...params) }),
+            run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...params).changes) } }),
+          };
+        },
+      };
+    },
+    async batch(statements: Array<{ sql: string; values: Array<string | number | null> }>) {
+      db.exec("BEGIN");
+      try {
+        const out = statements.map((statement) => ({ meta: { changes: Number(db.prepare(statement.sql).run(...statement.values).changes) } }));
+        db.exec("COMMIT");
+        return out;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+
+function copyViewBytes(value: ArrayBufferView): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(value.byteLength);
+  copy.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  return copy;
+}
+
+class ReplaceBucket {
+  objects = new Map<string, { body: Uint8Array<ArrayBuffer>; contentType?: string }>();
+
+  async put(key: string, value: unknown, options?: { httpMetadata?: { contentType?: string } }): Promise<void> {
+    const bytes: Uint8Array<ArrayBuffer> = value instanceof ArrayBuffer
+      ? new Uint8Array(value)
+      : ArrayBuffer.isView(value)
+        ? copyViewBytes(value)
+        : new TextEncoder().encode(String(value));
+    this.objects.set(key, { body: bytes, contentType: options?.httpMetadata?.contentType });
+  }
+
+  async get(key: string) {
+    const object = this.objects.get(key);
+    if (!object) return null;
+    return { body: new Response(object.body).body, httpMetadata: { contentType: object.contentType } };
+  }
+
+  async head(key: string) {
+    const object = this.objects.get(key);
+    return object ? { size: object.body.byteLength, httpMetadata: { contentType: object.contentType } } : null;
+  }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}
+
+function replaceImages() {
+  return {
+    input(stream: ReadableStream) {
+      const handle = {
+        transform() {
+          return handle;
+        },
+        async output(options: { format: string }) {
+          await new Response(stream).arrayBuffer();
+          return {
+            response: () => new Response(Uint8Array.from(REPLACE_WEBP), { status: 200, headers: { "content-type": options.format } }),
+          };
+        },
+      };
+      return handle;
+    },
+    async info() {
+      return { format: "webp", width: 2, height: 2, fileSize: REPLACE_WEBP.length };
+    },
+  };
+}
+
+async function setupReplaceMedia() {
+  const obs = new DatabaseSync(":memory:");
+  obs.exec("PRAGMA foreign_keys = ON;");
+  applyReplaceMigrations(obs, "observations");
+  const core = new DatabaseSync(":memory:");
+  applyReplaceMigrations(core, "core", ["0002", "0003"]);
+  obs.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility) VALUES (?, 'draft-replace', 'owner-1', '2026-11-20T00:00:00Z', 'cell-replace', 'private')").run(REPLACE_RECORD);
+  obs.prepare("INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type) VALUES (?, 'cloudflare_d1', ?, 'owner-1', 'test:replace-organism', 'owner', 'organism')").run(REPLACE_ORGANISM, REPLACE_RECORD);
+  const cookies = new Map<string, string>();
+  for (const [user, role] of [["user-a", "Observer"], ["owner-1", "Observer"]] as const) {
+    const token = `token-${user}-with-enough-entropy-1234567890`;
+    const hash = await sha256Hex(textToArrayBuffer(token));
+    core.prepare("INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, expires_at) VALUES (?, ?, ?, ?, '2099-01-01T00:00:00Z')").run(hash, user, `${user}の名前`, role);
+    core.prepare("INSERT OR IGNORE INTO auth_users (user_id, email, display_name, password_hash) VALUES (?, ?, ?, 'x')").run(user, `${user}@example.com`, `${user}の名前`);
+    cookies.set(user, `ikimon_v2_session=${token}`);
+  }
+  const bucket = new ReplaceBucket();
+  const env = {
+    OBS_DB: replaceDbShim(obs),
+    CORE_DB: replaceDbShim(core),
+    ASSET_BUCKET: bucket,
+    IMAGES: replaceImages(),
+    ENVIRONMENT: "shadow",
+    OBSERVATION_DUAL_WRITE_MODE: "on",
+    OBSERVATION_READ_CUTOVER_MODE: "on",
+  } as never;
+  const call = (user: string | null, pathname: string, init: { method?: string; form?: Record<string, string>; multipart?: FormData } = {}) =>
+    worker.fetch(new Request(`${REPLACE_ORIGIN}${pathname}`, {
+      method: init.method ?? (init.form || init.multipart ? "POST" : "GET"),
+      headers: {
+        ...(user ? { cookie: cookies.get(user)! } : {}),
+        origin: REPLACE_ORIGIN,
+        ...(init.form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+      },
+      body: init.form ? new URLSearchParams(init.form) : init.multipart ?? undefined,
+    }), env);
+  return { obs, call, bucket };
+}
+
+function seedReplacePhoto(obs: DatabaseSync, input: { assetId: string; linkId: string; owner?: string; position: number }): void {
+  obs.prepare(
+    "INSERT INTO asset_ledger (asset_id, draft_id, observation_id, owner_user_id, object_key, sha256, mime, bytes, processing_state, created_at) VALUES (?, 'draft-replace', ?, ?, ?, 'sha-old', 'image/jpeg', 10, 'uploaded', '2026-11-20T00:00:00Z')"
+  ).run(input.assetId, REPLACE_RECORD, input.owner ?? "owner-1", `original/${input.assetId}.jpg`);
+  obs.prepare(
+    "INSERT INTO record_observation_media (link_id, observation_id, media_source_runtime, media_id, role, locator_kind, locator_json, origin, active, source_key) VALUES (?, ?, 'cloudflare_d1', ?, 'primary_evidence', 'full', '{}', 'owner', 1, ?)"
+  ).run(input.linkId, REPLACE_ORGANISM, input.assetId, `seed:${input.assetId}`);
+  obs.prepare("INSERT INTO record_media_order (record_runtime, record_id, asset_id, position) VALUES ('cloudflare_d1', ?, ?, ?)").run(REPLACE_RECORD, input.assetId, input.position);
+}
+
+function replaceMediaForm(mediaId: string, bytes: Uint8Array<ArrayBuffer>, type: string, filename: string): FormData {
+  const form = new FormData();
+  form.set("action", "replace_media");
+  form.set("media_id", mediaId);
+  form.set("operation_id", "replace-media-op-0001");
+  form.set("photo", new File([bytes], filename, { type }));
+  return form;
+}
+
+const activeReplaceLinks = (obs: DatabaseSync): Array<{ media_id: string }> =>
+  obs.prepare("SELECT media_id FROM record_observation_media WHERE observation_id = ? AND active = 1 ORDER BY media_id").all(REPLACE_ORGANISM) as unknown as Array<{ media_id: string }>;
+
+test("replace_media rejects non-owners and another user's asset while keeping the linked photo", async () => {
+  const { obs, call } = await setupReplaceMedia();
+  seedReplacePhoto(obs, { assetId: "asset-own", linkId: "11111111-1111-4111-8111-111111111111", position: 0 });
+  seedReplacePhoto(obs, { assetId: "asset-other", linkId: "22222222-2222-4222-8222-222222222222", owner: "user-a", position: 1 });
+  const before = activeReplaceLinks(obs);
+  const asOtherUser = await call("user-a", `/api/v1/records/${REPLACE_RECORD}/observation-actions`, { multipart: replaceMediaForm("asset-own", REPLACE_JPEG, "image/jpeg", "photo.jpg") });
+  assert.equal(asOtherUser.status, 403);
+  assert.deepEqual(activeReplaceLinks(obs), before);
+  const anotherOwnersAsset = await call("owner-1", `/api/v1/records/${REPLACE_RECORD}/observation-actions`, { multipart: replaceMediaForm("asset-other", REPLACE_JPEG, "image/jpeg", "photo.jpg") });
+  assert.equal(anotherOwnersAsset.status, 400);
+  assert.deepEqual(activeReplaceLinks(obs), before);
+});
+
+test("replace_media keeps the original photo linked when the new file is rejected", async () => {
+  const { obs, call } = await setupReplaceMedia();
+  seedReplacePhoto(obs, { assetId: "asset-own", linkId: "11111111-1111-4111-8111-111111111111", position: 0 });
+  const before = activeReplaceLinks(obs);
+  const oversized = await call("owner-1", `/api/v1/records/${REPLACE_RECORD}/observation-actions`, { multipart: replaceMediaForm("asset-own", new Uint8Array(OBSERVATION_PHOTO_MAX_BYTES + 1), "image/jpeg", "photo.jpg") });
+  assert.equal(oversized.status, 413);
+  assert.deepEqual(activeReplaceLinks(obs), before);
+  const notAnImage = await call("owner-1", `/api/v1/records/${REPLACE_RECORD}/observation-actions`, { multipart: replaceMediaForm("asset-own", new TextEncoder().encode("not an image"), "text/plain", "notes.txt") });
+  assert.equal(notAnImage.status, 415);
+  assert.deepEqual(activeReplaceLinks(obs), before);
+  assert.equal(Number((obs.prepare("SELECT COUNT(*) AS c FROM asset_ledger WHERE observation_id = ?").get(REPLACE_RECORD) as { c: number }).c), 1);
+});
+
+test("replace_media moves the record link and media order to the new photo", async () => {
+  const { obs, call } = await setupReplaceMedia();
+  seedReplacePhoto(obs, { assetId: "asset-own", linkId: "11111111-1111-4111-8111-111111111111", position: 0 });
+  const response = await call("owner-1", `/api/v1/records/${REPLACE_RECORD}/observation-actions`, { multipart: replaceMediaForm("asset-own", REPLACE_JPEG, "image/jpeg", "new-photo.jpg") });
+  assert.equal(response.status, 303, await response.clone().text());
+  const active = activeReplaceLinks(obs);
+  assert.equal(active.length, 1);
+  assert.notEqual(active[0]!.media_id, "asset-own");
+  const link = obs.prepare("SELECT origin FROM record_observation_media WHERE observation_id = ? AND media_id = ? AND active = 1").get(REPLACE_ORGANISM, active[0]!.media_id) as { origin: string };
+  assert.equal(link.origin, "owner");
+  const created = obs.prepare("SELECT mime, processing_state FROM asset_ledger WHERE asset_id = ?").get(active[0]!.media_id) as { mime: string; processing_state: string };
+  assert.equal(created.mime, "image/jpeg");
+  assert.equal(created.processing_state, "uploaded");
+  const old = obs.prepare("SELECT processing_state FROM asset_ledger WHERE asset_id = 'asset-own'").get() as { processing_state: string };
+  assert.equal(old.processing_state, "replaced");
+  const order = (obs.prepare("SELECT asset_id, position FROM record_media_order WHERE record_id = ?").all(REPLACE_RECORD) as unknown as Array<{ asset_id: string; position: number }>)
+    .map((row) => ({ asset_id: row.asset_id, position: row.position }));
+  assert.deepEqual(order, [{ asset_id: active[0]!.media_id, position: 0 }]);
+});
