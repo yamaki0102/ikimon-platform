@@ -30,6 +30,9 @@ export const JOB_DETAIL_CSS = `
 .jbd-smeta{margin:2px 0 0;font-size:13.5px;color:#55615A}
 .jbd-slink{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:800;color:#143F2E;text-decoration:underline}
 .jbd-note{margin:16px 0 0;font-size:13.5px;color:#55615A}
+.jbd-sum{margin:16px 0 0}
+.jbd-sum h2{font-size:15px;margin:0 0 4px;color:#17211B}
+.jbd-sum p{font-size:14.5px;line-height:1.75;color:#17211B;margin:0;white-space:pre-wrap}
 .jbd-inq{margin:8px 0 0;font-size:14.5px;line-height:1.7;color:#17211B}
 .jbd-line{margin:14px 0 0;font-size:13px;color:#55615A}
 `;
@@ -92,6 +95,7 @@ export function renderExtJobDetailPage(options: {
     ${d.organizer_name ? `<p class="jbd-org" data-jbd-org="1">${nb(d.organizer_name)}</p>` : ""}
     ${options.saveHtml ? `<div class="jbd-save">${options.saveHtml}</div>` : ""}
     ${facts.length ? `<div class="jbd-facts">${facts.join("")}</div>` : ""}
+    ${d.summary_short ? `<section class="jbd-sum"><h2>${tr(L, "業務内容", "Duties")}</h2><p>${esc(d.summary_short)}</p></section>` : ""}
     ${diff}
     <a class="jbd-btn-main" data-jbd-primary="1" href="${esc(primary.url)}" target="_blank" rel="noopener nofollow">${tr(L, "出典元へ", "Go to the source")}</a>
     ${sources}

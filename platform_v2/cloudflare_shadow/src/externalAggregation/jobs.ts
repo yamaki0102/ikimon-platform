@@ -293,6 +293,7 @@ export type ExtJobDetail = {
   pay_text: string | null;
   work_hours: string | null;
   deadline_at: string | null;
+  summary_short: string | null;
   sources: JobSourceRef[];
 };
 
@@ -307,13 +308,14 @@ type DetailRow = {
   ward_name: string | null;
   city_name: string | null;
   organizer_name: string | null;
+  summary_short: string | null;
 };
 
 export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date()): Promise<ExtJobDetail | null> {
   if (!/^xj_[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
   try {
     const row = await db.prepare(
-      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -336,6 +338,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
       city_name: row.city_name?.trim() || null,
       employment_type: row.employment_type?.trim() || null,
       pay_text: row.pay_text?.trim() || null,
+      summary_short: row.summary_short?.trim() || null,
       work_hours: valid.find((s) => s.work_hours)?.work_hours ?? null,
       deadline_at: row.deadline_at?.trim() || null,
       sources: valid,
