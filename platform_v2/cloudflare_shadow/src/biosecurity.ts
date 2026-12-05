@@ -5,6 +5,7 @@ import { BIOSECURITY_PROFILES, availableBiosecurityProfiles, biosecurityProfile 
 import { MUNICIPALITIES, MUNICIPALITY_DIRECTORY_VERSION, findMunicipality, matchMunicipalityEmail } from "../../src/services/municipalityDirectory";
 import { renderBiosecurityPage } from "../../src/ui/biosecurity";
 import { officialMailboxDomain, resolveOfficialMailboxDomain } from "./municipalDomainEvidence";
+import { PLACE_MEMBERSHIP_DERIVATION_SOURCE } from "./placeMembershipDerivation";
 import { parseBiosecurityCaptureMetadata, legacyBiosecurityCaptureMetadata, type BiosecurityCaptureMetadata } from "./biosecurityCaptureContext";
 import { ENVIRONMENT_RECORD_FIELDS, mergeAutoEnvironmentRecordValues, mergeUserEnvironmentRecordValues, normalizeEnvironmentRecordValue } from "../../src/services/environmentRecord";
 import { BIOSECURITY_PHOTO_HINT_MODEL, BIOSECURITY_PHOTO_HINT_VERSION, BIOSECURITY_PHOTO_HINT_MAX_INPUT_TOKENS, generateBiosecurityPhotoHints } from "./biosecurityPhotoHints";
@@ -42,6 +43,7 @@ function fail(status: number, code: string): never { throw new BiosecurityError(
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8", ...PRIVATE_HEADERS, ...headers } });
 const nowIso = () => new Date().toISOString();
 const future = (milliseconds: number) => new Date(Date.now() + milliseconds).toISOString();
+const PUBLIC_MAP_SNAPSHOT_POLICY_JSON = '{"minCellRecords":3,"sensitiveMinCellMeters":5000,"municipalityMinCellMeters":20000,"bboxScope":"fixed_public_cell_cover","policy":"k_anonymous_cell_aggregate","exposesSuppressedCounts":false}';
 const statement = (db: DiscoveryDatabase, sql: string, ...values: Value[]) => db.prepare(sql).bind(...values);
 const changed = (result: unknown): boolean => Number((result as { meta?: { changes?: unknown } })?.meta?.changes) === 1;
 const pageOffset = (url: URL) => Math.min(10000, Math.max(0, Math.floor(Number(url.searchParams.get("offset")) || 0)));
@@ -637,7 +639,12 @@ export class BiosecurityStore {
       await this.db.batch([
         statement(this.db,`DELETE FROM biosecurity_photo_hint_attempts WHERE record_id = ? AND ${owns}`,id,id,lease),
         statement(this.db,`DELETE FROM asset_ledger WHERE draft_id = ? AND ${owns}`,row.draft_id,id,lease),
-        ...(draftOnly ? [] : [statement(this.db,`DELETE FROM observations WHERE observation_id = ? AND owner_user_id = ? AND ${owns}`,id,"guest:"+row.owner_hash,id,lease)]),
+        ...(draftOnly ? [] : [statement(this.db,`DELETE FROM observations WHERE observation_id = ? AND owner_user_id = ? AND ${owns}`,id,"guest:"+row.owner_hash,id,lease),
+          statement(this.db,`DELETE FROM readmodel_public_observations WHERE observation_id = ? AND ${owns}`,id,id,lease),
+          statement(this.db,`DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id = 'occ:' || ? || ':0' AND ${owns}`,id,id,lease),
+          statement(this.db,`UPDATE record_place_memberships SET removed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE record_id = ? AND derivation_source = '${PLACE_MEMBERSHIP_DERIVATION_SOURCE}' AND membership_state = 'candidate' AND reviewed_state NOT IN ('approved', 'rejected') AND removed_at IS NULL AND ${owns}`,id,id,lease),
+          statement(this.db,`INSERT INTO public_map_snapshot_meta (snapshot_key,generated_at,source_sample_size,public_record_count,refreshed_by,policy_json) SELECT 'public-map:v1:global',CURRENT_TIMESTAMP,(SELECT COUNT(*) FROM readmodel_public_observations),(SELECT COUNT(*) FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global'),'biosecurity_delete',? WHERE ${owns} ON CONFLICT(snapshot_key) DO UPDATE SET generated_at = excluded.generated_at,source_sample_size = excluded.source_sample_size,public_record_count = excluded.public_record_count,refreshed_by = excluded.refreshed_by,policy_json = excluded.policy_json`,PUBLIC_MAP_SNAPSHOT_POLICY_JSON,id,lease),
+        ]),
         statement(this.db,`DELETE FROM draft_observations WHERE draft_id = ? AND owner_user_id = ? AND ${owns}`,row.draft_id,"guest:"+row.owner_hash,id,lease),
         statement(this.db,`UPDATE biosecurity_usage SET bytes = MAX(0,bytes - COALESCE((SELECT reserved_bytes FROM biosecurity_record_contexts WHERE record_id = ?),0)),count = MAX(0,count - 1) WHERE scope = 'storage' AND ${owns}`,id,id,lease),
         statement(this.db,"UPDATE biosecurity_record_contexts SET persistence = 'deleted',spot_label = NULL,municipality_code = NULL,capture_details_json = NULL,private_note = NULL,environment_json = NULL,reserved_bytes = 0,lease_token = NULL,lease_until = NULL,deleted_at = ? WHERE record_id = ? AND lease_token = ? AND persistence = 'deleting'",now,id,lease),

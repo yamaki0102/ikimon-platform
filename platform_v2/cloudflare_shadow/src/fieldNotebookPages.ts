@@ -41,6 +41,9 @@ const NOTEBOOK_CSS = `
 .nb{max-width:720px;margin:0 auto;padding:0 16px 48px;display:grid;gap:16px;color:#17211B}
 .nb-meta{margin:0;color:#55615A;font-size:.9375rem;line-height:1.6}
 .nb-list{margin:0;padding:0;list-style:none;display:grid;gap:14px}
+.nb-period{display:grid;gap:12px;margin-top:22px}
+.nb-period:first-child{margin-top:0}
+.nb-period-title{margin:0;font-size:17px;font-weight:800;color:#17211b}
 .nb-card{padding:16px 18px;border:1px solid #dde2dc;border-radius:16px;background:#fff;display:grid;gap:10px}
 .nb-prov-card{background:#F7F7F3}
 .nb-card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
@@ -283,6 +286,34 @@ function renderClientFaceBlurHelper(): string {
   }`;
 }
 
+function notebookPeriodKey(entry: Pick<FieldNotebookEntryView, "observedDate" | "datePrecision">, forceYear = false): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.observedDate);
+  if (!m || m[1] === undefined || m[2] === undefined) return entry.observedDate;
+  return forceYear || entry.datePrecision === "year" ? m[1] : `${m[1]}-${m[2]}`;
+}
+
+function notebookPeriodLabel(entry: Pick<FieldNotebookEntryView, "observedDate" | "datePrecision"> | undefined, en: boolean, forceYear = false): string {
+  if (!entry) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.observedDate);
+  if (!m) return entry.observedDate;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const yearOnly = forceYear || entry.datePrecision === "year";
+  if (en) return yearOnly ? String(year) : `${year}-${String(month).padStart(2, "0")}`;
+  return yearOnly ? `${year}年` : `${year}年${month}月`;
+}
+
+function groupNotebookEntriesByPeriod<T extends Pick<FieldNotebookEntryView, "observedDate" | "datePrecision">>(entries: readonly T[], forceYear = false): Array<{ key: string; items: T[] }> {
+  const groups: Array<{ key: string; items: T[] }> = [];
+  for (const entry of entries) {
+    const key = notebookPeriodKey(entry, forceYear);
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.items.push(entry);
+    else groups.push({ key, items: [entry] });
+  }
+  return groups;
+}
+
 function formatObservedDateLabel(entry: Pick<FieldNotebookEntryView, "observedDate" | "datePrecision">, en: boolean): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(entry.observedDate);
   if (!m) return entry.observedDate;
@@ -348,42 +379,44 @@ export async function handleEventFieldNotebooksPage(
     ? `<div class="nb-actions"><a class="ze-btn" data-notebook-add-link="1" href="${escapeHtml(`${prefix}/events/${encEvent}/notebooks/new`)}">${t("この日の野帳を足す", "Add a field notebook")}</a></div>`
     : "";
 
+  const renderEntryCard = (entry: FieldNotebookEntryView): string => {
+    const detailHref = `${prefix}/notebooks/${encodeURIComponent(entry.entryId)}`;
+    const badge = stateBadge(entry, en);
+    const speciesHtml = entry.speciesList.length > 0
+      ? `<ul class="nb-species" data-notebook-species="1">${entry.speciesList
+          .map((sp) => `<li>${escapeHtml(sp)}</li>`)
+          .join("")}</ul>`
+      : "";
+    const bodySnippet = entry.bodyText.length > 240 ? `${entry.bodyText.slice(0, 240)}…` : entry.bodyText;
+    const bodyHtml = bodySnippet
+      ? `<p class="nb-body" data-notebook-body="1">${escapeHtml(bodySnippet)}</p>`
+      : "";
+    const publicPages = (entry.pages ?? []).filter((p) => p.publiclyDeliverable);
+    const thumbsHtml = publicPages.length > 0
+      ? `<div class="nb-thumbs" data-notebook-thumbnails="1">${publicPages
+          .map(
+            (p, idx) =>
+              `<a class="nb-thumb" data-notebook-thumb-page="${escapeHtml(p.pageAssetId)}" href="${escapeHtml(detailHref)}"><img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(en ? `${entry.notebookTitle} scan ${idx + 1}` : `${entry.notebookTitle} スキャン画像 ${idx + 1}`)}" loading="lazy"></a>`
+          )
+          .join("")}</div>`
+      : "";
+    return `<li><article class="nb-card" data-notebook-entry="${escapeHtml(entry.entryId)}">
+      <div class="nb-card-head">
+        <h3><a data-notebook-detail-link="1" href="${escapeHtml(detailHref)}">${escapeHtml(entry.notebookTitle)}</a></h3>
+        ${badge}
+      </div>
+      <p class="nb-prov" data-notebook-provenance="1">${escapeHtml(entry.provenanceLine)}</p>
+      ${speciesHtml}
+      ${thumbsHtml}
+      ${bodyHtml}
+      <div class="nb-actions"><a class="nb-link" href="${escapeHtml(detailHref)}">${t("詳しく見る", "View details")}</a></div>
+    </article></li>`;
+  };
+
   const listHtml = entries.length > 0
-    ? `<ul class="nb-list" data-notebook-list="1">${entries
-        .map((entry) => {
-          const detailHref = `${prefix}/notebooks/${encodeURIComponent(entry.entryId)}`;
-          const badge = stateBadge(entry, en);
-          const speciesHtml = entry.speciesList.length > 0
-            ? `<ul class="nb-species" data-notebook-species="1">${entry.speciesList
-                .map((sp) => `<li>${escapeHtml(sp)}</li>`)
-                .join("")}</ul>`
-            : "";
-          const bodySnippet = entry.bodyText.length > 240 ? `${entry.bodyText.slice(0, 240)}…` : entry.bodyText;
-          const bodyHtml = bodySnippet
-            ? `<p class="nb-body" data-notebook-body="1">${escapeHtml(bodySnippet)}</p>`
-            : "";
-          const publicPages = (entry.pages ?? []).filter((p) => p.publiclyDeliverable);
-          const thumbsHtml = publicPages.length > 0
-            ? `<div class="nb-thumbs" data-notebook-thumbnails="1">${publicPages
-                .map(
-                  (p, idx) =>
-                    `<a class="nb-thumb" data-notebook-thumb-page="${escapeHtml(p.pageAssetId)}" href="${escapeHtml(detailHref)}"><img src="${escapeHtml(p.imageUrl)}" alt="${escapeHtml(en ? `${entry.notebookTitle} scan ${idx + 1}` : `${entry.notebookTitle} スキャン画像 ${idx + 1}`)}" loading="lazy"></a>`
-                )
-                .join("")}</div>`
-            : "";
-          return `<li><article class="nb-card" data-notebook-entry="${escapeHtml(entry.entryId)}">
-            <div class="nb-card-head">
-              <h3><a data-notebook-detail-link="1" href="${escapeHtml(detailHref)}">${escapeHtml(entry.notebookTitle)}</a></h3>
-              ${badge}
-            </div>
-            <p class="nb-prov" data-notebook-provenance="1">${escapeHtml(entry.provenanceLine)}</p>
-            ${speciesHtml}
-            ${thumbsHtml}
-            ${bodyHtml}
-            <div class="nb-actions"><a class="nb-link" href="${escapeHtml(detailHref)}">${t("詳しく見る", "View details")}</a></div>
-          </article></li>`;
-        })
-        .join("")}</ul>`
+    ? `<div data-notebook-list="1">${groupNotebookEntriesByPeriod(entries)
+        .map((group) => `<section class="nb-period" data-notebook-period="${escapeHtml(group.key)}"><h3 class="nb-period-title">${escapeHtml(notebookPeriodLabel(group.items[0], en))}</h3><ul class="nb-list">${group.items.map(renderEntryCard).join("")}</ul></section>`)
+        .join("")}</div>`
     : `<p class="ze-empty" data-notebook-empty="1">${t("この日の野帳記録はまだありません。", "No field notebook records for this day yet.")}</p>`;
 
   const bodyHtml = `<div class="ze nb" data-notebook-view="event-list">
@@ -1404,17 +1437,21 @@ export function renderPlaceFieldNotebookTimelineHtml(entries: readonly FieldNote
     <style>
       .pnb-timeline{margin-top:24px;padding:18px;border:1px solid #d7dfd8;border-radius:16px;background:#fff;display:grid;gap:14px}
       .pnb-timeline h2{margin:0;font-size:1.2rem}
+      .pnb-year{display:grid;gap:8px}
+      .pnb-year-title{margin:2px 0 0;font-size:1rem;color:#17211b}
       .pnb-item{display:grid;gap:6px;padding:12px;border-radius:12px;background:#f7faf7;border:1px solid #e1e9e2;color:inherit;text-decoration:none}
     </style>
     <h2 id="pnb-heading">${escapeHtml(heading)}</h2>
-    ${entries
-      .map(
-        (entry) => `<a class="pnb-item" data-place-notebook-entry="${escapeHtml(entry.entryId)}" href="${escapeHtml(`${prefix}/notebooks/${encodeURIComponent(entry.entryId)}`)}">
+    ${groupNotebookEntriesByPeriod(entries, true)
+      .map((group) => `<section class="pnb-year" data-notebook-period="${escapeHtml(group.key)}"><h3 class="pnb-year-title">${escapeHtml(notebookPeriodLabel(group.items[0], en, true))}</h3>${group.items
+        .map(
+          (entry) => `<a class="pnb-item" data-place-notebook-entry="${escapeHtml(entry.entryId)}" href="${escapeHtml(`${prefix}/notebooks/${encodeURIComponent(entry.entryId)}`)}">
         <strong>${escapeHtml(formatObservedDateLabel(entry, en))} · ${escapeHtml(entry.notebookTitle)}</strong>
         <small data-notebook-provenance="1">${escapeHtml(entry.provenanceLine)}</small>
         ${entry.speciesList.length > 0 ? `<div>${escapeHtml(en ? `Species: ${entry.speciesList.join(", ")}` : `生きもの: ${entry.speciesList.join("、")}`)}</div>` : ""}
       </a>`
-      )
+        )
+        .join("")}</section>`)
       .join("")}
   </section>`;
 }
