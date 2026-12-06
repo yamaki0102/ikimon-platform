@@ -4,10 +4,17 @@ import {
   extractShizuokaPhoKodomoDoctorJobs,
   extractShizuokaPhoKokoroDoctorJobs,
   extractShizuokaPhoKodomoFellow2027Jobs,
+  extractShizuokaPhoSogoFixedTermJobs,
+  extractShizuokaPhoKodomoFixedTermJobs,
+  extractShizuokaPhoKokoroFixedTermJobs,
   PHO_SOURCE_ADAPTERS,
   PHO_KODOMO_DOCTOR_URL,
   PHO_KOKORO_DOCTOR_URL,
   PHO_KODOMO_FELLOW_2027_URL,
+  PHO_SOGO_FIXED_TERM_URL,
+  PHO_KODOMO_FIXED_TERM_URL,
+  PHO_KODOMO_NURSING_FIXED_TERM_URL,
+  PHO_KOKORO_FIXED_TERM_URL,
 } from "./extractPrefecturalOrgJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
@@ -252,11 +259,193 @@ test("J12-03 reads a month-day deadline against the JST year of fetchedAt", asyn
   assert.equal(facts[0]!.apply_deadline, "2026-12-11");
 });
 
+const block = (id: string, heading: string, rows: Array<[string, string]>, extra = ""): string =>
+  `<h2 id="${id}">${heading}</h2>${table(rows)}${extra}`;
+
+const pdfLink = (label: string): string =>
+  `<div class="file-download-area"><ul class="download"><li class="pdf"><a href="https://www.shizuoka-pho.jp/media/1.pdf" target="_blank">${label}</a></li></ul></div>`;
+
+const SOGO_HTML = page(
+  block("7126f738", "医療技術者", [
+    ["募集職種", "薬剤師、薬剤師（パート）、診療放射線技師、診療放射線技師（産育休代替）、臨床工学技士（産育休代替）、臨床検査技師（産育休代替）、言語聴覚士（産育休等代替）、医療ソーシャルワーカー（産育休代替）"],
+    ["雇用期間", "採用日～令和9年3月31日（更新の可能性あり）"],
+    ["給与", "募集職種、職歴年数等による"],
+  ]) + block("2c814fe6", "事務職員", [
+    ["募集職種", "一般事務<br />医師事務作業補助、入院会計"],
+    ["給与", "時給1,159円～1,396円<br />※職歴年数等による"],
+  ], pdfLink("【有期】一般事務職員（医師事務作業補助者）") + pdfLink("【有期】一般事務職員（入院会計）") + pdfLink("【有期】一般事務職員（障害者雇用）")) +
+  block("badd242c", "ナースエイド", [
+    ["給与", "時給1,127円～1,385円（経験年数等による）"],
+  ]) + block("ce0ee28c", "ナースエイド（短時間勤務）", [
+    ["給与", "時給1,127円～1,385円（経験年数等による）"],
+  ]) + block("7e36b8af", "医療技術助手", [
+    ["給与", "時給1,127円～1,385円<br />※職歴年数等による"],
+  ]) + block("976972eb", "給食業務職員", [
+    ["募集職種", "調理補助"],
+    ["給与", "勤務時間によって異なります。<br />詳細はPDFを御確認ください。"],
+  ]),
+);
+
+const SOGO_TITLES = [
+  "薬剤師",
+  "薬剤師（パート）",
+  "診療放射線技師",
+  "診療放射線技師（産育休代替）",
+  "臨床工学技士（産育休代替）",
+  "臨床検査技師（産育休代替）",
+  "言語聴覚士（産育休等代替）",
+  "医療ソーシャルワーカー（産育休代替）",
+  "医師事務作業補助",
+  "入院会計",
+  "一般事務職員（障害者雇用）",
+  "ナースエイド",
+  "ナースエイド（短時間勤務）",
+  "医療技術助手",
+  "給食業務職員（調理補助）",
+];
+
+test("J12-04 extracts the fifteen Sogo fixed-term postings", async () => {
+  const facts = await extractShizuokaPhoSogoFixedTermJobs(SOGO_HTML, "J12-04", T0);
+  assert.equal(facts.length, 15);
+  assert.deepEqual(facts.map(fact => fact.title), SOGO_TITLES);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 15);
+  assert.equal(new Set(facts.map(fact => fact.url)).size, 15);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J12-04");
+    assert.equal(fact.organizer_name, OPERATOR);
+    assert.equal(fact.venue_name, "静岡県立総合病院");
+    assert.equal(fact.venue_address, ADDRESS);
+    assert.equal(fact.employment_type, "有期雇用職員");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(PHO_SOGO_FIXED_TERM_URL), 0);
+  }
+
+  assert.ok(facts.slice(0, 8).every(fact => fact.pay_text === null));
+
+  const clerical = facts.filter(fact => fact.url.indexOf("#2c814fe6") >= 0);
+  assert.equal(clerical.length, 3);
+  for (const fact of clerical) assert.ok(fact.pay_text?.includes("時給1,159円～1,396円"));
+
+  for (const title of ["ナースエイド", "ナースエイド（短時間勤務）", "医療技術助手"]) {
+    assert.ok(facts.find(fact => fact.title === title)?.pay_text?.includes("時給1,127円～1,385円"), title);
+  }
+  assert.equal(facts.find(fact => fact.title === "給食業務職員（調理補助）")?.pay_text, null);
+});
+
+const KODOMO_FIXED_TERM_HTML = page(
+  block("e3abe0ed", "言語聴覚士", [["給与", "時給1,340円 ～ 1,575円（職歴年数等による)"]], "<h3>求人情報（詳細）</h3>") +
+  block("59694794", "心理療法士", [["給与", "時給1,159円～1,396円（職歴年数等による）"]], "<h3>求人情報（詳細）</h3>") +
+  block("9638156e", "医療ソーシャルワーカー", [["給与", "時給1,159円～1,396円（職歴年数等による)"]], "<h3>求人情報（詳細）</h3>") +
+  block("5d8fe495", "薬剤助手", [["給与", "時給 1,127円 ～ 1,385円（職歴年数等による)"]], "<h3>求人情報（詳細）</h3>") +
+  block("f786cb0c", "調理スタッフ(調理補助)", [["給与", "早朝時給 1,357円 ～ 1,586円（職歴年数等による）<br />基本時給 1,157円 ～ 1,385円（職歴年数等による）"]], "<h3>求人情報（詳細）</h3>") +
+  block("8913fbc5", "視能訓練士", [["給与", "時給 1,289円 ～ 1,575円（職歴年数等による)"]], "<h3>求人情報（詳細）</h3>") +
+  block("ec80ec29", "看護師", [["給与", "時給1,000円"]]),
+);
+
+const KODOMO_NURSING_HTML = page(
+  block("8aedeb34", "［有期］看護助手", [["給与", "時給1,157円 ～ 1,385円（職歴年数等による)"]], "<h3>求人情報</h3>"),
+);
+
+const fixedTermFetch: FetchImpl = async (input) => {
+  if (input === PHO_KODOMO_NURSING_FIXED_TERM_URL) {
+    return new Response(KODOMO_NURSING_HTML, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+  }
+  return new Response("not found", { status: 404 });
+};
+
+const KODOMO_FIXED_TERM_TITLES = [
+  "言語聴覚士",
+  "心理療法士",
+  "医療ソーシャルワーカー",
+  "薬剤助手",
+  "調理スタッフ（調理補助）",
+  "視能訓練士",
+  "看護助手",
+];
+
+test("J12-05 extracts the six Kodomo postings and the nursing-department helper posting", async () => {
+  const facts = await extractShizuokaPhoKodomoFixedTermJobs(KODOMO_FIXED_TERM_HTML, "J12-05", T0, fixedTermFetch);
+  assert.equal(facts.length, 7);
+  assert.deepEqual(facts.map(fact => fact.title), KODOMO_FIXED_TERM_TITLES);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 7);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J12-05");
+    assert.equal(fact.organizer_name, OPERATOR);
+    assert.equal(fact.venue_name, KODOMO_VENUE);
+    assert.equal(fact.venue_address, ADDRESS);
+    assert.equal(fact.employment_type, "有期雇用職員");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.fetched_at, T0);
+    assert.ok(fact.pay_text);
+  }
+
+  const kodomoFacts = facts.filter(fact => fact.url.indexOf(PHO_KODOMO_FIXED_TERM_URL) === 0);
+  assert.equal(kodomoFacts.length, 6);
+  assert.ok(facts.find(fact => fact.title === "言語聴覚士")?.pay_text?.includes("1,340"));
+  assert.ok(facts.find(fact => fact.title === "調理スタッフ（調理補助）")?.pay_text?.includes("1,357"));
+
+  const nursing = facts.find(fact => fact.title === "看護助手");
+  assert.equal(nursing?.url, PHO_KODOMO_NURSING_FIXED_TERM_URL);
+  assert.ok(nursing?.pay_text?.includes("1,157"));
+});
+
+test("J12-05 keeps the six Kodomo postings when the nursing page fails", async () => {
+  const noNursing: FetchImpl = async () => new Response("not found", { status: 404 });
+  const facts = await extractShizuokaPhoKodomoFixedTermJobs(KODOMO_FIXED_TERM_HTML, "J12-05", T0, noNursing);
+  assert.equal(facts.length, 6);
+  assert.ok(!facts.some(fact => fact.title === "看護助手"));
+});
+
+const KOKORO_FIXED_TERM_HTML = page(
+  block("5bf07445", "作業療法士", [
+    ["募集人数", "1名"],
+    ["時給", "1,108円～1,270円"],
+  ]) + block("f8cc93ca", "精神科救急ダイヤル電話対応（有期雇用、更新の可能性あり）", [
+    ["募集人数", "1名"],
+    ["時給", "1,108円～1,270円"],
+  ]) + block("ec80ec29", "看護師", [
+    ["募集人数", "1名"],
+  ]),
+);
+
+test("J12-06 extracts the two Kokoro fixed-term postings with their hourly wage", async () => {
+  const facts = await extractShizuokaPhoKokoroFixedTermJobs(KOKORO_FIXED_TERM_HTML, "J12-06", T0);
+  assert.equal(facts.length, 2);
+  assert.deepEqual(facts.map(fact => fact.title), ["作業療法士", "精神科救急ダイヤル電話対応"]);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 2);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J12-06");
+    assert.equal(fact.organizer_name, OPERATOR);
+    assert.equal(fact.venue_name, KOKORO_VENUE);
+    assert.equal(fact.venue_address, ADDRESS);
+    assert.equal(fact.employment_type, "有期雇用職員");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.fetched_at, T0);
+    assert.ok(fact.pay_text?.includes("時給1,108円～1,270円"));
+    assert.equal(fact.url.indexOf(PHO_KOKORO_FIXED_TERM_URL), 0);
+  }
+});
+
 test("registers the J12 adapters", () => {
   const expected: Array<[string, string]> = [
     ["J12-01", PHO_KODOMO_DOCTOR_URL],
     ["J12-02", PHO_KOKORO_DOCTOR_URL],
     ["J12-03", PHO_KODOMO_FELLOW_2027_URL],
+    ["J12-04", PHO_SOGO_FIXED_TERM_URL],
+    ["J12-05", PHO_KODOMO_FIXED_TERM_URL],
+    ["J12-06", PHO_KOKORO_FIXED_TERM_URL],
   ];
   for (const [id, url] of expected) {
     assert.ok(SOURCE_ADAPTERS[id], id);
@@ -267,4 +456,7 @@ test("registers the J12 adapters", () => {
   assert.equal(SOURCE_ADAPTERS["J12-01"]!.extract, extractShizuokaPhoKodomoDoctorJobs);
   assert.equal(SOURCE_ADAPTERS["J12-02"]!.extract, extractShizuokaPhoKokoroDoctorJobs);
   assert.equal(SOURCE_ADAPTERS["J12-03"]!.extract, extractShizuokaPhoKodomoFellow2027Jobs);
+  assert.equal(SOURCE_ADAPTERS["J12-04"]!.extract, extractShizuokaPhoSogoFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-05"]!.extract, extractShizuokaPhoKodomoFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-06"]!.extract, extractShizuokaPhoKokoroFixedTermJobs);
 });

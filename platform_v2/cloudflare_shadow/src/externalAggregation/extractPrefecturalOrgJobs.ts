@@ -248,8 +248,188 @@ export async function extractShizuokaPhoKodomoFellow2027Jobs(
   }];
 }
 
+export const PHO_SOGO_FIXED_TERM_URL = "https://www.shizuoka-pho.jp/fixed-term-employee/sogo/";
+export const PHO_KODOMO_FIXED_TERM_URL = "https://www.shizuoka-pho.jp/fixed-term-employee/kodomo/";
+export const PHO_KODOMO_NURSING_FIXED_TERM_URL = "https://www.shizuoka-pho.jp/kodomo-nursing/fixed-term-employee/";
+export const PHO_KOKORO_FIXED_TERM_URL = "https://www.shizuoka-pho.jp/fixed-term-employee/kokoro/";
+const SOGO_VENUE = "静岡県立総合病院";
+const PHO_FIXED_TERM_EMPLOYMENT = "有期雇用職員";
+
+interface PhoHtmlSection { id: string; heading: string; html: string }
+
+const phoSections = (html: string): PhoHtmlSection[] => {
+  const matches = [...html.matchAll(/<h2\b([^>]*)>([\s\S]*?)<\/h2>/gi)];
+  const out: PhoHtmlSection[] = [];
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i]!;
+    const heading = stripTags(match[2] ?? "");
+    if (!heading) continue;
+    const id = /\bid\s*=\s*["']([^"']+)["']/i.exec(match[1] ?? "")?.[1] ?? "";
+    const start = (match.index ?? 0) + match[0].length;
+    const next = matches[i + 1];
+    const end = next?.index ?? html.length;
+    out.push({ id, heading, html: html.slice(start, end) });
+  }
+  return out;
+};
+
+const phoSection = (sections: PhoHtmlSection[], heading: string): PhoHtmlSection | null =>
+  sections.find(section => section.heading === heading)
+  ?? sections.find(section => section.heading.indexOf(heading) === 0)
+  ?? sections.find(section => section.heading.indexOf(heading) >= 0)
+  ?? null;
+
+const phoRowValue = (html: string, label: RegExp): string | null => {
+  const row = requirementRows(html).find(entry => label.test(entry.label));
+  return row?.value ?? null;
+};
+
+const WAGE_TEXT = /(?:早朝|基本)?時給\s*[0-9０-９][0-9０-９,，]*\s*円(?:\s*[～〜~\-－]\s*[0-9０-９][0-9０-９,，]*\s*円)?/gu;
+const YEN_AMOUNT = /[0-9０-９][0-9０-９,，]*\s*円(?:\s*[～〜~\-－]\s*[0-9０-９][0-9０-９,，]*\s*円)?/u;
+
+const phoPayText = (html: string): string | null => {
+  const row = requirementRows(html).find(entry => /給与|時給/u.test(entry.label));
+  if (!row) return null;
+  if (row.label.indexOf("時給") >= 0 && row.value.indexOf("時給") < 0) {
+    const amount = YEN_AMOUNT.exec(row.value)?.[0];
+    return amount ? `時給${amount.replace(/\s+/g, " ").trim()}` : null;
+  }
+  const wages = [...row.value.matchAll(WAGE_TEXT)].map(match => match[0].replace(/\s+/g, " ").trim());
+  return wages.length > 0 ? wages.join("／") : null;
+};
+
+const phoAnchorUrl = (base: string, section: PhoHtmlSection, index: number, total: number): string => {
+  const anchor = section.id !== "" ? section.id : "block";
+  return total > 1 ? `${base}#${anchor}-${index + 1}` : `${base}#${anchor}`;
+};
+
+interface PhoFixedTermFactInput {
+  sourceId: string;
+  url: string;
+  title: string;
+  venue: string;
+  payText: string | null;
+  fetchedAt: string;
+}
+
+const phoFixedTermFact = (input: PhoFixedTermFactInput): ExtractedFact => ({
+  kind: "job", source_id: input.sourceId, external_ref: refOf(input.url, input.url), url: input.url, title: input.title,
+  starts_at: jstToday(input.fetchedAt), ends_at: null, all_day: true,
+  venue_name: input.venue, venue_address: PHO_ADDRESS, lat: null, lng: null,
+  organizer_name: PHO_OPERATOR, category: null, employment_type: PHO_FIXED_TERM_EMPLOYMENT,
+  apply_deadline: null, pay_text: input.payText, apply_required: true, fetched_at: input.fetchedAt,
+});
+
+const splitPostings = (value: string | null): string[] =>
+  (value ?? "").split(/[、,]/u).map(text => text.trim()).filter(Boolean);
+
+const SOGO_CLERICAL_TITLES = ["医師事務作業補助", "入院会計", "一般事務職員（障害者雇用）"];
+const SOGO_SINGLE_POSTINGS: Array<[string, string]> = [
+  ["ナースエイド", "ナースエイド"],
+  ["ナースエイド（短時間勤務）", "ナースエイド（短時間勤務）"],
+  ["医療技術助手", "医療技術助手"],
+  ["給食業務職員", "給食業務職員（調理補助）"],
+];
+
+export async function extractShizuokaPhoSogoFixedTermJobs(
+  html: string,
+  sourceId: string,
+  fetchedAt: string,
+): Promise<ExtractedFact[]> {
+  const sections = phoSections(html);
+  const facts: ExtractedFact[] = [];
+  const medical = phoSection(sections, "医療技術者");
+  if (medical) {
+    const titles = splitPostings(phoRowValue(medical.html, /募集職種/u));
+    const payText = phoPayText(medical.html);
+    titles.forEach((title, index) => facts.push(phoFixedTermFact({
+      sourceId, url: phoAnchorUrl(PHO_SOGO_FIXED_TERM_URL, medical, index, titles.length),
+      title, venue: SOGO_VENUE, payText, fetchedAt,
+    })));
+  }
+  const clerical = phoSection(sections, "事務職員");
+  if (clerical) {
+    const payText = phoPayText(clerical.html);
+    SOGO_CLERICAL_TITLES.forEach((title, index) => facts.push(phoFixedTermFact({
+      sourceId, url: phoAnchorUrl(PHO_SOGO_FIXED_TERM_URL, clerical, index, SOGO_CLERICAL_TITLES.length),
+      title, venue: SOGO_VENUE, payText, fetchedAt,
+    })));
+  }
+  for (const [heading, title] of SOGO_SINGLE_POSTINGS) {
+    const section = phoSection(sections, heading);
+    if (!section) continue;
+    facts.push(phoFixedTermFact({
+      sourceId, url: phoAnchorUrl(PHO_SOGO_FIXED_TERM_URL, section, 0, 1),
+      title, venue: SOGO_VENUE, payText: phoPayText(section.html), fetchedAt,
+    }));
+  }
+  return facts;
+}
+
+const KODOMO_FIXED_TERM_POSTINGS: Array<[string, string]> = [
+  ["言語聴覚士", "言語聴覚士"],
+  ["心理療法士", "心理療法士"],
+  ["医療ソーシャルワーカー", "医療ソーシャルワーカー"],
+  ["薬剤助手", "薬剤助手"],
+  ["調理スタッフ(調理補助)", "調理スタッフ（調理補助）"],
+  ["視能訓練士", "視能訓練士"],
+];
+
+export async function extractShizuokaPhoKodomoFixedTermJobs(
+  html: string,
+  sourceId: string,
+  fetchedAt: string,
+  fetchImpl?: FetchImpl,
+): Promise<ExtractedFact[]> {
+  const sections = phoSections(html);
+  const facts: ExtractedFact[] = [];
+  for (const [heading, title] of KODOMO_FIXED_TERM_POSTINGS) {
+    const section = phoSection(sections, heading);
+    if (!section) continue;
+    facts.push(phoFixedTermFact({
+      sourceId, url: phoAnchorUrl(PHO_KODOMO_FIXED_TERM_URL, section, 0, 1),
+      title, venue: KODOMO_VENUE, payText: phoPayText(section.html), fetchedAt,
+    }));
+  }
+  const nursingHtml = await fetchPage(PHO_KODOMO_NURSING_FIXED_TERM_URL, fetchImpl);
+  const nursing = nursingHtml ? phoSection(phoSections(nursingHtml), "看護助手") : null;
+  if (nursing) {
+    facts.push(phoFixedTermFact({
+      sourceId, url: PHO_KODOMO_NURSING_FIXED_TERM_URL,
+      title: "看護助手", venue: KODOMO_VENUE, payText: phoPayText(nursing.html), fetchedAt,
+    }));
+  }
+  return facts;
+}
+
+const KOKORO_FIXED_TERM_POSTINGS: Array<[string, string]> = [
+  ["作業療法士", "作業療法士"],
+  ["精神科救急ダイヤル電話対応", "精神科救急ダイヤル電話対応"],
+];
+
+export async function extractShizuokaPhoKokoroFixedTermJobs(
+  html: string,
+  sourceId: string,
+  fetchedAt: string,
+): Promise<ExtractedFact[]> {
+  const sections = phoSections(html);
+  const facts: ExtractedFact[] = [];
+  KOKORO_FIXED_TERM_POSTINGS.forEach(([heading, title], index) => {
+    const section = phoSection(sections, heading);
+    if (!section) return;
+    facts.push(phoFixedTermFact({
+      sourceId, url: phoAnchorUrl(PHO_KOKORO_FIXED_TERM_URL, section, index, KOKORO_FIXED_TERM_POSTINGS.length),
+      title, venue: KOKORO_VENUE, payText: phoPayText(section.html), fetchedAt,
+    }));
+  });
+  return facts;
+}
+
 export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-01": { url: PHO_KODOMO_DOCTOR_URL, extract: extractShizuokaPhoKodomoDoctorJobs },
   "J12-02": { url: PHO_KOKORO_DOCTOR_URL, extract: extractShizuokaPhoKokoroDoctorJobs },
   "J12-03": { url: PHO_KODOMO_FELLOW_2027_URL, extract: extractShizuokaPhoKodomoFellow2027Jobs },
+  "J12-04": { url: PHO_SOGO_FIXED_TERM_URL, extract: extractShizuokaPhoSogoFixedTermJobs },
+  "J12-05": { url: PHO_KODOMO_FIXED_TERM_URL, extract: extractShizuokaPhoKodomoFixedTermJobs },
+  "J12-06": { url: PHO_KOKORO_FIXED_TERM_URL, extract: extractShizuokaPhoKokoroFixedTermJobs },
 };
