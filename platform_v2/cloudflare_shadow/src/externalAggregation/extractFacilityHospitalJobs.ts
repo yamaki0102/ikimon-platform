@@ -941,6 +941,182 @@ export async function extractNishiyamaHospitalJobs(html: string, sourceId: strin
   return facts;
 }
 
+const HRIHA_RECRUIT_URL = "https://www.hriha.jp/recruit/";
+const HRIHA_ROOT_PATH = "/recruit/";
+const HRIHA_ORGANIZER = "社会福祉法人 聖隷福祉事業団";
+const HRIHA_VENUE = "浜松市リハビリテーション病院";
+const HRIHA_ADDRESS = "静岡県浜松市中央区和合北1丁目6番1号";
+const HRIHA_LEAF_GROUPS = ["doctor", "nurse", "staff"];
+const HRIHA_POSTING_KEYS = ["雇用形態", "身分", "採用形態", "待遇", "募集職種", "職種"];
+const HRIHA_DETAIL_KEYS = ["給与", "年収", "待遇", "試験日"];
+const HRIHA_MAX_PAGES = 64;
+
+const hrihaCandidateUrls = (html: string): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(HRIHA_RECRUIT_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(html); match; match = linkRe.exec(html)) {
+    const url = absoluteUrl(decodeEntities(match[1]!), HRIHA_RECRUIT_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    const path = parsed.pathname;
+    if (path.indexOf(HRIHA_ROOT_PATH) !== 0) continue;
+    const parts = path.slice(HRIHA_ROOT_PATH.length).split("/").filter(Boolean);
+    if (parts.length > 0 && parts[parts.length - 1] === "index.html") parts.pop();
+    if (parts.length === 0) continue;
+    if (parts.some(part => part.indexOf(".") >= 0)) continue;
+    const first = parts[0]!;
+    if (first === "volunteer") continue;
+    const isSenior = parts.length === 1 && first.indexOf("senior-resident") === 0;
+    const isGroupLeaf = parts.length >= 2 && HRIHA_LEAF_GROUPS.indexOf(first) >= 0;
+    if (!isSenior && !isGroupLeaf) continue;
+    const leafUrl = `${origin}${HRIHA_ROOT_PATH}${parts.join("/")}/`;
+    if (seen.has(leafUrl)) continue;
+    seen.add(leafUrl);
+    out.push(leafUrl);
+  }
+  return out;
+};
+
+const hrihaMainHtml = (pageHtml: string): string => {
+  const start = pageHtml.indexOf('id="main-contents"');
+  if (start < 0) return pageHtml;
+  const end = pageHtml.indexOf("Main Contents End", start);
+  return pageHtml.slice(start, end > start ? end : undefined);
+};
+
+const hrihaExamClosed = (mainHtml: string): boolean => {
+  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  for (let tableMatch = tableRe.exec(mainHtml); tableMatch; tableMatch = tableRe.exec(mainHtml)) {
+    const rows = [...tableMatch[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+    if (rows.length < 2) continue;
+    const headers = [...rows[0]![1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!).replace(/\s+/gu, ""));
+    const statusCol = headers.indexOf("状況");
+    if (statusCol < 0) continue;
+    const statuses: string[] = [];
+    for (const row of rows.slice(1)) {
+      const cells = [...row[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!).replace(/\s+/gu, ""));
+      if (cells.length > statusCol) statuses.push(cells[statusCol]!);
+    }
+    if (statuses.length > 0 && statuses.every(status => status === "受付終了")) return true;
+  }
+  return false;
+};
+
+const hrihaTableRows = (mainHtml: string): Map<string, string> => {
+  const rows = new Map<string, string>();
+  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  for (let tableMatch = tableRe.exec(mainHtml); tableMatch; tableMatch = tableRe.exec(mainHtml)) {
+    const trMatches = [...tableMatch[1]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+    let valueCol = 1;
+    for (let idx = 0; idx < trMatches.length; idx++) {
+      const cells = [...trMatches[idx]![1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+      if (cells.length < 2 || !cells[0]) continue;
+      const key = cells[0]!.replace(/\s+/gu, "");
+      if (idx === 0 && key === "雇用形態") {
+        const regularIndex = cells.indexOf("正職員");
+        if (regularIndex >= 1) valueCol = regularIndex;
+      }
+      const value = cells[valueCol] ?? cells[1] ?? "";
+      if (!rows.has(key)) rows.set(key, value);
+    }
+  }
+  return rows;
+};
+
+const hrihaHasKey = (rows: Map<string, string>, needles: readonly string[]): boolean => {
+  for (const key of rows.keys()) {
+    for (const needle of needles) {
+      if (key.indexOf(needle) >= 0) return true;
+    }
+  }
+  return false;
+};
+
+const hrihaTitle = (pageHtml: string, url: string): string | null => {
+  const area = /<div\b[^>]*class=["'][^"']*\bh1-area\b[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/i.exec(pageHtml)?.[1] ?? pageHtml;
+  const h1 = textOf(area, /<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (!h1) return null;
+  const sub = textOf(area, /<span\b[^>]*>([\s\S]*?)<\/span>/i);
+  let path = "";
+  try { path = new URL(url).pathname; } catch { path = ""; }
+  if (path.indexOf("/recruit/doctor/") === 0 || sub === "医師募集") {
+    return h1.indexOf("医師") >= 0 ? h1 : `${h1} 医師`;
+  }
+  const cleanedH1 = h1.replace(/募集要項|募集/gu, "").trim();
+  if (cleanedH1 === "新卒" && sub) {
+    const cleanedSub = sub.replace(/採用情報|募集/gu, "").trim();
+    if (cleanedSub) return `${cleanedSub}（新卒）`;
+  }
+  return cleanedH1 || h1;
+};
+
+const hrihaEmployment = (rows: Map<string, string>, url: string): string | null => {
+  const source = rows.get("雇用形態") ?? rows.get("採用形態") ?? rows.get("身分") ?? rows.get("待遇") ?? null;
+  if (!source) return null;
+  if (source.indexOf("正職員") >= 0) return "正職員";
+  const found = employmentFrom(source);
+  if (!found) return null;
+  let path = "";
+  try { path = new URL(url).pathname; } catch { path = ""; }
+  if (path.indexOf("/recruit/doctor/") === 0 && found === "常勤") return "正職員";
+  return found;
+};
+
+const hrihaPayText = (rows: Map<string, string>): string | null => {
+  const raw = rows.get("給与") ?? rows.get("待遇") ?? null;
+  if (!raw) return null;
+  const ascii = toAsciiDigits(raw);
+  const annual = /年\s*収\s*[：:]?\s*([0-9][0-9,]*)\s*円(?:\s*([～〜~]))?/u.exec(ascii);
+  if (annual?.[1]) return `年収${annual[1]}円${annual[2] ? "〜" : ""}`;
+  const monthly = /月\s*給\s*(約)?\s*([0-9][0-9,]*)\s*円(?:\s*([～〜~]))?/u.exec(ascii);
+  if (monthly?.[2]) return `月給 ${monthly[1] ?? ""}${monthly[2]}円${monthly[3] ? "〜" : ""}`;
+  const baseRange = /基本給\s*[：:]?\s*([0-9][0-9,]*)(円)?\s*[～〜~]\s*([0-9][0-9,]*)\s*円/u.exec(ascii);
+  if (baseRange?.[1] && baseRange?.[3]) return `基本給 ${baseRange[1]}${baseRange[2] ?? ""}〜${baseRange[3]}円`;
+  const baseSingle = /基本給\s*[：:]?\s*([0-9][0-9,]*)\s*円(?:\s*([～〜~]))?/u.exec(ascii);
+  if (baseSingle?.[1]) return `基本給 ${baseSingle[1]}円${baseSingle[2] ? "〜" : ""}`;
+  return null;
+};
+
+export async function extractHamamatsuRehabHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const queue = hrihaCandidateUrls(html);
+  const queued = new Set<string>(queue);
+  for (let index = 0; index < queue.length && index < HRIHA_MAX_PAGES; index++) {
+    const leafUrl = queue[index]!;
+    const pageHtml = await fetchProfessionPage(leafUrl, fetchImpl);
+    if (!pageHtml) continue;
+    for (const nextUrl of hrihaCandidateUrls(pageHtml)) {
+      if (queued.has(nextUrl)) continue;
+      queued.add(nextUrl);
+      queue.push(nextUrl);
+    }
+    const mainHtml = hrihaMainHtml(pageHtml);
+    if (hrihaExamClosed(mainHtml)) continue;
+    const rows = hrihaTableRows(mainHtml);
+    if (!hrihaHasKey(rows, HRIHA_POSTING_KEYS) || !hrihaHasKey(rows, HRIHA_DETAIL_KEYS)) continue;
+    const title = hrihaTitle(pageHtml, leafUrl);
+    if (!title) continue;
+    const externalRef = refOf(leafUrl, HRIHA_RECRUIT_URL);
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: leafUrl, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: HRIHA_VENUE, venue_address: HRIHA_ADDRESS, lat: null, lng: null,
+      organizer_name: HRIHA_ORGANIZER, category: null,
+      employment_type: hrihaEmployment(rows, leafUrl),
+      apply_deadline: null,
+      pay_text: hrihaPayText(rows),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -950,4 +1126,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-06": { url: HAMAMATSU_RED_CROSS_URL, extract: extractHamamatsuRedCrossHospitalJobs },
   "J11-07": { url: JUZEN_RECRUIT_URL, extract: extractJuzenMemorialHospitalJobs },
   "J11-08": { url: NISHIYAMA_JOB_URL, extract: extractNishiyamaHospitalJobs },
+  "J11-09": { url: HRIHA_RECRUIT_URL, extract: extractHamamatsuRehabHospitalJobs },
 };
