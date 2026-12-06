@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { readFileSync } from "node:fs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1095,4 +1096,173 @@ test("registers the J11-05 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-05"]);
   assert.equal(SOURCE_ADAPTERS["J11-05"]!.url, MJ);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-05"]!.extract, extractSeireiMikataharaHospitalJobs);
+});
+
+const hamamatsuRedCrossFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/jrc-${name}`, import.meta.url), "utf8");
+
+const HR = "http://recruit.hamamatsu.jrc.or.jp/";
+const HR_DOCTOR_HUB = `${HR}doctor/`;
+const HR_NURSE_HUB = `${HR}nurse/`;
+const HR_DOCTOR_LEAF = `${HR_DOCTOR_HUB}standing-doctor/index.html`;
+const HR_NS01_LEAF = `${HR_NURSE_HUB}ns01/index.html`;
+const HR_NS_PART_LEAF = `${HR_NURSE_HUB}recruit-ns_job2023-part/index.html`;
+const HR_NS2025_LEAF = `${HR_NURSE_HUB}recruit-ns_job2025/index.html`;
+const HR_PHARM2024_LEAF = `${HR_NURSE_HUB}pharmacist-2024/index.html`;
+const HR_PHARM2025_LEAF = `${HR_NURSE_HUB}pharmacist-2025/index.html`;
+const HR_OT_LEAF = `${HR_NURSE_HUB}rra-64292-58495/index.html`;
+const HR_ST_LEAF = `${HR_NURSE_HUB}rra-64292-58495-95277/index.html`;
+const HR_CAREERNS_INFO = `${HR_NURSE_HUB}careerns/index.html`;
+const HR_FAQ_INFO = `${HR_NURSE_HUB}nurse-faq/index.html`;
+const HR_INTERNSHIP_INFO = `${HR_NURSE_HUB}nurse-internship2024/index.html`;
+const HR_KENGAKUKAI_INFO = `${HR_NURSE_HUB}nurse-kengakukai/index.html`;
+const HR_SYOUGAKUKIN_INFO = `${HR_NURSE_HUB}recruit-syougakukin/index.html`;
+
+const HR_PAGES: Record<string, string> = {
+  [HR_DOCTOR_HUB]: hamamatsuRedCrossFixture("hub-doctor.html"),
+  [HR_NURSE_HUB]: hamamatsuRedCrossFixture("hub-nurse.html"),
+  [HR_DOCTOR_LEAF]: hamamatsuRedCrossFixture("leaf-doctor.html"),
+  [HR_NS01_LEAF]: hamamatsuRedCrossFixture("leaf-ns01.html"),
+  [HR_NS_PART_LEAF]: hamamatsuRedCrossFixture("leaf-ns-part.html"),
+  [HR_NS2025_LEAF]: hamamatsuRedCrossFixture("leaf-ns2025.html"),
+  [HR_PHARM2024_LEAF]: hamamatsuRedCrossFixture("leaf-pharm2024.html"),
+  [HR_PHARM2025_LEAF]: hamamatsuRedCrossFixture("leaf-pharm2025.html"),
+  [HR_OT_LEAF]: hamamatsuRedCrossFixture("leaf-ot.html"),
+  [HR_ST_LEAF]: hamamatsuRedCrossFixture("leaf-st.html"),
+  [HR_CAREERNS_INFO]: hamamatsuRedCrossFixture("junk-careerns.html"),
+  [HR_FAQ_INFO]: hamamatsuRedCrossFixture("junk-faq.html"),
+  [HR_INTERNSHIP_INFO]: hamamatsuRedCrossFixture("junk-internship.html"),
+  [HR_KENGAKUKAI_INFO]: hamamatsuRedCrossFixture("junk-kengakukai.html"),
+  [HR_SYOUGAKUKIN_INFO]: hamamatsuRedCrossFixture("junk-syougakukin.html"),
+};
+
+const HR_JUNK_URLS = [
+  HR_CAREERNS_INFO,
+  HR_FAQ_INFO,
+  HR_INTERNSHIP_INFO,
+  HR_KENGAKUKAI_INFO,
+  HR_SYOUGAKUKIN_INFO,
+];
+
+const HR_JUNK_TITLES = [
+  "看護部だより",
+  "看護師採用 よくある質問",
+  "看護師就業体験会参加",
+  "看護部 病院説明見学会の参加者を",
+  "看護学生奨学金制度",
+];
+
+const hrFetch: FetchImpl = async (input) => {
+  const body = HR_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+const HR_TOP_HTML = "<!DOCTYPE html><html lang=\"ja\"><body><h1>浜松赤十字病院 リクルートサイト</h1></body></html>";
+
+const HR_TITLES: Record<string, number> = {
+  "女性乳腺外科医（正規職員）": 1,
+  "女性乳腺外科医（嘱託職員）": 1,
+  "常勤医師": 1,
+  "看護師": 3,
+  "薬剤師": 2,
+  "作業療法士": 1,
+  "言語聴覚士": 1,
+};
+
+test("extracts exactly the ten Hamamatsu Red Cross postings from the two hubs", async () => {
+  const facts = await extractHamamatsuRedCrossHospitalJobs(HR_TOP_HTML, "J11-06", T0, hrFetch);
+  assert.equal(facts.length, 10);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 10);
+
+  const titles: Record<string, number> = {};
+  for (const fact of facts) titles[fact.title] = (titles[fact.title] ?? 0) + 1;
+  assert.deepEqual(titles, HR_TITLES);
+  for (const junkUrl of HR_JUNK_URLS) {
+    assert.ok(!facts.some(fact => fact.url === junkUrl));
+  }
+  for (const junkTitle of HR_JUNK_TITLES) {
+    assert.ok(!facts.some(fact => fact.title === junkTitle));
+  }
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-06");
+    assert.equal(fact.organizer_name, "日本赤十字社");
+    assert.equal(fact.venue_name, "浜松赤十字病院");
+    assert.equal(fact.venue_address, "静岡県浜松市浜名区小林1088-1");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.notEqual(fact.url, HR_DOCTOR_HUB);
+    assert.notEqual(fact.url, HR_NURSE_HUB);
+    assert.equal(fact.url.indexOf(`${HR}other/`), -1);
+  }
+
+  const doctorFacts = facts.filter(fact => fact.url === HR_DOCTOR_LEAF);
+  assert.equal(doctorFacts.length, 3);
+
+  const regular = doctorFacts.find(fact => fact.title === "女性乳腺外科医（正規職員）");
+  assert.ok(regular);
+  assert.equal(regular.employment_type, "正規職員");
+  assert.ok(regular.pay_text?.includes("1,000万円"));
+
+  const contract = doctorFacts.find(fact => fact.title === "女性乳腺外科医（嘱託職員）");
+  assert.ok(contract);
+  assert.equal(contract.employment_type, "嘱託職員");
+  assert.ok(contract.pay_text?.includes("740万円"));
+
+  const fullTime = doctorFacts.find(fact => fact.title === "常勤医師");
+  assert.ok(fullTime);
+  assert.equal(fullTime.employment_type, "正規職員");
+  assert.equal(fullTime.pay_text, null);
+
+  const nursePart = facts.find(fact => fact.url === HR_NS_PART_LEAF);
+  assert.ok(nursePart);
+  assert.ok(nursePart.pay_text?.includes("時給"));
+  assert.equal(nursePart.employment_type, "パート");
+
+  const pharmacistTemp = facts.find(fact => fact.url === HR_PHARM2024_LEAF);
+  assert.ok(pharmacistTemp);
+  assert.ok(pharmacistTemp.pay_text?.includes("月給"));
+  assert.equal(pharmacistTemp.employment_type, "臨時職員");
+
+  const pharmacistRegular = facts.find(fact => fact.url === HR_PHARM2025_LEAF);
+  assert.ok(pharmacistRegular);
+  assert.ok(pharmacistRegular.pay_text?.includes("303,472"));
+  assert.equal(pharmacistRegular.employment_type, "正規職員");
+});
+
+test("skips a Hamamatsu Red Cross leaf that fails to fetch", async () => {
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === HR_DOCTOR_LEAF) return new Response("not found", { status: 404 });
+    return hrFetch(input);
+  };
+  const facts = await extractHamamatsuRedCrossHospitalJobs(HR_TOP_HTML, "J11-06", T0, partialFetch);
+  assert.equal(facts.length, 7);
+  assert.ok(!facts.some(fact => fact.url === HR_DOCTOR_LEAF));
+});
+
+test("ignores a Hamamatsu Red Cross leaf without a posting marker", async () => {
+  const noMarkerFetch: FetchImpl = async (input) => {
+    if (input === HR_NS01_LEAF) {
+      return new Response("<!DOCTYPE html><html lang=\"ja\"><body><p>準備中です。</p></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    }
+    return hrFetch(input);
+  };
+  const facts = await extractHamamatsuRedCrossHospitalJobs(HR_TOP_HTML, "J11-06", T0, noMarkerFetch);
+  assert.equal(facts.length, 9);
+  assert.ok(!facts.some(fact => fact.url === HR_NS01_LEAF));
+});
+
+test("registers the J11-06 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-06"]);
+  assert.equal(SOURCE_ADAPTERS["J11-06"]!.url, HR);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-06"]!.extract, extractHamamatsuRedCrossHospitalJobs);
 });
