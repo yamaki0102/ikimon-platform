@@ -212,7 +212,168 @@ export async function extractMatsudaHospitalJobs(html: string, sourceId: string,
   return facts;
 }
 
+const SEIREI_LISTING_URL = "https://www.seirei.or.jp/hamamatsu/recruit/joblist/index.html";
+const SEIREI_ROOT_PATH = "/hamamatsu/recruit/joblist/";
+const SEIREI_EMPLOYER = "社会福祉法人 聖隷福祉事業団";
+const SEIREI_VENUE = "総合病院聖隷浜松病院";
+const SEIREI_ADDRESS = "静岡県浜松市中央区住吉2-12-12";
+const SEIREI_INACTIVE = "現在、募集を行っておりません";
+
+// The listing links every leaf with its own role label, but the labels on the
+// posting pages themselves are written as qualifications ("看護助手（パート・
+// アルバイト）") rather than job titles. Keep the short role name stable per
+// leaf directory so a re-labelled page does not rename an existing posting.
+const SEIREI_TITLES: Record<string, string> = {
+  "new-graduates": "看護師・助産師（新卒採用）",
+  kangojyosyu: "看護助手",
+  gakuaru: "学生アルバイト",
+  jouhou: "情報システム運用管理",
+  yakuzaijoshu: "薬剤助手",
+  driver: "緊急車両運転手",
+};
+
+// The new-graduate page never spells out its employment type; it is the only
+// leaf whose title carries no 雇用形態, so it gets the source's 正職員 label.
+const SEIREI_EMPLOYMENT: Record<string, string> = {
+  "new-graduates": "正職員",
+};
+
+// Only the two sections under the joblist are categories; their index.html is
+// navigation and the second path segment is the posting directory.
+function seireiLeafUrls(indexHtml: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(SEIREI_LISTING_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let m = linkRe.exec(indexHtml); m; m = linkRe.exec(indexHtml)) {
+    const url = absoluteUrl(decodeEntities(m[1]!), SEIREI_LISTING_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    if (parsed.pathname.indexOf(SEIREI_ROOT_PATH) !== 0) continue;
+    const parts = parsed.pathname.slice(SEIREI_ROOT_PATH.length).split("/").filter(Boolean);
+    if (parts.length > 0 && parts[parts.length - 1] === "index.html") parts.pop();
+    if (parts.length !== 2) continue;
+    if (parts[0] !== "nurse" && parts[0] !== "office") continue;
+    const leafUrl = `${origin}${SEIREI_ROOT_PATH}${parts[0]}/${parts[1]}/`;
+    if (seen.has(leafUrl)) continue;
+    seen.add(leafUrl);
+    out.push(leafUrl);
+  }
+  return out;
+}
+
+// The shared header/footer repeat the other postings; the posting table lives
+// between the main landmark and the CMS' end marker.
+function seireiMainHtml(pageHtml: string): string {
+  const start = pageHtml.indexOf('id="main"');
+  if (start < 0) return pageHtml;
+  const end = pageHtml.indexOf("Main Contents End");
+  return pageHtml.slice(start, end > start ? end : undefined);
+}
+
+const seireiPageTitle = (pageHtml: string): string | null =>
+  textOf(pageHtml, /<title\b[^>]*>([\s\S]*?)<\/title>/i);
+
+// The page title is the one heading that consistently carries the employment
+// label for these leaves; the body table supplies the rest.
+function seireiEmployment(pageHtml: string, mainHtml: string, segment: string): string | null {
+  const title = seireiPageTitle(pageHtml);
+  const body = stripTags(mainHtml);
+  if (/パート・アルバイト/u.test(`${title ?? ""} ${body}`)) return "パート・アルバイト";
+  return employmentFrom(title) ?? employmentFrom(body) ?? SEIREI_EMPLOYMENT[segment] ?? null;
+}
+
+function seireiPayCell(mainHtml: string): string | null {
+  const re = /<th\b[^>]*>([\s\S]*?)<\/th>\s*<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+  for (let m = re.exec(mainHtml); m; m = re.exec(mainHtml)) {
+    if (/給与|時給|月給|日給/u.test(stripTags(m[1]!))) return m[2]!;
+  }
+  return null;
+}
+
+// The pay table is the source of truth: a 時給 range, a 月給/日給 figure, or
+// (new graduates) the 助産師/看護師 starting salaries in the 給与 block.
+function seireiPayText(mainHtml: string, segment: string): string | null {
+  const body = stripTags(mainHtml);
+  if (segment === "new-graduates") {
+    const matron = /助産師\s*([0-9,]+)\s*円/u.exec(body);
+    const nurse = /看護師（4大卒）\s*([0-9,]+)\s*円/u.exec(body);
+    const parts: string[] = [];
+    if (matron?.[1]) parts.push(`助産師${matron[1]}円`);
+    if (nurse?.[1]) parts.push(`看護師（4大卒）${nurse[1]}円`);
+    if (parts.length > 0) return parts.join("／");
+  }
+  const cell = seireiPayCell(mainHtml);
+  if (!cell) return null;
+  const text = stripTags(cell);
+  const daily = /日給\s*[：:]\s*([0-9,]+)\s*円/u.exec(text);
+  if (daily?.[1]) return `日給${daily[1]}円`;
+  const monthly = /月給\s*([0-9,]+)\s*円(～)?/u.exec(text);
+  if (monthly?.[1]) return `月給${monthly[1]}円${monthly[2] ?? ""}`;
+  const hourly = /([0-9][0-9,]*)\s*円\s*～(?:\s*([0-9][0-9,]*)\s*円)?/u.exec(text);
+  if (hourly?.[1]) return `時給${hourly[1]}円～${hourly[2] ? `${hourly[2]}円` : ""}`;
+  return null;
+}
+
+// The 応募締切日 column is the third cell of each 試験日 row. Read only that
+// column so the exam dates (and the entry-start date elsewhere on the page)
+// cannot become a deadline; keep the earliest date that is still open.
+function seireiDeadline(pageHtml: string, fetchedAt: string): string | null {
+  const marker = "応募締切日";
+  const markerIndex = pageHtml.indexOf(marker);
+  if (markerIndex < 0) return null;
+  const tableStart = pageHtml.lastIndexOf("<table", markerIndex);
+  const tableEnd = pageHtml.indexOf("</table>", markerIndex);
+  if (tableStart < 0 || tableEnd < 0) return null;
+  const table = pageHtml.slice(tableStart, tableEnd);
+  const today = jstToday(fetchedAt);
+  const dates: string[] = [];
+  let inBody = false;
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let m = rowRe.exec(table); m; m = rowRe.exec(table)) {
+    const row = m[1]!;
+    if (!inBody) {
+      if (row.indexOf(marker) >= 0) inBody = true;
+      continue;
+    }
+    const cells = [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell => stripTags(cell[1]!));
+    const value = cells[2];
+    if (!value) continue;
+    const date = /([0-9]{4})年\s*([0-9]{1,2})月\s*([0-9]{1,2})日/u.exec(value);
+    if (!date) continue;
+    dates.push(`${date[1]}-${date[2]!.padStart(2, "0")}-${date[3]!.padStart(2, "0")}`);
+  }
+  return dates.filter(date => date >= today).sort()[0] ?? null;
+}
+
+export async function extractSeireiHamamatsuHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  for (const leafUrl of seireiLeafUrls(html)) {
+    const pageHtml = await fetchProfessionPage(leafUrl, fetchImpl);
+    if (!pageHtml) continue;
+    if (pageHtml.indexOf(SEIREI_INACTIVE) >= 0) continue;
+    const segment = decodedLastSegment(leafUrl);
+    if (!segment) continue;
+    const mainHtml = seireiMainHtml(pageHtml);
+    const fallbackTitle = seireiPageTitle(pageHtml)?.split("|")[0]?.trim();
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: refOf(leafUrl, SEIREI_LISTING_URL), url: leafUrl,
+      title: SEIREI_TITLES[segment] ?? fallbackTitle ?? segment,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: SEIREI_VENUE, venue_address: SEIREI_ADDRESS, lat: null, lng: null,
+      organizer_name: SEIREI_EMPLOYER, category: null,
+      employment_type: seireiEmployment(pageHtml, mainHtml, segment),
+      apply_deadline: seireiDeadline(pageHtml, fetchedAt),
+      pay_text: seireiPayText(mainHtml, segment),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
+  "J11-03": { url: SEIREI_LISTING_URL, extract: extractSeireiHamamatsuHospitalJobs },
 };

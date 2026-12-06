@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -326,4 +326,195 @@ test("registers the J11-02 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-02"]);
   assert.equal(SOURCE_ADAPTERS["J11-02"]!.url, "https://matsuda-hp.or.jp/recruit/");
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-02"]!.extract, extractMatsudaHospitalJobs);
+});
+
+const SEIREI_BASE = "https://www.seirei.or.jp/hamamatsu/recruit/joblist/";
+
+// Trimmed copy of https://www.seirei.or.jp/hamamatsu/recruit/joblist/index.html
+// (fetched 2026-12-06): both category links, every leaf link, a duplicate, a
+// removed leaf and an off-site link. The category indexes and the top index
+// must stay navigation.
+const SEIREI_INDEX_HTML = `<!DOCTYPE html><html lang="ja"><body>
+<nav>
+<a href="${SEIREI_BASE}index.html">求人情報</a>
+<a href="${SEIREI_BASE}nurse/index.html">看護師・助産師</a>
+<a href="${SEIREI_BASE}nurse/new-graduates/index.html">新卒採用情報（2028年4月採用）</a>
+<a href="${SEIREI_BASE}nurse/new-graduates/index.html">新卒採用情報</a>
+<a href="${SEIREI_BASE}nurse/already-graduates/index.html">既卒採用情報</a>
+<a href="${SEIREI_BASE}nurse/kangojyosyu/index.html">看護助手（パート・アルバイト）</a>
+<a href="${SEIREI_BASE}nurse/gakuaru/index.html">学生アルバイト</a>
+<a href="${SEIREI_BASE}nurse/missing/index.html">掲載終了</a>
+<a href="${SEIREI_BASE}office/index.html">事務職・その他</a>
+<a href="${SEIREI_BASE}office/jouhou/index.html">情報システム運用管理（正職員）</a>
+<a href="${SEIREI_BASE}office/yakuzaijoshu/index.html">薬剤助手（アルバイト）</a>
+<a href="${SEIREI_BASE}office/driver/index.html">緊急車両運転手（パート・アルバイト）</a>
+<a href="https://example.com/hamamatsu/recruit/joblist/nurse/other/index.html">外部</a>
+</nav>
+</body></html>`;
+
+// The new-graduate page has no 雇用形態 line; its employment is the source's
+// 正職員 label. The pay table is a rowspan 給与 block and the deadline table
+// has a 応募締切日 column that is earlier than the exam dates.
+const SEIREI_NEWGRAD_HTML = `<!DOCTYPE html><html lang="ja"><head><title>新卒採用情報（2028年4月採用） | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h2>募集職種</h2><p>看護師・助産師 80名（助産師含む）</p>
+<div class="table-area"><table>
+<tr><th></th><th>試験日</th><th>応募締切日</th><th>会場</th></tr>
+<tr><td>1</td><td>2027年4月24日（土）</td><td>2027年3月30日（火）</td><td>聖隷浜松病院</td></tr>
+<tr><td>2</td><td>2027年5月15日（土）</td><td>2027年4月22日（木）</td></tr>
+<tr><td>3</td><td>2027年6月26日（土）（予備日）</td><td>2027年6月3日（木）</td></tr>
+</table></div>
+<div class="table-area"><table>
+<tr><th rowspan="4">給与<br />基本賃金（本給・調整・本給加算）<br />主要手当（平均的な夜勤手当・住宅手当：上限28,000円）</th><td>助産師</td><td>366,260円</td></tr>
+<tr><td>看護師（4大卒）</td><td>364,050円</td></tr>
+<tr><td>看護師（短専3卒）</td><td>360,280円</td></tr>
+<tr><td>看護師（短専2卒）</td><td>355,136円</td></tr>
+</table></div>
+<p>マイナビ2028にてエントリーください（2027/3/1～エントリー受付開始）</p>
+<!--==//Main Contents End================-->
+</article></div>
+<div class="footer"><a href="${SEIREI_BASE}office/yakuzaijoshu/index.html">薬剤助手（アルバイト）</a></div>
+</body></html>`;
+
+const SEIREI_ALREADY_HTML = `<!DOCTYPE html><html lang="ja"><head><title>既卒採用情報 | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h2>既卒採用情報</h2>
+<p>現在、募集を行っておりません。</p>
+<!--==//Main Contents End================-->
+</article></div>
+</body></html>`;
+
+const SEIREI_KANGOJYOSYU_HTML = `<!DOCTYPE html><html lang="ja"><head><title>看護助手（パート・アルバイト） | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h3>パート・アルバイト</h3>
+<div class="table-area"><table>
+<tr><th>勤務時間</th><td>日勤：8時30分～17時00分</td></tr>
+<tr><th>給与（基本賃金・手当等）</th><td>【基本賃金】<br />1,160円～1,240円（経験年数に応じて加算あり）<br /><br />【手当等】<br />・通勤手当（上限150,000円　※規定あり）</td></tr>
+</table></div>
+<!--==//Main Contents End================-->
+</article></div>
+<div class="footer"><a href="${SEIREI_BASE}office/jouhou/index.html">情報システム運用管理（正職員）</a></div>
+</body></html>`;
+
+const SEIREI_GAKUARU_HTML = `<!DOCTYPE html><html lang="ja"><head><title>学生アルバイト | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h2>学生アルバイト</h2>
+<div class="table-area"><table>
+<tr><th>勤務時間</th><td>17時00分～<br />※勤務時間については面接時に要相談</td></tr>
+<tr><th>時給</th><td>1,160円～（夜間手当別途支給有り）<br />実働 5時間 8,540円／回</td></tr>
+</table></div>
+<!--==//Main Contents End================-->
+</article></div>
+</body></html>`;
+
+const SEIREI_JOUHOU_HTML = `<!DOCTYPE html><html lang="ja"><head><title>情報システム運用管理（正職員） | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h3>正職員（地域総合職）</h3>
+<div class="table-area"><table>
+<tr><th>給与・賞与</th><td>【給与概算】<br />高 卒：月給223,530円～<br />専門卒：月給237,410円～<br />大 卒：月給256,180円～<br />※給与は経験・資格等に応じて決定します。</td></tr>
+</table></div>
+<!--==//Main Contents End================-->
+</article></div>
+</body></html>`;
+
+const SEIREI_YAKUZAIJOSHU_HTML = `<!DOCTYPE html><html lang="ja"><head><title>薬剤助手（アルバイト） | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h3>アルバイト</h3>
+<div class="table-area"><table>
+<tr><th>勤務時間</th><td>8時30分～17時00分</td></tr>
+<tr><th>給与（基本賃金・手当等）</th><td>【基本賃金】<br />1,160円～1,240円（経験年数に応じて加算あり）<br /><br />【手当等】<br />・通勤手当（上限150,000円　※規定あり）</td></tr>
+</table></div>
+<!--==//Main Contents End================-->
+</article></div>
+</body></html>`;
+
+const SEIREI_DRIVER_HTML = `<!DOCTYPE html><html lang="ja"><head><title>緊急車両運転手（パート・アルバイト） | 採用情報 | 聖隷浜松病院</title></head><body>
+<div id="main"><article>
+<h3>パート・アルバイト</h3>
+<div class="table-area"><table>
+<tr><th>勤務時間</th><td>8時30分～17時00分</td></tr>
+<tr><th>給与</th><td>★日給イメージ★<br />①勤務時日給：20,355円<br />②勤務時日給：31,418円<br />③勤務時日給：27,361円<br />★月給イメージ★<br />月額321,108円</td></tr>
+</table></div>
+<!--==//Main Contents End================-->
+</article></div>
+</body></html>`;
+
+const SEIREI_PAGES: Record<string, string> = {
+  [`${SEIREI_BASE}nurse/new-graduates/`]: SEIREI_NEWGRAD_HTML,
+  [`${SEIREI_BASE}nurse/already-graduates/`]: SEIREI_ALREADY_HTML,
+  [`${SEIREI_BASE}nurse/kangojyosyu/`]: SEIREI_KANGOJYOSYU_HTML,
+  [`${SEIREI_BASE}nurse/gakuaru/`]: SEIREI_GAKUARU_HTML,
+  [`${SEIREI_BASE}office/jouhou/`]: SEIREI_JOUHOU_HTML,
+  [`${SEIREI_BASE}office/yakuzaijoshu/`]: SEIREI_YAKUZAIJOSHU_HTML,
+  [`${SEIREI_BASE}office/driver/`]: SEIREI_DRIVER_HTML,
+};
+
+const seireiFetch: FetchImpl = async (input) => {
+  const body = SEIREI_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+test("extracts the six active Seirei Hamamatsu postings from the joblist leaves", async () => {
+  const facts = await extractSeireiHamamatsuHospitalJobs(SEIREI_INDEX_HTML, "J11-03", T0, seireiFetch);
+  assert.equal(facts.length, 6);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 6);
+  assert.ok(!facts.some(fact => fact.url.includes("already-graduates")));
+  assert.ok(!facts.some(fact => fact.url.includes("missing")));
+  assert.ok(!facts.some(fact => fact.url.includes("index.html")));
+  assert.deepEqual(
+    facts.map(fact => fact.title).sort(),
+    ["看護師・助産師（新卒採用）", "看護助手", "学生アルバイト", "情報システム運用管理", "薬剤助手", "緊急車両運転手"].sort(),
+  );
+
+  const newgrad = facts.find(fact => fact.title === "看護師・助産師（新卒採用）");
+  assert.ok(newgrad);
+  assert.equal(newgrad.url, `${SEIREI_BASE}nurse/new-graduates/`);
+  assert.equal(newgrad.employment_type, "正職員");
+  assert.equal(newgrad.apply_deadline, "2027-03-30");
+  assert.ok(newgrad.pay_text?.includes("364,050"));
+
+  const kangojyosyu = facts.find(fact => fact.title === "看護助手");
+  assert.ok(kangojyosyu);
+  assert.ok(kangojyosyu.pay_text?.includes("1,160"));
+  assert.equal(kangojyosyu.employment_type, "パート・アルバイト");
+
+  const gakuaru = facts.find(fact => fact.title === "学生アルバイト");
+  assert.ok(gakuaru);
+  assert.ok(gakuaru.pay_text?.includes("1,160"));
+  assert.equal(gakuaru.employment_type, "アルバイト");
+
+  const jouhou = facts.find(fact => fact.title === "情報システム運用管理");
+  assert.ok(jouhou);
+  assert.ok(jouhou.pay_text?.includes("223,530"));
+  assert.equal(jouhou.employment_type, "正職員");
+
+  const yakuzaijoshu = facts.find(fact => fact.title === "薬剤助手");
+  assert.ok(yakuzaijoshu);
+  assert.ok(yakuzaijoshu.pay_text?.includes("1,160"));
+  assert.equal(yakuzaijoshu.employment_type, "アルバイト");
+
+  const driver = facts.find(fact => fact.title === "緊急車両運転手");
+  assert.ok(driver);
+  assert.ok(driver.pay_text?.includes("20,355"));
+  assert.equal(driver.employment_type, "パート・アルバイト");
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-03");
+    assert.equal(fact.organizer_name, "社会福祉法人 聖隷福祉事業団");
+    assert.equal(fact.venue_name, "総合病院聖隷浜松病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区住吉2-12-12");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("registers the J11-03 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-03"]);
+  assert.equal(SOURCE_ADAPTERS["J11-03"]!.url, "https://www.seirei.or.jp/hamamatsu/recruit/joblist/index.html");
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-03"]!.extract, extractSeireiHamamatsuHospitalJobs);
 });
