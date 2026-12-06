@@ -66,7 +66,8 @@ test("facility page renders facts, careers link, own jobs with address and fetch
   assert.ok(html.includes("https://www.hmedc.or.jp/recruit/"));
   assert.ok(html.includes("現在の募集（1件）"));
   assert.ok(html.includes("浜松市中央区富塚町328"));
-  assert.ok(html.includes("取得日：2026年12月6日"));
+  assert.ok(html.includes("取得日："));
+  assert.ok(html.includes(">2026年12月6日<"));
   assert.ok(html.includes("給与などの条件は出典で確認できます"));
   assert.ok(html.includes("/ja/regions/jp/shizuoka/hamamatsu/jobs/job_1") || html.includes("jobs/job_1"));
   assert.ok(!html.includes("運営法人（"));
