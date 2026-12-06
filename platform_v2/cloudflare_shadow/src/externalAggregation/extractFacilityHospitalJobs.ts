@@ -104,7 +104,7 @@ function matsudaProfessionUrls(indexHtml: string): string[] {
     try { parsed = new URL(url); } catch { continue; }
     if (parsed.origin !== new URL(MATSUDA_RECRUIT_URL).origin) continue;
     const path = parsed.pathname;
-    if (!path.startsWith("/recruit/") || !path.endsWith("/")) continue;
+    if (path.indexOf("/recruit/") !== 0 || !path.endsWith("/")) continue;
     if (path === "/recruit/" || path === "/recruit/entry/" || path === "/recruit/feed/") continue;
     if (seen.has(url)) continue;
     seen.add(url);
@@ -130,7 +130,7 @@ const bulletsOf = (cell: string | null): string[] => {
   return cell
     .split(/<br\s*\/?>|<\/p>|\n/i)
     .map(part => stripTags(part))
-    .filter(text => text.startsWith("・"))
+    .filter(text => text.indexOf("・") === 0)
     .map(text => text.slice(1).trim())
     .filter(Boolean);
 };
