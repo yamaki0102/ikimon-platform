@@ -7,6 +7,7 @@ import {
   extractShizuokaPhoSogoFixedTermJobs,
   extractShizuokaPhoKodomoFixedTermJobs,
   extractShizuokaPhoKokoroFixedTermJobs,
+  extractShizuokaPhoNursingMonthlyJobs,
   PHO_SOURCE_ADAPTERS,
   PHO_KODOMO_DOCTOR_URL,
   PHO_KOKORO_DOCTOR_URL,
@@ -15,6 +16,7 @@ import {
   PHO_KODOMO_FIXED_TERM_URL,
   PHO_KODOMO_NURSING_FIXED_TERM_URL,
   PHO_KOKORO_FIXED_TERM_URL,
+  PHO_NURSING_MONTHLY_URL,
 } from "./extractPrefecturalOrgJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
@@ -438,6 +440,61 @@ test("J12-06 extracts the two Kokoro fixed-term postings with their hourly wage"
   }
 });
 
+const NURSING_SCHEDULE: Array<[string, string, string, string]> = [
+  ["5月採用試験", "令和8年3月13日（金曜日）", "令和8年4月2日（木曜日）、3日（金曜日）", "5月1日"],
+  ["6月採用試験", "令和8年4月10日（金曜日）", "令和8年5月7日（木曜日）、8日（金曜日）", "6月1日"],
+  ["7月採用試験", "令和8年5月15日（金曜日）", "令和8年6月4日（木曜日）、5日（金曜日）", "7月1日"],
+  ["8月採用試験", "令和8年6月12日（金曜日）", "令和8年7月2日（木曜日）、3日（金曜日）", "8月1日"],
+  ["9月採用試験", "令和8年7月17日（金曜日）", "令和8年8月6日（木曜日）、7日（金曜日）", "9月1日"],
+  ["10月採用試験", "令和8年8月14日（金曜日）", "令和8年9月3日（木曜日）、4日（金曜日）", "10月1日"],
+  ["11月採用試験", "令和8年9月18日（金曜日）", "令和8年10月6日（火曜日）、7日（水曜日）", "11月1日"],
+  ["12月採用試験", "令和8年10月16日（金曜日）", "令和8年11月5日（木曜日）、6日（金曜日）", "12月1日"],
+  ["1月採用試験", "令和8年11月13日（金曜日）", "令和8年12月3日（木曜日）、4日（金曜日）", "1月1日"],
+  ["2月採用試験", "令和8年12月14日（月曜日）", "令和9年1月7日（木曜日）、8日（金曜日）", "2月1日"],
+  ["3月採用試験", "令和9年1月15日（金曜日）", "令和9年2月4日（木曜日）、5日（金曜日）", "3月1日"],
+  ["4月採用試験", "令和9年2月12日（金曜日）", "令和9年3月4日（木曜日）、5日（金曜日）", "4月1日"],
+];
+
+const NURSING_HEADER = ["試験区分", "募集締切（必着）", "試験日（いずれか1日）", "採用予定日"];
+
+const NURSING_R8_HTML = page(
+  `<div class="txt-area-in">令和8年度の看護経験者月次採用試験は、年12回実施します！<br />\n静岡県立総合病院を対象に募集をしています。</div>` +
+  `<div class="txt-area-in"><strong>※採用予定人員に達した場合は、受付期間の途中でも募集は打ち切りとなります。<br />\n※県立こころの医療センターと県立こども病院については、募集を行っておりません。</strong></div>` +
+  `<div class="table-area"><table><tr>${NURSING_HEADER.map(label => `<th>${label}</th>`).join("")}</tr>${NURSING_SCHEDULE.map(cells => `<tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</table></div>`,
+);
+
+test("J12-07 extracts the monthly experienced-nurse posting for the targeted Sogo hospital", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_R8_HTML, "J12-07", T0);
+  assert.equal(facts.length, 1);
+  const fact = facts[0]!;
+  assert.equal(fact.kind, "job");
+  assert.equal(fact.source_id, "J12-07");
+  assert.equal(fact.title, "看護師（経験者・月次募集）");
+  assert.equal(fact.organizer_name, OPERATOR);
+  assert.equal(fact.venue_name, "静岡県立総合病院");
+  assert.equal(fact.venue_address, ADDRESS);
+  assert.equal(fact.employment_type, "正規職員");
+  assert.equal(fact.apply_deadline, "2026-12-14");
+  assert.equal(fact.pay_text, null);
+  assert.equal(fact.url, PHO_NURSING_MONTHLY_URL);
+  assert.equal(fact.starts_at, "2026-12-06");
+  assert.equal(fact.ends_at, null);
+  assert.equal(fact.all_day, true);
+  assert.equal(fact.apply_required, true);
+  assert.equal(fact.fetched_at, T0);
+});
+
+test("J12-07 emits nothing after the last deadline", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_R8_HTML, "J12-07", "2027-02-13T00:00:00.000Z");
+  assert.equal(facts.length, 0);
+});
+
+test("J12-07 emits nothing when the targeting statement is removed", async () => {
+  const withoutTarget = NURSING_R8_HTML.replace("静岡県立総合病院を対象に募集をしています。", "");
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(withoutTarget, "J12-07", T0);
+  assert.equal(facts.length, 0);
+});
+
 test("registers the J12 adapters", () => {
   const expected: Array<[string, string]> = [
     ["J12-01", PHO_KODOMO_DOCTOR_URL],
@@ -446,6 +503,7 @@ test("registers the J12 adapters", () => {
     ["J12-04", PHO_SOGO_FIXED_TERM_URL],
     ["J12-05", PHO_KODOMO_FIXED_TERM_URL],
     ["J12-06", PHO_KOKORO_FIXED_TERM_URL],
+    ["J12-07", PHO_NURSING_MONTHLY_URL],
   ];
   for (const [id, url] of expected) {
     assert.ok(SOURCE_ADAPTERS[id], id);
@@ -459,4 +517,5 @@ test("registers the J12 adapters", () => {
   assert.equal(SOURCE_ADAPTERS["J12-04"]!.extract, extractShizuokaPhoSogoFixedTermJobs);
   assert.equal(SOURCE_ADAPTERS["J12-05"]!.extract, extractShizuokaPhoKodomoFixedTermJobs);
   assert.equal(SOURCE_ADAPTERS["J12-06"]!.extract, extractShizuokaPhoKokoroFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-07"]!.extract, extractShizuokaPhoNursingMonthlyJobs);
 });
