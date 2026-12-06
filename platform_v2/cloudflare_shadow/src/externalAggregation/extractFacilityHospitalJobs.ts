@@ -742,6 +742,108 @@ export async function extractHamamatsuRedCrossHospitalJobs(html: string, sourceI
   return facts;
 }
 
+const JUZEN_RECRUIT_URL = "https://www.jyuzen-byouin.com/recruit/";
+const JUZEN_ORGANIZER = "医療法人社団明徳会";
+const JUZEN_VENUE = "十全記念病院";
+const JUZEN_ADDRESS = "静岡県浜松市浜名区小松1700";
+
+interface JuzenPage { url: string; singleTitle: string | null }
+
+const JUZEN_PAGES: JuzenPage[] = [
+  { url: `${JUZEN_RECRUIT_URL}doctor/`, singleTitle: "医師" },
+  { url: `${JUZEN_RECRUIT_URL}nurs/`, singleTitle: null },
+  { url: `${JUZEN_RECRUIT_URL}comedical/`, singleTitle: null },
+  { url: `${JUZEN_RECRUIT_URL}other/`, singleTitle: null },
+];
+
+const juzenPayText = (text: string): string | null => {
+  const ascii = toAsciiDigits(text);
+  const candidates: Array<{ index: number; value: string }> = [];
+  const annual = /年俸\s*([0-9][0-9,]*)\s*万円(以上)?/u.exec(ascii);
+  if (annual?.[1]) candidates.push({ index: annual.index, value: `年俸${annual[1]}万円${annual[2] ? "以上" : ""}` });
+  const monthly = /月額\s*([0-9][0-9,]*)\s*円\s*([〜~～])?/u.exec(ascii);
+  if (monthly?.[1]) candidates.push({ index: monthly.index, value: `月額${monthly[1]}円${monthly[2] ? "〜" : ""}` });
+  const hourly = /時給\s*([0-9][0-9,]*)\s*円/u.exec(ascii);
+  if (hourly?.[1]) candidates.push({ index: hourly.index, value: `時給${hourly[1]}円` });
+  return candidates.sort((left, right) => left.index - right.index)[0]?.value ?? null;
+};
+
+const juzenHeading = (html: string): string => stripTags(html).replace(/^【[^】]*】\s*/u, "").trim();
+
+const juzenRows = (tableHtml: string): Map<string, string> => {
+  const rows = new Map<string, string>();
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(tableHtml); match; match = rowRe.exec(tableHtml)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    if (cells.length >= 2 && cells[0]) rows.set(cells[0]!, cells.slice(1).join(" "));
+  }
+  return rows;
+};
+
+interface JuzenBlock { heading: string; html: string }
+
+const juzenBlocks = (mainHtml: string): JuzenBlock[] => {
+  const positions: Array<{ start: number; heading: string }> = [];
+  const headingRe = /<h3\b[^>]*class=["'][^"']*pattern-h3-bar__heading--green[^"']*["'][^>]*>([\s\S]*?)<\/h3>/gi;
+  for (let match = headingRe.exec(mainHtml); match; match = headingRe.exec(mainHtml)) {
+    positions.push({ start: match.index!, heading: match[1]! });
+  }
+  return positions.map((position, index) => ({
+    heading: position.heading,
+    html: mainHtml.slice(position.start, positions[index + 1]?.start ?? mainHtml.length),
+  }));
+};
+
+const juzenBlockTitle = (heading: string, rows: Map<string, string>): string => {
+  const duties = rows.get("業務内容") ?? "";
+  const qualification = rows.get("資格") ?? rows.get("応募資格") ?? "";
+  if (duties.indexOf("介助") >= 0 && qualification.indexOf("看護師") < 0) return "ケアスタッフ";
+  return juzenHeading(heading);
+};
+
+const juzenFact = (url: string, sourceId: string, fetchedAt: string, title: string, externalRef: string, text: string): ExtractedFact => ({
+  kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+  starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+  venue_name: JUZEN_VENUE, venue_address: JUZEN_ADDRESS, lat: null, lng: null,
+  organizer_name: JUZEN_ORGANIZER, category: null,
+  employment_type: employmentFrom(text), apply_deadline: null, pay_text: juzenPayText(text),
+  apply_required: true, fetched_at: fetchedAt,
+});
+
+export async function extractJuzenMemorialHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const page of JUZEN_PAGES) {
+    const pageHtml = await fetchProfessionPage(page.url, fetchImpl);
+    if (!pageHtml) continue;
+    const mainHtml = sectionHtml(pageHtml, "mainContents");
+    const baseRef = refOf(page.url, JUZEN_RECRUIT_URL);
+    const blocks = juzenBlocks(mainHtml);
+    if (blocks.length === 0) {
+      if (!page.singleTitle) continue;
+      if (seen.has(baseRef)) continue;
+      seen.add(baseRef);
+      facts.push(juzenFact(page.url, sourceId, fetchedAt, page.singleTitle, baseRef, stripTags(mainHtml)));
+      continue;
+    }
+    for (const block of blocks) {
+      const table = /<table\b[\s\S]*?<\/table>/i.exec(block.html);
+      const tableHtml = table?.[0] ?? "";
+      const introHtml = table ? block.html.slice(0, table.index) : block.html;
+      const rows = juzenRows(tableHtml);
+      const title = juzenBlockTitle(block.heading, rows);
+      if (!title) continue;
+      const externalRef = `${baseRef}#${title}`;
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      const text = `${stripTags(introHtml)} ${stripTags(tableHtml)}`;
+      facts.push(juzenFact(page.url, sourceId, fetchedAt, title, externalRef, text));
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -749,4 +851,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-04": { url: RECRUIT_SITE_URL, extract: extractSeireiHamamatsuRecruitSiteJobs },
   "J11-05": { url: MIKATAHARA_RECRUIT_URL, extract: extractSeireiMikataharaHospitalJobs },
   "J11-06": { url: HAMAMATSU_RED_CROSS_URL, extract: extractHamamatsuRedCrossHospitalJobs },
+  "J11-07": { url: JUZEN_RECRUIT_URL, extract: extractJuzenMemorialHospitalJobs },
 };

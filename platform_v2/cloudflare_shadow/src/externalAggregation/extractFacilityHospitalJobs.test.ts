@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1265,4 +1265,101 @@ test("registers the J11-06 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-06"]);
   assert.equal(SOURCE_ADAPTERS["J11-06"]!.url, HR);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-06"]!.extract, extractHamamatsuRedCrossHospitalJobs);
+});
+
+const juzenFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/jz-${name}`, import.meta.url), "utf8");
+
+const JZ = "https://www.jyuzen-byouin.com/recruit/";
+const JZ_DOCTOR = `${JZ}doctor/`;
+const JZ_NURS = `${JZ}nurs/`;
+const JZ_COMEDICAL = `${JZ}comedical/`;
+const JZ_OTHER = `${JZ}other/`;
+
+const JZ_PAGES: Record<string, string> = {
+  [JZ_DOCTOR]: juzenFixture("doctor.html"),
+  [JZ_NURS]: juzenFixture("nurs.html"),
+  [JZ_COMEDICAL]: juzenFixture("comedical.html"),
+  [JZ_OTHER]: juzenFixture("other.html"),
+};
+
+const jzFetch: FetchImpl = async (input) => {
+  const body = JZ_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+const JZ_TITLES: Record<string, number> = {
+  "医師": 1,
+  "手術室看護師": 1,
+  "病棟看護師・外来看護師": 1,
+  "ケアスタッフ": 1,
+  "リハビリテーション部（作業療法士・言語聴覚士）": 1,
+  "臨床検査技師": 1,
+  "視能訓練士": 1,
+  "薬剤師": 1,
+  "事務職 予防健診センター": 1,
+  "パート事務職 予防健診センター": 1,
+  "事務職 医事課": 1,
+  "事務職 病棟クラーク": 1,
+};
+
+test("extracts exactly the twelve Juzen Memorial Hospital postings", async () => {
+  const facts = await extractJuzenMemorialHospitalJobs("<html></html>", "J11-07", T0, jzFetch);
+  assert.equal(facts.length, 12);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 12);
+
+  const titles: Record<string, number> = {};
+  for (const fact of facts) titles[fact.title] = (titles[fact.title] ?? 0) + 1;
+  assert.deepEqual(titles, JZ_TITLES);
+
+  const care = facts.find(fact => fact.url === JZ_NURS && fact.title === "ケアスタッフ");
+  assert.ok(care);
+  assert.ok(care.pay_text?.includes("166,410"));
+  assert.equal(facts.filter(fact => fact.title === "手術室看護師").length, 1);
+
+  const doctor = facts.find(fact => fact.url === JZ_DOCTOR);
+  assert.ok(doctor);
+  assert.equal(doctor.title, "医師");
+  assert.equal(doctor.pay_text, null);
+
+  const orthoptist = facts.find(fact => fact.title === "視能訓練士");
+  assert.ok(orthoptist);
+  assert.equal(orthoptist.url, JZ_COMEDICAL);
+  assert.equal(orthoptist.pay_text, null);
+
+  const pharmacist = facts.find(fact => fact.title === "薬剤師");
+  assert.ok(pharmacist);
+  assert.equal(pharmacist.url, JZ_COMEDICAL);
+  assert.ok(pharmacist.pay_text?.includes("410万円"));
+
+  const partOffice = facts.find(fact => fact.title === "パート事務職 予防健診センター");
+  assert.ok(partOffice);
+  assert.equal(partOffice.employment_type, "パート");
+  assert.equal(partOffice.pay_text, null);
+
+  const nurse = facts.find(fact => fact.title === "病棟看護師・外来看護師");
+  assert.ok(nurse);
+  assert.equal(nurse.employment_type, "正社員");
+  assert.ok(nurse.pay_text?.includes("438万円"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-07");
+    assert.equal(fact.organizer_name, "医療法人社団明徳会");
+    assert.equal(fact.venue_name, "十全記念病院");
+    assert.equal(fact.venue_address, "静岡県浜松市浜名区小松1700");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("registers the J11-07 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-07"]);
+  assert.equal(SOURCE_ADAPTERS["J11-07"]!.url, JZ);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-07"]!.extract, extractJuzenMemorialHospitalJobs);
 });
