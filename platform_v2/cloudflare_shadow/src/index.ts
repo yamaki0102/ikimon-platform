@@ -2787,6 +2787,7 @@ async function withZukanGa4Tag(response: Response, request: Request, env: Pick<E
     if (url.hostname !== "zukan.earth" && url.hostname !== "www.zukan.earth") return response;
     if (request.headers.get("authorization") || request.headers.get("cookie")) return response;
     if (!(response.headers.get("content-type") ?? "").includes("text/html")) return response;
+    if (response.headers.get("x-ikimon-cloudflare-materialized")) return response;
     const csp = response.headers.get("content-security-policy") ?? "";
     let cspNonce: string | null = null;
     if (csp) {
