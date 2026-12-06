@@ -2,7 +2,7 @@ import { fetchSource, type FetchImpl } from "./fetchSource";
 import type { ExtractedFact, ExtSourceRow, ExtDb } from "./types";
 
 export const DETAIL_ENRICH_BUDGET = 10;
-const DETAIL_SOURCES = new Set(["J2-07", "J2-05"]);
+const DETAIL_SOURCES = new Set(["J2-07", "J2-05", "J10-01", "J10-02", "J10-03", "J10-04", "J10-05", "J9-05", "J3", "J2-01", "J2-06", "J2-112"]);
 
 const LABELS = ["給与", "賃金", "基本給", "月給", "時給", "年収", "待遇", "業務内容", "職務内容", "勤務時間", "就業時間", "勤務地", "勤務先", "所在地", "応募締切", "応募締め切り"];
 const PAY_LABELS = ["給与", "賃金", "基本給", "月給", "時給", "年収", "待遇"];

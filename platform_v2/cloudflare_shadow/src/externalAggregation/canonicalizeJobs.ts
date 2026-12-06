@@ -137,6 +137,11 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
       placeId = `xp_${(await sha256Hex([name, lat ?? "", lng ?? "", venue.admin_unit_id ?? "", venue.city_unit_id ?? "", venue.zukan_place_id ?? ""].join("|"))).slice(0, 32)}`;
       await db.prepare("INSERT OR IGNORE INTO ext_places (place_id,zukan_place_id,name,lat,lng,admin_unit_id,city_unit_id,created_at) VALUES (?,?,?,?,?,?,?,?)")
         .bind(placeId, venue.zukan_place_id, name, lat, lng, venue.admin_unit_id, venue.city_unit_id, nowIso).run();
+      const addr = hidden ? "" : (fact.venue_address?.trim() ?? "");
+      if (addr) {
+        await db.prepare("UPDATE ext_places SET address_text=? WHERE place_id=? AND (address_text IS NULL OR length(address_text) < length(?))")
+          .bind(addr, placeId, addr).run();
+      }
     }
 
     let orgId: string | null = null;

@@ -31,6 +31,7 @@ export type JobCard = {
   title: string;
   organizer_name: string | null;
   place_label: string | null;
+  place_address?: string | null;
   employment_type: string | null;
   pay_text: string | null;
   deadline_at: string | null;
@@ -124,6 +125,7 @@ type ShelfRow = {
   pay_text: string | null;
   deadline_at: string | null;
   place_name: string | null;
+  place_address: string | null;
   ward_name: string | null;
   organizer_name: string | null;
 };
@@ -185,7 +187,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
     if (total <= 0) return filter ? { ...empty, groups, wards, applied: fp.applied } : empty;
     const limit = Math.max(1, cap);
     const rows = (await db.prepare(
-      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -201,6 +203,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
         title: r.title,
         organizer_name: r.organizer_name?.trim() || null,
         place_label: r.ward_name?.trim() || null,
+        place_address: r.place_address?.trim() || null,
         employment_type: r.employment_type?.trim() || null,
         pay_text: r.pay_text?.trim() || null,
         deadline_at: r.deadline_at?.trim() || null,
@@ -249,7 +252,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
     const cities = cityRows.map((r) => ({ name: r.name, count: Number(r.n) }));
     if (total <= 0) return { items: [], total: 0, cities, groups, applied: fp.applied };
     const rows = (await db.prepare(
-      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name, c.name_ja AS city_name
+      `SELECT j.job_id, j.title, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, o.display_name AS organizer_name, c.name_ja AS city_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -267,6 +270,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
         title: r.title,
         organizer_name: r.organizer_name?.trim() || null,
         place_label: [cityName, r.ward_name?.trim() || null].filter(Boolean).join("・") || null,
+        place_address: r.place_address?.trim() || null,
         employment_type: r.employment_type?.trim() || null,
         pay_text: r.pay_text?.trim() || null,
         deadline_at: r.deadline_at?.trim() || null,
@@ -287,6 +291,7 @@ export type ExtJobDetail = {
   category: string | null;
   organizer_name: string | null;
   venue_name: string | null;
+  place_address?: string | null;
   ward_name: string | null;
   city_name: string | null;
   employment_type: string | null;
@@ -305,6 +310,7 @@ type DetailRow = {
   pay_text: string | null;
   deadline_at: string | null;
   place_name: string | null;
+  place_address: string | null;
   ward_name: string | null;
   city_name: string | null;
   organizer_name: string | null;
@@ -315,7 +321,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
   if (!/^xj_[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
   try {
     const row = await db.prepare(
-      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, p.name AS place_name, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
@@ -334,6 +340,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
       category: row.category?.trim() || null,
       organizer_name: row.organizer_name?.trim() || null,
       venue_name: row.place_name?.trim() || null,
+      place_address: row.place_address?.trim() || null,
       ward_name: row.ward_name?.trim() || null,
       city_name: row.city_name?.trim() || null,
       employment_type: row.employment_type?.trim() || null,

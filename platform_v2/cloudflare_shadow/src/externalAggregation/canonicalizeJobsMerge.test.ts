@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { jobTitlesMatch, runCanonicalizeJobs } from "./canonicalizeJobs";
 import { ingestFacts } from "./ingest";
+import { loadExtJobDetail, loadPrefectureJobList, loadRegionJobList, loadRegionJobShelf } from "./jobs";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact } from "./types";
 
@@ -61,4 +62,56 @@ test("different deadline stays separate", async (t) => {
   await ingestFacts(db, "J3", [fact("J3", "/n", "看護師（会計年度任用職員）募集のお知らせ", "2027-03-31")], T0);
   await runCanonicalizeJobs(db, NOW);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs").get() as any).n, 2);
+});
+
+test("place address_text is set from venue_address, never shortened, and left null when absent", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [
+    fact("E1", "p1", "臨床検査技師の募集", "2027-02-26", { venue_name: "浜松医科大学", venue_address: "静岡県浜松市中央区半田山一丁目20番1号" }),
+    fact("E1", "p2", "事務補佐員の募集", "2027-02-26", { venue_name: "浜松医科大学", venue_address: "静岡県浜松市" }),
+    fact("E1", "p3", "看護助手の募集", "2027-02-26", { venue_name: "浜松医療センター", venue_address: "静岡県浜松市" }),
+    fact("E1", "p4", "薬剤師の募集", "2027-02-26", { venue_name: "浜松医療センター", venue_address: "静岡県浜松市中央区富塚町328" }),
+    fact("E1", "p5", "清掃員の募集", "2027-02-26", { venue_name: "未設定会場", venue_address: null }),
+  ], T0);
+  await runCanonicalizeJobs(db, NOW);
+  const places = Object.fromEntries(
+    (sqlite.prepare("SELECT name,address_text FROM ext_places").all() as Array<{ name: string; address_text: string | null }>)
+      .map((p) => [p.name, p.address_text]),
+  );
+  assert.equal(places["浜松医科大学"], "静岡県浜松市中央区半田山一丁目20番1号");
+  assert.equal(places["浜松医療センター"], "静岡県浜松市中央区富塚町328");
+  assert.equal(places["未設定会場"], null);
+  const samePlaceJobs = sqlite.prepare("SELECT DISTINCT place_id FROM ext_jobs WHERE title IN ('臨床検査技師の募集','事務補佐員の募集')").all() as Array<{ place_id: string }>;
+  assert.equal(samePlaceJobs.length, 1);
+});
+
+test("job shelf, region list, prefecture list and detail return trimmed place_address without changing place_label", async (t) => {
+  const { db, sqlite } = await setup(t);
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22','pref',NULL,'静岡県','t')").run();
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22131','ward','22130','中央区','t')").run();
+  await ingestFacts(db, "E1", [
+    fact("E1", "r_addr", "住所あり募集", "2027-02-26", { venue_name: "浜松医科大学", venue_address: "静岡県浜松市中央区半田山一丁目20番1号" }),
+    fact("E1", "r_blank", "住所なし募集", "2027-02-26", { venue_name: "無住所会場", venue_address: "静岡県浜松市中央区" }),
+  ], T0);
+  await runCanonicalizeJobs(db, NOW);
+  sqlite.prepare("UPDATE ext_places SET address_text=' 静岡県浜松市中央区半田山一丁目20番1号 ' WHERE name='浜松医科大学'").run();
+  sqlite.prepare("UPDATE ext_places SET address_text='   ' WHERE name='無住所会場'").run();
+  const nowDate = new Date(NOW);
+  const shelf = await loadRegionJobShelf(db, "浜松市", nowDate, { hrefBase: "/ja/regions/jp/shizuoka/hamamatsu" });
+  const addrCard = shelf.items.find((x) => x.title === "住所あり募集");
+  const blankCard = shelf.items.find((x) => x.title === "住所なし募集");
+  assert.equal(addrCard?.place_address, "静岡県浜松市中央区半田山一丁目20番1号");
+  assert.equal(addrCard?.place_label, "中央区");
+  assert.equal(blankCard?.place_address, null);
+  const regList = await loadRegionJobList(db, "浜松市", nowDate, { hrefBase: "/ja/regions/jp/shizuoka/hamamatsu" });
+  assert.equal(regList.items.find((x) => x.title === "住所あり募集")?.place_address, "静岡県浜松市中央区半田山一丁目20番1号");
+  assert.equal(regList.items.find((x) => x.title === "住所なし募集")?.place_address, null);
+  const prefList = await loadPrefectureJobList(db, "静岡県", nowDate, { hrefFor: () => "/ja/regions/jp/shizuoka/hamamatsu" });
+  assert.equal(prefList.items.find((x) => x.title === "住所あり募集")?.place_address, "静岡県浜松市中央区半田山一丁目20番1号");
+  assert.equal(prefList.items.find((x) => x.title === "住所あり募集")?.place_label, "浜松市・中央区");
+  assert.equal(prefList.items.find((x) => x.title === "住所なし募集")?.place_address, null);
+  const detail = await loadExtJobDetail(db, addrCard!.job_id, nowDate);
+  assert.equal(detail?.place_address, "静岡県浜松市中央区半田山一丁目20番1号");
+  const detailBlank = await loadExtJobDetail(db, blankCard!.job_id, nowDate);
+  assert.equal(detailBlank?.place_address, null);
 });
