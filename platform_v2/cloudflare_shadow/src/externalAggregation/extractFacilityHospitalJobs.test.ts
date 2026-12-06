@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1498,4 +1498,128 @@ test("registers the J11-08 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-08"]);
   assert.equal(SOURCE_ADAPTERS["J11-08"]!.url, "https://www.nishiyama.or.jp/job/");
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-08"]!.extract, extractNishiyamaHospitalJobs);
+});
+
+const hrihaFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/hr-${name}`, import.meta.url), "utf8");
+
+const HRIHA = "https://www.hriha.jp/recruit/";
+const HRIHA_HUB_HTML = hrihaFixture("hub.html");
+const HRIHA_DOCTOR_REHAB = `${HRIHA}doctor/rehabilitation/`;
+const HRIHA_DOCTOR_INTERNAL = `${HRIHA}doctor/internal-department/`;
+const HRIHA_DOCTOR_PLASTIC = `${HRIHA}doctor/plastic-surgery/`;
+const HRIHA_SENIOR = `${HRIHA}senior-resident_5b7133c29e73a/`;
+const HRIHA_NURSE_NEWGRAD = `${HRIHA}nurse/newgraduate_62ba68715fd74/newgraduate_62ba68715fd74_634759df7fdd8/`;
+const HRIHA_NURSE_OUTLINE = `${HRIHA}nurse/newgraduate_62ba68715fd74/outline_68df1bdb0745e_68ed97dd05e2b/`;
+const HRIHA_NURSE_AIDE = `${HRIHA}nurse/7_5a124f2dc8e96_63475b970bff8/`;
+const HRIHA_STAFF = `${HRIHA}staff/7_4f1fd590db61e/`;
+
+const HRIHA_PAGES: Record<string, string> = {
+  [HRIHA_DOCTOR_REHAB]: hrihaFixture("leaf-doctor-rehab.html"),
+  [HRIHA_DOCTOR_INTERNAL]: hrihaFixture("leaf-doctor-internal.html"),
+  [HRIHA_DOCTOR_PLASTIC]: hrihaFixture("leaf-doctor-plastic.html"),
+  [HRIHA_SENIOR]: hrihaFixture("leaf-senior.html"),
+  [HRIHA_NURSE_NEWGRAD]: hrihaFixture("leaf-nurse-newgrad.html"),
+  [HRIHA_NURSE_OUTLINE]: hrihaFixture("leaf-nurse-outline.html"),
+  [HRIHA_NURSE_AIDE]: hrihaFixture("leaf-nurse-aide.html"),
+  [HRIHA_STAFF]: hrihaFixture("leaf-staff.html"),
+};
+
+const hrihaFetch: FetchImpl = async (input) => {
+  const body = HRIHA_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+test("extracts exactly the seven active Hamamatsu City Rehabilitation Hospital postings", async () => {
+  const requested: string[] = [];
+  const trackingFetch: FetchImpl = async (input, init) => {
+    requested.push(input);
+    return hrihaFetch(input, init);
+  };
+  const facts = await extractHamamatsuRehabHospitalJobs(HRIHA_HUB_HTML, "J11-09", T0, trackingFetch);
+  assert.equal(facts.length, 7);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 7);
+
+  assert.ok(requested.includes(HRIHA_NURSE_NEWGRAD));
+  assert.ok(!facts.some(fact => fact.url === HRIHA_NURSE_NEWGRAD));
+  assert.ok(!requested.some(url => url === HRIHA));
+  assert.ok(!requested.some(url => url.indexOf("/volunteer") >= 0));
+  assert.ok(!requested.some(url => url.indexOf("/section/") >= 0));
+  assert.ok(!facts.some(fact => fact.title.indexOf("ボランティア") >= 0));
+
+  const byUrl = new Map(facts.map(fact => [fact.url, fact]));
+
+  const doctorRehab = byUrl.get(HRIHA_DOCTOR_REHAB);
+  assert.ok(doctorRehab);
+  assert.equal(doctorRehab.title, "リハビリテーション科 医師");
+  assert.equal(doctorRehab.employment_type, "正職員");
+  assert.equal(doctorRehab.pay_text, null);
+
+  const doctorInternal = byUrl.get(HRIHA_DOCTOR_INTERNAL);
+  assert.ok(doctorInternal);
+  assert.equal(doctorInternal.title, "内科 医師");
+  assert.equal(doctorInternal.employment_type, "正職員");
+  assert.equal(doctorInternal.pay_text, null);
+
+  const doctorPlastic = byUrl.get(HRIHA_DOCTOR_PLASTIC);
+  assert.ok(doctorPlastic);
+  assert.equal(doctorPlastic.title, "整形外科 医師");
+  assert.equal(doctorPlastic.employment_type, "正職員");
+  assert.equal(doctorPlastic.pay_text, null);
+
+  const senior = byUrl.get(HRIHA_SENIOR);
+  assert.ok(senior);
+  assert.ok(senior.title.indexOf("専門医") >= 0);
+  assert.equal(senior.employment_type, "正職員");
+  assert.ok(senior.pay_text?.indexOf("年収7,400,000円〜") !== undefined && senior.pay_text.indexOf("年収7,400,000円〜") >= 0);
+
+  const nurseOutline = byUrl.get(HRIHA_NURSE_OUTLINE);
+  assert.ok(nurseOutline);
+  assert.equal(nurseOutline.title, "既卒看護師");
+  assert.equal(nurseOutline.employment_type, "正職員");
+  assert.equal(nurseOutline.pay_text, "月給 約307,150円〜");
+
+  const nurseAide = byUrl.get(HRIHA_NURSE_AIDE);
+  assert.ok(nurseAide);
+  assert.equal(nurseAide.title, "看護助手");
+  assert.equal(nurseAide.employment_type, "正職員");
+  assert.equal(nurseAide.pay_text, "基本給 184,600〜238,200円");
+
+  const staff = byUrl.get(HRIHA_STAFF);
+  assert.ok(staff);
+  assert.ok(staff.title.indexOf("リハビリスタッフ") >= 0);
+  assert.equal(staff.employment_type, "正職員");
+  assert.equal(staff.pay_text, "基本給 220,950円〜226,700円");
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-09");
+    assert.equal(fact.organizer_name, "社会福祉法人 聖隷福祉事業団");
+    assert.equal(fact.venue_name, "浜松市リハビリテーション病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区和合北1丁目6番1号");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(HRIHA), 0);
+  }
+});
+
+test("skips a Hamamatsu City Rehabilitation Hospital leaf that fails to fetch", async () => {
+  const partialFetch: FetchImpl = async (input, init) => {
+    if (input === HRIHA_STAFF) return new Response("not found", { status: 404 });
+    return hrihaFetch(input, init);
+  };
+  const facts = await extractHamamatsuRehabHospitalJobs(HRIHA_HUB_HTML, "J11-09", T0, partialFetch);
+  assert.equal(facts.length, 6);
+  assert.ok(!facts.some(fact => fact.url === HRIHA_STAFF));
+});
+
+test("registers the J11-09 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-09"]);
+  assert.equal(SOURCE_ADAPTERS["J11-09"]!.url, HRIHA);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-09"]!.extract, extractHamamatsuRehabHospitalJobs);
 });
