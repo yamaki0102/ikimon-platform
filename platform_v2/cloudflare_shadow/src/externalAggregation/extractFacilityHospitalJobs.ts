@@ -844,6 +844,103 @@ export async function extractJuzenMemorialHospitalJobs(html: string, sourceId: s
   return facts;
 }
 
+const NISHIYAMA_JOB_URL = "https://www.nishiyama.or.jp/job/";
+const NISHIYAMA_ORGANIZER = "医療法人社団一穂会";
+const NISHIYAMA_VENUE = "西山病院";
+const NISHIYAMA_ADDRESS = "静岡県浜松市中央区西山町500番地";
+
+interface NishiyamaPage {
+  id: string;
+  organizer: string;
+  venue: string;
+  address: string | null;
+}
+
+const NISHIYAMA_PAGES: NishiyamaPage[] = [
+  { id: "1", organizer: NISHIYAMA_ORGANIZER, venue: NISHIYAMA_VENUE, address: NISHIYAMA_ADDRESS },
+  { id: "2", organizer: NISHIYAMA_ORGANIZER, venue: NISHIYAMA_VENUE, address: NISHIYAMA_ADDRESS },
+  { id: "4", organizer: NISHIYAMA_ORGANIZER, venue: NISHIYAMA_VENUE, address: NISHIYAMA_ADDRESS },
+  { id: "5", organizer: NISHIYAMA_ORGANIZER, venue: NISHIYAMA_VENUE, address: NISHIYAMA_ADDRESS },
+  { id: "21", organizer: NISHIYAMA_ORGANIZER, venue: NISHIYAMA_VENUE, address: NISHIYAMA_ADDRESS },
+  { id: "26", organizer: "社会福祉法人西山福祉事業団", venue: "西山の杜", address: null },
+  { id: "32", organizer: "社会福祉法人茗荷会", venue: "浜名湖園", address: null },
+];
+
+interface NishiyamaBlock { title: string; html: string }
+
+const nishiyamaBlocks = (html: string): NishiyamaBlock[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const headingRe = /<h2\b[^>]*class=["'][^"']*\bjobname\b[^"']*["'][^>]*>([\s\S]*?)<\/h2>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, title: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const nishiyamaRow = (blockHtml: string, label: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(blockHtml); match; match = rowRe.exec(blockHtml)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    if (cells[0] === label) return cells.slice(1).join(" ");
+  }
+  return null;
+};
+
+const NISHIYAMA_PAY = /(時給|月給|日給)?\s*([0-9][0-9,]*)\s*円(?:\s*([〜～~])\s*([0-9][0-9,]*)\s*円)?/u;
+
+const nishiyamaPayText = (text: string | null): string | null => {
+  if (!text) return null;
+  const match = NISHIYAMA_PAY.exec(toAsciiDigits(text));
+  if (!match?.[2]) return null;
+  return `${match[1] ?? ""}${match[2]}円${match[4] ? `${match[3]}${match[4]}円` : ""}`;
+};
+
+const nishiyamaEmployment = (title: string, blockHtml: string): string | null => {
+  const fromTitle = employmentFrom(title);
+  if (fromTitle) return fromTitle;
+  const rows = nishiyamaRow(blockHtml, "雇用形態") ?? nishiyamaRow(blockHtml, "募集資格");
+  return employmentFrom(rows ?? blockHtml);
+};
+
+const nishiyamaVenueAddress = (page: NishiyamaPage, blockHtml: string): string => {
+  if (page.address) return page.address;
+  const workplace = nishiyamaRow(blockHtml, "勤務場所");
+  if (!workplace) return NISHIYAMA_ADDRESS;
+  return workplace.indexOf("静岡県") === 0 ? workplace : `静岡県${workplace}`;
+};
+
+export async function extractNishiyamaHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const page of NISHIYAMA_PAGES) {
+    const pageUrl = `${NISHIYAMA_JOB_URL}category/${page.id}`;
+    const pageHtml = await fetchProfessionPage(pageUrl, fetchImpl);
+    if (!pageHtml) continue;
+    const baseRef = refOf(pageUrl, NISHIYAMA_JOB_URL);
+    for (const block of nishiyamaBlocks(pageHtml)) {
+      if (!block.title) continue;
+      const externalRef = `${baseRef}#${block.title}`;
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: externalRef, url: pageUrl, title: block.title,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: page.venue, venue_address: nishiyamaVenueAddress(page, block.html), lat: null, lng: null,
+        organizer_name: page.organizer, category: null,
+        employment_type: nishiyamaEmployment(block.title, block.html),
+        apply_deadline: null,
+        pay_text: nishiyamaPayText(nishiyamaRow(block.html, "給与")),
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -852,4 +949,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-05": { url: MIKATAHARA_RECRUIT_URL, extract: extractSeireiMikataharaHospitalJobs },
   "J11-06": { url: HAMAMATSU_RED_CROSS_URL, extract: extractHamamatsuRedCrossHospitalJobs },
   "J11-07": { url: JUZEN_RECRUIT_URL, extract: extractJuzenMemorialHospitalJobs },
+  "J11-08": { url: NISHIYAMA_JOB_URL, extract: extractNishiyamaHospitalJobs },
 };
