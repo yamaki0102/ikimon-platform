@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1670,4 +1670,47 @@ test("registers the J11-10 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-10"]);
   assert.equal(SOURCE_ADAPTERS["J11-10"]!.url, TOKOHA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-10"]!.extract, extractTokohaRehabilitationHospitalJobs);
+});
+
+const asFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/as-${name}`, import.meta.url), "utf8");
+
+const ASAYAMA = "https://asayama-hospital.com/recruit/";
+const ASAYAMA_RECRUIT_HTML = asFixture("recruit.html");
+
+test("extracts the six open Asayama Hospital professions and ignores the commented-out blocks", async () => {
+  const facts = await extractAsayamaHospitalJobs(ASAYAMA_RECRUIT_HTML, "J11-11", T0);
+  assert.equal(facts.length, 6);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 6);
+
+  assert.deepEqual(
+    facts.map(fact => fact.title),
+    ["医師", "看護師", "看護補助者", "精神保健福祉士", "作業療法士", "病院事務"],
+  );
+  assert.equal(facts.filter(fact => fact.title === "作業療法士").length, 1);
+  assert.ok(!facts.some(fact => fact.title === "事務職員"));
+  assert.ok(!facts.some(fact => fact.title === "医療事務"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-11");
+    assert.equal(fact.url, ASAYAMA);
+    assert.equal(fact.organizer_name, "医療法人社団種光会");
+    assert.equal(fact.venue_name, "朝山病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区東三方町476-1");
+    assert.equal(fact.employment_type, "常勤");
+    assert.equal(fact.pay_text, null);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("registers the J11-11 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-11"]);
+  assert.equal(SOURCE_ADAPTERS["J11-11"]!.url, ASAYAMA);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-11"]!.extract, extractAsayamaHospitalJobs);
 });
