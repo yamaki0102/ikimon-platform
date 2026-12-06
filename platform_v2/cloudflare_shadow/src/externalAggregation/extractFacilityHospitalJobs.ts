@@ -454,9 +454,93 @@ export async function extractSeireiHamamatsuRecruitSiteJobs(html: string, source
   return facts;
 }
 
+const MIKATAHARA_RECRUIT_URL = "https://www.seirei.or.jp/mikatahara/recruit/";
+const MIKATAHARA_EMPLOYER = "社会福祉法人 聖隷福祉事業団";
+const MIKATAHARA_VENUE = "総合病院聖隷三方原病院";
+const MIKATAHARA_ADDRESS = "静岡県浜松市中央区三方原町3453";
+const OOZORA_VENUE = "聖隷おおぞら療育センター";
+const OOZORA_ADDRESS = "静岡県浜松市浜名区細江町中川7448";
+const MIKATAHARA_INACTIVE = ["現在は募集しておりません", "現在募集は行っておりません"];
+
+// The three postings that work at the related 聖隷おおぞら療育センター carry that
+// center's venue instead of the hospital's.
+interface MikataharaLeaf {
+  url: string;
+  title: string;
+  employment: string | null;
+  pay: RegExp | null;
+  oozora?: boolean;
+}
+
+// The leaf URLs are an explicit registry: there is no hub crawl, and each
+// leaf's title is fixed here. The two leaves whose real hrefs contain spaces
+// are fetched (and stored) percent-encoded.
+const MIKATAHARA_LEAVES: MikataharaLeaf[] = [
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/requirement/`, title: "医師", employment: null, pay: /年収\s*[～〜~]\s*1,800万円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/geriatrics/`, title: "老年内科医師", employment: null, pay: null },
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/endocrinology%20&%20metabolism/`, title: "内分泌代謝科医師", employment: "常勤職員", pay: null },
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/radiology/`, title: "放射線科医師", employment: "常勤職員", pay: null },
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/oozora-neurology/`, title: "非常勤医師（療育神経科）", employment: "非常勤", pay: null, oozora: true },
+  { url: `${MIKATAHARA_RECRUIT_URL}doctor/rehabilitation/`, title: "非常勤医師（リハビリテーション科）", employment: "非常勤", pay: null },
+  { url: `${MIKATAHARA_RECRUIT_URL}medical-intern/requirement/`, title: "初期研修医", employment: "常勤職員", pay: /1年目\s*約?\s*6,300,000\s*円[／/]\s*年/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}specialist/requirement/`, title: "専攻医（2027年度）", employment: "常勤医師", pay: /7,257,412\s*円\s*（年収）/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}nurse/new-graduated-requirement/`, title: "看護師・助産師（新卒）", employment: "正職員", pay: /364,050\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}nurse/already-graduated-requirement/`, title: "看護師（中途）", employment: "正職員", pay: /月給\s*301,000\s*[～〜~]\s*365,000\s*円以上/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}nurse/nurse-part%20timer/`, title: "看護師（パート）", employment: "パート", pay: /時間給[：:]\s*1,420\s*円\s*[～〜~]\s*1,560\s*円/u, oozora: true },
+  { url: `${MIKATAHARA_RECRUIT_URL}care/care-worker/`, title: "生活支援員", employment: "正職員", pay: /基本給[：:]\s*227,530\s*円\s*[～〜~]\s*262,580\s*円/u, oozora: true },
+  { url: `${MIKATAHARA_RECRUIT_URL}office/Maintenance-staff/`, title: "施設員", employment: "正職員", pay: /基本給[：:]\s*200,300\s*円\s*[～〜~]\s*259,900\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}office/jimu_iji-worker/`, title: "医事課事務職", employment: "アルバイト／パート", pay: /時間給[：:]\s*1,160\s*円\s*[～〜~]\s*1,230\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}office/medical_clerk-worker/`, title: "メディカルクラーク", employment: "アルバイト／パート", pay: /時間給[：:]\s*1,160\s*円\s*[～〜~]\s*1,230\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}support/pharmacist/`, title: "薬剤師", employment: "正職員", pay: /基本給[：:]\s*257,120\s*[～〜~]\s*310,170\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}support/rehabilitation/`, title: "作業療法士", employment: "正職員", pay: /263,700\s*円/u },
+  { url: `${MIKATAHARA_RECRUIT_URL}support/nutrition/`, title: "栄養課スタッフ（調理・盛り付け）", employment: "アルバイト/パート", pay: /時間給[：:]\s*1,130\s*円\s*[～〜~]\s*1,240\s*円/u },
+];
+
+// 身分 / 雇用形態 is the row that states the employment type; the label as
+// published ("常勤職員", "アルバイト／パート") is kept, with parentheticals
+// such as "（地域総合）" or "（勤務時間は相談可）" dropped.
+const MIKATAHARA_EMPLOYMENT_LABEL = /(?:雇\s*用\s*形\s*態|身\s*分)\s*[：:]?\s*([^\s、。（）]{1,20})/u;
+
+const mikataharaEmployment = (text: string, fallback: string | null): string | null => {
+  const label = MIKATAHARA_EMPLOYMENT_LABEL.exec(toAsciiDigits(text))?.[1];
+  return label && EMPLOYMENT.test(label) ? label : fallback;
+};
+
+const mikataharaPay = (text: string, pay: RegExp | null): string | null => {
+  if (!pay) return null;
+  const match = pay.exec(toAsciiDigits(text));
+  return match ? match[0].replace(/\s+/g, " ").trim() : null;
+};
+
+export async function extractSeireiMikataharaHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html; // The top page is only the adapter URL; the leaves are the registry above.
+  const facts: ExtractedFact[] = [];
+  for (const leaf of MIKATAHARA_LEAVES) {
+    const pageHtml = await fetchProfessionPage(leaf.url, fetchImpl);
+    if (!pageHtml) continue;
+    const text = stripTags(pageHtml);
+    if (MIKATAHARA_INACTIVE.some(marker => text.indexOf(marker) >= 0)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: refOf(leaf.url, MIKATAHARA_RECRUIT_URL), url: leaf.url,
+      title: leaf.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: leaf.oozora ? OOZORA_VENUE : MIKATAHARA_VENUE,
+      venue_address: leaf.oozora ? OOZORA_ADDRESS : MIKATAHARA_ADDRESS,
+      lat: null, lng: null,
+      organizer_name: MIKATAHARA_EMPLOYER, category: null,
+      employment_type: mikataharaEmployment(text, leaf.employment),
+      apply_deadline: null,
+      pay_text: mikataharaPay(text, leaf.pay),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
   "J11-03": { url: SEIREI_LISTING_URL, extract: extractSeireiHamamatsuHospitalJobs },
   "J11-04": { url: RECRUIT_SITE_URL, extract: extractSeireiHamamatsuRecruitSiteJobs },
+  "J11-05": { url: MIKATAHARA_RECRUIT_URL, extract: extractSeireiMikataharaHospitalJobs },
 };

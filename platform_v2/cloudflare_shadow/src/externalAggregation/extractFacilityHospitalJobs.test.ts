@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -780,4 +780,319 @@ test("registers the J11-04 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-04"]);
   assert.equal(SOURCE_ADAPTERS["J11-04"]!.url, RS);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-04"]!.extract, extractSeireiHamamatsuRecruitSiteJobs);
+});
+
+const MJ = "https://www.seirei.or.jp/mikatahara/recruit/";
+
+const page = (inner: string): string => `<!DOCTYPE html><html lang="ja"><body>${inner}</body></html>`;
+
+// Trimmed copies of the eighteen Seirei Mikatahara recruit leaves (fetched from
+// the real pages in materials-j1105): the 募集要項 block with the 身分/雇用形態
+// and 給与 rows the extractor reads. The top page is only the adapter URL, so
+// nothing is crawled from it.
+const MJ_DOCTOR_REQ_URL = `${MJ}doctor/requirement/`;
+const MJ_DOCTOR_GERIATRICS_URL = `${MJ}doctor/geriatrics/`;
+const MJ_DOCTOR_ENDO_URL = `${MJ}doctor/endocrinology%20&%20metabolism/`;
+const MJ_DOCTOR_RADIOLOGY_URL = `${MJ}doctor/radiology/`;
+const MJ_DOCTOR_OOZORA_URL = `${MJ}doctor/oozora-neurology/`;
+const MJ_DOCTOR_REHAB_URL = `${MJ}doctor/rehabilitation/`;
+const MJ_INTERN_URL = `${MJ}medical-intern/requirement/`;
+const MJ_SPECIALIST_URL = `${MJ}specialist/requirement/`;
+const MJ_NURSE_NEW_URL = `${MJ}nurse/new-graduated-requirement/`;
+const MJ_NURSE_MID_URL = `${MJ}nurse/already-graduated-requirement/`;
+const MJ_NURSE_PART_URL = `${MJ}nurse/nurse-part%20timer/`;
+const MJ_CARE_URL = `${MJ}care/care-worker/`;
+const MJ_OFFICE_MAINT_URL = `${MJ}office/Maintenance-staff/`;
+const MJ_OFFICE_JIMU_URL = `${MJ}office/jimu_iji-worker/`;
+const MJ_OFFICE_CLERK_URL = `${MJ}office/medical_clerk-worker/`;
+const MJ_SUP_PHARM_URL = `${MJ}support/pharmacist/`;
+const MJ_SUP_REHAB_URL = `${MJ}support/rehabilitation/`;
+const MJ_SUP_NUTRITION_URL = `${MJ}support/nutrition/`;
+
+const MJ_PAGES: Record<string, string> = {
+  [MJ_DOCTOR_REQ_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>給与</th><td>年収～1,800万円（金額は目安で、経験・年齢等によって異なります）</td></tr>
+<tr><th>募集資格</th><td>年齢不問</td></tr>
+</table>`),
+  [MJ_DOCTOR_GERIATRICS_URL]: page(`<h2>■募集要項</h2><table>
+<tr><td>募集診療科</td><td>老年内科</td></tr>
+<tr><td>勤務条件</td><td>勤務日数、勤務時間、給与、当直等については、経験・希望を踏まえて相談させていただきます。</td></tr>
+</table>`),
+  [MJ_DOCTOR_ENDO_URL]: page(`<h2>募集要項</h2><div class="cms_text">採用日：応相談<br />
+身　分：常勤職員<br />
+給　与：規定に応じて支給（給与試算可能）<br />
+その他：健康保険、厚生年金、雇用保険、退職金制度あり</div>`),
+  [MJ_DOCTOR_RADIOLOGY_URL]: page(`<h2>募集要項</h2><div class="cms_text">採用日：応相談<br />
+身　分：常勤職員<br />
+給　与：規定に応じて支給（給与試算可能）<br />
+タスクシフトを取り入れ放射線科医の負担軽減を図っています</div>`),
+  [MJ_DOCTOR_OOZORA_URL]: page(`<h1>療育神経科（おおぞら療育センター）</h1><h2>非常勤医師募集</h2>
+<p>おおぞら療育センターでは、レスパイトやショートステイの受入の際やリハビリテーション前の診察を担当していただける非常勤医師を募集します。</p>`),
+  [MJ_DOCTOR_REHAB_URL]: page(`<h1>リハビリテーション科</h1><h2>非常勤医師募集（リハビリテーション前診察）</h2>
+<p>当院では、リハビリテーション前診察を担当していただける非常勤医師を募集しています。</p>`),
+  [MJ_INTERN_URL]: page(`<h2>2027年度採用 初期研修医募集要項</h2>
+<p>2027年度採用 初期研修医の募集は終了いたしました。</p>
+<h4>待遇</h4><table>
+<tr><th>身分</th><td>常勤職員</td></tr>
+<tr><th>給与</th><td>1年目　約6,300,000円／年　・　2年目　約7,000,000円／年</td></tr>
+</table>`),
+  [MJ_SPECIALIST_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>待遇</th><td><ul>
+<li><strong>身分</strong>：常勤医師</li>
+<li><strong>給与</strong>：<br />
+卒後3年目　445,240円（基本給）7,257,412円（年収）<br />
+卒後4年目　527,140円（基本給）8,389,078円（年収）</li>
+</ul></td></tr>
+</table>`),
+  [MJ_NURSE_NEW_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>募集職種</th><td>2027年3月看護師、助産師養成機関卒業見込みの方（看護師：70名、助産師：若干名）</td></tr>
+<tr><th>採用日</th><td>2027年4月1日</td></tr>
+</table><h2>給与</h2><table>
+<tr><th>募集職種</th><th>基本賃金</th><th>主要手当</th><th>合計</th></tr>
+<tr><th>助産師</th><td>294,330円</td><td>71,930円</td><td>366,260円</td></tr>
+<tr><th>看護師　4大卒</th><td>292,230円</td><td>71,820円</td><td>364,050円</td></tr>
+</table>`),
+  [MJ_NURSE_MID_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>募集職種</th><td>看護師（聖隷三方原病院おおぞら療育センター）</td></tr>
+<tr><th>給与</th><td><strong>月給301,000～365,000円以上</strong><br />
+※経験年数によって金額は異なります。</td></tr>
+</table>`),
+  [MJ_NURSE_PART_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>雇用形態</th><td>パート（勤務時間は相談可）</td></tr>
+<tr><th>給与</th><td>時間給：1,420円～1,560円（日祝加算、処遇改善手当含む）</td></tr>
+<tr><th>勤務地</th><td>聖隷おおぞら療育センター（静岡県浜松市浜名区細江町中川7448）</td></tr>
+</table>`),
+  [MJ_CARE_URL]: page(`<h1>生活支援員（正職員地域総合職・地域限定職）募集【聖隷おおぞら療育センター】</h1>
+<h2>生活支援員（正職員地域総合）募集</h2><table>
+<tr><th>職種</th><td>生活支援員</td></tr>
+<tr><th>雇用形態</th><td>正職員（地域総合）</td></tr>
+<tr><th>給与</th><td><strong>基本給：227,530円～262,580円</strong><br />
+※学歴・職務歴によって金額は異なります。</td></tr>
+</table>`),
+  [MJ_OFFICE_MAINT_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>職種</th><td>事務職（施設員）</td></tr>
+<tr><th>雇用形態</th><td>正職員（地域総合職）</td></tr>
+<tr><th>給与</th><td>基本給：200,300 円 〜 259,900 円</td></tr>
+</table>`),
+  [MJ_OFFICE_JIMU_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>職種</th><td>事務職（医事課）</td></tr>
+<tr><th>雇用形態</th><td>アルバイト／パート</td></tr>
+<tr><th>給与</th><td>時間給：1,160円～1,230円<br />※賞与無し</td></tr>
+</table>`),
+  [MJ_OFFICE_CLERK_URL]: page(`<h2>募集要項</h2><table>
+<tr><th>職種</th><td>事務職（メディカルクラーク）</td></tr>
+<tr><th>雇用形態</th><td>アルバイト／パート</td></tr>
+<tr><th>給与</th><td>時間給：1,160円～1,230円<br />※賞与無し</td></tr>
+</table>`),
+  [MJ_SUP_PHARM_URL]: page(`<h2>薬剤師（正職員地域総合）募集</h2><table>
+<tr><th>職種</th><td>薬剤師</td></tr>
+<tr><th>雇用形態</th><td>正職員（地域総合）</td></tr>
+<tr><th>給与</th><td>基本給：257,120～310,170円<br />※学歴・職務歴によって金額は異なります。</td></tr>
+</table>`),
+  [MJ_SUP_REHAB_URL]: page(`<h2>作業療法士（正職員地域総合）募集</h2><table>
+<tr><th>職種</th><td>作業療法士</td></tr>
+<tr><th>雇用形態</th><td>正職員（地域総合）</td></tr>
+<tr><th>給与</th><td>基本給：下限263,700円（専門3年制1年目）～上限314,370円（大卒13年目）</td></tr>
+</table>`),
+  [MJ_SUP_NUTRITION_URL]: page(`<h2>調理助手（アルバイト/パート）募集</h2><table>
+<tr><th>職種</th><td>調理助手</td></tr>
+<tr><th>雇用形態</th><td>アルバイト/パート（勤務時間は相談可）</td></tr>
+<tr><th>給与</th><td>時間給：1,130円～1,240円（日祝加算含む）</td></tr>
+</table>`),
+};
+
+const mjFetch: FetchImpl = async (input) => {
+  const body = MJ_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+const MJ_TITLES = [
+  "医師",
+  "老年内科医師",
+  "内分泌代謝科医師",
+  "放射線科医師",
+  "非常勤医師（療育神経科）",
+  "非常勤医師（リハビリテーション科）",
+  "初期研修医",
+  "専攻医（2027年度）",
+  "看護師・助産師（新卒）",
+  "看護師（中途）",
+  "看護師（パート）",
+  "生活支援員",
+  "施設員",
+  "医事課事務職",
+  "メディカルクラーク",
+  "薬剤師",
+  "作業療法士",
+  "栄養課スタッフ（調理・盛り付け）",
+];
+
+test("extracts exactly the eighteen Seirei Mikatahara postings", async () => {
+  const facts = await extractSeireiMikataharaHospitalJobs(page("<h1>採用情報</h1>"), "J11-05", T0, mjFetch);
+  assert.equal(facts.length, 18);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 18);
+  assert.deepEqual(facts.map(fact => fact.title), MJ_TITLES);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const doctor = byTitle.get("医師");
+  assert.ok(doctor);
+  assert.equal(doctor.url, MJ_DOCTOR_REQ_URL);
+  assert.equal(doctor.employment_type, null);
+  assert.ok(doctor.pay_text?.includes("1,800万円"));
+
+  const geriatrics = byTitle.get("老年内科医師");
+  assert.ok(geriatrics);
+  assert.equal(geriatrics.employment_type, null);
+  assert.equal(geriatrics.pay_text, null);
+
+  const endocrinology = byTitle.get("内分泌代謝科医師");
+  assert.ok(endocrinology);
+  assert.equal(endocrinology.url, MJ_DOCTOR_ENDO_URL);
+  assert.equal(endocrinology.employment_type, "常勤職員");
+  assert.equal(endocrinology.pay_text, null);
+
+  const radiology = byTitle.get("放射線科医師");
+  assert.ok(radiology);
+  assert.equal(radiology.employment_type, "常勤職員");
+
+  const oozoraDoctor = byTitle.get("非常勤医師（療育神経科）");
+  assert.ok(oozoraDoctor);
+  assert.equal(oozoraDoctor.employment_type, "非常勤");
+
+  const rehabDoctor = byTitle.get("非常勤医師（リハビリテーション科）");
+  assert.ok(rehabDoctor);
+  assert.equal(rehabDoctor.employment_type, "非常勤");
+
+  const intern = byTitle.get("初期研修医");
+  assert.ok(intern);
+  assert.equal(intern.employment_type, "常勤職員");
+  assert.ok(intern.pay_text?.includes("6,300,000"));
+
+  const specialist = byTitle.get("専攻医（2027年度）");
+  assert.ok(specialist);
+  assert.equal(specialist.employment_type, "常勤医師");
+  assert.ok(specialist.pay_text?.includes("7,257,412"));
+
+  const nurseNew = byTitle.get("看護師・助産師（新卒）");
+  assert.ok(nurseNew);
+  assert.equal(nurseNew.employment_type, "正職員");
+  assert.ok(nurseNew.pay_text?.includes("364,050"));
+
+  const nurseMid = byTitle.get("看護師（中途）");
+  assert.ok(nurseMid);
+  assert.equal(nurseMid.employment_type, "正職員");
+  assert.ok(nurseMid.pay_text?.includes("301,000"));
+
+  const nursePart = byTitle.get("看護師（パート）");
+  assert.ok(nursePart);
+  assert.equal(nursePart.url, MJ_NURSE_PART_URL);
+  assert.equal(nursePart.employment_type, "パート");
+  assert.ok(nursePart.pay_text?.includes("1,420"));
+
+  const care = byTitle.get("生活支援員");
+  assert.ok(care);
+  assert.equal(care.employment_type, "正職員");
+  assert.ok(care.pay_text?.includes("227,530"));
+
+  const maintenance = byTitle.get("施設員");
+  assert.ok(maintenance);
+  assert.equal(maintenance.employment_type, "正職員");
+  assert.ok(maintenance.pay_text?.includes("200,300"));
+
+  const jimu = byTitle.get("医事課事務職");
+  assert.ok(jimu);
+  assert.equal(jimu.employment_type, "アルバイト／パート");
+  assert.ok(jimu.pay_text?.includes("1,160"));
+
+  const clerk = byTitle.get("メディカルクラーク");
+  assert.ok(clerk);
+  assert.equal(clerk.employment_type, "アルバイト／パート");
+  assert.ok(clerk.pay_text?.includes("1,160"));
+
+  const pharmacist = byTitle.get("薬剤師");
+  assert.ok(pharmacist);
+  assert.equal(pharmacist.employment_type, "正職員");
+  assert.ok(pharmacist.pay_text?.includes("257,120"));
+
+  const ot = byTitle.get("作業療法士");
+  assert.ok(ot);
+  assert.equal(ot.employment_type, "正職員");
+  assert.ok(ot.pay_text?.includes("263,700"));
+
+  const nutrition = byTitle.get("栄養課スタッフ（調理・盛り付け）");
+  assert.ok(nutrition);
+  assert.equal(nutrition.employment_type, "アルバイト/パート");
+  assert.ok(nutrition.pay_text?.includes("1,130"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-05");
+    assert.equal(fact.organizer_name, "社会福祉法人 聖隷福祉事業団");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(MJ), 0);
+  }
+
+  // The two leaves whose real hrefs contain spaces are fetched and stored encoded.
+  assert.ok(endocrinology.external_ref.includes("endocrinology%20&%20metabolism"));
+  assert.ok(nursePart.external_ref.includes("nurse-part%20timer"));
+});
+
+test("gives the three Oozora postings the Oozora venue", async () => {
+  const facts = await extractSeireiMikataharaHospitalJobs(page("<h1>採用情報</h1>"), "J11-05", T0, mjFetch);
+  const oozoraTitles = ["非常勤医師（療育神経科）", "看護師（パート）", "生活支援員"];
+  assert.equal(facts.filter(fact => oozoraTitles.includes(fact.title)).length, 3);
+  for (const fact of facts) {
+    if (!oozoraTitles.includes(fact.title)) {
+      assert.equal(fact.venue_name, "総合病院聖隷三方原病院");
+      assert.equal(fact.venue_address, "静岡県浜松市中央区三方原町3453");
+      continue;
+    }
+    assert.equal(fact.venue_name, "聖隷おおぞら療育センター");
+    assert.equal(fact.venue_address, "静岡県浜松市浜名区細江町中川7448");
+  }
+});
+
+test("skips a Mikatahara leaf that fails to fetch", async () => {
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === MJ_DOCTOR_REQ_URL) return new Response("not found", { status: 404 });
+    return mjFetch(input);
+  };
+  const facts = await extractSeireiMikataharaHospitalJobs(page("<h1>採用情報</h1>"), "J11-05", T0, partialFetch);
+  assert.equal(facts.length, 17);
+  assert.ok(!facts.some(fact => fact.title === "医師"));
+});
+
+test("drops a Mikatahara leaf that is no longer recruiting", async () => {
+  const closedFetch: FetchImpl = async (input) => {
+    if (input === MJ_DOCTOR_GERIATRICS_URL) {
+      return new Response(page("<p>このページの募集は現在は募集しておりません。</p>"), {
+        status: 200,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    }
+    if (input === MJ_CARE_URL) {
+      return new Response(page("<p>現在募集は行っておりません。</p>"), {
+        status: 200,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    }
+    return mjFetch(input);
+  };
+  const facts = await extractSeireiMikataharaHospitalJobs(page("<h1>採用情報</h1>"), "J11-05", T0, closedFetch);
+  assert.equal(facts.length, 16);
+  assert.ok(!facts.some(fact => fact.title === "老年内科医師"));
+  assert.ok(!facts.some(fact => fact.title === "生活支援員"));
+});
+
+test("registers the J11-05 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-05"]);
+  assert.equal(SOURCE_ADAPTERS["J11-05"]!.url, MJ);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-05"]!.extract, extractSeireiMikataharaHospitalJobs);
 });
