@@ -1180,6 +1180,62 @@ export async function extractTokohaRehabilitationHospitalJobs(html: string, sour
   return facts;
 }
 
+const ASAYAMA_RECRUIT_URL = "https://asayama-hospital.com/recruit/";
+const ASAYAMA_ORGANIZER = "医療法人社団種光会";
+const ASAYAMA_VENUE = "朝山病院";
+const ASAYAMA_ADDRESS = "静岡県浜松市中央区東三方町476-1";
+const ASAYAMA_COMMON_TITLE = "共通事項";
+
+interface AsayamaBlock { title: string; html: string }
+
+const stripHtmlComments = (html: string): string => html.replace(/<!--[\s\S]*?-->/g, "");
+
+const asayamaRow = (tableHtml: string, label: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(tableHtml); match; match = rowRe.exec(tableHtml)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    if (cells[0] === label) return cells.slice(1).join(" ");
+  }
+  return null;
+};
+
+const asayamaBlocks = (html: string): AsayamaBlock[] => {
+  const out: AsayamaBlock[] = [];
+  const tableRe = /<table\b[^>]*class=["'][^"']*\btblA\b[^"']*\brecruit\b[^"']*["'][^>]*>([\s\S]*?)<\/table>/gi;
+  for (let match = tableRe.exec(html); match; match = tableRe.exec(html)) {
+    const tableHtml = match[1]!;
+    const title = textOf(tableHtml, /<th\b[^>]*colspan=["']2["'][^>]*>([\s\S]*?)<\/th>/i);
+    if (!title || title === ASAYAMA_COMMON_TITLE) continue;
+    if (!asayamaRow(tableHtml, "雇用形態")) continue;
+    out.push({ title, html: tableHtml });
+  }
+  return out;
+};
+
+export async function extractAsayamaHospitalJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const html = stripHtmlComments(body);
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const baseRef = refOf(ASAYAMA_RECRUIT_URL, ASAYAMA_RECRUIT_URL);
+  for (const block of asayamaBlocks(html)) {
+    const externalRef = `${baseRef}#${block.title}`;
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: ASAYAMA_RECRUIT_URL, title: block.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: ASAYAMA_VENUE, venue_address: ASAYAMA_ADDRESS, lat: null, lng: null,
+      organizer_name: ASAYAMA_ORGANIZER, category: null,
+      employment_type: employmentFrom(asayamaRow(block.html, "雇用形態")),
+      apply_deadline: null,
+      pay_text: null,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1191,4 +1247,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-08": { url: NISHIYAMA_JOB_URL, extract: extractNishiyamaHospitalJobs },
   "J11-09": { url: HRIHA_RECRUIT_URL, extract: extractHamamatsuRehabHospitalJobs },
   "J11-10": { url: TOKOHA_RECRUIT_URL, extract: extractTokohaRehabilitationHospitalJobs },
+  "J11-11": { url: ASAYAMA_RECRUIT_URL, extract: extractAsayamaHospitalJobs },
 };
