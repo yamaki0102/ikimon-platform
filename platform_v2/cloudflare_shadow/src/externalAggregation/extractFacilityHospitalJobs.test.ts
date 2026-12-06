@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1761,4 +1761,105 @@ test("registers the J11-12 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-12"]);
   assert.equal(SOURCE_ADAPTERS["J11-12"]!.url, SHINHAMA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-12"]!.extract, extractShinhamaHospitalJobs);
+});
+
+const trFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/tr-${name}`, import.meta.url), "utf8");
+const trFixtureBytes = (name: string): Uint8Array =>
+  new Uint8Array(readFileSync(new URL(`./fixtures/tr-${name}`, import.meta.url)));
+
+const TENRYU = "https://tenryu.hosp.go.jp/recruit/";
+const TENRYU_ASSISTANT = `${TENRYU}joblist/assistant/`;
+const TENRYU_GUIDELINES = `${TENRYU}joblist/nurse/guidelines/`;
+const TENRYU_OTHERS = `${TENRYU}joblist/others/`;
+const TENRYU_HOIKUSHI_PDF = `${TENRYU}joblist/others/file/707/r8%20hijoukinnhoikusi%20bosyuuyouou.pdf`;
+
+const trFetch: FetchImpl = async (input) => {
+  if (input === TENRYU_ASSISTANT) return new Response(trFixture("assistant.html"), { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+  if (input === TENRYU_GUIDELINES) return new Response(trFixture("guidelines.html"), { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+  if (input === TENRYU_OTHERS) return new Response(trFixture("others.html"), { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+  if (input === TENRYU_HOIKUSHI_PDF) return new Response(trFixtureBytes("hoikushi.pdf"), { status: 200, headers: { "content-type": "application/pdf" } });
+  return new Response("not found", { status: 404 });
+};
+
+test("extracts exactly the six Tenryu Hospital postings", async () => {
+  const facts = await extractTenryuHospitalJobs("<html></html>", "J11-13", T0, trFetch);
+  assert.equal(facts.length, 6);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 6);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const assistant = byTitle.get("看護助手");
+  assert.ok(assistant);
+  assert.equal(assistant.employment_type, "非常勤");
+  assert.equal(assistant.pay_text, "時給1,330円");
+  assert.equal(assistant.apply_deadline, null);
+  assert.equal(assistant.url, TENRYU_ASSISTANT);
+
+  const newGraduate = byTitle.get("看護師（令和9年度4月採用）");
+  assert.ok(newGraduate);
+  assert.equal(newGraduate.employment_type, "常勤");
+  assert.equal(newGraduate.pay_text, "基本給225,800円程度〜");
+  assert.equal(newGraduate.apply_deadline, "2026-04-13");
+  assert.equal(newGraduate.url, TENRYU_GUIDELINES);
+
+  const midCareer = byTitle.get("看護師（令和7年度中途・令和8年度新採用）");
+  assert.ok(midCareer);
+  assert.equal(midCareer.employment_type, "常勤");
+  assert.equal(midCareer.pay_text, "基本給225,800円程度〜");
+  assert.equal(midCareer.apply_deadline, null);
+
+  const partTimeNurse = byTitle.get("看護師（令和8年度非常勤）");
+  assert.ok(partTimeNurse);
+  assert.equal(partTimeNurse.employment_type, "非常勤");
+  assert.equal(partTimeNurse.pay_text, null);
+  assert.equal(partTimeNurse.apply_deadline, null);
+
+  const clerk = byTitle.get("（障）事務助手");
+  assert.ok(clerk);
+  assert.equal(clerk.employment_type, "非常勤");
+  assert.equal(clerk.pay_text, null);
+  assert.equal(clerk.apply_deadline, null);
+  assert.equal(clerk.url, TENRYU_OTHERS);
+
+  const hoikushi = byTitle.get("保育士");
+  assert.ok(hoikushi);
+  assert.equal(hoikushi.employment_type, "非常勤");
+  assert.equal(hoikushi.pay_text, "時給1,500円");
+  assert.equal(hoikushi.apply_deadline, null);
+  assert.equal(hoikushi.url, TENRYU_OTHERS);
+
+  const excluded = ["薬剤師", "作業療法士", "児童指導員", "医師"];
+  assert.ok(!facts.some(fact => excluded.some(word => fact.title.indexOf(word) >= 0)));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-13");
+    assert.equal(fact.organizer_name, "独立行政法人国立病院機構");
+    assert.equal(fact.venue_name, "天竜病院");
+    assert.equal(fact.venue_address, "静岡県浜松市浜名区於呂4201-2");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("keeps the Tenryu nursery posting when its PDF cannot be fetched", async () => {
+  const noPdfFetch: FetchImpl = async (input, init) => {
+    if (input === TENRYU_HOIKUSHI_PDF) return new Response("not found", { status: 404 });
+    return trFetch(input, init);
+  };
+  const facts = await extractTenryuHospitalJobs("<html></html>", "J11-13", T0, noPdfFetch);
+  assert.equal(facts.length, 6);
+  const hoikushi = facts.find(fact => fact.title === "保育士");
+  assert.ok(hoikushi);
+  assert.equal(hoikushi.pay_text, null);
+});
+
+test("registers the J11-13 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-13"]);
+  assert.equal(SOURCE_ADAPTERS["J11-13"]!.url, TENRYU);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-13"]!.extract, extractTenryuHospitalJobs);
 });

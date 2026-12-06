@@ -2,6 +2,7 @@ import type { SourceAdapter } from "./sourceAdapters";
 import type { ExtractedFact } from "./types";
 import type { FetchImpl } from "./fetchSource";
 import { EXTERNAL_FETCH_UA } from "./fetchSource";
+import { extractPdfText } from "./extractPrefecturalOrgJobs";
 import { decodeEntities } from "./util";
 
 const stripTags = (html: string): string => decodeEntities(html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim();
@@ -1319,6 +1320,188 @@ export async function extractShinhamaHospitalJobs(body: string, sourceId: string
   return facts;
 }
 
+const TENRYU_RECRUIT_URL = "https://tenryu.hosp.go.jp/recruit/";
+const TENRYU_ASSISTANT_URL = `${TENRYU_RECRUIT_URL}joblist/assistant/`;
+const TENRYU_GUIDELINES_URL = `${TENRYU_RECRUIT_URL}joblist/nurse/guidelines/`;
+const TENRYU_OTHERS_URL = `${TENRYU_RECRUIT_URL}joblist/others/`;
+const TENRYU_ORGANIZER = "独立行政法人国立病院機構";
+const TENRYU_VENUE = "天竜病院";
+const TENRYU_ADDRESS = "静岡県浜松市浜名区於呂4201-2";
+
+interface TenryuBlock { title: string; html: string }
+
+const tenryuHeadingBlocks = (html: string): TenryuBlock[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const headingRe = /<h3\b[^>]*>([\s\S]*?)<\/h3>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, title: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const tenryuRowHtml = (html: string, label: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(html); match; match = rowRe.exec(html)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => cell[1]!);
+    if (cells.length >= 2 && stripTags(cells[0]!) === label) return cells.slice(1).join(" ");
+  }
+  return null;
+};
+
+const tenryuPageTitle = (html: string): string | null => {
+  const title = textOf(html, /<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  if (!title) return null;
+  const first = title.split("｜")[0]?.trim();
+  return first ? first : null;
+};
+
+const tenryuHourlyPay = (html: string): string | null => {
+  const match = /基本給\s*[（(]\s*時間給\s*[）)]\s*([0-9][0-9,]*)\s*円/u.exec(toAsciiDigits(stripTags(html)));
+  return match?.[1] ? `時給${match[1]}円` : null;
+};
+
+const tenryuGuidelineTitle = (heading: string): string | null => {
+  if (heading.indexOf("希望の方") < 0) return null;
+  let qualifier = heading.replace(/希望の方\s*$/u, "").trim();
+  qualifier = qualifier.replace(/中途採用/gu, "中途");
+  qualifier = qualifier.replace(/非常勤職員として採用/gu, "非常勤");
+  return qualifier ? `看護師（${qualifier}）` : null;
+};
+
+const tenryuGuidelinePay = (html: string): string | null => {
+  const match = /大学卒[^0-9]{0,60}([0-9][0-9,]*)\s*円程度/u.exec(toAsciiDigits(stripTags(html)));
+  return match?.[1] ? `基本給${match[1]}円程度〜` : null;
+};
+
+const tenryuDeadline = (html: string): string | null => {
+  const match = /書類提出期限[\s\S]{0,20}?令和([0-9]+)年([0-9]+)月([0-9]+)日/u.exec(toAsciiDigits(stripTags(html)));
+  if (!match?.[1]) return null;
+  const month = String(Number(match[2])).padStart(2, "0");
+  const day = String(Number(match[3])).padStart(2, "0");
+  return `${2018 + Number(match[1])}-${month}-${day}`;
+};
+
+const tenryuOthersTitle = (heading: string): string =>
+  heading.replace(/[（(][^（()）]*[）)]\s*$/u, "").trim();
+
+const tenryuHasExternalLink = (html: string): boolean => {
+  const origin = new URL(TENRYU_RECRUIT_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(html); match; match = linkRe.exec(html)) {
+    const href = decodeEntities(match[1]!).replace(/ /g, "%20");
+    if (href.indexOf("#") === 0) continue;
+    try {
+      if (new URL(href, TENRYU_OTHERS_URL).origin !== origin) return true;
+    } catch { return true; }
+  }
+  return false;
+};
+
+interface TenryuOthersRow { label: string; html: string; text: string }
+
+const tenryuOthersRows = (html: string): TenryuOthersRow[] => {
+  const out: TenryuOthersRow[] = [];
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(html); match; match = rowRe.exec(html)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)];
+    if (cells.length < 2) continue;
+    const label = stripTags(cells[0]![1]!);
+    if (!label) continue;
+    out.push({ label, html: cells.slice(1).map(cell => cell[1]!).join(" "), text: stripTags(match[1]!) });
+  }
+  return out;
+};
+
+const tenryuOthersEmployment = (heading: string, rows: TenryuOthersRow[]): string | null => {
+  for (const row of rows) {
+    const employment = employmentFrom(row.label);
+    if (employment) return employment;
+  }
+  return employmentFrom(heading);
+};
+
+const tenryuPdfHref = (html: string): string | null => {
+  const linkRe = /<a\b[^>]*href=["']([^"']*\.pdf[^"']*)["']/gi;
+  const match = linkRe.exec(html);
+  return match?.[1] ? decodeEntities(match[1]) : null;
+};
+
+const fetchTenryuPdfText = async (url: string, fetchImpl?: FetchImpl): Promise<string | null> => {
+  const fetcher: FetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
+  try {
+    const res = await fetcher(url, {
+      headers: { "user-agent": EXTERNAL_FETCH_UA, accept: "application/pdf" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    return await extractPdfText(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    return null;
+  }
+};
+
+const tenryuPdfPay = (text: string | null): string | null => {
+  if (!text) return null;
+  const match = /基本給\s*[（(]\s*時間給\s*[）)]\s*([0-9][0-9,]*)\s*円/u.exec(toAsciiDigits(text.normalize("NFKC")));
+  return match?.[1] ? `時給${match[1]}円` : null;
+};
+
+export async function extractTenryuHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const push = (url: string, title: string, employment: string | null, pay: string | null, deadline: string | null): void => {
+    const externalRef = `${refOf(url, TENRYU_RECRUIT_URL)}#${title}`;
+    if (seen.has(externalRef)) return;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: TENRYU_VENUE, venue_address: TENRYU_ADDRESS, lat: null, lng: null,
+      organizer_name: TENRYU_ORGANIZER, category: null,
+      employment_type: employment, apply_deadline: deadline, pay_text: pay,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  };
+  const assistantHtml = await fetchProfessionPage(TENRYU_ASSISTANT_URL, fetchImpl);
+  if (assistantHtml) {
+    const title = tenryuPageTitle(assistantHtml);
+    if (title) push(TENRYU_ASSISTANT_URL, title, employmentFrom(tenryuRowHtml(assistantHtml, "勤務形態")), tenryuHourlyPay(assistantHtml), null);
+  }
+  const guidelinesHtml = await fetchProfessionPage(TENRYU_GUIDELINES_URL, fetchImpl);
+  if (guidelinesHtml) {
+    const basePay = tenryuGuidelinePay(guidelinesHtml);
+    for (const block of tenryuHeadingBlocks(guidelinesHtml)) {
+      const title = tenryuGuidelineTitle(block.title);
+      if (!title) continue;
+      const employment = employmentFrom(tenryuRowHtml(block.html, "勤務形態"));
+      if (!employment) continue;
+      push(TENRYU_GUIDELINES_URL, title, employment, employment === "常勤" ? basePay : null, tenryuDeadline(block.html));
+    }
+  }
+  const othersHtml = await fetchProfessionPage(TENRYU_OTHERS_URL, fetchImpl);
+  if (othersHtml) {
+    const othersMain = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(othersHtml)?.[1] ?? othersHtml;
+    for (const block of tenryuHeadingBlocks(othersMain)) {
+      if (tenryuHasExternalLink(block.html)) continue;
+      const title = tenryuOthersTitle(block.title);
+      if (!title) continue;
+      const rows = tenryuOthersRows(block.html);
+      const active = rows.filter(row => row.text.indexOf("募集は終了しました") < 0);
+      if (rows.length > 0 && active.length === 0) continue;
+      const employment = tenryuOthersEmployment(block.title, active);
+      if (!employment) continue;
+      const href = tenryuPdfHref(block.html);
+      const pdfText = href ? await fetchTenryuPdfText(absoluteUrl(href.replace(/ /g, "%20"), TENRYU_OTHERS_URL), fetchImpl) : null;
+      push(TENRYU_OTHERS_URL, title, employment, tenryuPdfPay(pdfText), null);
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1332,4 +1515,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-10": { url: TOKOHA_RECRUIT_URL, extract: extractTokohaRehabilitationHospitalJobs },
   "J11-11": { url: ASAYAMA_RECRUIT_URL, extract: extractAsayamaHospitalJobs },
   "J11-12": { url: SHINHAMA_RECRUIT_URL, extract: extractShinhamaHospitalJobs },
+  "J11-13": { url: TENRYU_RECRUIT_URL, extract: extractTenryuHospitalJobs },
 };
