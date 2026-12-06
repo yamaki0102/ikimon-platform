@@ -163,6 +163,17 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
        ON CONFLICT(job_id) DO UPDATE SET org_id=excluded.org_id,place_id=excluded.place_id,title=excluded.title,category=excluded.category,employment_type=excluded.employment_type,
          pay_text=excluded.pay_text,deadline_at=excluded.deadline_at,deadline_conflict=excluded.deadline_conflict,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at,summary_short=excluded.summary_short`,
     ).bind(jobId, orgId, placeId, fact.title, firstOf(f => f.category) ?? "job", firstOf(f => f.employment_type), firstOf(f => f.pay_text), deadline, deadlines.length > 1 ? 1 : 0, status, venue.city_unit_id, nowIso, (firstOf(f => f.quote) ?? "").slice(0, 200) || null).run();
+    try {
+      for (const sourceId of new Set(linked.map(l => l.source_id))) {
+        const source = await db.prepare("SELECT facility_id FROM ext_sources WHERE source_id=?").bind(sourceId).first<{ facility_id: string | null }>();
+        if (source?.facility_id) {
+          await db.prepare("INSERT OR IGNORE INTO ext_job_facilities (job_id,facility_id,match_basis,created_at) VALUES (?,?,'source_link',?)")
+            .bind(jobId, source.facility_id, nowIso).run();
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof Error && e.message.includes("no such table"))) throw e;
+    }
     jobs++;
   }
 
