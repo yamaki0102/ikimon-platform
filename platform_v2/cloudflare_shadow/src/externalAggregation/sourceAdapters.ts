@@ -4,6 +4,7 @@ import { extractCommunityCoop, J5_SEED_URLS } from "./extractCommunityCoop";
 import { extractSilverJobs, J8_SILVER_URL } from "./extractSilverJobs";
 import { J2_SOURCE_ADAPTERS } from "./extractJ2Jobs";
 import { J9_SOURCE_ADAPTERS } from "./extractJ9Pages";
+import { PREFECTURE_SOURCE_ADAPTERS } from "./extractPrefectureJobs";
 import type { FetchImpl } from "./fetchSource";
 import { extractHamamatsuOdpfJobs } from "./extractHamamatsuOdpfJobs";
 import type { ExtractedFact } from "./types";
@@ -16,6 +17,7 @@ export interface SourceAdapter {
 export const SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   ...J2_SOURCE_ADAPTERS,
   ...J9_SOURCE_ADAPTERS,
+  ...PREFECTURE_SOURCE_ADAPTERS,
   E1: {
     url: HAMAMATSU_ODPF_URL,
     extract: async (body, sourceId, fetchedAt) => [...(await extractHamamatsuOdpf(body, sourceId, fetchedAt)), ...(await extractHamamatsuOdpfJobs(body, sourceId, fetchedAt))],
