@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, extractSakumaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1924,4 +1924,112 @@ test("registers the J11-14 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-14"]);
   assert.equal(SOURCE_ADAPTERS["J11-14"]!.url, HEIAN_NO_MORI);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-14"]!.extract, extractAzumaKaiHeianNoMoriHospitalJobs);
+});
+
+const skFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/sk-${name}`, import.meta.url), "utf8");
+const skFixtureBytes = (name: string): Uint8Array =>
+  new Uint8Array(readFileSync(new URL(`./fixtures/sk-${name}`, import.meta.url)));
+
+const skEncode = (() => {
+  const decoder = new TextDecoder("shift_jis", { fatal: true });
+  const table = new Map<string, Uint8Array>();
+  for (let byte = 0; byte < 0x80; byte++) table.set(String.fromCharCode(byte), Uint8Array.of(byte));
+  for (let byte = 0x80; byte < 0x100; byte++) {
+    try {
+      const ch = decoder.decode(Uint8Array.of(byte));
+      if (ch.length === 1 && !table.has(ch)) table.set(ch, Uint8Array.of(byte));
+    } catch {}
+  }
+  for (let lead = 0x81; lead <= 0xfc; lead++) {
+    for (let trail = 0x40; trail <= 0xfc; trail++) {
+      try {
+        const ch = decoder.decode(Uint8Array.of(lead, trail));
+        if (ch.length === 1 && !table.has(ch)) table.set(ch, Uint8Array.of(lead, trail));
+      } catch {}
+    }
+  }
+  table.set("¥", Uint8Array.of(0x5c));
+  return (text: string): Uint8Array => {
+    const bytes: number[] = [];
+    for (const ch of text) {
+      const encoded = table.get(ch);
+      if (!encoded) throw new Error(`shift_jis encode missing: ${ch}`);
+      for (const byte of encoded) bytes.push(byte);
+    }
+    return new Uint8Array(bytes);
+  };
+})();
+
+const SAKUMA = "http://www.sakumahp.com/recruitment2.html";
+const SAKUMA_PDF = "http://www.sakumahp.com/file/%E5%8B%9F%E9%9B%86%E6%A1%88%E5%86%85.pdf";
+const SAKUMA_RECRUIT_HTML = skFixture("recruitment2.html");
+
+const skPageResponse = (text: string): Response =>
+  new Response(skEncode(text), { status: 200, headers: { "content-type": "text/html" } });
+
+const skFetchFor = (pageText: string, withPdf: boolean): FetchImpl => async (input) => {
+  if (input === SAKUMA) return skPageResponse(pageText);
+  if (withPdf && input === SAKUMA_PDF) {
+    return new Response(skFixtureBytes("boshu.pdf"), { status: 200, headers: { "content-type": "application/pdf" } });
+  }
+  return new Response("not found", { status: 404 });
+};
+
+const skFetch = skFetchFor(SAKUMA_RECRUIT_HTML, true);
+const skNoPdfFetch = skFetchFor(SAKUMA_RECRUIT_HTML, false);
+
+test("extracts the two Sakuma Hospital fiscal-year staff categories from the PDF", async () => {
+  const facts = await extractSakumaHospitalJobs("", "J11-15", T0, skFetch);
+  assert.equal(facts.length, 2);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 2);
+  assert.deepEqual(
+    facts.map(fact => fact.title),
+    ["会計年度任用職員（医療補助業務）", "会計年度任用職員（データ入力等業務）"],
+  );
+  assert.deepEqual(facts.map(fact => fact.pay_text), ["月額164,900円", "月額162,400円"]);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-15");
+    assert.equal(fact.url, SAKUMA);
+    assert.equal(fact.organizer_name, "浜松市");
+    assert.equal(fact.venue_name, "浜松市国民健康保険佐久間病院");
+    assert.equal(fact.venue_address, "静岡県浜松市天竜区佐久間町中部18-5");
+    assert.equal(fact.employment_type, "会計年度任用職員");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("falls back to one Sakuma Hospital fact when the PDF fetch fails", async () => {
+  const facts = await extractSakumaHospitalJobs("", "J11-15", T0, skNoPdfFetch);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "会計年度任用職員随時募集");
+  assert.equal(facts[0]!.employment_type, "会計年度任用職員");
+  assert.equal(facts[0]!.pay_text, null);
+  assert.equal(facts[0]!.apply_deadline, null);
+  assert.equal(facts[0]!.url, SAKUMA);
+});
+
+test("returns no Sakuma Hospital facts when the page does not announce the opening", async () => {
+  const noOpening = "<html><body><h1>職員募集</h1></body></html>";
+  const facts = await extractSakumaHospitalJobs("", "J11-15", T0, skFetchFor(noOpening, true));
+  assert.equal(facts.length, 0);
+});
+
+test("parses the provided body when no fetch implementation is supplied", async () => {
+  const facts = await extractSakumaHospitalJobs("<html><body>会計年度任用職員随時募集</body></html>", "J11-15", T0);
+  assert.equal(facts.length, 1);
+  assert.equal(facts[0]!.title, "会計年度任用職員随時募集");
+});
+
+test("registers the J11-15 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-15"]);
+  assert.equal(SOURCE_ADAPTERS["J11-15"]!.url, SAKUMA);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-15"]!.extract, extractSakumaHospitalJobs);
 });
