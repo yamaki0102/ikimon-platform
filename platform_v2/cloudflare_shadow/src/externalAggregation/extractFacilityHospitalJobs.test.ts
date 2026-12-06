@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1622,4 +1622,52 @@ test("registers the J11-09 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-09"]);
   assert.equal(SOURCE_ADAPTERS["J11-09"]!.url, HRIHA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-09"]!.extract, extractHamamatsuRehabHospitalJobs);
+});
+
+const tkFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/tk-${name}`, import.meta.url), "utf8");
+
+const TOKOHA = "https://www.tokoha-u.ac.jp/headquarters/rehabilitation/recruit/";
+const TOKOHA_RECRUIT_HTML = tkFixture("recruit.html");
+
+test("extracts exactly the two Tokoha University Rehabilitation Hospital postings", async () => {
+  const facts = await extractTokohaRehabilitationHospitalJobs(TOKOHA_RECRUIT_HTML, "J11-10", T0);
+  assert.equal(facts.length, 2);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 2);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const nurse = byTitle.get("看護師・准看護師");
+  assert.ok(nurse);
+  assert.equal(nurse.employment_type, "正職員");
+  assert.equal(nurse.pay_text, "月給190,000円〜327,000円");
+
+  const therapist = byTitle.get("理学療法士");
+  assert.ok(therapist);
+  assert.equal(therapist.employment_type, "正職員");
+  assert.equal(therapist.pay_text, "月給193,200円〜306,600円");
+
+  assert.ok(!facts.some(fact => fact.title.indexOf("医師") >= 0));
+  assert.ok(!facts.some(fact => fact.title.indexOf("ボランティア") >= 0));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-10");
+    assert.equal(fact.url, TOKOHA);
+    assert.equal(fact.organizer_name, "学校法人常葉大学");
+    assert.equal(fact.venue_name, "常葉大学リハビリテーション病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区大山町3805");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("registers the J11-10 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-10"]);
+  assert.equal(SOURCE_ADAPTERS["J11-10"]!.url, TOKOHA);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-10"]!.extract, extractTokohaRehabilitationHospitalJobs);
 });
