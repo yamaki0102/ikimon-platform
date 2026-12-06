@@ -18,6 +18,7 @@ export type FacilityPageJobCard = {
   sourceName: string | null;
   sourceUrl: string | null;
   lastSeenAt: string | null;
+  jobCityName: string | null;
 };
 
 export type FacilityPageOperatorJobCard = FacilityPageJobCard & {
@@ -79,6 +80,7 @@ type JobRow = {
   source_name?: string | null;
   source_url?: string | null;
   last_seen_at?: string | null;
+  job_city_name?: string | null;
 };
 
 const trimmed = (v: string | null | undefined): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -115,6 +117,7 @@ function toCard(row: JobRow): FacilityPageJobCard {
     sourceName: trimmed(row.source_name),
     sourceUrl: trimmed(row.source_url),
     lastSeenAt: trimmed(row.last_seen_at),
+    jobCityName: trimmed(row.job_city_name),
   };
 }
 
@@ -138,6 +141,7 @@ export async function getFacilityPage(db: FacilityPageDb, facilityId: string, to
   const ownRows = (await db.prepare(
     `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, j.updated_at,
             p.name AS place_name, p.address_text AS place_address,
+            (SELECT name_ja FROM admin_units WHERE code = j.city_unit_id LIMIT 1) AS job_city_name,
             ${newestSource("r.source_id")} AS source_id,
             ${newestSource("s.name")} AS source_name,
             ${newestSource("s.listing_url")} AS source_url,
@@ -154,6 +158,7 @@ export async function getFacilityPage(db: FacilityPageDb, facilityId: string, to
         `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, j.updated_at,
                 o.display_name AS operator_name,
                 p.name AS place_name, p.address_text AS place_address,
+                (SELECT name_ja FROM admin_units WHERE code = j.city_unit_id LIMIT 1) AS job_city_name,
                 ${newestSource("r.source_id")} AS source_id,
                 ${newestSource("s.name")} AS source_name,
                 ${newestSource("s.listing_url")} AS source_url,
