@@ -179,8 +179,92 @@ export async function extractShizuokaRedCrossJobs(html: string, sourceId: string
   return facts;
 }
 
+const SHIZUOKA_CITY_HOSPITAL_URL = "https://www.shizuokahospital.jp/recruit/";
+const SHIZUOKA_CITY_HOSPITAL_EMPLOYER = "静岡市立静岡病院";
+const SHIZUOKA_CITY_HOSPITAL_CITY = "静岡県静岡市";
+
+interface CityHospitalOpening { href: string; title: string; text: string }
+
+// The recruit page republishes each opening in its news list. Several openings
+// share one job-type page, so a title fragment is added to the ref only when
+// the posting URL alone cannot tell them apart.
+function shizuokaCityHospitalOpenings(html: string): CityHospitalOpening[] {
+  const out: CityHospitalOpening[] = [];
+  const list = /<div\b[^>]*class=["'][^"']*news-list[^"']*["'][^>]*>([\s\S]*?)<!--\s*\/\/news-list/i.exec(html)?.[1] ?? html;
+  const itemRe = /<dl\b[^>]*>([\s\S]*?)<\/dl>/gi;
+  for (let m = itemRe.exec(list); m; m = itemRe.exec(list)) {
+    const chunk = m[1]!;
+    const href = attr(chunk, /<dd\b[^>]*>[\s\S]*?<a\b[^>]*href=["']([^"']+)["']/i);
+    const title = textOf(chunk, /<dd\b[^>]*>[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i);
+    if (!href || !title) continue;
+    if (!/募集/u.test(title) || /(?:募集|受付)\s*終了|終了しました/u.test(title)) continue;
+    out.push({ href, title, text: stripTags(chunk) });
+  }
+  return out;
+}
+
+export async function extractShizuokaCityHospitalJobs(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const openings = shizuokaCityHospitalOpenings(html);
+  const paths = openings.map((opening) => refOf(opening.href, SHIZUOKA_CITY_HOSPITAL_URL));
+  const counts = new Map<string, number>();
+  for (const path of paths) counts.set(path, (counts.get(path) ?? 0) + 1);
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < openings.length; i += 1) {
+    const opening = openings[i]!;
+    const path = paths[i]!;
+    const url = absoluteUrl(opening.href, SHIZUOKA_CITY_HOSPITAL_URL);
+    const ref = (counts.get(path) ?? 0) > 1 ? `${path}#${opening.title}` : path;
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: ref, url, title: opening.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: SHIZUOKA_CITY_HOSPITAL_EMPLOYER, venue_address: SHIZUOKA_CITY_HOSPITAL_CITY, lat: null, lng: null,
+      organizer_name: SHIZUOKA_CITY_HOSPITAL_EMPLOYER, category: null,
+      employment_type: employmentFrom(opening.title),
+      apply_deadline: deadlineFrom(opening.text), pay_text: payFrom(opening.text),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const IWATA_CITY_HOSPITAL_URL = "https://www.hospital.iwata.shizuoka.jp/recruit/occupation/";
+const IWATA_CITY_HOSPITAL_EMPLOYER = "磐田市立総合病院";
+const IWATA_CITY_HOSPITAL_CITY = "静岡県磐田市";
+
+// The 職種一覧 page groups each job type under a junction-h2 heading. Sub-lists
+// under a heading are the same job type, so only the headings become postings.
+export async function extractIwataCityHospitalJobs(html: string, sourceId: string, fetchedAt: string): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const headingRe = /<h2\b[^>]*class=["'][^"']*junction-h2[^"']*["'][^>]*>([\s\S]*?)<\/h2>/gi;
+  for (let m = headingRe.exec(html); m; m = headingRe.exec(html)) {
+    const chunk = m[1]!;
+    const href = attr(chunk, /<a\b[^>]*href=["']([^"']+)["']/i);
+    const title = textOf(chunk, /<a\b[^>]*>([\s\S]*?)<\/a>/i);
+    if (!href || !title) continue;
+    const url = absoluteUrl(href, IWATA_CITY_HOSPITAL_URL);
+    const ref = refOf(url, IWATA_CITY_HOSPITAL_URL);
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: ref, url, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: IWATA_CITY_HOSPITAL_EMPLOYER, venue_address: IWATA_CITY_HOSPITAL_CITY, lat: null, lng: null,
+      organizer_name: IWATA_CITY_HOSPITAL_EMPLOYER, category: null,
+      employment_type: employmentFrom(title), apply_deadline: null, pay_text: null,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const PREFECTURE_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J10-01": { url: SUZUYO_LISTING_URL, extract: extractSuzuyoJobs },
   "J10-02": { url: SHIMADA_MEDICAL_CENTER_URL, extract: extractShimadaMedicalCenterJobs },
   "J10-03": { url: SHIZUOKA_RED_CROSS_URL, extract: extractShizuokaRedCrossJobs },
+  "J10-04": { url: SHIZUOKA_CITY_HOSPITAL_URL, extract: extractShizuokaCityHospitalJobs },
+  "J10-05": { url: IWATA_CITY_HOSPITAL_URL, extract: extractIwataCityHospitalJobs },
 };

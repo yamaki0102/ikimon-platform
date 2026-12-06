@@ -1,0 +1,2 @@
+INSERT OR IGNORE INTO ext_sources (source_id,name,operator,listing_url,method,terms_status,terms_note,enabled) VALUES ('J10-04','静岡市立静岡病院','静岡市','https://www.shizuokahospital.jp/recruit/','selector','conditional','Employer own-site listing; robots checked 2026-12-06',1);
+INSERT OR IGNORE INTO ext_sources (source_id,name,operator,listing_url,method,terms_status,terms_note,enabled) VALUES ('J10-05','磐田市立総合病院','磐田市','https://www.hospital.iwata.shizuoka.jp/recruit/occupation/','selector','conditional','Employer own-site listing; robots checked 2026-12-06',1);
