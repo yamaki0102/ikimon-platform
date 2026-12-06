@@ -14,7 +14,7 @@ function seeded() {
       ('org_unit3_other', 'operator', '別法人', 'registry', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 
     INSERT INTO ext_facilities (facility_id, facility_kind, name, operator_org_id, registry_key, registry_source, address_text, prefecture, city_name, city_unit_id, town_label, phone, attributes_json, status, created_at, updated_at) VALUES
-      ('fac_unit3_1', 'hospital', 'テスト施設1', 'org_unit3_op', 'rk_unit3_1', 'shizuoka_medical_list', '静岡県テスト市1-1', '静岡県', 'テスト市', '22100', 'テスト町', '000-0000-0001', '{"beds":120}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+      ('fac_unit3_1', 'hospital', 'テスト施設1', 'org_unit3_op', 'rk_unit3_1', 'shizuoka_medical_institution_list', '静岡県テスト市1-1', '静岡県', 'テスト市', '22100', 'テスト町', '000-0000-0001', '{"beds":120}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
       ('fac_unit3_2', 'hospital', 'テスト施設2', 'org_unit3_op', 'rk_unit3_2', 'test', '静岡県テスト市2-2', '静岡県', 'テスト市', '22100', 'テスト町', '000-0000-0002', '{"beds":80}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
       ('fac_unit3_3', 'clinic', 'テスト施設3', NULL, 'rk_unit3_3', 'test', '静岡県テスト市3-3', '静岡県', 'テスト市', '22100', 'テスト町', '000-0000-0003', '{}', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 
@@ -69,7 +69,7 @@ test("facility F1 returns its own job and the operator's unattributed job", asyn
   assert.equal(page.facility.name, "テスト施設1");
   assert.deepEqual(page.facility.operator, { orgId: "org_unit3_op", displayName: "テスト運営法人" });
   assert.equal(page.facility.attributes?.beds, 120);
-  assert.equal(page.facility.registrySource, "shizuoka_medical_list");
+  assert.equal(page.facility.registrySource, "静岡県オープンデータ「医療機関一覧」");
   assert.equal(page.facility.sourceUrl, "https://example.com/facilities/unit3_1");
   assert.equal(page.facility.confirmedAt, "2026-01-05T00:00:00Z");
   assert.equal(page.facility.zukanPlaceId, null);
@@ -122,4 +122,10 @@ test("job card fields pass through from the job row", async () => {
     lastSeenAt: LAST_SEEN,
     jobCityName: null,
   });
+});
+
+test("unknown registry source key passes through unchanged", async () => {
+  const { db } = seeded();
+  const page = await getFacilityPage(db, "fac_unit3_2", TODAY);
+  assert.equal(page?.facility.registrySource, "test");
 });

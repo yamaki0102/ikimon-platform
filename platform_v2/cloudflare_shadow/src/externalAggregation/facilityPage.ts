@@ -85,6 +85,15 @@ type JobRow = {
 
 const trimmed = (v: string | null | undefined): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+const REGISTRY_SOURCE_LABELS: Record<string, string> = {
+  shizuoka_medical_institution_list: "静岡県オープンデータ「医療機関一覧」",
+};
+
+function registrySourceLabel(value: string | null): string | null {
+  if (value === null) return null;
+  return REGISTRY_SOURCE_LABELS[value] ?? value;
+}
+
 const newestSource = (column: string): string =>
   `(SELECT ${column} FROM ext_item_sources i JOIN ext_source_records r ON r.record_id = i.record_id
       JOIN ext_sources s ON s.source_id = r.source_id
@@ -182,7 +191,7 @@ export async function getFacilityPage(db: FacilityPageDb, facilityId: string, to
       townLabel: trimmed(row.town_label),
       phone: trimmed(row.phone),
       attributes: parseAttributes(row.attributes_json),
-      registrySource: trimmed(row.registry_source),
+      registrySource: registrySourceLabel(trimmed(row.registry_source)),
       sourceUrl: trimmed(row.source_url),
       confirmedAt: trimmed(row.confirmed_at),
       zukanPlaceId: trimmed(row.zukan_place_id),
