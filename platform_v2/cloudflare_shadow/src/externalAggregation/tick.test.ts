@@ -3,8 +3,10 @@ import test from "node:test";
 import { HAMAMATSU_ODPF_URL } from "./extractHamamatsuOdpf";
 import { SAMPLE } from "./extractHamamatsuOdpf.test";
 import { migratedDb } from "./sqliteDb.testkit";
+import { SOURCE_ADAPTERS } from "./sourceAdapters";
 import { FACILITY_MIN_REFETCH_MS, MAX_FACILITY_SOURCES_PER_TICK, MAX_SOURCES_PER_TICK, runExternalAggregationTick } from "./tick";
 import { loadRegionEventList } from "./regionEventsPage";
+import type { ExtractedFact } from "./types";
 
 test("tick does nothing while the flag is off and never throws", async () => {
   const { db, sqlite } = migratedDb();
@@ -238,4 +240,49 @@ test("facility source in error backoff is not selected even after class spacing 
     .run(new Date(t0 - 169 * 3600_000).toISOString());
   await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
   assert.equal(hits, 1);
+});
+
+test("ok fetch whose extraction throws keeps previous validators so the next tick refetches and ingests", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,terms_status,enabled) VALUES ('T1','T1','https://t1.example/list','jsonld','allowed',1)").run();
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  const oldEtag = '"old-validator"';
+  const oldLastModified = "Mon, 01 Dec 2026 00:00:00 GMT";
+  const newEtag = '"new-validator"';
+  const newLastModified = "Tue, 02 Dec 2026 00:00:00 GMT";
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status) VALUES ('T1',NULL,?,?,'ok')")
+    .run(oldEtag, oldLastModified);
+  const fact: ExtractedFact = {
+    kind: "event", source_id: "T1", external_ref: "t-1", url: "https://t1.example/1",
+    title: "検証用イベント", starts_at: "2026-12-06T09:00:00+09:00", ends_at: null, all_day: false,
+    venue_name: null, venue_address: null, lat: null, lng: null, organizer_name: null,
+    fetched_at: new Date(t0).toISOString(),
+  };
+  const url = "https://t1.example/list";
+  const fetchImpl = async (u: string, init?: RequestInit) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (headers["if-none-match"] === newEtag) return new Response("", { status: 304 });
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html", etag: newEtag, "last-modified": newLastModified } });
+  };
+  SOURCE_ADAPTERS.T1 = { url, extract: async () => { throw new Error("extract boom"); } };
+  try {
+    await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+    const afterFailure = sqlite.prepare("SELECT etag,last_modified,last_status FROM ext_fetch_state WHERE source_id='T1'").get() as any;
+    assert.equal(afterFailure.etag, oldEtag);
+    assert.equal(afterFailure.last_modified, oldLastModified);
+    assert.equal(afterFailure.last_status, "error:exception");
+    assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_source_records WHERE source_id='T1'").get() as any).n, 0);
+
+    SOURCE_ADAPTERS.T1 = { url, extract: async () => [fact] };
+    await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 + 7 * 3600_000 });
+    assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_source_records WHERE source_id='T1'").get() as any).n, 1);
+    const afterRecovery = sqlite.prepare("SELECT etag,last_modified,last_status FROM ext_fetch_state WHERE source_id='T1'").get() as any;
+    assert.equal(afterRecovery.etag, newEtag);
+    assert.equal(afterRecovery.last_modified, newLastModified);
+    assert.equal(afterRecovery.last_status, "ok");
+  } finally {
+    delete SOURCE_ADAPTERS.T1;
+  }
 });

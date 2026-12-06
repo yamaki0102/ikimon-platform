@@ -75,11 +75,11 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
         const out = await fetchSource(reqSource, fetchImpl);
         status = out.status === "ok" ? "ok" : out.status === "not_modified" ? "not_modified" : out.status === "robots_blocked" ? "robots_blocked" : `error:${out.httpStatus ?? "network"}`;
         if (out.status === "ok") {
-          etag = out.etag;
-          lastModified = out.lastModified;
           const extracted = await extract(source, out, nowIso, fetchImpl);
           const facts = await enrichJobDetails(env.OBS_DB, reqSource, extracted, fetchImpl, nowIso);
           await ingestFacts(env.OBS_DB, source.source_id, facts, nowIso);
+          etag = out.etag;
+          lastModified = out.lastModified;
         } else if (out.status === "not_modified") {
           await touchSourceRecords(env.OBS_DB, source.source_id, nowIso);
           const caughtUp = await enrichStoredJobDetails(env.OBS_DB, reqSource, fetchImpl, nowIso).catch(() => []);
