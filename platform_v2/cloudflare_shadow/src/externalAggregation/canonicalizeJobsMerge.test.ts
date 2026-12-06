@@ -35,11 +35,11 @@ test("title matcher", () => {
   assert.equal(jobTitlesMatch("会計年度任用職員(看護師)の募集", "会計年度任用職員(保育士)の募集"), false);
 });
 
-test("J3 job gets the city id and merges into the same E1 job with both sources", async (t) => {
+test("J3 job with the same detail URL gets the city id and merges into the same E1 job with both sources", async (t) => {
   const { db, sqlite } = await setup(t);
   await ingestFacts(db, "E1", [e1("a", "会計年度任用職員(看護師)の募集", "2027-02-26"), e1("b", "会計年度任用職員(保育士)の募集", "2027-02-26")], T0);
   await runCanonicalizeJobs(db, NOW);
-  await ingestFacts(db, "J3", [fact("J3", "/n", "看護師（会計年度任用職員）募集のお知らせ", "2027-02-26"), fact("J3", "/x", "消防職員採用試験", "2027-02-26")], T0);
+  await ingestFacts(db, "J3", [fact("J3", "/n", "看護師（会計年度任用職員）募集のお知らせ", "2027-02-26", { url: "https://j.example/a" }), fact("J3", "/x", "消防職員採用試験", "2027-02-26")], T0);
   await runCanonicalizeJobs(db, NOW);
   const rows = sqlite.prepare("SELECT job_id,title,city_unit_id FROM ext_jobs ORDER BY title").all() as any[];
   assert.equal(rows.length, 3);
@@ -48,14 +48,14 @@ test("J3 job gets the city id and merges into the same E1 job with both sources"
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job' AND item_id=?").get(nurse.job_id) as any).n, 2);
 });
 
-test("existing J3 rows without a city self-heal and merge on the next tick", async (t) => {
+test("existing J3 rows without a city self-heal and merge on the next tick when the detail URL is shared", async (t) => {
   const { db, sqlite } = await setup(t);
   const title = "看護師（会計年度任用職員）募集のお知らせ";
   await ingestFacts(db, "E1", [e1("a", "会計年度任用職員(看護師)の募集", "2027-02-26")], T0);
-  await ingestFacts(db, "J3", [fact("J3", "/n", title, "2027-02-26", { venue_address: null })], T0);
+  await ingestFacts(db, "J3", [fact("J3", "/n", title, "2027-02-26", { venue_address: null, url: "https://j.example/a" })], T0);
   await runCanonicalizeJobs(db, NOW);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs WHERE city_unit_id IS NULL").get() as any).n, 1);
-  await ingestFacts(db, "J3", [fact("J3", "/n", title, "2027-02-26")], "2026-11-30T01:00:00Z");
+  await ingestFacts(db, "J3", [fact("J3", "/n", title, "2027-02-26", { url: "https://j.example/a" })], "2026-11-30T01:00:00Z");
   await runCanonicalizeJobs(db, NOW);
   const rows = sqlite.prepare("SELECT job_id,city_unit_id FROM ext_jobs").all() as any[];
   assert.equal(rows.length, 1);
@@ -69,6 +69,52 @@ test("different deadline stays separate", async (t) => {
   await ingestFacts(db, "J3", [fact("J3", "/n", "看護師（会計年度任用職員）募集のお知らせ", "2027-03-31")], T0);
   await runCanonicalizeJobs(db, NOW);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs").get() as any).n, 2);
+});
+
+test("same title, organizer and venue on different detail pages stay two jobs", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [
+    fact("E1", "d1", "事務補佐員の募集", "2027-02-26", { venue_name: "浜松医科大学", url: "https://j.example/d1" }),
+    fact("E1", "d2", "事務補佐員の募集", "2027-02-26", { venue_name: "浜松医科大学", url: "https://j.example/d2" }),
+  ], T0);
+  await runCanonicalizeJobs(db, NOW);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs").get() as any).n, 2);
+  assert.equal((sqlite.prepare("SELECT COUNT(DISTINCT item_id) n FROM ext_item_sources WHERE item_kind='job'").get() as any).n, 2);
+});
+
+test("same title, organizer, venue and detail URL become one job even with a trailing slash", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [
+    fact("E1", "s1", "事務補佐員の募集", "2027-02-26", { venue_name: "浜松医科大学", url: "https://j.example/same" }),
+    fact("E1", "s2", "事務補佐員の募集", "2027-02-26", { venue_name: "浜松医科大学", url: "https://j.example/same/" }),
+  ], T0);
+  await runCanonicalizeJobs(db, NOW);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_jobs").get() as any).n, 1);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job'").get() as any).n, 2);
+});
+
+test("slightly different titles merge across sources when deadline, city and detail URL match", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [e1("c1", "会計年度任用職員(看護師)の募集", "2027-02-26")], T0);
+  await runCanonicalizeJobs(db, NOW);
+  await ingestFacts(db, "J3", [fact("J3", "/c1", "看護師（会計年度任用職員）募集のお知らせ", "2027-02-26", { url: "https://j.example/c1" })], T0);
+  await runCanonicalizeJobs(db, NOW);
+  const rows = sqlite.prepare("SELECT job_id,city_unit_id FROM ext_jobs").all() as Array<{ job_id: string; city_unit_id: string | null }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.city_unit_id, "22130");
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job' AND item_id=?").get(rows[0]!.job_id) as any).n, 2);
+});
+
+test("fuzzy-matching titles with the same deadline and city but different detail URLs stay two jobs", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [e1("f1", "会計年度任用職員(看護師)の募集", "2027-02-26")], T0);
+  await runCanonicalizeJobs(db, NOW);
+  await ingestFacts(db, "J3", [fact("J3", "/f1", "看護師（会計年度任用職員）募集のお知らせ", "2027-02-26", { url: "https://j.example/f1-j3" })], T0);
+  await runCanonicalizeJobs(db, NOW);
+  const rows = sqlite.prepare("SELECT city_unit_id FROM ext_jobs").all() as Array<{ city_unit_id: string | null }>;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(r => r.city_unit_id === "22130"));
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job'").get() as any).n, 2);
 });
 
 test("place address_text is set from venue_address, never shortened, and left null when absent", async (t) => {
