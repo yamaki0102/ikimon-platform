@@ -33,6 +33,8 @@ class OAuthClient
                 return self::googleAuthUrl($state);
             case 'twitter':
                 return self::twitterAuthUrl($state);
+            case 'nocosil':
+                return self::nocosilAuthUrl($state);
             default:
                 throw new \InvalidArgumentException("Unknown provider: {$provider}");
         }
@@ -52,6 +54,10 @@ class OAuthClient
             throw new \RuntimeException('Invalid OAuth state. Possible CSRF attack.');
         }
 
+        if ($provider === 'nocosil' && ($_SESSION['oauth_provider'] ?? '') !== 'nocosil') {
+            throw new \RuntimeException('Invalid OAuth provider');
+        }
+
         // Clean up state
         unset($_SESSION['oauth_state'], $_SESSION['oauth_provider']);
 
@@ -66,6 +72,8 @@ class OAuthClient
                 return self::googleCallback($code);
             case 'twitter':
                 return self::twitterCallback($code);
+            case 'nocosil':
+                return self::nocosilCallback($code);
             default:
                 throw new \InvalidArgumentException("Unknown provider: {$provider}");
         }
@@ -185,6 +193,101 @@ class OAuthClient
             'avatar_url' => $data['profile_image_url'] ?? '',
             'provider'   => 'twitter',
         ];
+    }
+
+    private static function nocosilAuthUrl(string $state): string
+    {
+        $verifier = self::generateCodeVerifier();
+        $_SESSION['nocosil_code_verifier'] = $verifier;
+        $user = Auth::user();
+        $_SESSION['nocosil_link_user_id'] = isset($user['id']) ? (string)$user['id'] : null;
+
+        return NOCOSIL_AUTHORIZE_URL . '?' . http_build_query([
+            'client_id' => NOCOSIL_CLIENT_ID,
+            'redirect_uri' => NOCOSIL_REDIRECT_URI,
+            'response_type' => 'code',
+            'state' => $state,
+            'code_challenge' => self::generateCodeChallenge($verifier),
+            'code_challenge_method' => 'S256',
+        ]);
+    }
+
+    private static function nocosilCallback(string $code): array
+    {
+        $verifier = $_SESSION['nocosil_code_verifier'] ?? '';
+        $linkUserId = $_SESSION['nocosil_link_user_id'] ?? null;
+        unset($_SESSION['nocosil_code_verifier'], $_SESSION['nocosil_link_user_id']);
+        if ($verifier === '') {
+            throw new \RuntimeException('Missing PKCE code verifier');
+        }
+        if ($linkUserId !== null && (string)(Auth::user()['id'] ?? '') !== $linkUserId) {
+            throw new \RuntimeException('The linking session has changed');
+        }
+
+        $params = [
+            'client_id' => NOCOSIL_CLIENT_ID,
+            'client_secret' => NOCOSIL_CLIENT_SECRET,
+            'code' => $code,
+            'grant_type' => 'authorization_code',
+            'redirect_uri' => NOCOSIL_REDIRECT_URI,
+            'code_verifier' => $verifier,
+        ];
+        if ($linkUserId !== null) {
+            $params['zukan_user_id'] = $linkUserId;
+        }
+        $token = self::httpPost(NOCOSIL_TOKEN_URL, $params);
+        if (empty($token['access_token'])) {
+            throw new \RuntimeException('Failed to obtain NOCOSIL access token');
+        }
+        $info = self::httpGet(NOCOSIL_USERINFO_URL, $token['access_token']);
+        if (!is_string($info['sub'] ?? null) || $info['sub'] === '') {
+            throw new \RuntimeException('Missing NOCOSIL subject');
+        }
+        return [
+            'id' => $info['sub'],
+            'name' => $info['name'] ?? '',
+            'email' => $info['email'] ?? '',
+            'avatar_url' => '',
+            'provider' => 'nocosil',
+            'link_user_id' => $linkUserId,
+        ];
+    }
+
+    public static function bindNocosil(string $sub, string $userId): void
+    {
+        self::nocosilLinkRequest(NOCOSIL_BIND_URL, $sub, $userId);
+    }
+
+    public static function unlinkNocosil(string $sub, string $userId): void
+    {
+        self::nocosilLinkRequest(NOCOSIL_UNLINK_URL, $sub, $userId);
+    }
+
+    private static function nocosilLinkRequest(string $url, string $sub, string $userId): void
+    {
+        if (!isOAuthEnabled('nocosil')) {
+            throw new \RuntimeException('NOCOSIL OAuth is not configured');
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => http_build_query([
+                'client_id' => NOCOSIL_CLIENT_ID,
+                'client_secret' => NOCOSIL_CLIENT_SECRET,
+                'sub' => $sub,
+                'zukan_user_id' => $userId,
+            ]),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_SSL_VERIFYPEER => true,
+        ]);
+        $response = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($response === false || $status !== 204) {
+            throw new \RuntimeException('NOCOSIL link request failed');
+        }
     }
 
     // ========================================
