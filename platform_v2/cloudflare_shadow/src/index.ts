@@ -2776,7 +2776,7 @@ export function injectGa4TagIntoHtml(htmlText: string, cspNonce: string | null):
   const headClose = htmlText.indexOf("</head>");
   if (headClose < 0) return htmlText;
   const nonceAttribute = cspNonce ? ` nonce="${cspNonce}"` : "";
-  const snippet = `<script async src="https://www.googletagmanager.com/gtag/js?id=${ZUKAN_GA4_MEASUREMENT_ID}"></script><script${nonceAttribute}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${ZUKAN_GA4_MEASUREMENT_ID}');</script>`;
+  const snippet = `<script async${nonceAttribute} src="https://www.googletagmanager.com/gtag/js?id=${ZUKAN_GA4_MEASUREMENT_ID}"></script><script${nonceAttribute}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${ZUKAN_GA4_MEASUREMENT_ID}');</script>`;
   return htmlText.slice(0, headClose) + snippet + htmlText.slice(headClose);
 }
 
