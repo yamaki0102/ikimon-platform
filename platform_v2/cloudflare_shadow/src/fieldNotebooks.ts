@@ -2983,7 +2983,8 @@ export async function handleFieldNotebookPageImageGet(
   const latestEntry = await loadEntryRow(env.OBS_DB, entryId);
   const latestPage = await loadActivePageRow(env.OBS_DB, entryId, pageAssetId);
   if (!latestEntry || !latestPage) return notFound();
-  const latestDelivery = resolveFieldNotebookPageImageAccess(latestEntry, latestPage, access);
+  const latestAccess = await resolveEntryAccess(env.OBS_DB, session, latestEntry);
+  const latestDelivery = resolveFieldNotebookPageImageAccess(latestEntry, latestPage, latestAccess);
   if (!latestDelivery.allowed || latestDelivery.objectKey !== delivery.objectKey) {
     return notFound();
   }
