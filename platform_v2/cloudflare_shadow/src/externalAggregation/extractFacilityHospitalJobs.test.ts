@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1862,4 +1862,66 @@ test("registers the J11-13 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-13"]);
   assert.equal(SOURCE_ADAPTERS["J11-13"]!.url, TENRYU);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-13"]!.extract, extractTenryuHospitalJobs);
+});
+
+const hmFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/hm-${name}`, import.meta.url), "utf8");
+
+const HEIAN_NO_MORI = "https://azumakai.or.jp/%e6%8e%a1%e7%94%a8%e6%83%85%e5%a0%b1";
+
+test("extracts exactly the three Heian no Mori Memorial Hospital postings", async () => {
+  const facts = await extractAzumaKaiHeianNoMoriHospitalJobs(hmFixture("recruit.html"), "J11-14", T0);
+  assert.equal(facts.length, 3);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 3);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const nurse = byTitle.get("看護師");
+  assert.ok(nurse);
+  assert.equal(nurse.employment_type, "正社員");
+  assert.equal(nurse.pay_text, "年俸制3,560,000円〜4,520,000円");
+
+  const assistantNurse = byTitle.get("准看護師");
+  assert.ok(assistantNurse);
+  assert.equal(assistantNurse.employment_type, "正社員");
+  assert.equal(assistantNurse.pay_text, "年俸制3,090,000円〜4,110,000円");
+
+  const nightShift = byTitle.get("看護師・准看護師（夜勤専従）");
+  assert.ok(nightShift);
+  assert.equal(nightShift.employment_type, "パート");
+  assert.equal(nightShift.pay_text, "1夜勤につき28,000円");
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-14");
+    assert.equal(fact.url, HEIAN_NO_MORI);
+    assert.equal(fact.organizer_name, "医療法人社団あずま会");
+    assert.equal(fact.venue_name, "平安の森記念病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区八幡町181");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("does not extract the care home or support center blocks", async () => {
+  const html = hmFixture("recruit.html")
+    .replace("［正社員］介護老人保健施設 平安の森の看護師", "［正社員］介護老人保健施設 平安の森の看護師（老健）");
+  const facts = await extractAzumaKaiHeianNoMoriHospitalJobs(html, "J11-14", T0);
+  assert.equal(facts.length, 3);
+  for (const fact of facts) {
+    assert.equal(fact.venue_name, "平安の森記念病院");
+    assert.ok(fact.title.indexOf("老健") < 0);
+    assert.ok(fact.title.indexOf("社会福祉士") < 0);
+    assert.ok(fact.title.indexOf("主任ケアマネージャー") < 0);
+  }
+});
+
+test("registers the J11-14 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-14"]);
+  assert.equal(SOURCE_ADAPTERS["J11-14"]!.url, HEIAN_NO_MORI);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-14"]!.extract, extractAzumaKaiHeianNoMoriHospitalJobs);
 });
