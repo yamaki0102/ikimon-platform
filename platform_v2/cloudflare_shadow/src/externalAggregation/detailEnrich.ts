@@ -4,7 +4,11 @@ import type { ExtractedFact, ExtSourceRow, ExtDb } from "./types";
 export const DETAIL_ENRICH_BUDGET = 10;
 const DETAIL_SOURCES = new Set(["J2-07", "J2-05"]);
 
-const LABELS = ["給与", "賃金", "基本給", "月給", "時給", "年収", "業務内容", "職務内容", "勤務時間", "就業時間", "勤務地", "勤務先", "所在地", "応募締切", "応募締め切り"];
+const LABELS = ["給与", "賃金", "基本給", "月給", "時給", "年収", "待遇", "業務内容", "職務内容", "勤務時間", "就業時間", "勤務地", "勤務先", "所在地", "応募締切", "応募締め切り"];
+const PAY_LABELS = ["給与", "賃金", "基本給", "月給", "時給", "年収", "待遇"];
+const PAY_SYSTEM = /(年俸制|月給制|時給制|規程による)/;
+const DUTY_KEYWORDS = /(職務|業務|担当|講義|実習)/;
+const DEADLINE_LABELS = /(応募締切|応募締め切り|締切)/g;
 
 function textOf(html: string): string {
   return html
@@ -19,17 +23,50 @@ function textOf(html: string): string {
     .join("\n");
 }
 
-function segments(text: string): { label: string; value: string }[] {
-  const out: { label: string; value: string }[] = [];
+function cleanValue(value: string): string {
+  return value.replace(/^[\s:：、，・\-―]+/, "").replace(/\n/g, " ").trim();
+}
+
+interface Segment {
+  label: string;
+  value: string;
+  printed: string;
+}
+
+function segments(text: string, rawText: string): Segment[] {
+  const out: Segment[] = [];
   const re = new RegExp(`(${LABELS.join("|")})`, "g");
   const hits: { label: string; at: number; end: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) hits.push({ label: m[1]!, at: m.index, end: m.index + m[1]!.length });
+  const slice = (source: string, start: number, stop: number) => cleanValue(source.slice(start, Math.min(source.length, stop)));
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i]!;
     const stop = i + 1 < hits.length ? hits[i + 1]!.at : Math.min(text.length, h.end + 400);
-    const value = text.slice(h.end, stop).replace(/^[\s:：、，・\-―]+/, "").replace(/\n/g, " ").trim();
-    if (value) out.push({ label: h.label, value });
+    const value = slice(text, h.end, stop);
+    if (!value) continue;
+    const printed = rawText.length === text.length ? slice(rawText, h.end, stop) : value;
+    out.push({ label: h.label, value, printed });
+  }
+  return out;
+}
+
+interface Sentence {
+  value: string;
+  printed: string;
+}
+
+function sentences(text: string, rawText: string): Sentence[] {
+  const out: Sentence[] = [];
+  const re = /[^\n。！？!?]+[。！？!?]?/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const raw = m[0]!;
+    const value = raw.trim();
+    if (!value) continue;
+    const at = m.index + (raw.length - raw.trimStart().length);
+    const printed = rawText.length === text.length ? rawText.slice(at, at + value.length).trim() : value;
+    out.push({ value, printed });
   }
   return out;
 }
@@ -42,6 +79,17 @@ function parseDeadline(text: string): string | null {
   return null;
 }
 
+function findDeadline(text: string): string | null {
+  let m: RegExpExecArray | null;
+  DEADLINE_LABELS.lastIndex = 0;
+  while ((m = DEADLINE_LABELS.exec(text)) !== null) {
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 200);
+    const date = parseDeadline(after);
+    if (date) return date;
+  }
+  return null;
+}
+
 export interface JobDetailFields {
   pay_text: string | null;
   work_hours: string | null;
@@ -51,22 +99,27 @@ export interface JobDetailFields {
 }
 
 export function parseJobDetail(html: string): JobDetailFields {
-  const segs = segments(textOf(html));
-  const first = (labels: string[], pred: (v: string) => boolean = () => true): string | null => {
-    for (const s of segs) if (labels.includes(s.label) && pred(s.value)) return s.value;
+  const rawText = textOf(html);
+  const text = rawText.normalize("NFKC");
+  const segs = segments(text, rawText);
+  const sents = sentences(text, rawText);
+  const first = (labels: string[], pred: (v: string) => boolean = () => true): Segment | null => {
+    for (const s of segs) if (labels.includes(s.label) && pred(s.value)) return s;
     return null;
   };
-  const pay = first(["給与", "賃金", "基本給", "月給", "時給", "年収"], (v) => v.includes("円"));
+  const paySeg = first(PAY_LABELS, (v) => v.includes("円"));
+  const payYen = sents.find((s) => PAY_LABELS.some((label) => s.value.includes(label)) && s.value.includes("円"));
+  const payFallback = sents.find((s) => PAY_LABELS.some((label) => s.value.includes(label)) && PAY_SYSTEM.test(s.value));
   const hours = first(["勤務時間", "就業時間"]);
   const duties = first(["業務内容", "職務内容"]);
   const place = first(["勤務地", "勤務先", "所在地"], (v) => /(県|市|区|町)/.test(v));
-  const deadlineText = first(["応募締切", "応募締め切り"]);
+  const quoteFallback = duties ? null : sents.find((s) => s.value.length >= 40 && DUTY_KEYWORDS.test(s.value));
   return {
-    pay_text: pay ? pay.slice(0, 120) : null,
-    work_hours: hours ? hours.slice(0, 120) : null,
-    quote: duties ? duties.slice(0, 300) : null,
-    venue_address: place ? place.slice(0, 120) : null,
-    apply_deadline: deadlineText ? parseDeadline(deadlineText) : null,
+    pay_text: paySeg ? paySeg.printed.slice(0, 120) : payYen ? payYen.printed.slice(0, 120) : payFallback ? payFallback.printed.slice(0, 120) : null,
+    work_hours: hours ? hours.printed.slice(0, 120) : null,
+    quote: duties ? duties.printed.slice(0, 300) : quoteFallback ? quoteFallback.printed.slice(0, 300) : null,
+    venue_address: place ? place.printed.slice(0, 120) : null,
+    apply_deadline: findDeadline(text),
   };
 }
 
