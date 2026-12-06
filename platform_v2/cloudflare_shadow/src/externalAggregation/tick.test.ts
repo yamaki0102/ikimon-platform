@@ -3,7 +3,7 @@ import test from "node:test";
 import { HAMAMATSU_ODPF_URL } from "./extractHamamatsuOdpf";
 import { SAMPLE } from "./extractHamamatsuOdpf.test";
 import { migratedDb } from "./sqliteDb.testkit";
-import { runExternalAggregationTick } from "./tick";
+import { FACILITY_MIN_REFETCH_MS, MAX_FACILITY_SOURCES_PER_TICK, MAX_SOURCES_PER_TICK, runExternalAggregationTick } from "./tick";
 import { loadRegionEventList } from "./regionEventsPage";
 
 test("tick does nothing while the flag is off and never throws", async () => {
@@ -176,4 +176,66 @@ test("last_success_at is set on ok and not_modified and kept on errors", async (
   await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl: async () => { throw new Error("net"); }, now: t1 });
   assert.ok(String(read().last_status).startsWith("error"));
   assert.equal(read().last_success_at, new Date(t0).toISOString());
+});
+
+test("tick selects 2 standard and 18 facility sources when all are due", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  const insert = sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,terms_status,enabled,cadence_class) VALUES (?,?,?,'jsonld','allowed',1,?)");
+  for (let i = 1; i <= 3; i++) insert.run(`S${i}`, `S${i}`, `https://s${i}.example/list`, "standard");
+  for (let i = 1; i <= 20; i++) insert.run(`F${i}`, `F${i}`, `https://f${i}.example/list`, "facility");
+  const hits: string[] = [];
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    hits.push(new URL(u).hostname);
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: Date.parse("2026-12-05T00:00:00Z") });
+  assert.equal(hits.filter(h => h.startsWith("s")).length, MAX_SOURCES_PER_TICK);
+  assert.equal(hits.filter(h => h.startsWith("f")).length, MAX_FACILITY_SOURCES_PER_TICK);
+  assert.equal(hits.length, MAX_SOURCES_PER_TICK + MAX_FACILITY_SOURCES_PER_TICK);
+});
+
+test("facility sources keep 24h spacing while standard sources refetch after 6h", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  const insert = sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,terms_status,enabled,cadence_class) VALUES (?,?,?,'jsonld','allowed',1,?)");
+  insert.run("S1", "S1", "https://s1.example/list", "standard");
+  insert.run("F1", "F1", "https://f1.example/list", "facility");
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  const lastFetchedAt = new Date(t0 - FACILITY_MIN_REFETCH_MS / 2).toISOString();
+  const state = sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,last_status,consecutive_errors) VALUES (?,?,'ok',0)");
+  state.run("S1", lastFetchedAt);
+  state.run("F1", lastFetchedAt);
+  const hits: string[] = [];
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    hits.push(new URL(u).hostname);
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.deepEqual(hits, ["s1.example"]);
+  const facility = sqlite.prepare("SELECT last_fetched_at FROM ext_fetch_state WHERE source_id='F1'").get() as any;
+  assert.equal(facility.last_fetched_at, lastFetchedAt);
+});
+
+test("facility source in error backoff is not selected even after class spacing passed", async () => {
+  const { db, sqlite } = migratedDb();
+  sqlite.exec("UPDATE ext_sources SET enabled=0");
+  sqlite.exec("INSERT INTO ext_sources (source_id,name,listing_url,method,terms_status,enabled,cadence_class) VALUES ('F1','F1','https://f1.example/list','jsonld','allowed',1,'facility')");
+  const t0 = Date.parse("2026-12-05T00:00:00Z");
+  sqlite.prepare("INSERT INTO ext_fetch_state (source_id,last_fetched_at,etag,last_modified,last_status,consecutive_errors) VALUES ('F1',?,NULL,NULL,'error:503',6)")
+    .run(new Date(t0 - 2 * FACILITY_MIN_REFETCH_MS).toISOString());
+  let hits = 0;
+  const fetchImpl = async (u: string) => {
+    if (u.endsWith("robots.txt")) return new Response("", { status: 404 });
+    hits++;
+    return new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } });
+  };
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 0);
+  sqlite.prepare("UPDATE ext_fetch_state SET last_fetched_at=?, consecutive_errors=6 WHERE source_id='F1'")
+    .run(new Date(t0 - 169 * 3600_000).toISOString());
+  await runExternalAggregationTick({ EXTERNAL_FETCH_ENABLED: "on", OBS_DB: db }, undefined, { fetchImpl, now: t0 });
+  assert.equal(hits, 1);
 });
