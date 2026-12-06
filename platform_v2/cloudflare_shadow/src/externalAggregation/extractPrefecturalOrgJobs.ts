@@ -487,6 +487,298 @@ export async function extractShizuokaPhoNursingMonthlyJobs(
   }];
 }
 
+export const PHO_SOGO_FELLOW_RECRUIT_URL = "https://www.shizuoka-pho.jp/fellow/sogo/recruit/";
+export const PHO_SOGO_FELLOW_YOUKOU_PDF_URL = "https://www.shizuoka-pho.jp/media/R9boshuuyoukou.pdf";
+export const PHO_SOGO_FELLOW_SCHEDULE_PDF_URL = "https://www.shizuoka-pho.jp/media/R9schedule.pdf";
+
+const PHO_SOGO_ADDRESS = "静岡県静岡市葵区北安東4丁目27番1号";
+const PHO_FELLOW_PAY_SUFFIX = "（後期研修医平均支給見込・諸手当含む）";
+
+const latin1Text = (bytes: Uint8Array): string => {
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    const slice = bytes.subarray(i, i + 0x8000);
+    let part = "";
+    for (let j = 0; j < slice.length; j += 1) part += String.fromCharCode(slice[j]!);
+    parts.push(part);
+  }
+  return parts.join("");
+};
+
+const inflatePdfStream = async (bytes: Uint8Array): Promise<Uint8Array | null> => {
+  try {
+    const stream = new DecompressionStream("deflate");
+    const writer = stream.writable.getWriter();
+    writer.write(bytes).catch(() => {});
+    writer.close().catch(() => {});
+    const buffer = await new Response(stream.readable).arrayBuffer();
+    return new Uint8Array(buffer);
+  } catch {
+    return null;
+  }
+};
+
+interface PdfStream { dict: string; data: Uint8Array }
+
+const pdfStreams = (bytes: Uint8Array): PdfStream[] => {
+  const text = latin1Text(bytes);
+  const out: PdfStream[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const at = text.indexOf("stream", index);
+    if (at < 0) break;
+    if (at >= 3 && text.slice(at - 3, at) === "end") {
+      index = at + 6;
+      continue;
+    }
+    const after = text.charCodeAt(at + 6);
+    if (after !== 0x0d && after !== 0x0a) {
+      index = at + 6;
+      continue;
+    }
+    let start = at + 6;
+    if (text.charCodeAt(start) === 0x0d) start += 1;
+    if (text.charCodeAt(start) === 0x0a) start += 1;
+    const end = text.indexOf("endstream", start);
+    if (end < 0) break;
+    const dictAt = text.lastIndexOf("<<", at);
+    const dict = dictAt >= 0 ? text.slice(dictAt, at) : "";
+    let dataEnd = end;
+    const declared = /\/Length\s+(\d+)/.exec(dict)?.[1];
+    if (declared !== undefined && Number(declared) > 0 && start + Number(declared) <= end) {
+      dataEnd = start + Number(declared);
+    } else {
+      if (text.charCodeAt(dataEnd - 1) === 0x0a) dataEnd -= 1;
+      if (text.charCodeAt(dataEnd - 1) === 0x0d) dataEnd -= 1;
+    }
+    out.push({ dict, data: bytes.subarray(start, dataEnd) });
+    index = end + 9;
+  }
+  return out;
+};
+
+const pdfTextStreams = async (bytes: Uint8Array): Promise<string[]> => {
+  const out: string[] = [];
+  for (const stream of pdfStreams(bytes)) {
+    let data = stream.data;
+    if (stream.dict.indexOf("/FlateDecode") >= 0) {
+      const inflated = await inflatePdfStream(data);
+      if (!inflated) continue;
+      data = inflated;
+    }
+    out.push(latin1Text(data));
+  }
+  return out;
+};
+
+const hexUnicode = (hex: string): string => {
+  let out = "";
+  for (let i = 0; i + 4 <= hex.length; i += 4) out += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
+  return out;
+};
+
+const pdfCMap = (streams: string[]): Map<number, string> => {
+  const map = new Map<number, string>();
+  for (const text of streams) {
+    const charSections = /beginbfchar([\s\S]*?)endbfchar/g;
+    for (let section = charSections.exec(text); section; section = charSections.exec(text)) {
+      const entries = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+      for (let entry = entries.exec(section[1]!); entry; entry = entries.exec(section[1]!)) {
+        map.set(parseInt(entry[1]!, 16), hexUnicode(entry[2]!));
+      }
+    }
+    const rangeSections = /beginbfrange([\s\S]*?)endbfrange/g;
+    for (let section = rangeSections.exec(text); section; section = rangeSections.exec(text)) {
+      const entries = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+      for (let entry = entries.exec(section[1]!); entry; entry = entries.exec(section[1]!)) {
+        const low = parseInt(entry[1]!, 16);
+        const high = parseInt(entry[2]!, 16);
+        const start = parseInt(entry[3]!, 16);
+        for (let cid = low; cid <= high && cid - low < 65536; cid += 1) map.set(cid, String.fromCharCode(start + cid - low));
+      }
+    }
+  }
+  return map;
+};
+
+const pdfLiteralText = (literal: string): string => {
+  const body = literal.slice(1, -1);
+  let out = "";
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]!;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const next = body[i + 1];
+    if (next === undefined) break;
+    i += 1;
+    if (next === "n") out += "\n";
+    else if (next === "r") out += "\r";
+    else if (next === "t") out += "\t";
+    else if (next === "b") out += "\b";
+    else if (next === "f") out += "\f";
+    else if (next === "(" || next === ")" || next === "\\") out += next;
+    else if (next >= "0" && next <= "7") {
+      let octal = next;
+      while (octal.length < 3) {
+        const digit = body[i + 1];
+        if (digit === undefined || digit < "0" || digit > "7") break;
+        octal += digit;
+        i += 1;
+      }
+      out += String.fromCharCode(parseInt(octal, 8));
+    } else if (next !== "\r" && next !== "\n") out += next;
+  }
+  return out;
+};
+
+const pdfHexText = (hex: string, cmap: Map<number, string>): string => {
+  const clean = hex.replace(/\s+/g, "");
+  if (clean.length === 0 || clean.length % 4 !== 0) return "";
+  let out = "";
+  for (let i = 0; i < clean.length; i += 4) out += cmap.get(parseInt(clean.slice(i, i + 4), 16)) ?? "";
+  return out;
+};
+
+const pdfContentText = (text: string, cmap: Map<number, string>): string => {
+  let out = "";
+  const show = /(\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>)\s*Tj|\[([\s\S]*?)\]\s*TJ/g;
+  for (let match = show.exec(text); match; match = show.exec(text)) {
+    if (match[3] !== undefined) {
+      const token = /(\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>)/g;
+      for (let item = token.exec(match[3]); item; item = token.exec(match[3])) {
+        const literal = item[1]!;
+        out += literal.charCodeAt(0) === 0x28 ? pdfLiteralText(literal) : pdfHexText(item[2]!, cmap);
+      }
+      continue;
+    }
+    const literal = match[1]!;
+    out += literal.charCodeAt(0) === 0x28 ? pdfLiteralText(literal) : pdfHexText(match[2]!, cmap);
+  }
+  return out;
+};
+
+export async function extractPdfText(bytes: Uint8Array): Promise<string> {
+  const streams = await pdfTextStreams(bytes);
+  const cmap = pdfCMap(streams);
+  let out = "";
+  for (const text of streams) {
+    if (text.indexOf("BT") < 0) continue;
+    if (text.indexOf("Tj") < 0 && text.indexOf("TJ") < 0) continue;
+    out += pdfContentText(text, cmap);
+  }
+  return out;
+}
+
+const fetchPdfText = async (url: string, fetchImpl?: FetchImpl): Promise<string | null> => {
+  const fetcher: FetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
+  try {
+    const res = await fetcher(url, {
+      headers: { "user-agent": EXTERNAL_FETCH_UA, accept: "application/pdf" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    return await extractPdfText(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    return null;
+  }
+};
+
+interface PhoFellowProgram { name: string; seats: number }
+
+const phoFellowPrograms = (text: string): PhoFellowProgram[] => {
+  const normalized = text.normalize("NFKC");
+  const out: PhoFellowProgram[] = [];
+  const pattern = /・\s*([^\s・]+?)\s*([0-9]+)\s*名/g;
+  for (let match = pattern.exec(normalized); match; match = pattern.exec(normalized)) {
+    const name = match[1]!.trim();
+    const seats = Number(match[2]);
+    if (name !== "" && !out.some(program => program.name === name)) out.push({ name, seats });
+  }
+  return out;
+};
+
+const phoFellowSalary = (text: string): string | null => {
+  const normalized = text.normalize("NFKC");
+  const match = /年収\s*([0-9][0-9,]*\s*万円)/u.exec(normalized);
+  return match ? `年収${match[1]!.replace(/\s+/g, "")}` : null;
+};
+
+const phoFellowEmployment = (text: string): string | null => {
+  const normalized = text.normalize("NFKC");
+  const match = /身分[：:]\s*([^\n（(]{0,80})/u.exec(normalized);
+  return match && match[1]!.indexOf("有期雇用職員") >= 0 ? "有期雇用職員" : null;
+};
+
+const phoFellowDeadline = (text: string): { date: string; year: number } | null => {
+  const normalized = text.normalize("NFKC");
+  const match = /出願締切\s*令和\s*([0-9]{1,2})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日/u.exec(normalized);
+  if (!match) return null;
+  const year = 2018 + Number(match[1]);
+  return { date: isoDate(year, match[2]!, match[3]!), year };
+};
+
+const phoFellowRoundYear = (month: number, baseYear: number): number => (month >= 10 ? baseYear : month <= 3 ? baseYear + 1 : baseYear);
+
+const phoFellowRoundEnds = (text: string, baseYear: number): string[] => {
+  const normalized = text.normalize("NFKC");
+  const out: string[] = [];
+  const pattern = /[23]次募集時期\s*[（(]\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日\s*[～〜~\-－]\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日/g;
+  for (let match = pattern.exec(normalized); match; match = pattern.exec(normalized)) {
+    const endMonth = Number(match[3]);
+    out.push(isoDate(phoFellowRoundYear(endMonth, baseYear), match[3]!, match[4]!));
+  }
+  return out;
+};
+
+interface PhoFellowFactInput {
+  sourceId: string;
+  url: string;
+  title: string;
+  employment: string | null;
+  payText: string | null;
+  deadline: string;
+  fetchedAt: string;
+}
+
+const phoFellowFact = (input: PhoFellowFactInput): ExtractedFact => ({
+  kind: "job", source_id: input.sourceId, external_ref: refOf(input.url, PHO_SOGO_FELLOW_YOUKOU_PDF_URL),
+  url: input.url, title: input.title,
+  starts_at: jstToday(input.fetchedAt), ends_at: null, all_day: true,
+  venue_name: SOGO_VENUE, venue_address: PHO_SOGO_ADDRESS, lat: null, lng: null,
+  organizer_name: PHO_OPERATOR, category: null, employment_type: input.employment,
+  apply_deadline: input.deadline, pay_text: input.payText, apply_required: true, fetched_at: input.fetchedAt,
+});
+
+export async function extractShizuokaPhoSogoFellowJobs(
+  _body: string,
+  sourceId: string,
+  fetchedAt: string,
+  fetchImpl?: FetchImpl,
+): Promise<ExtractedFact[]> {
+  const youkou = await fetchPdfText(PHO_SOGO_FELLOW_YOUKOU_PDF_URL, fetchImpl);
+  if (!youkou) return [];
+  const programs = phoFellowPrograms(youkou);
+  if (programs.length === 0) return [];
+  const schedule = await fetchPdfText(PHO_SOGO_FELLOW_SCHEDULE_PDF_URL, fetchImpl);
+  const deadline = phoFellowDeadline(youkou);
+  const baseYear = deadline ? deadline.year : Number(fetchedAt.slice(0, 4));
+  const rounds = [...(deadline ? [deadline.date] : []), ...(schedule ? phoFellowRoundEnds(schedule, baseYear) : [])];
+  const today = fetchedAt.slice(0, 10);
+  const chosen = rounds.filter(date => date >= today).sort()[0];
+  if (!chosen) return [];
+  const employment = phoFellowEmployment(youkou);
+  const salary = phoFellowSalary(youkou);
+  const payText = salary ? `${salary}${PHO_FELLOW_PAY_SUFFIX}` : null;
+  return programs.map(program => phoFellowFact({
+    sourceId,
+    url: `${PHO_SOGO_FELLOW_YOUKOU_PDF_URL}#${program.name}`,
+    title: `専攻医（${program.name}）`,
+    employment, payText, deadline: chosen, fetchedAt,
+  }));
+}
+
 export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-01": { url: PHO_KODOMO_DOCTOR_URL, extract: extractShizuokaPhoKodomoDoctorJobs },
   "J12-02": { url: PHO_KOKORO_DOCTOR_URL, extract: extractShizuokaPhoKokoroDoctorJobs },
@@ -495,4 +787,5 @@ export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-05": { url: PHO_KODOMO_FIXED_TERM_URL, extract: extractShizuokaPhoKodomoFixedTermJobs },
   "J12-06": { url: PHO_KOKORO_FIXED_TERM_URL, extract: extractShizuokaPhoKokoroFixedTermJobs },
   "J12-07": { url: PHO_NURSING_MONTHLY_URL, extract: extractShizuokaPhoNursingMonthlyJobs },
+  "J12-09": { url: PHO_SOGO_FELLOW_RECRUIT_URL, extract: extractShizuokaPhoSogoFellowJobs },
 };
