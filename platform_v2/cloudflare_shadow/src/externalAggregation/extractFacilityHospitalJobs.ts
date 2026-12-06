@@ -537,10 +537,216 @@ export async function extractSeireiMikataharaHospitalJobs(html: string, sourceId
   return facts;
 }
 
+const HAMAMATSU_RED_CROSS_URL = "http://recruit.hamamatsu.jrc.or.jp/";
+const HAMAMATSU_RED_CROSS_HUBS = [`${HAMAMATSU_RED_CROSS_URL}doctor/`, `${HAMAMATSU_RED_CROSS_URL}nurse/`];
+const HAMAMATSU_RED_CROSS_LEAF_PREFIXES = ["/doctor/", "/nurse/"];
+const HAMAMATSU_RED_CROSS_ORGANIZER = "日本赤十字社";
+const HAMAMATSU_RED_CROSS_VENUE = "浜松赤十字病院";
+const HAMAMATSU_RED_CROSS_ADDRESS = "静岡県浜松市浜名区小林1088-1";
+const HAMAMATSU_RED_CROSS_POSTING_MARKER = "募集要項";
+const HAMAMATSU_RED_CROSS_REQUIREMENT_LABELS = ["応募資格", "勤務時間", "選考", "待遇"];
+const HAMAMATSU_RED_CROSS_DOCTOR_LABELS = ["給与", "社会保険"];
+
+interface HamamatsuRedCrossHeading { index: number; text: string }
+interface HamamatsuRedCrossBlock { title: string; html: string; fromHeading: boolean }
+
+const countLabels = (text: string, labels: readonly string[]): number => {
+  let count = 0;
+  for (const label of labels) {
+    if (text.indexOf(label) >= 0) count++;
+  }
+  return count;
+};
+
+const hamamatsuRedCrossBlockQualifies = (blockText: string, fromHeading: boolean): boolean => {
+  if (countLabels(blockText, HAMAMATSU_RED_CROSS_REQUIREMENT_LABELS) >= 2) return true;
+  if (fromHeading && countLabels(blockText, HAMAMATSU_RED_CROSS_DOCTOR_LABELS) >= 2) return true;
+  return false;
+};
+
+const headingsOf = (html: string, tag: string): HamamatsuRedCrossHeading[] => {
+  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, "gi");
+  const out: HamamatsuRedCrossHeading[] = [];
+  for (let match = re.exec(html); match; match = re.exec(html)) {
+    out.push({ index: match.index!, text: stripTags(match[1]!) });
+  }
+  return out;
+};
+
+const hamamatsuRedCrossLeafUrls = (hubHtml: string, hubUrl: string): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(hubUrl).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(hubHtml); match; match = linkRe.exec(hubHtml)) {
+    const url = absoluteUrl(decodeEntities(match[1]!), hubUrl);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    let rest: string | null = null;
+    for (const prefix of HAMAMATSU_RED_CROSS_LEAF_PREFIXES) {
+      if (parsed.pathname.indexOf(prefix) === 0) {
+        rest = parsed.pathname.slice(prefix.length);
+        break;
+      }
+    }
+    if (rest === null) continue;
+    const segments = rest.split("/").filter(Boolean);
+    if (segments.length < 2) continue;
+    const leafUrl = `${parsed.origin}${parsed.pathname}`;
+    if (seen.has(leafUrl)) continue;
+    seen.add(leafUrl);
+    out.push(leafUrl);
+  }
+  return out;
+};
+
+const hamamatsuRedCrossMainHtml = (pageHtml: string): string => {
+  let start = pageHtml.indexOf('<div class="main-contents"');
+  if (start < 0) start = pageHtml.indexOf('<div id="main"');
+  if (start < 0) return pageHtml;
+  let end = pageHtml.indexOf("<!--//main-contents-->", start);
+  if (end < 0) end = pageHtml.indexOf("</article>", start);
+  let main = pageHtml.slice(start, end > start ? end : undefined);
+  const other = main.indexOf('<h2 id="f3e8e50f"');
+  if (other >= 0) main = main.slice(0, other);
+  return main;
+};
+
+const hamamatsuRedCrossPageHeading = (pageHtml: string): string | null =>
+  textOf(pageHtml, /<div class="h1-area">[\s\S]*?<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+
+const hamamatsuRedCrossTitle = (value: string): string => {
+  let title = stripTags(value);
+  title = title.replace(/^【[^】]*】\s*/u, "").replace(/^［[^］]*］\s*/u, "");
+  const marker = /募集|急募/u.exec(title);
+  if (marker && marker.index > 0) title = title.slice(0, marker.index);
+  title = title.replace(/[（(][^）)]*[）)]/gu, "");
+  return title.replace(/[\s!！?？・:：]+$/u, "").trim();
+};
+
+const hamamatsuRedCrossBlocks = (mainHtml: string, pageHeading: string | null): HamamatsuRedCrossBlock[] => {
+  const postings = headingsOf(mainHtml, "h2").filter(heading => /募集要項|急募/u.test(heading.text));
+  if (postings.length === 0) {
+    return [{ title: hamamatsuRedCrossTitle(pageHeading ?? ""), html: mainHtml, fromHeading: false }];
+  }
+  const out: HamamatsuRedCrossBlock[] = [];
+  for (let index = 0; index < postings.length; index++) {
+    const posting = postings[index]!;
+    const chunk = mainHtml.slice(posting.index, postings[index + 1]?.index ?? mainHtml.length);
+    const baseTitle = hamamatsuRedCrossTitle(posting.text);
+    const qualifiers = headingsOf(chunk, "h3").filter(heading => EMPLOYMENT.test(heading.text));
+    if (qualifiers.length === 0) {
+      out.push({ title: baseTitle, html: chunk, fromHeading: true });
+      continue;
+    }
+    for (let q = 0; q < qualifiers.length; q++) {
+      const qualifier = qualifiers[q]!;
+      out.push({
+        title: `${baseTitle}（${qualifier.text}）`,
+        html: chunk.slice(qualifier.index, qualifiers[q + 1]?.index ?? chunk.length),
+        fromHeading: true,
+      });
+    }
+  }
+  return out;
+};
+
+const hamamatsuRedCrossPayText = (text: string): string | null => {
+  const ascii = toAsciiDigits(text);
+  const labeled: Array<{ re: RegExp; label: string }> = [
+    { re: /時\s*給\s*[：:]?\s*([0-9][0-9,]*)\s*(?:[～〜~]\s*([0-9][0-9,]*))?\s*円/u, label: "時給" },
+    { re: /月\s*給\s*[：:]?\s*([0-9][0-9,]*)\s*(?:[～〜~]\s*([0-9][0-9,]*))?\s*円/u, label: "月給" },
+    { re: /日\s*給\s*[：:]?\s*([0-9][0-9,]*)\s*(?:[～〜~]\s*([0-9][0-9,]*))?\s*円/u, label: "日給" },
+    { re: /基本給\s*[（(][^）)]*?([0-9][0-9,]*)\s*円/u, label: "基本給" },
+  ];
+  let best: { index: number; label: string; match: RegExpExecArray } | null = null;
+  for (const candidate of labeled) {
+    const match = candidate.re.exec(ascii);
+    if (match && (!best || match.index < best.index)) best = { index: match.index, label: candidate.label, match };
+  }
+  if (best) {
+    const range = best.match[2] ? `～${best.match[2]}` : "";
+    return `${best.label}${best.match[1]}${range}円`;
+  }
+  const exampleMarker = /給与例|初任給/u.exec(ascii);
+  if (exampleMarker) {
+    const example = /([0-9][0-9,]*)\s*円/u.exec(ascii.slice(exampleMarker.index));
+    if (example?.[1]) return `${example[1]}円`;
+  }
+  const annual = /([0-9][0-9,]*)\s*万円(?:\s*[～〜~]\s*([0-9][0-9,]*)\s*万円)?/u.exec(ascii);
+  if (annual?.[1]) return `${annual[1]}万円${annual[2] ? `～${annual[2]}万円` : ""}`;
+  const yen = /([0-9][0-9,]*)\s*円/u.exec(ascii);
+  return yen?.[1] ? `${yen[1]}円` : null;
+};
+
+const hamamatsuRedCrossEmployment = (text: string): string | null => {
+  const ascii = toAsciiDigits(text).replace(/アパート/gu, "");
+  const explicit = EMPLOYMENT.exec(ascii)?.[1];
+  if (explicit && explicit !== "常勤" && explicit !== "非常勤") return explicit;
+  const specific = ["会計年度任用職員", "正社員", "正職員", "正規職員", "臨時職員", "嘱託職員", "契約職員", "契約社員", "パートタイム", "パート", "アルバイト"];
+  for (const label of specific) {
+    if (ascii.indexOf(label) >= 0) return label;
+  }
+  if (explicit) return explicit;
+  const bracketed: Array<[string, string]> = [["【正規】", "正規職員"], ["【臨時】", "臨時職員"], ["【嘱託】", "嘱託職員"], ["【パート】", "パート職員"]];
+  for (const [marker, label] of bracketed) {
+    if (ascii.indexOf(marker) >= 0) return label;
+  }
+  if (ascii.indexOf("昇給") >= 0 && ascii.indexOf("賞与") >= 0 && ascii.indexOf("社会保険") >= 0) return "正規職員";
+  return null;
+};
+
+export async function extractHamamatsuRedCrossHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const leaves: string[] = [];
+  for (const hubUrl of HAMAMATSU_RED_CROSS_HUBS) {
+    const hubHtml = await fetchProfessionPage(hubUrl, fetchImpl);
+    if (!hubHtml) continue;
+    for (const leafUrl of hamamatsuRedCrossLeafUrls(hubHtml, hubUrl)) {
+      if (leaves.indexOf(leafUrl) >= 0) continue;
+      leaves.push(leafUrl);
+    }
+  }
+  for (const leafUrl of leaves) {
+    const pageHtml = await fetchProfessionPage(leafUrl, fetchImpl);
+    if (!pageHtml) continue;
+    const heading = hamamatsuRedCrossPageHeading(pageHtml);
+    const mainHtml = hamamatsuRedCrossMainHtml(pageHtml);
+    const pageText = stripTags(pageHtml);
+    if (pageText.indexOf(HAMAMATSU_RED_CROSS_POSTING_MARKER) < 0) continue;
+    const blocks = hamamatsuRedCrossBlocks(mainHtml, heading);
+    const baseRef = refOf(leafUrl, HAMAMATSU_RED_CROSS_URL);
+    for (const block of blocks) {
+      if (!block.title) continue;
+      const blockText = stripTags(block.html);
+      if (!hamamatsuRedCrossBlockQualifies(blockText, block.fromHeading)) continue;
+      const externalRef = blocks.length > 1 ? `${baseRef}#${block.title}` : baseRef;
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      const text = `${heading ?? ""} ${blockText}`;
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: externalRef, url: leafUrl, title: block.title,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: HAMAMATSU_RED_CROSS_VENUE, venue_address: HAMAMATSU_RED_CROSS_ADDRESS, lat: null, lng: null,
+        organizer_name: HAMAMATSU_RED_CROSS_ORGANIZER, category: null,
+        employment_type: hamamatsuRedCrossEmployment(text),
+        apply_deadline: null,
+        pay_text: hamamatsuRedCrossPayText(text),
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
   "J11-03": { url: SEIREI_LISTING_URL, extract: extractSeireiHamamatsuHospitalJobs },
   "J11-04": { url: RECRUIT_SITE_URL, extract: extractSeireiHamamatsuRecruitSiteJobs },
   "J11-05": { url: MIKATAHARA_RECRUIT_URL, extract: extractSeireiMikataharaHospitalJobs },
+  "J11-06": { url: HAMAMATSU_RED_CROSS_URL, extract: extractHamamatsuRedCrossHospitalJobs },
 };
