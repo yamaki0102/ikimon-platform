@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  extractShizuokaPhoCoMedicalJobs,
   extractShizuokaPhoKodomoDoctorJobs,
   extractShizuokaPhoKokoroDoctorJobs,
   extractShizuokaPhoKodomoFellow2027Jobs,
@@ -10,6 +9,9 @@ import {
   extractShizuokaPhoKodomoFixedTermJobs,
   extractShizuokaPhoKokoroFixedTermJobs,
   extractShizuokaPhoNursingMonthlyJobs,
+  extractShizuokaPhoSogoFellowJobs,
+  extractShizuokaPhoCoMedicalJobs,
+  extractPdfText,
   PHO_SOURCE_ADAPTERS,
   PHO_KODOMO_DOCTOR_URL,
   PHO_KOKORO_DOCTOR_URL,
@@ -19,7 +21,10 @@ import {
   PHO_KODOMO_NURSING_FIXED_TERM_URL,
   PHO_KOKORO_FIXED_TERM_URL,
   PHO_NURSING_MONTHLY_URL,
+  PHO_SOGO_FELLOW_RECRUIT_URL,
   PHO_CO_MEDICAL_URL,
+  PHO_SOGO_FELLOW_YOUKOU_PDF_URL,
+  PHO_SOGO_FELLOW_SCHEDULE_PDF_URL,
 } from "./extractPrefecturalOrgJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
@@ -498,8 +503,129 @@ test("J12-07 emits nothing when the targeting statement is removed", async () =>
   assert.equal(facts.length, 0);
 });
 
+const PHO_FELLOW_PROGRAMS = [
+  "内科",
+  "外科",
+  "整形外科",
+  "産婦人科",
+  "耳鼻咽喉科",
+  "泌尿器科",
+  "脳神経外科",
+  "放射線科",
+  "麻酔科",
+  "救急科",
+  "形成外科",
+  "総合診療",
+];
+
+const PHO_FELLOW_LIST_HTML = page(
+  `<h1>募集診療科</h1>` +
+  PHO_FELLOW_PROGRAMS.map(name =>
+    `<div class="junction"><h2 class="junction-h2"><a href="https://www.shizuoka-pho.jp/fellow/sogo/recruit/program/index.html">${name}【令和9年度】</a></h2></div>`,
+  ).join(""),
+);
+
+const fixturePdf = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+const PHO_YOUKOU_PDF = fixturePdf("pho-r9-youkou.pdf");
+const PHO_SCHEDULE_PDF = fixturePdf("pho-r9-schedule.pdf");
+
+const phoFellowFetch: FetchImpl = async (input) => {
+  if (input === PHO_SOGO_FELLOW_RECRUIT_URL) {
+    return new Response(PHO_FELLOW_LIST_HTML, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+  }
+  if (input === PHO_SOGO_FELLOW_YOUKOU_PDF_URL) {
+    return new Response(PHO_YOUKOU_PDF, { status: 200, headers: { "content-type": "application/pdf" } });
+  }
+  if (input === PHO_SOGO_FELLOW_SCHEDULE_PDF_URL) {
+    return new Response(PHO_SCHEDULE_PDF, { status: 200, headers: { "content-type": "application/pdf" } });
+  }
+  return new Response("not found", { status: 404 });
+};
+
+const PHO_FELLOW_PAY = "年収1,119万円（後期研修医平均支給見込・諸手当含む）";
+const PHO_FELLOW_TITLES = PHO_FELLOW_PROGRAMS.map(name => `専攻医（${name}）`);
+
+test("J12-09 extracts the program and round text from the requirement and schedule PDFs", async () => {
+  const youkou = (await extractPdfText(PHO_YOUKOU_PDF)).normalize("NFKC");
+  assert.ok(youkou.includes("内科15名"));
+  assert.ok(youkou.includes("年収1,119万円"));
+  assert.ok(youkou.includes("出願締切令和8年10月31日"));
+  const schedule = (await extractPdfText(PHO_SCHEDULE_PDF)).normalize("NFKC");
+  assert.ok(schedule.includes("2次募集時期(12月1日~12月12日)"));
+  assert.ok(schedule.includes("3次募集時期(1月9日~1月23日)"));
+});
+
+test("J12-09 emits the twelve fellowship postings with the 2次募集 round deadline", async () => {
+  const facts = await extractShizuokaPhoSogoFellowJobs(PHO_FELLOW_LIST_HTML, "J12-09", "2026-12-07T00:00:00.000Z", phoFellowFetch);
+  assert.equal(facts.length, 12);
+  assert.deepEqual(facts.map(fact => fact.title).sort(), [...PHO_FELLOW_TITLES].sort());
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 12);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J12-09");
+    assert.equal(fact.apply_deadline, "2026-12-12");
+    assert.equal(fact.pay_text, PHO_FELLOW_PAY);
+    assert.equal(fact.employment_type, "有期雇用職員");
+    assert.equal(fact.organizer_name, OPERATOR);
+    assert.equal(fact.venue_name, "静岡県立総合病院");
+    assert.equal(fact.venue_address, "静岡県静岡市葵区北安東4丁目27番1号");
+    assert.equal(fact.starts_at, "2026-12-07");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, "2026-12-07T00:00:00.000Z");
+    assert.equal(fact.url.indexOf(`${PHO_SOGO_FELLOW_YOUKOU_PDF_URL}#`), 0);
+  }
+});
+
+test("J12-09 advances to the 3次募集 deadline after the 2次募集 round closes", async () => {
+  const facts = await extractShizuokaPhoSogoFellowJobs(PHO_FELLOW_LIST_HTML, "J12-09", "2026-12-13T00:00:00.000Z", phoFellowFetch);
+  assert.equal(facts.length, 12);
+  for (const fact of facts) assert.equal(fact.apply_deadline, "2027-01-23");
+});
+
+test("J12-09 emits nothing after the final round closes", async () => {
+  const facts = await extractShizuokaPhoSogoFellowJobs(PHO_FELLOW_LIST_HTML, "J12-09", "2027-01-24T00:00:00.000Z", phoFellowFetch);
+  assert.equal(facts.length, 0);
+});
+
+test("J12-09 emits nothing when the requirements PDF cannot be read", async () => {
+  const missing: FetchImpl = async () => new Response("not found", { status: 404 });
+  const facts = await extractShizuokaPhoSogoFellowJobs(PHO_FELLOW_LIST_HTML, "J12-09", "2026-12-07T00:00:00.000Z", missing);
+  assert.equal(facts.length, 0);
+});
+
+test("registers the J12 adapters", () => {
+  const expected: Array<[string, string]> = [
+    ["J12-01", PHO_KODOMO_DOCTOR_URL],
+    ["J12-02", PHO_KOKORO_DOCTOR_URL],
+    ["J12-03", PHO_KODOMO_FELLOW_2027_URL],
+    ["J12-04", PHO_SOGO_FIXED_TERM_URL],
+    ["J12-05", PHO_KODOMO_FIXED_TERM_URL],
+    ["J12-06", PHO_KOKORO_FIXED_TERM_URL],
+    ["J12-07", PHO_NURSING_MONTHLY_URL],
+    ["J12-09", PHO_SOGO_FELLOW_RECRUIT_URL],
+  ];
+  for (const [id, url] of expected) {
+    assert.ok(SOURCE_ADAPTERS[id], id);
+    assert.equal(SOURCE_ADAPTERS[id]!.url, url);
+    assert.ok(PHO_SOURCE_ADAPTERS[id], id);
+    assert.equal(PHO_SOURCE_ADAPTERS[id]!.url, url);
+  }
+  assert.equal(SOURCE_ADAPTERS["J12-01"]!.extract, extractShizuokaPhoKodomoDoctorJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-02"]!.extract, extractShizuokaPhoKokoroDoctorJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-03"]!.extract, extractShizuokaPhoKodomoFellow2027Jobs);
+  assert.equal(SOURCE_ADAPTERS["J12-04"]!.extract, extractShizuokaPhoSogoFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-05"]!.extract, extractShizuokaPhoKodomoFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-06"]!.extract, extractShizuokaPhoKokoroFixedTermJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-07"]!.extract, extractShizuokaPhoNursingMonthlyJobs);
+  assert.equal(SOURCE_ADAPTERS["J12-09"]!.extract, extractShizuokaPhoSogoFellowJobs);
+});
+
+
 const material = (name: string): string =>
-  readFileSync(new URL(`../../../../materials/${name}`, import.meta.url), "utf8");
+  readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const CO_MEDICAL_INDEX_HTML = material("cm-top.html");
 const CE_PROFESSION_URL = "https://www.shizuoka-pho.jp/co-medical/ce/";
@@ -597,31 +723,4 @@ test("J12-08 emits nothing for a leaf that announces no recruitment", async () =
   };
   const facts = await extractShizuokaPhoCoMedicalJobs(closedIndex, "J12-08", "2026-12-07T00:00:00.000Z", closedFetch);
   assert.equal(facts.length, 0);
-});
-
-test("registers the J12 adapters", () => {
-  const expected: Array<[string, string]> = [
-    ["J12-01", PHO_KODOMO_DOCTOR_URL],
-    ["J12-02", PHO_KOKORO_DOCTOR_URL],
-    ["J12-03", PHO_KODOMO_FELLOW_2027_URL],
-    ["J12-04", PHO_SOGO_FIXED_TERM_URL],
-    ["J12-05", PHO_KODOMO_FIXED_TERM_URL],
-    ["J12-06", PHO_KOKORO_FIXED_TERM_URL],
-    ["J12-07", PHO_NURSING_MONTHLY_URL],
-    ["J12-08", PHO_CO_MEDICAL_URL],
-  ];
-  for (const [id, url] of expected) {
-    assert.ok(SOURCE_ADAPTERS[id], id);
-    assert.equal(SOURCE_ADAPTERS[id]!.url, url);
-    assert.ok(PHO_SOURCE_ADAPTERS[id], id);
-    assert.equal(PHO_SOURCE_ADAPTERS[id]!.url, url);
-  }
-  assert.equal(SOURCE_ADAPTERS["J12-01"]!.extract, extractShizuokaPhoKodomoDoctorJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-02"]!.extract, extractShizuokaPhoKokoroDoctorJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-03"]!.extract, extractShizuokaPhoKodomoFellow2027Jobs);
-  assert.equal(SOURCE_ADAPTERS["J12-04"]!.extract, extractShizuokaPhoSogoFixedTermJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-05"]!.extract, extractShizuokaPhoKodomoFixedTermJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-06"]!.extract, extractShizuokaPhoKokoroFixedTermJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-07"]!.extract, extractShizuokaPhoNursingMonthlyJobs);
-  assert.equal(SOURCE_ADAPTERS["J12-08"]!.extract, extractShizuokaPhoCoMedicalJobs);
 });
