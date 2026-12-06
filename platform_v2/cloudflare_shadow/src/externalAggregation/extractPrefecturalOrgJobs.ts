@@ -487,6 +487,120 @@ export async function extractShizuokaPhoNursingMonthlyJobs(
   }];
 }
 
+export const PHO_CO_MEDICAL_URL = "https://www.shizuoka-pho.jp/co-medical/";
+const PHO_CO_MEDICAL_ORIGIN = "https://www.shizuoka-pho.jp";
+const PHO_CO_MEDICAL_PREFIX = "/co-medical/";
+const PHO_ORG_VENUE = "静岡県立病院機構";
+const PHO_ORG_EMPLOYMENT = "正規職員";
+const PHO_CLOSED_RECRUITMENT = "募集はございません";
+
+const phoCoMedicalPath = (path: string): string | null => {
+  if (path.indexOf(PHO_CO_MEDICAL_PREFIX) !== 0) return null;
+  const indexSuffix = "/index.html";
+  const withoutIndex = path.slice(-indexSuffix.length) === indexSuffix ? path.slice(0, -indexSuffix.length) : path;
+  return withoutIndex.slice(-1) === "/" ? withoutIndex : `${withoutIndex}/`;
+};
+
+const phoCoMedicalSegments = (path: string): string[] =>
+  path.slice(PHO_CO_MEDICAL_PREFIX.length).split("/").filter(Boolean);
+
+interface PhoCoMedicalLinks { leaves: string[]; professions: string[] }
+
+const phoCoMedicalLinks = (html: string): PhoCoMedicalLinks => {
+  const leaves: string[] = [];
+  const professions: string[] = [];
+  const anchorRe = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+  for (let match = anchorRe.exec(html); match; match = anchorRe.exec(html)) {
+    try {
+      const url = new URL(match[1]!, PHO_CO_MEDICAL_URL);
+      if (url.origin !== PHO_CO_MEDICAL_ORIGIN) continue;
+      const path = phoCoMedicalPath(url.pathname);
+      if (!path) continue;
+      const segments = phoCoMedicalSegments(path);
+      const target = `${PHO_CO_MEDICAL_ORIGIN}${path}`;
+      if (segments.length === 2) leaves.push(target);
+      else if (segments.length === 1) professions.push(target);
+    } catch {}
+  }
+  return { leaves, professions };
+};
+
+const uniqueUrls = (urls: string[]): string[] => [...new Set(urls)];
+
+const phoLeafHeading = (html: string): string | null => {
+  let fallback: string | null = null;
+  const headingRe = /<h1\b[^>]*>([\s\S]*?)<\/h1>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    const text = stripTags(match[1]!);
+    if (!text) continue;
+    if (text.indexOf("締切") >= 0 || text.indexOf("募集") >= 0) return text;
+    if (!fallback) fallback = text;
+  }
+  return fallback;
+};
+
+const phoLeafTitle = (heading: string): string =>
+  heading
+    .replace(/^(?:\s*【[^】]*】\s*)+/u, "")
+    .replace(/(?:募集(?:します)?\s*[！!]{0,2})\s*$/u, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+const phoDateFrom = (text: string): string | null => {
+  const normalized = toAsciiDigits(text);
+  const reiwa = /令和\s*(\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(normalized);
+  if (reiwa) return isoDate(2018 + Number(reiwa[1]!), reiwa[2]!, reiwa[3]!);
+  const gregorian = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(normalized);
+  if (gregorian) return isoDate(Number(gregorian[1]!), gregorian[2]!, gregorian[3]!);
+  return null;
+};
+
+const phoLeafDeadline = (heading: string, text: string): string | null => {
+  if (heading.indexOf("締切") >= 0) {
+    const fromHeading = phoDateFrom(heading);
+    if (fromHeading) return fromHeading;
+  }
+  const period = text.indexOf("申込受付期間");
+  return period >= 0 ? phoDateFrom(text.slice(period, period + 160)) : null;
+};
+
+export async function extractShizuokaPhoCoMedicalJobs(
+  html: string,
+  sourceId: string,
+  fetchedAt: string,
+  fetchImpl?: FetchImpl,
+): Promise<ExtractedFact[]> {
+  const indexLinks = phoCoMedicalLinks(html);
+  const leafUrls = new Set(indexLinks.leaves);
+  for (const professionUrl of uniqueUrls(indexLinks.professions)) {
+    const professionHtml = await fetchPage(professionUrl, fetchImpl);
+    if (!professionHtml) continue;
+    for (const leafUrl of phoCoMedicalLinks(professionHtml).leaves) leafUrls.add(leafUrl);
+  }
+  const fetchDate = fetchedAt.slice(0, 10);
+  const facts: ExtractedFact[] = [];
+  for (const leafUrl of leafUrls) {
+    const leafHtml = await fetchPage(leafUrl, fetchImpl);
+    if (!leafHtml) continue;
+    const text = stripTags(leafHtml);
+    if (text.indexOf(PHO_CLOSED_RECRUITMENT) >= 0) continue;
+    const heading = phoLeafHeading(leafHtml);
+    if (!heading) continue;
+    const deadline = phoLeafDeadline(heading, text);
+    if (!deadline || deadline < fetchDate) continue;
+    const title = phoLeafTitle(heading);
+    if (!title) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: refOf(leafUrl, PHO_CO_MEDICAL_URL), url: leafUrl, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: PHO_ORG_VENUE, venue_address: PHO_ADDRESS, lat: null, lng: null,
+      organizer_name: PHO_OPERATOR, category: null, employment_type: PHO_ORG_EMPLOYMENT,
+      apply_deadline: deadline, pay_text: null, apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-01": { url: PHO_KODOMO_DOCTOR_URL, extract: extractShizuokaPhoKodomoDoctorJobs },
   "J12-02": { url: PHO_KOKORO_DOCTOR_URL, extract: extractShizuokaPhoKokoroDoctorJobs },
@@ -495,4 +609,5 @@ export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-05": { url: PHO_KODOMO_FIXED_TERM_URL, extract: extractShizuokaPhoKodomoFixedTermJobs },
   "J12-06": { url: PHO_KOKORO_FIXED_TERM_URL, extract: extractShizuokaPhoKokoroFixedTermJobs },
   "J12-07": { url: PHO_NURSING_MONTHLY_URL, extract: extractShizuokaPhoNursingMonthlyJobs },
+  "J12-08": { url: PHO_CO_MEDICAL_URL, extract: extractShizuokaPhoCoMedicalJobs },
 };
