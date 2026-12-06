@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1713,4 +1713,52 @@ test("registers the J11-11 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-11"]);
   assert.equal(SOURCE_ADAPTERS["J11-11"]!.url, ASAYAMA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-11"]!.extract, extractAsayamaHospitalJobs);
+});
+
+const shFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/sh-${name}`, import.meta.url), "utf8");
+
+const SHINHAMA = "https://www.shinhama.or.jp/recruit/index.html";
+const SHINHAMA_RECRUIT_HTML = shFixture("recruit.html");
+
+const SHINHAMA_TITLES = [
+  "正看護師・准看護師（新卒）",
+  "精神保健福祉士（新卒）",
+  "看護助手（新卒）",
+  "正看護師・准看護師（既卒）",
+  "看護助手（既卒）",
+  "薬剤師（既卒）",
+];
+
+test("extracts the six open Shinkeika Hamamatsu Hospital professions", async () => {
+  const facts = await extractShinhamaHospitalJobs(SHINHAMA_RECRUIT_HTML, "J11-12", T0);
+  assert.equal(facts.length, 6);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 6);
+  assert.deepEqual(facts.map(fact => fact.title), SHINHAMA_TITLES);
+
+  assert.ok(!facts.some(fact => fact.title.indexOf("作業療法士") >= 0));
+  assert.ok(!facts.some(fact => fact.title.indexOf("精神科医師") >= 0));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-12");
+    assert.equal(fact.url, SHINHAMA);
+    assert.equal(fact.organizer_name, "医療法人社団澤記念会");
+    assert.equal(fact.venue_name, "神経科浜松病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区広沢二丁目56番1号");
+    assert.equal(fact.employment_type, null);
+    assert.equal(fact.pay_text, null);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+  }
+});
+
+test("registers the J11-12 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-12"]);
+  assert.equal(SOURCE_ADAPTERS["J11-12"]!.url, SHINHAMA);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-12"]!.extract, extractShinhamaHospitalJobs);
 });
