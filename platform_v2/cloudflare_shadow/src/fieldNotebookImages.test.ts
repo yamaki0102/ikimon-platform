@@ -1166,3 +1166,69 @@ test("event_participants scope and missing IMAGES binding fail closed", async (t
     assert.equal(deniedRes.status, 404);
   }
 });
+
+test("handleFieldNotebookPageImageGet denies delivery when visibility_scope shrinks while R2 fetch is in flight", async (t) => {
+  const { obsSqlite, obsDb, coreDb, bucket, env, organizer, outsider } = setup(t);
+  const entryId = await createNotebook(obsDb, coreDb, organizer);
+
+  const pubRes = await handleFieldNotebookPublicationUpdate(
+    jsonRequest(`/api/v1/notebooks/${entryId}/publication`, "PATCH", {
+      publicationState: "published",
+      visibilityScope: "public",
+    }),
+    organizer,
+    obsDb,
+    entryId,
+    coreDb
+  );
+  assert.equal(pubRes.status, 200);
+
+  const attachRes = await handleFieldNotebookPageAttach(
+    multipartRequest(`/api/v1/notebooks/${entryId}/pages`, [{ data: JPEG, name: "race.jpg", type: "image/jpeg" }]),
+    organizer,
+    env,
+    entryId
+  );
+  assert.equal(attachRes.status, 201);
+  const page = ((await attachRes.json()) as { page: FieldNotebookPageView }).page;
+
+  const verifyRes = await handleFieldNotebookPagePrivacyVerify(
+    jsonRequest(`/api/v1/notebooks/${entryId}/pages/${page.pageAssetId}/privacy-verify`, "POST", {
+      mode: "visual",
+      privacyConfirmed: true,
+      rightsConfirmed: true,
+      publicDisplayConsent: true,
+    }),
+    organizer,
+    env,
+    entryId,
+    page.pageAssetId
+  );
+  assert.equal(verifyRes.status, 200);
+
+  let getCalls = 0;
+  const racingBucket: R2Bucket = {
+    put: bucket.put.bind(bucket),
+    head: bucket.head.bind(bucket),
+    delete: bucket.delete.bind(bucket),
+    list: bucket.list.bind(bucket),
+    async get(key: string) {
+      getCalls += 1;
+      obsSqlite
+        .prepare("UPDATE field_notebook_entries SET visibility_scope = 'event_participants' WHERE entry_id = ?")
+        .run(entryId);
+      return bucket.get(key);
+    },
+  };
+  const racingEnv: Env = { ...env, ASSET_BUCKET: racingBucket };
+
+  const res = await handleFieldNotebookPageImageGet(
+    new Request(`https://zukan.earth${page.imageUrl}`),
+    outsider,
+    racingEnv,
+    entryId,
+    page.pageAssetId
+  );
+  assert.equal(getCalls, 1);
+  assert.equal(res.status, 404);
+});
