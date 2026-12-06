@@ -12,8 +12,10 @@ import { ingestFacts, touchSourceRecords } from "./ingest";
 import type { ExternalAggregationEnv, ExtractedFact, ExtSourceRow } from "./types";
 
 export const MAX_SOURCES_PER_TICK = 2;
+export const MAX_FACILITY_SOURCES_PER_TICK = 18;
 export const CANONICALIZE_LIMIT = 500;
 export const MIN_REFETCH_MS = 6 * 60 * 60 * 1000;
+export const FACILITY_MIN_REFETCH_MS = 24 * 60 * 60 * 1000;
 
 export interface TickDeps {
   fetchImpl?: FetchImpl;
@@ -38,6 +40,7 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
     const nowMs = deps.now ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const cutoff = new Date(nowMs - MIN_REFETCH_MS).toISOString();
+    const facilityCutoff = new Date(nowMs - FACILITY_MIN_REFETCH_MS).toISOString();
     const dayCutoff = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
     const weekCutoff = new Date(nowMs - 168 * 60 * 60 * 1000).toISOString();
     const fetchImpl: FetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
@@ -45,12 +48,19 @@ export async function runExternalAggregationTick(env: ExternalAggregationEnv, _c
     const staleExpr = adapterIds
       ? `s.source_id IN (${adapterIds}) AND EXISTS (SELECT 1 FROM ext_source_records r WHERE r.source_id=s.source_id AND r.kind='event' AND r.gone_at IS NULL AND json_valid(r.raw_json) AND COALESCE(json_extract(r.raw_json,'$.extract_v'),0)<${HAMAMATSU_ODPF_EXTRACT_V})`
       : "0";
-    const due = (await env.OBS_DB.prepare(
-      `SELECT s.source_id,s.listing_url,s.method,f.etag,f.last_modified,(${staleExpr}) AS force_refresh FROM ext_sources s
-       LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
-       WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (f.last_fetched_at IS NULL OR datetime(f.last_fetched_at)<=datetime(CASE WHEN COALESCE(f.consecutive_errors,0)<=2 THEN ? WHEN COALESCE(f.consecutive_errors,0)<=5 THEN ? ELSE ? END) OR (${staleExpr}))
-       ORDER BY (${staleExpr}) DESC, f.last_fetched_at IS NOT NULL, f.last_fetched_at, s.source_id LIMIT ?`,
-    ).bind(cutoff, dayCutoff, weekCutoff, MAX_SOURCES_PER_TICK).all<ExtSourceRow & { force_refresh?: number }>()).results;
+    const due: Array<ExtSourceRow & { force_refresh?: number }> = [];
+    for (const cadence of [
+      { class: "standard", cutoff, limit: MAX_SOURCES_PER_TICK },
+      { class: "facility", cutoff: facilityCutoff, limit: MAX_FACILITY_SOURCES_PER_TICK },
+    ]) {
+      due.push(...(await env.OBS_DB.prepare(
+        `SELECT s.source_id,s.listing_url,s.method,f.etag,f.last_modified,(${staleExpr}) AS force_refresh FROM ext_sources s
+         LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
+         WHERE s.enabled=1 AND s.terms_status IN ('allowed','conditional') AND (CASE WHEN s.cadence_class='facility' THEN 'facility' ELSE 'standard' END)=?
+           AND (f.last_fetched_at IS NULL OR datetime(f.last_fetched_at)<=datetime(CASE WHEN COALESCE(f.consecutive_errors,0)<=2 THEN ? WHEN COALESCE(f.consecutive_errors,0)<=5 THEN ? ELSE ? END) OR (${staleExpr}))
+         ORDER BY (${staleExpr}) DESC, f.last_fetched_at IS NOT NULL, f.last_fetched_at, s.source_id LIMIT ?`,
+      ).bind(cadence.class, cadence.cutoff, dayCutoff, weekCutoff, cadence.limit).all<ExtSourceRow & { force_refresh?: number }>()).results);
+    }
     for (const source of due) {
       let status = "error";
       let etag: string | null = source.etag;
