@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  extractIwataCityHospitalJobs,
   extractShimadaMedicalCenterJobs,
+  extractShizuokaCityHospitalJobs,
   extractShizuokaRedCrossJobs,
   extractSuzuyoJobs,
   PREFECTURE_SOURCE_ADAPTERS,
@@ -236,6 +238,126 @@ const JRC_HTML = `<!DOCTYPE html><html><body>
 </main>
 </body></html>`;
 
+const SHIZUOKA_CITY_HOSPITAL_HTML = `<!DOCTYPE html><html><body>
+<div class="news-area clearfix" id="news">
+  <div class="news-area-in clearfix">
+    <div class="news-list">
+      <div class="news-list-in">
+        <dl class="clearfix">
+          <dt class="ic003">2026年09月04日</dt>
+          <dd>
+            <a href="https://www.shizuokahospital.jp/nurse/recruit/regular-staff-2026/">助産師（経験者・正規職員）を募集します</a>
+          </dd>
+        </dl>
+        <dl class="clearfix">
+          <dt class="ic003">2026年08月20日</dt>
+          <dd>
+            <a href="https://www.shizuokahospital.jp/recruit/co-medical/">歯科衛生士（正規職員）を募集します</a>
+          </dd>
+        </dl>
+        <dl class="clearfix">
+          <dt class="ic003">2026年08月03日</dt>
+          <dd>
+            <a href="https://www.shizuokahospital.jp/recruit/co-medical/">管理栄養士（正規職員）を募集します</a>
+          </dd>
+        </dl>
+        <dl class="clearfix">
+          <dt class="ic003">2026年08月03日</dt>
+          <dd>
+            <a href="https://www.shizuokahospital.jp/recruit/co-medical/">臨床検査技師（正規職員）を募集します</a>
+          </dd>
+        </dl>
+        <dl class="clearfix">
+          <dt class="ic003">2026年07月07日</dt>
+          <dd>
+            <a href="https://www.shizuokahospital.jp/recruit/co-medical/">診療放射線技師（正規職員）を募集します</a>
+          </dd>
+        </dl>
+      </div>
+    </div><!--//news-list-->
+  </div>
+</div>
+</body></html>`;
+
+const IWATA_CITY_HOSPITAL_HTML = `<!DOCTYPE html><html><body>
+<article><div id="main">
+  <div class="junction clearfix">
+    <div class="junc-left">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/doctor/index.html">医師</a>
+        </h2>
+      </div>
+      <div class="junction-list-area clearfix">
+        <ul class="junction-list clearfix">
+          <li><a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/doctor/breast-surgery/index.html">乳腺外科医師</a></li>
+          <li><a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/doctor/emergency/index.html">救急科医師</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="junc-right">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/specialized-doctor/index.html">初期研修医・専攻医</a>
+        </h2>
+      </div>
+      <div class="junction-list-area clearfix">
+        <ul class="junction-list clearfix">
+          <li><a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/specialized-doctor/training/index.html">初期研修医</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="junction clearfix">
+    <div class="junc-left">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/nurse/">看護師・助産師</a>
+        </h2>
+      </div>
+    </div>
+  </div>
+  <div class="junction clearfix">
+    <div class="junc-left">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/pharmacist/index.html">薬剤部</a>
+        </h2>
+      </div>
+    </div>
+  </div>
+  <div class="junction clearfix">
+    <div class="junc-left">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/technician/index.html">医療技術職</a>
+        </h2>
+      </div>
+      <div class="junction-list-area clearfix">
+        <ul class="junction-list clearfix">
+          <li><a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/technician/paramedic-part-time-worker-ce/index.html">臨床工学技士（会計年度任用職員）</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="junction clearfix">
+    <div class="junc-left">
+      <div class="junction-h2-area">
+        <h2 class="junction-h2">
+          <a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/office-worker/index.html">事務職員・その他</a>
+        </h2>
+      </div>
+      <div class="junction-list-area clearfix">
+        <ul class="junction-list clearfix">
+          <li><a href="https://www.hospital.iwata.shizuoka.jp/recruit/occupation/office-worker/fiscal-year/index.html">会計年度任用職員</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div></article>
+<footer>磐田市立総合病院 〒438-8550 静岡県磐田市大久保512番地3</footer>
+</body></html>`;
+
 test("J10-01 Suzuyo extracts every posting by business group from the guideline listing", async () => {
   const facts = await extractSuzuyoJobs(SUZUYO_HTML, "J10-01", T0);
   assert.equal(facts.length, 3);
@@ -316,8 +438,63 @@ test("J10-03 Shizuoka Red Cross extracts news notices and PICK UP openings with 
   assert.ok(!facts.some((fact) => fact.title === "静岡赤十字病院のココが魅力"));
 });
 
+test("J10-04 Shizuoka City Hospital extracts the recruitment news list and keeps same-page openings distinct", async () => {
+  const facts = await extractShizuokaCityHospitalJobs(SHIZUOKA_CITY_HOSPITAL_HTML, "J10-04", T0);
+  assert.equal(facts.length, 5);
+  assert.deepEqual(facts.map((fact) => fact.title), [
+    "助産師（経験者・正規職員）を募集します",
+    "歯科衛生士（正規職員）を募集します",
+    "管理栄養士（正規職員）を募集します",
+    "臨床検査技師（正規職員）を募集します",
+    "診療放射線技師（正規職員）を募集します",
+  ]);
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J10-04");
+    assert.equal(fact.organizer_name, "静岡市立静岡病院");
+    assert.ok(fact.venue_address?.includes("静岡市"), fact.venue_address ?? "");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.employment_type, "正規職員");
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.pay_text, null);
+  }
+  assert.equal(facts[0]!.external_ref, "/nurse/recruit/regular-staff-2026/");
+  assert.equal(facts[0]!.url, "https://www.shizuokahospital.jp/nurse/recruit/regular-staff-2026/");
+  assert.equal(facts[1]!.external_ref, "/recruit/co-medical/#歯科衛生士（正規職員）を募集します");
+  assert.equal(facts[1]!.url, "https://www.shizuokahospital.jp/recruit/co-medical/");
+  assert.equal(new Set(facts.map((fact) => fact.external_ref)).size, 5);
+});
+
+test("J10-05 Iwata City Hospital extracts each job-type heading from the occupation listing", async () => {
+  const facts = await extractIwataCityHospitalJobs(IWATA_CITY_HOSPITAL_HTML, "J10-05", T0);
+  assert.equal(facts.length, 6);
+  assert.deepEqual(facts.map((fact) => fact.title), [
+    "医師",
+    "初期研修医・専攻医",
+    "看護師・助産師",
+    "薬剤部",
+    "医療技術職",
+    "事務職員・その他",
+  ]);
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J10-05");
+    assert.equal(fact.organizer_name, "磐田市立総合病院");
+    assert.ok(fact.venue_address?.includes("磐田市"), fact.venue_address ?? "");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.employment_type, null);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.pay_text, null);
+  }
+  assert.equal(facts[0]!.external_ref, "/recruit/occupation/doctor/index.html");
+  assert.equal(facts[2]!.external_ref, "/recruit/nurse/");
+  assert.equal(facts[2]!.url, "https://www.hospital.iwata.shizuoka.jp/recruit/nurse/");
+  assert.ok(!facts.some((fact) => fact.title === "乳腺外科医師"));
+  assert.ok(!facts.some((fact) => fact.title === "会計年度任用職員"));
+});
+
 test("J10 adapters are registered under the prefecture source ids", () => {
-  assert.deepEqual(Object.keys(PREFECTURE_SOURCE_ADAPTERS).sort(), ["J10-01", "J10-02", "J10-03"]);
+  assert.deepEqual(Object.keys(PREFECTURE_SOURCE_ADAPTERS).sort(), ["J10-01", "J10-02", "J10-03", "J10-04", "J10-05"]);
   for (const [sourceId, adapter] of Object.entries(PREFECTURE_SOURCE_ADAPTERS)) {
     assert.ok(SOURCE_ADAPTERS[sourceId], sourceId);
     assert.equal(SOURCE_ADAPTERS[sourceId]!.url, adapter.url, sourceId);
