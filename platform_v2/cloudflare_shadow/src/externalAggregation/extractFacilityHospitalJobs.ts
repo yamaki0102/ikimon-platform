@@ -1502,6 +1502,67 @@ export async function extractTenryuHospitalJobs(html: string, sourceId: string, 
   return facts;
 }
 
+const HM_RECRUIT_URL = "https://azumakai.or.jp/%e6%8e%a1%e7%94%a8%e6%83%85%e5%a0%b1";
+const HM_ORGANIZER = "医療法人社団あずま会";
+const HM_VENUE = "平安の森記念病院";
+const HM_ADDRESS = "静岡県浜松市中央区八幡町181";
+const HM_FACILITY = "平安の森記念病院";
+
+interface HmBlock { heading: string; html: string }
+
+const hmBlocks = (html: string): HmBlock[] => {
+  const positions: Array<{ start: number; heading: string }> = [];
+  const headingRe = /<summary\b[^>]*>([\s\S]*?)<\/summary>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, heading: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    heading: position.heading,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const hmTitle = (heading: string): string | null => {
+  const facilityAt = heading.indexOf(HM_FACILITY);
+  if (facilityAt < 0) return null;
+  const afterFacility = heading.slice(facilityAt + HM_FACILITY.length);
+  const markerAt = afterFacility.indexOf("の");
+  if (markerAt < 0) return null;
+  const title = afterFacility.slice(markerAt + 1).replace(/[（(]\s*[0-9０-９]+\s*名\s*[）)]\s*$/u, "").trim();
+  return title || null;
+};
+
+const hmPayText = (html: string): string | null => {
+  const text = toAsciiDigits(stripTags(html));
+  const annual = /年俸制\s*([0-9][0-9,]*)\s*円\s*[～〜~]\s*([0-9][0-9,]*)\s*円/u.exec(text);
+  if (annual?.[1] && annual[2]) return `年俸制${annual[1]}円〜${annual[2]}円`;
+  const night = /([0-9]+)\s*夜勤につき[、,]?\s*([0-9][0-9,]*)\s*円/u.exec(text);
+  if (night?.[1] && night[2]) return `${night[1]}夜勤につき${night[2]}円`;
+  return null;
+};
+
+export async function extractAzumaKaiHeianNoMoriHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const block of hmBlocks(html)) {
+    const title = hmTitle(block.heading);
+    if (!title) continue;
+    const externalRef = `${refOf(HM_RECRUIT_URL, HM_RECRUIT_URL)}#${title}`;
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: HM_RECRUIT_URL, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: HM_VENUE, venue_address: HM_ADDRESS, lat: null, lng: null,
+      organizer_name: HM_ORGANIZER, category: null,
+      employment_type: employmentFrom(block.heading), apply_deadline: null, pay_text: hmPayText(block.html),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1516,4 +1577,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-11": { url: ASAYAMA_RECRUIT_URL, extract: extractAsayamaHospitalJobs },
   "J11-12": { url: SHINHAMA_RECRUIT_URL, extract: extractShinhamaHospitalJobs },
   "J11-13": { url: TENRYU_RECRUIT_URL, extract: extractTenryuHospitalJobs },
+  "J11-14": { url: HM_RECRUIT_URL, extract: extractAzumaKaiHeianNoMoriHospitalJobs },
 };
