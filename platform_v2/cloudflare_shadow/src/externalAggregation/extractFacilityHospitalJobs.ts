@@ -1236,6 +1236,89 @@ export async function extractAsayamaHospitalJobs(body: string, sourceId: string,
   return facts;
 }
 
+const SHINHAMA_RECRUIT_URL = "https://www.shinhama.or.jp/recruit/index.html";
+const SHINHAMA_ORGANIZER = "医療法人社団澤記念会";
+const SHINHAMA_VENUE = "神経科浜松病院";
+const SHINHAMA_ADDRESS = "静岡県浜松市中央区広沢二丁目56番1号";
+const SHINHAMA_NEW_GRADUATE = "新卒採用";
+const SHINHAMA_EXPERIENCED = "既卒採用";
+const SHINHAMA_ENDED = "新卒採用は終了しました";
+const SHINHAMA_ON_REQUEST = "必要に応じて";
+
+interface ShinhamaSection { title: string; html: string }
+
+const shinhamaSections = (html: string): ShinhamaSection[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const headingRe = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, title: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const shinhamaHeadingTitles = (html: string): string[] => {
+  const out: string[] = [];
+  const headingRe = /<h3\b[^>]*>([\s\S]*?)<\/h3>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    const heading = stripTags(match[1]!);
+    if (heading.indexOf(SHINHAMA_ENDED) >= 0) break;
+    if (heading.indexOf("募集") >= 0) continue;
+    const title = heading.replace(/^[①-⑳0-9０-９\s]+/u, "").trim();
+    if (title) out.push(title);
+  }
+  return out;
+};
+
+const shinhamaListTitles = (html: string): string[] => {
+  const listHtml = /<ul\b[^>]*class=["'][^"']*\bcontents-list-ul\b[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i.exec(html)?.[1] ?? "";
+  const out: string[] = [];
+  const itemRe = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+  for (let match = itemRe.exec(listHtml); match; match = itemRe.exec(listHtml)) {
+    const title = stripTags(match[1]!);
+    if (title) out.push(title);
+  }
+  return out;
+};
+
+export async function extractShinhamaHospitalJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const baseRef = refOf(SHINHAMA_RECRUIT_URL, SHINHAMA_RECRUIT_URL);
+  for (const section of shinhamaSections(body)) {
+    let suffix: string;
+    let professions: string[];
+    if (section.title.indexOf(SHINHAMA_NEW_GRADUATE) === 0) {
+      suffix = "新卒";
+      professions = shinhamaHeadingTitles(section.html);
+    } else if (section.title.indexOf(SHINHAMA_EXPERIENCED) === 0) {
+      suffix = "既卒";
+      const onRequestAt = section.html.indexOf(SHINHAMA_ON_REQUEST);
+      professions = shinhamaListTitles(onRequestAt >= 0 ? section.html.slice(0, onRequestAt) : section.html);
+    } else {
+      continue;
+    }
+    for (const profession of professions) {
+      const title = `${profession}（${suffix}）`;
+      const externalRef = `${baseRef}#${title}`;
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: externalRef, url: SHINHAMA_RECRUIT_URL, title,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: SHINHAMA_VENUE, venue_address: SHINHAMA_ADDRESS, lat: null, lng: null,
+        organizer_name: SHINHAMA_ORGANIZER, category: null,
+        employment_type: null, apply_deadline: null, pay_text: null,
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1248,4 +1331,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-09": { url: HRIHA_RECRUIT_URL, extract: extractHamamatsuRehabHospitalJobs },
   "J11-10": { url: TOKOHA_RECRUIT_URL, extract: extractTokohaRehabilitationHospitalJobs },
   "J11-11": { url: ASAYAMA_RECRUIT_URL, extract: extractAsayamaHospitalJobs },
+  "J11-12": { url: SHINHAMA_RECRUIT_URL, extract: extractShinhamaHospitalJobs },
 };
