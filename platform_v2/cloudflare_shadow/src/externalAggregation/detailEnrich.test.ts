@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { enrichJobDetails, enrichStoredJobDetails, parseJobDetail } from "./detailEnrich";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact, ExtSourceRow } from "./types";
+
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const DETAIL_HTML = `<html><body>
 <h1>臨床検査技師の募集</h1>
@@ -24,10 +27,31 @@ test("the detail parser reads the labelled rows", () => {
   assert.equal(d.apply_deadline, "2027-01-15");
 });
 
-test("pay without a yen amount is not treated as a wage", () => {
+test("pay without a yen amount falls back to the stated pay system", () => {
   const d = parseJobDetail(`<html><body><p>給与は年俸制を適用します。</p><p>勤務時間 8時30分から17時15分まで</p></body></html>`);
-  assert.equal(d.pay_text, null);
+  assert.equal(d.pay_text, "給与は年俸制を適用します。");
   assert.ok(d.work_hours?.includes("8時30分"));
+});
+
+test("a prose-style public recruitment page yields pay, deadline and a verbatim duties quote", () => {
+  const d = parseJobDetail(fixture("fixture-hama-med-koubo.html"));
+  assert.equal(d.apply_deadline, "2027-01-18");
+  assert.ok(d.pay_text?.includes("給与"));
+  assert.ok(d.pay_text?.includes("年俸制を適用します"));
+  assert.ok((d.pay_text?.length ?? 0) <= 120);
+  assert.ok(d.quote?.includes("講義、演習、実習を担当いただく予定です"));
+  assert.ok((d.quote?.length ?? 0) <= 300);
+});
+
+test("a stub page whose posting body is absent yields null fields, not navigation boilerplate", () => {
+  const d = parseJobDetail(fixture("fixture-hmedc-stub.html"));
+  assert.deepEqual(d, {
+    pay_text: null,
+    work_hours: null,
+    quote: null,
+    venue_address: null,
+    apply_deadline: null,
+  });
 });
 
 const SRC: ExtSourceRow = { source_id: "J2-07", listing_url: "https://www.hama-med.ac.jp/jobs/index.html", method: "selector", etag: null, last_modified: null } as ExtSourceRow;
