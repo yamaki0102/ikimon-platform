@@ -15,7 +15,7 @@ Auth::init();
 
 $provider = $_GET['provider'] ?? '';
 
-if (!in_array($provider, ['google', 'twitter'], true)) {
+if (!in_array($provider, ['google', 'twitter', 'nocosil'], true)) {
     header('Location: login.php?error=invalid_provider');
     exit;
 }
