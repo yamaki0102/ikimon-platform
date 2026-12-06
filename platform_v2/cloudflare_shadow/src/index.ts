@@ -2769,6 +2769,42 @@ export function withAiContentPolicy(response: Response, request: Request, env: P
 }
 
 
+const ZUKAN_GA4_MEASUREMENT_ID = "G-3PB0K9VJ9N";
+
+export function injectGa4TagIntoHtml(htmlText: string, cspNonce: string | null): string {
+  if (htmlText.includes(ZUKAN_GA4_MEASUREMENT_ID)) return htmlText;
+  const headClose = htmlText.indexOf("</head>");
+  if (headClose < 0) return htmlText;
+  const nonceAttribute = cspNonce ? ` nonce="${cspNonce}"` : "";
+  const snippet = `<script async${nonceAttribute} src="https://www.googletagmanager.com/gtag/js?id=${ZUKAN_GA4_MEASUREMENT_ID}"></script><script${nonceAttribute}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${ZUKAN_GA4_MEASUREMENT_ID}');</script>`;
+  return htmlText.slice(0, headClose) + snippet + htmlText.slice(headClose);
+}
+
+async function withZukanGa4Tag(response: Response, request: Request, env: Pick<Env, "ENVIRONMENT">): Promise<Response> {
+  try {
+    if (env.ENVIRONMENT !== "production" || request.method !== "GET" || !response.ok) return response;
+    const url = new URL(request.url);
+    if (url.hostname !== "zukan.earth" && url.hostname !== "www.zukan.earth") return response;
+    if (request.headers.get("authorization") || request.headers.get("cookie")) return response;
+    if (!(response.headers.get("content-type") ?? "").includes("text/html")) return response;
+    if (response.headers.get("x-ikimon-cloudflare-materialized")) return response;
+    const csp = response.headers.get("content-security-policy") ?? "";
+    let cspNonce: string | null = null;
+    if (csp) {
+      cspNonce = csp.match(/'nonce-([A-Za-z0-9+/=_-]+)'/)?.[1] ?? null;
+      if (!cspNonce) return response;
+    }
+    const text = await response.text();
+    const injected = injectGa4TagIntoHtml(text, cspNonce);
+    if (injected === text) return new Response(text, response);
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    return new Response(injected, { status: response.status, statusText: response.statusText, headers });
+  } catch {
+    return response;
+  }
+}
+
 type PublicPlaceProfile = NonNullable<Awaited<ReturnType<typeof loadCloudflarePlaceAtlasProfile>>>;
 async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promise<Response | PublicPlaceProfile> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,159}$/u.test(canonicalPlaceId)) {
@@ -6604,7 +6640,8 @@ export const worker = {
       return failureScreen;
     });
     const policyResponse = withAiContentPolicy(response, request, env);
-    return journeyReadOnly ? withJourneyPrivacy(policyResponse) : policyResponse;
+    const measuredResponse = await withZukanGa4Tag(policyResponse, request, env);
+    return journeyReadOnly ? withJourneyPrivacy(measuredResponse) : measuredResponse;
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
