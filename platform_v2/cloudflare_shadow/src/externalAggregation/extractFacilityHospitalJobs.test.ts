@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -517,4 +517,267 @@ test("registers the J11-03 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-03"]);
   assert.equal(SOURCE_ADAPTERS["J11-03"]!.url, "https://www.seirei.or.jp/hamamatsu/recruit/joblist/index.html");
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-03"]!.extract, extractSeireiHamamatsuHospitalJobs);
+});
+
+const RS = "https://www.seirei.or.jp/hamamatsu/recruit-site/";
+
+// Trimmed copies of the eleven recruit-site leaves (fetched from the real
+// pages in materials-j1104): the posting marker plus the employment and pay
+// rows the extractor reads. The top page links the five postings that J11-03
+// already covers; the registry must never fetch them.
+const RS_TOP_HTML = `<!DOCTYPE html><html lang="ja"><body>
+<nav>
+<a href="${RS}doctor/">医師</a>
+<a href="${RS}nurse/kangojyosyu/index.html">看護助手（パート・アルバイト）</a>
+<a href="${RS}office/jouhou/index.html">情報システム運用管理（正職員）</a>
+<a href="${RS}office/yakuzaijoshu/index.html">薬剤助手（アルバイト）</a>
+<a href="${RS}office/driver/index.html">緊急車両運転手（パート・アルバイト）</a>
+<a href="${RS}nurse/gakuaru/index.html">学生アルバイト</a>
+</nav>
+</body></html>`;
+
+const RS_DOCTOR_URL = `${RS}doctor/`;
+const RS_DOCTOR_HTML = `<!DOCTYPE html><html lang="ja"><head><title>医師 | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h3>募集要項</h3>
+<div class="table-area"><table>
+<tr><td>雇用形態</td><td>正職員</td></tr>
+<tr><td>給　与</td><td>当院規定による。<br />年1回昇給あり<br />例）10年目年収　約1,400万円</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_ANESTHESIA_URL = `${RS}doctor/specialty/anesthesiologist/index.html`;
+const RS_ANESTHESIA_HTML = `<!DOCTYPE html><html lang="ja"><head><title>麻酔科医師募集（非常勤） | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h2>短日勤務募集要項</h2>
+<div class="table-area"><table>
+<tr><td>雇用形態</td><td>非常勤</td></tr>
+<tr><td>給　与</td><td>当院規定による昇給あり<br />例）10年目年収　約　1,200万円<br />15年目年収　約　1,400万円</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_HAND_URL = `${RS}doctor/surgery/hand-surgery/index.html`;
+const RS_HAND_HTML = `<!DOCTYPE html><html lang="ja"><head><title>手外科・マイクロサージャリー クリニカルフェロー募集 | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h2>募集要項</h2>
+<div class="table-area"><table>
+<tr><th>研修期間</th><td>12カ月間（希望により延長可）</td></tr>
+<tr><th>給与</th><td>クリニカルフェローの規定給与</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_OBSTETRICIAN_URL = `${RS}doctor/surgery/obstetrician/index.html`;
+const RS_OBSTETRICIAN_HTML = `<!DOCTYPE html><html lang="ja"><head><title>産婦人科 医師募集 | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h2>募集要項</h2>
+<div class="table-area"><table>
+<tr><th>期間</th><td>3〜4年。</td></tr>
+<tr><th>待遇</th><td>当院医師給与規定による</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_DIGESTIVE_URL = `${RS}doctor/surgery/hand-surgery_6260a354f3d34/index.html`;
+const RS_DIGESTIVE_HTML = `<!DOCTYPE html><html lang="ja"><head><title>消化器外科fellowshipプログラム | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h2>応募資格</h2>
+<p>外科専門医を取得している、または外科専門医取得に必要な研修を修了予定であること</p>
+</body></html>`;
+
+const RS_RESIDENCY_URL = `${RS}residency/recruitmenttest/index.html`;
+const RS_RESIDENCY_HTML = `<!DOCTYPE html><html lang="ja"><head><title>☆☆ 募集要項・待遇 ☆☆ | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h1>☆☆ 募集要項・待遇 ☆☆</h1>
+<h3>2027年度採用　聖隷浜松病院卒後臨床研修医募集要項</h3>
+<div class="table-area"><table>
+<tr><td>8. 試験日・応募締切</td><td>2026年8月に開催します。<br />8月1日(土)　【応募締切　7月17日（金)】</td></tr>
+<tr><th>身分</th><td>聖隷浜松病院研修医（正職員）</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_FELLOWSHIP_URL = `${RS}fellowship/new_requirement/index.html`;
+const RS_FELLOWSHIP_HTML = `<!DOCTYPE html><html lang="ja"><head><title>★★2027年度専攻医募集要項★★ | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h1>★★2027年度専攻医募集要項★★</h1>
+<div class="table-area"><table>
+<tr><td>待遇</td><td>身分　聖隷浜松病院 　正職員<br />卒後3年目（基本給/月）\\445,240　（年収）約　920万円</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_MSW_URL = `${RS}office/msw/7_5696ecde87cdd_56b03a158c5b1/index.html`;
+const RS_MSW_HTML = `<!DOCTYPE html><html lang="ja"><head><title>◆医療ソーシャルワーカー募集（正職員） | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h1>◆医療ソーシャルワーカー募集（正職員）</h1>
+<div class="table-area"><table>
+<tr><th>応募資格</th><td>免許･資格：社会福祉士</td></tr>
+<tr><th>給与</th><td>【基本給】<br />地区限定職：196,200円～246,700円<br />※経験による加算有り</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_PHARM_URL = `${RS}co-medical/pharmaceutical/bosyu1/index.html`;
+const RS_PHARM_HTML = `<!DOCTYPE html><html lang="ja"><head><title>薬剤師募集（正職員） | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h2>募集要項</h2>
+<h3>◆正職員（地域総合職員）</h3>
+<div class="table-area"><table>
+<tr><th>雇用形態</th><td>正職員</td></tr>
+<tr><th>給与・賞与</th><td>277,950円～321,240円<br />（経験年数による）</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_DENTAL_URL = `${RS}co-medical/rehabilitation/6_562aedb8182a9_5fc8946d63bf5/index.html`;
+const RS_DENTAL_HTML = `<!DOCTYPE html><html lang="ja"><head><title>歯科衛生士募集（正職員） | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h3>◆正職員（地区限定職員）</h3>
+<div class="table-area"><table>
+<tr><th>応募資格</th><td>歯科衛生士資格保有者</td></tr>
+<tr><th>給与（基本賃金・手当等）</th><td>基本給：209,300円～253,900円</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_COOKING_URL = `${RS}co-medical/nutrition/cooking_assistant/index.html`;
+const RS_COOKING_HTML = `<!DOCTYPE html><html lang="ja"><head><title>◆調理助手募集◆ | 聖隷浜松病院 採用情報サイト</title></head><body>
+<h3>◆パート・アルバイト</h3>
+<div class="table-area"><table>
+<tr><th>応募資格</th><td>年齢・経験は問いません</td></tr>
+<tr><th>給与（基本賃金・手当等）</th><td>【基本賃金】<br />　1,160円～1,240円（経験年数に応じて加算あり）</td></tr>
+</table></div>
+</body></html>`;
+
+const RS_PAGES: Record<string, string> = {
+  [RS_DOCTOR_URL]: RS_DOCTOR_HTML,
+  [RS_ANESTHESIA_URL]: RS_ANESTHESIA_HTML,
+  [RS_HAND_URL]: RS_HAND_HTML,
+  [RS_OBSTETRICIAN_URL]: RS_OBSTETRICIAN_HTML,
+  [RS_DIGESTIVE_URL]: RS_DIGESTIVE_HTML,
+  [RS_RESIDENCY_URL]: RS_RESIDENCY_HTML,
+  [RS_FELLOWSHIP_URL]: RS_FELLOWSHIP_HTML,
+  [RS_MSW_URL]: RS_MSW_HTML,
+  [RS_PHARM_URL]: RS_PHARM_HTML,
+  [RS_DENTAL_URL]: RS_DENTAL_HTML,
+  [RS_COOKING_URL]: RS_COOKING_HTML,
+};
+
+const rsFetch: FetchImpl = async (input) => {
+  const body = RS_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+test("extracts exactly the eleven recruit-site postings", async () => {
+  const facts = await extractSeireiHamamatsuRecruitSiteJobs(RS_TOP_HTML, "J11-04", T0, rsFetch);
+  assert.equal(facts.length, 11);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 11);
+  assert.deepEqual(facts.map(fact => fact.title), [
+    "医師",
+    "麻酔科医師（非常勤）",
+    "手外科クリニカルフェロー",
+    "産婦人科専攻医",
+    "消化器外科フェロー",
+    "卒後臨床研修医（2027年度採用）",
+    "専攻医（2027年度）",
+    "医療ソーシャルワーカー",
+    "薬剤師",
+    "歯科衛生士",
+    "調理助手",
+  ]);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const doctor = byTitle.get("医師");
+  assert.ok(doctor);
+  assert.equal(doctor.url, RS_DOCTOR_URL);
+  assert.equal(doctor.employment_type, "正職員");
+  assert.ok(doctor.pay_text?.includes("1,400万円"));
+
+  const anesthesia = byTitle.get("麻酔科医師（非常勤）");
+  assert.ok(anesthesia);
+  assert.equal(anesthesia.url, RS_ANESTHESIA_URL);
+  assert.equal(anesthesia.employment_type, "非常勤");
+  assert.ok(anesthesia.pay_text?.includes("1,200万円"));
+
+  const hand = byTitle.get("手外科クリニカルフェロー");
+  assert.ok(hand);
+  assert.equal(hand.url, RS_HAND_URL);
+  assert.equal(hand.employment_type, null);
+  assert.equal(hand.pay_text, null);
+
+  const obstetrician = byTitle.get("産婦人科専攻医");
+  assert.ok(obstetrician);
+  assert.equal(obstetrician.url, RS_OBSTETRICIAN_URL);
+  assert.equal(obstetrician.pay_text, null);
+
+  const digestive = byTitle.get("消化器外科フェロー");
+  assert.ok(digestive);
+  assert.equal(digestive.url, RS_DIGESTIVE_URL);
+
+  const residency = byTitle.get("卒後臨床研修医（2027年度採用）");
+  assert.ok(residency);
+  assert.equal(residency.url, RS_RESIDENCY_URL);
+  assert.equal(residency.apply_deadline, null);
+  assert.equal(residency.employment_type, null);
+  assert.equal(residency.pay_text, null);
+
+  const fellowship = byTitle.get("専攻医（2027年度）");
+  assert.ok(fellowship);
+  assert.equal(fellowship.employment_type, null);
+  assert.equal(fellowship.pay_text, null);
+
+  const msw = byTitle.get("医療ソーシャルワーカー");
+  assert.ok(msw);
+  assert.equal(msw.employment_type, "正職員");
+  assert.ok(msw.pay_text?.includes("196,200"));
+
+  const pharmacist = byTitle.get("薬剤師");
+  assert.ok(pharmacist);
+  assert.equal(pharmacist.employment_type, "正職員");
+  assert.ok(pharmacist.pay_text?.includes("277,950"));
+
+  const dental = byTitle.get("歯科衛生士");
+  assert.ok(dental);
+  assert.equal(dental.employment_type, "正職員");
+  assert.ok(dental.pay_text?.includes("209,300"));
+
+  const cooking = byTitle.get("調理助手");
+  assert.ok(cooking);
+  assert.equal(cooking.employment_type, "パート・アルバイト");
+  assert.ok(cooking.pay_text?.includes("1,160"));
+
+  const excluded = ["情報システム運用管理", "薬剤助手", "緊急車両運転手", "看護助手", "学生アルバイト"];
+  for (const title of excluded) assert.ok(!facts.some(fact => fact.title === title));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-04");
+    assert.equal(fact.organizer_name, "社会福祉法人 聖隷福祉事業団");
+    assert.equal(fact.venue_name, "総合病院聖隷浜松病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区住吉2-12-12");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(RS), 0);
+  }
+});
+
+test("skips a recruit-site leaf that fails to fetch", async () => {
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === RS_DOCTOR_URL) return new Response("not found", { status: 404 });
+    return rsFetch(input);
+  };
+  const facts = await extractSeireiHamamatsuRecruitSiteJobs(RS_TOP_HTML, "J11-04", T0, partialFetch);
+  assert.equal(facts.length, 10);
+  assert.ok(!facts.some(fact => fact.title === "医師"));
+});
+
+test("ignores a recruit-site leaf without a posting marker", async () => {
+  const noMarkerFetch: FetchImpl = async (input) => {
+    if (input === RS_MSW_URL) {
+      return new Response("<!DOCTYPE html><html lang=\"ja\"><body><p>準備中です。</p></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    }
+    return rsFetch(input);
+  };
+  const facts = await extractSeireiHamamatsuRecruitSiteJobs(RS_TOP_HTML, "J11-04", T0, noMarkerFetch);
+  assert.equal(facts.length, 10);
+  assert.ok(!facts.some(fact => fact.title === "医療ソーシャルワーカー"));
+});
+
+test("registers the J11-04 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-04"]);
+  assert.equal(SOURCE_ADAPTERS["J11-04"]!.url, RS);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-04"]!.extract, extractSeireiHamamatsuRecruitSiteJobs);
 });

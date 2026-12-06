@@ -372,8 +372,91 @@ export async function extractSeireiHamamatsuHospitalJobs(html: string, sourceId:
   return facts;
 }
 
+const RECRUIT_SITE_URL = "https://www.seirei.or.jp/hamamatsu/recruit-site/";
+const RECRUIT_SITE_EMPLOYER = "社会福祉法人 聖隷福祉事業団";
+const RECRUIT_SITE_VENUE = "総合病院聖隷浜松病院";
+const RECRUIT_SITE_ADDRESS = "静岡県浜松市中央区住吉2-12-12";
+const RECRUIT_SITE_MARKERS = ["募集要項", "応募資格"];
+
+// The recruit-site leaves are an explicit registry: no hub crawl, so the
+// postings already covered from the main site (情報システム運用管理／薬剤助手／
+// 緊急車両運転手／看護助手／学生アルバイト) are never fetched here. Employment is
+// the label the leaf publishes for its role; pay is the stated example/range.
+interface RecruitSiteLeaf {
+  url: string;
+  title: string;
+  employment: string | null;
+  pay: { kind: "annual" | "range"; amount: string } | null;
+}
+
+const RECRUIT_SITE_LEAVES: RecruitSiteLeaf[] = [
+  { url: `${RECRUIT_SITE_URL}doctor/`, title: "医師", employment: "正職員", pay: { kind: "annual", amount: "1,400" } },
+  { url: `${RECRUIT_SITE_URL}doctor/specialty/anesthesiologist/index.html`, title: "麻酔科医師（非常勤）", employment: "非常勤", pay: { kind: "annual", amount: "1,200" } },
+  { url: `${RECRUIT_SITE_URL}doctor/surgery/hand-surgery/index.html`, title: "手外科クリニカルフェロー", employment: null, pay: null },
+  { url: `${RECRUIT_SITE_URL}doctor/surgery/obstetrician/index.html`, title: "産婦人科専攻医", employment: null, pay: null },
+  { url: `${RECRUIT_SITE_URL}doctor/surgery/hand-surgery_6260a354f3d34/index.html`, title: "消化器外科フェロー", employment: null, pay: null },
+  { url: `${RECRUIT_SITE_URL}residency/recruitmenttest/index.html`, title: "卒後臨床研修医（2027年度採用）", employment: null, pay: null },
+  { url: `${RECRUIT_SITE_URL}fellowship/new_requirement/index.html`, title: "専攻医（2027年度）", employment: null, pay: null },
+  { url: `${RECRUIT_SITE_URL}office/msw/7_5696ecde87cdd_56b03a158c5b1/index.html`, title: "医療ソーシャルワーカー", employment: "正職員", pay: { kind: "range", amount: "196,200" } },
+  { url: `${RECRUIT_SITE_URL}co-medical/pharmaceutical/bosyu1/index.html`, title: "薬剤師", employment: "正職員", pay: { kind: "range", amount: "277,950" } },
+  { url: `${RECRUIT_SITE_URL}co-medical/rehabilitation/6_562aedb8182a9_5fc8946d63bf5/index.html`, title: "歯科衛生士", employment: "正職員", pay: { kind: "range", amount: "209,300" } },
+  { url: `${RECRUIT_SITE_URL}co-medical/nutrition/cooking_assistant/index.html`, title: "調理助手", employment: "パート・アルバイト", pay: { kind: "range", amount: "1,160" } },
+];
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// "例）10年目年収　約1,400万円" and "例）10年目年収　約　1,200万円".
+const recruitSiteAnnualPay = (text: string, amount: string): string | null => {
+  const re = new RegExp(`(?:[0-9]+年目)?年収\\s*約?\\s*${escapeRegExp(amount)}\\s*万円`, "u");
+  const match = re.exec(text);
+  return match ? match[0].replace(/\s+/g, "") : null;
+};
+
+// "196,200円～246,700円", "基本給：209,300円～253,900円", "1,160円～1,240円".
+const recruitSiteRangePay = (text: string, amount: string): string | null => {
+  const re = new RegExp(`${escapeRegExp(amount)}\\s*円(?:\\s*[～〜~]\\s*[0-9][0-9,]*\\s*円)?`, "u");
+  const match = re.exec(text);
+  return match ? match[0].replace(/\s+/g, "") : null;
+};
+
+const recruitSitePayText = (text: string, pay: RecruitSiteLeaf["pay"]): string | null => {
+  if (!pay) return null;
+  const ascii = toAsciiDigits(text);
+  return pay.kind === "annual" ? recruitSiteAnnualPay(ascii, pay.amount) : recruitSiteRangePay(ascii, pay.amount);
+};
+
+// Keep the registry's label only when the leaf actually publishes it; a leaf
+// whose role section has no 雇用形態 row stays null even if site navigation
+// mentions an unrelated employment term.
+const recruitSiteEmployment = (text: string, employment: string | null): string | null =>
+  employment && text.indexOf(employment) >= 0 ? employment : null;
+
+export async function extractSeireiHamamatsuRecruitSiteJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html; // The top page is only the adapter URL; there is no index to crawl.
+  const facts: ExtractedFact[] = [];
+  for (const leaf of RECRUIT_SITE_LEAVES) {
+    const pageHtml = await fetchProfessionPage(leaf.url, fetchImpl);
+    if (!pageHtml) continue;
+    const text = stripTags(pageHtml);
+    if (!RECRUIT_SITE_MARKERS.some(marker => text.indexOf(marker) >= 0)) continue;
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: refOf(leaf.url, RECRUIT_SITE_URL), url: leaf.url,
+      title: leaf.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: RECRUIT_SITE_VENUE, venue_address: RECRUIT_SITE_ADDRESS, lat: null, lng: null,
+      organizer_name: RECRUIT_SITE_EMPLOYER, category: null,
+      employment_type: recruitSiteEmployment(text, leaf.employment),
+      apply_deadline: null,
+      pay_text: recruitSitePayText(text, leaf.pay),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
   "J11-03": { url: SEIREI_LISTING_URL, extract: extractSeireiHamamatsuHospitalJobs },
+  "J11-04": { url: RECRUIT_SITE_URL, extract: extractSeireiHamamatsuRecruitSiteJobs },
 };
