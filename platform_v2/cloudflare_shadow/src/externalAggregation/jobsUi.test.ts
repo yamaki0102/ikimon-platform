@@ -300,7 +300,24 @@ test("ingest and canonicalize turn job facts into ext_jobs that the shelf reads,
   assert.equal((await loadRegionJobShelf(db, "浜松市", new Date("2027-03-01T00:00:00Z"), { hrefBase: "/x" })).total, 1);
 });
 
-test("two sources of the same job merge into one row and flag a deadline conflict", async (t) => {
+test("two sources of the same detail page merge into one row and flag a deadline conflict", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
+  sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,enabled,terms_status) VALUES ('S9','求人サイト','https://z/','csv',1,'allowed')").run();
+  sqlite.exec("UPDATE ext_sources SET enabled=1, terms_status='allowed' WHERE source_id='E1'");
+  const base = (src: string, ref: string, deadline: string): ExtractedFact => ({ kind: "job", source_id: src, external_ref: ref, url: `https://j.example/${ref}`, title: "訪問介護スタッフ", starts_at: "2026-11-20", ends_at: null, all_day: true, venue_name: "中央営業所", venue_address: "浜松市中央区1-1", lat: null, lng: null, organizer_name: "社会福祉法人 はまかぜ会", apply_deadline: deadline, pay_text: "時給1,150円", fetched_at: "2026-11-30T00:00:00Z" });
+  await ingestFacts(db, "E1", [base("E1", "a", "2026-12-25")], "2026-11-30T00:00:00Z");
+  await ingestFacts(db, "S9", [base("S9", "a", "2026-12-28")], "2026-11-30T00:00:00Z");
+  await runCanonicalizeJobs(db, Date.parse("2026-11-30T03:00:00Z"));
+  const rows = sqlite.prepare("SELECT job_id,deadline_at,deadline_conflict,pay_text FROM ext_jobs").all() as any[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].deadline_conflict, 1);
+  assert.equal(rows[0].deadline_at, "2026-12-25");
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job'").get() as any).n, 2);
+});
+
+test("the same title at two different detail pages stays two jobs", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
@@ -310,10 +327,9 @@ test("two sources of the same job merge into one row and flag a deadline conflic
   await ingestFacts(db, "E1", [base("E1", "a", "2026-12-25")], "2026-11-30T00:00:00Z");
   await ingestFacts(db, "S9", [base("S9", "b", "2026-12-28")], "2026-11-30T00:00:00Z");
   await runCanonicalizeJobs(db, Date.parse("2026-11-30T03:00:00Z"));
-  const rows = sqlite.prepare("SELECT job_id,deadline_at,deadline_conflict,pay_text FROM ext_jobs").all() as any[];
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].deadline_conflict, 1);
-  assert.equal(rows[0].deadline_at, "2026-12-25");
+  const rows = sqlite.prepare("SELECT job_id,deadline_at,deadline_conflict FROM ext_jobs ORDER BY deadline_at").all() as any[];
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => [r.deadline_at, r.deadline_conflict]), [["2026-12-25", 0], ["2026-12-28", 0]]);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_item_sources WHERE item_kind='job'").get() as any).n, 2);
 });
 

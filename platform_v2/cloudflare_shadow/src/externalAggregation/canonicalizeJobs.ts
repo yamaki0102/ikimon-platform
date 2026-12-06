@@ -34,8 +34,13 @@ export function jobTitlesMatch(a: string, b: string): boolean {
   return kb.some(k => ka.has(k));
 }
 
-export const jobDedupeKey = (fact: Pick<ExtractedFact, "title" | "organizer_name" | "venue_name">): Promise<string> =>
-  sha256Hex(`${normalizeName(fact.title)}|${normalizeName(fact.organizer_name)}|${normalizeName(fact.venue_name)}`);
+export const normalizeJobUrl = (url: string | null | undefined): string => {
+  const trimmed = (url ?? "").trim();
+  return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
+};
+
+export const jobDedupeKey = (fact: Pick<ExtractedFact, "title" | "organizer_name" | "venue_name" | "url">): Promise<string> =>
+  sha256Hex(`${normalizeName(fact.title)}|${normalizeName(fact.organizer_name)}|${normalizeName(fact.venue_name)}|${normalizeJobUrl(fact.url)}`);
 
 const PENDING_SQL = `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at,s.name,s.operator FROM ext_source_records r
   JOIN ext_sources s ON s.source_id=r.source_id
@@ -60,7 +65,7 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
   const pending = (await db.prepare(PENDING_SQL).bind(limit).all<RecordRow>()).results;
   const touched = new Set<string>();
   let parsedCount = 0;
-  const batch: { jobId: string; city: string; day: string; title: string }[] = [];
+  const batch: { jobId: string; city: string; day: string; title: string; urls: string[] }[] = [];
   for (const row of pending) {
     let fact: ExtractedFact;
     try { fact = JSON.parse(row.raw_json) as ExtractedFact; } catch { continue; }
@@ -70,14 +75,25 @@ export async function runCanonicalizeJobs(db: ExtDb, nowMs: number, limit = 200)
     const dl = fact.apply_deadline?.trim() ? day(fact.apply_deadline.trim()) : null;
     const city = dl ? (await resolveVenue(db, fact, null)).city_unit_id : null;
     if (dl && city) {
-      const cands = [
-        ...(await db.prepare("SELECT job_id,title FROM ext_jobs WHERE city_unit_id=? AND substr(deadline_at,1,10)=? AND status!='hidden' ORDER BY job_id").bind(city, dl).all<{ job_id: string; title: string }>()).results
-          .map(c => ({ jobId: c.job_id, title: c.title })),
-        ...batch.filter(b => b.city === city && b.day === dl),
-      ].filter(c => c.jobId === jobId || jobTitlesMatch(fact.title, c.title));
-      const hit = cands.find(c => prior.some(p => p.item_id === c.jobId)) ?? cands[0];
-      if (hit) jobId = hit.jobId;
-      else batch.push({ jobId, city, day: dl, title: fact.title });
+      const factUrl = normalizeJobUrl(fact.url);
+      const dbCands = (await db.prepare("SELECT job_id,title FROM ext_jobs WHERE city_unit_id=? AND substr(deadline_at,1,10)=? AND status!='hidden' ORDER BY job_id").bind(city, dl).all<{ job_id: string; title: string }>()).results;
+      const cands: { jobId: string; title: string; urls: string[] }[] = [];
+      for (const c of dbCands) {
+        if (c.job_id !== jobId && !jobTitlesMatch(fact.title, c.title)) continue;
+        const urls = (await db.prepare("SELECT r.url FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id WHERE i.item_kind='job' AND i.item_id=?").bind(c.job_id).all<{ url: string }>()).results.map(r => normalizeJobUrl(r.url));
+        cands.push({ jobId: c.job_id, title: c.title, urls });
+      }
+      for (const b of batch.filter(b => b.city === city && b.day === dl)) {
+        if (b.jobId !== jobId && !jobTitlesMatch(fact.title, b.title)) continue;
+        cands.push({ jobId: b.jobId, title: b.title, urls: b.urls });
+      }
+      const eligible = cands.filter(c => c.jobId === jobId || c.urls.includes(factUrl));
+      const hit = eligible.find(c => prior.some(p => p.item_id === c.jobId)) ?? eligible[0];
+      if (hit) {
+        jobId = hit.jobId;
+        const entry = batch.find(b => b.jobId === jobId && b.city === city && b.day === dl);
+        if (entry && !entry.urls.includes(factUrl)) entry.urls.push(factUrl);
+      } else batch.push({ jobId, city, day: dl, title: fact.title, urls: [factUrl] });
     }
     for (const p of prior) {
       if (p.item_id === jobId) continue;
