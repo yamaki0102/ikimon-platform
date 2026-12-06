@@ -296,6 +296,8 @@ import { renderRegionPlacesPage } from "./placeCategoryListPage";
 import { EXTERNAL_SHELVES_FLAG, EXT_EVENTS_V2_FLAG, loadRegionEventShelfV2, loadRegionExternalEvents } from "./externalAggregation/regionShelf";
 import { EXT_JOBS_V1_FLAG, loadExtJobDetail, loadPrefectureJobList, loadRegionJobList, loadRegionJobShelf, type JobFilter } from "./externalAggregation/jobs";
 import { renderJobsAboutPage } from "./externalAggregation/jobsAboutPage";
+import { getFacilityPage } from "./externalAggregation/facilityPage";
+import { renderFacilityPage } from "./externalAggregation/facilityPageView";
 import { renderRegionJobsPage } from "./externalAggregation/regionJobsPage";
 import { renderExtJobDetailPage } from "./externalAggregation/jobDetailPage";
 import { EVENTS_PORTAL_V2_FLAG, handleEventsPortalV2 } from "./eventsPortalV2";
@@ -3766,6 +3768,12 @@ export const worker = {
         const viewLang = (jobsAboutMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
         if (extJobsOn(env, session)) return handleJobsAboutRoute(request, env, session, viewLang);
+      }
+
+      const facilityMatch = url.pathname.match(/^\/ja\/facilities\/(fac_[A-Za-z0-9]+)\/?$/);
+      if ((request.method === "GET" || request.method === "HEAD") && facilityMatch?.[1]) {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (extJobsOn(env, session)) return handleFacilityPageRoute(request, env, session, facilityMatch[1]);
       }
 
       const workOpportunityResponse = await handleWorkOpportunityRequest(request, url, env.CORE_DB);
@@ -27180,6 +27188,29 @@ async function handleJobsAboutRoute(
       "cache-control": "private, max-age=120",
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "jobs-about-v1",
+    },
+  });
+}
+
+async function handleFacilityPageRoute(
+  request: Request,
+  env: Env,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  facilityId: string,
+): Promise<Response> {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+  const page = await getFacilityPage(env.OBS_DB, facilityId, today).catch(() => null);
+  if (!page) return new Response("Not Found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const cspNonce = createHtmlCspNonce();
+  const html = renderFacilityPage({ page, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : html, {
+    status: 200,
+    headers: {
+      ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "private, max-age=120",
+      "vary": "cookie, authorization",
+      "x-ikimon-cloudflare-native": "facility-page-v1",
     },
   });
 }

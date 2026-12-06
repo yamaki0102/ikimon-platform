@@ -120,5 +120,6 @@ test("job card fields pass through from the job row", async () => {
     sourceName: "テスト求人",
     sourceUrl: "https://example.com/jobs",
     lastSeenAt: LAST_SEEN,
+    jobCityName: null,
   });
 });
