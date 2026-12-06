@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -1362,4 +1362,140 @@ test("registers the J11-07 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-07"]);
   assert.equal(SOURCE_ADAPTERS["J11-07"]!.url, JZ);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-07"]!.extract, extractJuzenMemorialHospitalJobs);
+});
+
+const nishiyamaFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/ny-${name}`, import.meta.url), "utf8");
+
+const NY = "https://www.nishiyama.or.jp/job/";
+
+const NY_PAGES: Record<string, string> = {
+  [`${NY}category/1`]: nishiyamaFixture("cat-1.html"),
+  [`${NY}category/2`]: nishiyamaFixture("cat-2.html"),
+  [`${NY}category/4`]: nishiyamaFixture("cat-4.html"),
+  [`${NY}category/5`]: nishiyamaFixture("cat-5.html"),
+  [`${NY}category/21`]: nishiyamaFixture("cat-21.html"),
+  [`${NY}category/26`]: nishiyamaFixture("cat-26.html"),
+  [`${NY}category/32`]: nishiyamaFixture("cat-32.html"),
+};
+
+const nyFetch: FetchImpl = async (input) => {
+  const body = NY_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+const NY_CAT2_TITLES = [
+  "介護職員【正職員】※夜勤あり",
+  "介護職員【パート】※日勤のみ",
+  "介護職員【正職員】※日勤のみ",
+  "入浴介助職員【パート】※日勤のみ",
+];
+
+test("extracts exactly the thirteen Nishiyama Hospital postings", async () => {
+  const facts = await extractNishiyamaHospitalJobs("<html></html>", "J11-08", T0, nyFetch);
+  assert.equal(facts.length, 13);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 13);
+
+  const byTitle = new Map(facts.map(fact => [fact.title, fact]));
+
+  const nurseNight = byTitle.get("看護師【正職員】※夜勤あり");
+  assert.ok(nurseNight);
+  assert.equal(nurseNight.url, `${NY}category/1`);
+  assert.equal(nurseNight.employment_type, "正職員");
+  assert.ok(nurseNight.pay_text?.includes("295,500"));
+  assert.ok(nurseNight.pay_text?.includes("370,500"));
+
+  const nursePart = byTitle.get("看護師【パート】");
+  assert.ok(nursePart);
+  assert.equal(nursePart.url, `${NY}category/1`);
+  assert.equal(nursePart.employment_type, "パート");
+  assert.ok(nursePart.pay_text?.includes("1,659"));
+
+  const nurseDay = byTitle.get("看護師【正職員】※日勤のみ");
+  assert.ok(nurseDay);
+  assert.equal(nurseDay.employment_type, "正職員");
+  assert.ok(nurseDay.pay_text?.includes("239,500"));
+
+  const cat2Facts = facts.filter(fact => fact.url === `${NY}category/2`);
+  assert.equal(cat2Facts.length, 4);
+  assert.equal(new Set(cat2Facts.map(fact => fact.title)).size, 4);
+  for (const title of NY_CAT2_TITLES) assert.ok(cat2Facts.some(fact => fact.title === title));
+
+  const carerPart = byTitle.get("介護職員【パート】※日勤のみ");
+  assert.ok(carerPart);
+  assert.equal(carerPart.employment_type, "パート");
+  assert.ok(carerPart.pay_text?.includes("1,381"));
+
+  const bathPart = byTitle.get("入浴介助職員【パート】※日勤のみ");
+  assert.ok(bathPart);
+  assert.equal(bathPart.employment_type, "パート");
+
+  const physio = byTitle.get("理学療法士【正職員】");
+  assert.ok(physio);
+  assert.equal(physio.url, `${NY}category/4`);
+  assert.equal(physio.employment_type, "正職員");
+  assert.ok(physio.pay_text?.includes("235,000"));
+
+  const occupational = byTitle.get("作業療法士【正職員】");
+  assert.ok(occupational);
+  assert.equal(occupational.url, `${NY}category/5`);
+  assert.equal(occupational.employment_type, "正職員");
+  assert.ok(occupational.pay_text?.includes("235,000"));
+
+  const careManager = byTitle.get("居宅ケアマネジャー【正職員】");
+  assert.ok(careManager);
+  assert.equal(careManager.url, `${NY}category/21`);
+  assert.equal(careManager.employment_type, "正職員");
+  assert.ok(careManager.pay_text?.includes("241,000"));
+
+  const chiefCareManager = byTitle.get("主任ケアマネジャー【正職員】");
+  assert.ok(chiefCareManager);
+  assert.equal(chiefCareManager.url, `${NY}category/21`);
+  assert.ok(chiefCareManager.pay_text?.includes("251,000"));
+
+  const nishiyamaNoMori = byTitle.get("看護師【正職員】※夜勤なし");
+  assert.ok(nishiyamaNoMori);
+  assert.equal(nishiyamaNoMori.url, `${NY}category/26`);
+  assert.equal(nishiyamaNoMori.venue_name, "西山の杜");
+  assert.equal(nishiyamaNoMori.venue_address, "静岡県浜松市中央区西山町93-1");
+  assert.equal(nishiyamaNoMori.organizer_name, "社会福祉法人西山福祉事業団");
+  assert.equal(nishiyamaNoMori.employment_type, "正職員");
+  assert.ok(nishiyamaNoMori.pay_text?.includes("231,300"));
+  assert.ok(nishiyamaNoMori.pay_text?.includes("306,300"));
+
+  const hamanakoen = byTitle.get("看護職員【正職員・パート職員】※夜勤・オンコールなし");
+  assert.ok(hamanakoen);
+  assert.equal(hamanakoen.url, `${NY}category/32`);
+  assert.equal(hamanakoen.venue_name, "浜名湖園");
+  assert.equal(hamanakoen.venue_address, "静岡県浜松市中央区古人見町1212番地");
+  assert.equal(hamanakoen.organizer_name, "社会福祉法人茗荷会");
+  assert.equal(hamanakoen.employment_type, "正職員");
+  assert.ok(hamanakoen.pay_text?.includes("185,000"));
+  assert.ok(hamanakoen.pay_text?.includes("270,000"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-08");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(NY), 0);
+  }
+
+  for (const fact of facts) {
+    if (fact.venue_name === "西山の杜" || fact.venue_name === "浜名湖園") continue;
+    assert.equal(fact.organizer_name, "医療法人社団一穂会");
+    assert.equal(fact.venue_name, "西山病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区西山町500番地");
+  }
+});
+
+test("registers the J11-08 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-08"]);
+  assert.equal(SOURCE_ADAPTERS["J11-08"]!.url, "https://www.nishiyama.or.jp/job/");
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-08"]!.extract, extractNishiyamaHospitalJobs);
 });
