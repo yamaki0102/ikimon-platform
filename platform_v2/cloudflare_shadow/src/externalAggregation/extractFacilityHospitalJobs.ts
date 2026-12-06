@@ -1117,6 +1117,69 @@ export async function extractHamamatsuRehabHospitalJobs(html: string, sourceId: 
   return facts;
 }
 
+const TOKOHA_RECRUIT_URL = "https://www.tokoha-u.ac.jp/headquarters/rehabilitation/recruit/";
+const TOKOHA_ORGANIZER = "学校法人常葉大学";
+const TOKOHA_VENUE = "常葉大学リハビリテーション病院";
+const TOKOHA_ADDRESS = "静岡県浜松市中央区大山町3805";
+
+interface TokohaBlock { title: string; html: string }
+
+const tokohaBlocks = (html: string): TokohaBlock[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const headingRe = /<h3\b[^>]*>([\s\S]*?)<\/h3>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, title: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const tokohaRow = (blockHtml: string, label: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(blockHtml); match; match = rowRe.exec(blockHtml)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    if (cells[0] === label) return cells.slice(1).join(" ");
+  }
+  return null;
+};
+
+const tokohaPayText = (value: string | null): string | null => {
+  if (!value) return null;
+  const match = /(月給|時給|日給|年収)?\s*([0-9][0-9,]*)\s*円(?:\s*[～〜~]\s*([0-9][0-9,]*)\s*円)?/u.exec(toAsciiDigits(value));
+  if (!match?.[2]) return null;
+  const prefix = match[1] ?? "";
+  return match[3] ? `${prefix}${match[2]}円〜${match[3]}円` : `${prefix}${match[2]}円`;
+};
+
+export async function extractTokohaRehabilitationHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const baseRef = refOf(TOKOHA_RECRUIT_URL, TOKOHA_RECRUIT_URL);
+  for (const block of tokohaBlocks(html)) {
+    if (!block.title) continue;
+    const employment = tokohaRow(block.html, "雇用形態");
+    const pay = tokohaRow(block.html, "給与");
+    if (!employment || !pay) continue;
+    const externalRef = `${baseRef}#${block.title}`;
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: TOKOHA_RECRUIT_URL, title: block.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: TOKOHA_VENUE, venue_address: TOKOHA_ADDRESS, lat: null, lng: null,
+      organizer_name: TOKOHA_ORGANIZER, category: null,
+      employment_type: employmentFrom(employment),
+      apply_deadline: null,
+      pay_text: tokohaPayText(pay),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1127,4 +1190,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-07": { url: JUZEN_RECRUIT_URL, extract: extractJuzenMemorialHospitalJobs },
   "J11-08": { url: NISHIYAMA_JOB_URL, extract: extractNishiyamaHospitalJobs },
   "J11-09": { url: HRIHA_RECRUIT_URL, extract: extractHamamatsuRehabHospitalJobs },
+  "J11-10": { url: TOKOHA_RECRUIT_URL, extract: extractTokohaRehabilitationHospitalJobs },
 };
