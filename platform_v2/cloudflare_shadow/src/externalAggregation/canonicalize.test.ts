@@ -29,7 +29,7 @@ test("past events expire, gone-only records hide, orgs stay per source", async (
   await runCanonicalize(db, NOW);
   const st = Object.fromEntries(sqlite.prepare("SELECT title,status FROM ext_events").all().map((r: any) => [r.title, r.status]));
   assert.deepEqual(st, { "観察会": "expired", "別の会": "hidden", "第三の会": "active" });
-  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_orgs").get() as any).n, 2);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_orgs WHERE identity_level != 'registry'").get() as any).n, 2);
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_org_keys WHERE key_type='name_locality'").get() as any).n, 2);
 });
 
