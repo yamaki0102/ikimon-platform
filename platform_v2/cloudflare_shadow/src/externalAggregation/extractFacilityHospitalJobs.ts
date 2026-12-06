@@ -1,5 +1,7 @@
 import type { SourceAdapter } from "./sourceAdapters";
 import type { ExtractedFact } from "./types";
+import type { FetchImpl } from "./fetchSource";
+import { EXTERNAL_FETCH_UA } from "./fetchSource";
 import { decodeEntities } from "./util";
 
 const stripTags = (html: string): string => decodeEntities(html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim();
@@ -78,6 +80,139 @@ export async function extractHamamatsuRohsaiJobs(html: string, sourceId: string,
   return facts;
 }
 
+const MATSUDA_RECRUIT_URL = "https://matsuda-hp.or.jp/recruit/";
+const MATSUDA_EMPLOYER = "医療法人社団松愛会松田病院";
+const MATSUDA_VENUE = "松田病院";
+const MATSUDA_ADDRESS = "静岡県浜松市中央区入野町753";
+
+// 初任給 is the only pay figure quoted consistently across the profession pages.
+const payFrom = (text: string | null): string | null => {
+  if (!text) return null;
+  const m = /初任給[^\d０-９]{0,20}([0-9０-９][0-9０-９,]*)\s*円/u.exec(toAsciiDigits(text));
+  return m?.[1] ? `初任給${m[1]}円` : null;
+};
+
+// The recruit index links one page per profession. Everything else under
+// /recruit/ (the index itself, entry and feed) is navigation, not a posting.
+function matsudaProfessionUrls(indexHtml: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let m = linkRe.exec(indexHtml); m; m = linkRe.exec(indexHtml)) {
+    const url = absoluteUrl(m[1]!, MATSUDA_RECRUIT_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== new URL(MATSUDA_RECRUIT_URL).origin) continue;
+    const path = parsed.pathname;
+    if (path.indexOf("/recruit/") !== 0 || !path.endsWith("/")) continue;
+    if (path === "/recruit/" || path === "/recruit/entry/" || path === "/recruit/feed/") continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+  }
+  return out;
+}
+
+const sectionHtml = (html: string, className: string): string => {
+  const re = new RegExp(`<section\\b[^>]*class=["'][^"']*\\b${className}\\b[^"']*["'][^>]*>([\\s\\S]*?)<\\/section>`, "i");
+  return re.exec(html)?.[1] ?? html;
+};
+
+// Read the table cell that follows the <th> carrying the marker, so a later
+// definition row (病院概要) cannot leak into the 募集内容 bullets.
+const markerCell = (html: string, marker: string): string | null => {
+  const re = new RegExp(`<th\\b[^>]*>(?:(?!<\\/th>)[\\s\\S])*?${marker}(?:(?!<\\/th>)[\\s\\S])*?<\\/th>\\s*<td\\b[^>]*>([\\s\\S]*?)<\\/td>`, "i");
+  return re.exec(html)?.[1] ?? null;
+};
+
+const bulletsOf = (cell: string | null): string[] => {
+  if (!cell) return [];
+  return cell
+    .split(/<br\s*\/?>|<\/p>|\n/i)
+    .map(part => stripTags(part))
+    .filter(text => text.indexOf("・") === 0)
+    .map(text => text.slice(1).trim())
+    .filter(Boolean);
+};
+
+const decodedLastSegment = (url: string): string | null => {
+  try {
+    const segment = new URL(url).pathname.replace(/\/+$/, "").split("/").pop();
+    return segment ? decodeURIComponent(segment) : null;
+  } catch { return null; }
+};
+
+// The visible profession label is the h2 inside the recruit content; the
+// breadcrumb and finally the URL segment are fallbacks.
+const professionLabel = (pageHtml: string, content: string, url: string): string | null => {
+  const heading = textOf(content, /<h2\b[^>]*class=["'][^"']*\bb_pink\b[^"']*["'][^>]*>[\s\S]*?<span\b[^>]*>([\s\S]*?)<\/span>/i);
+  if (heading) return heading;
+  const crumbs = [...pageHtml.matchAll(/itemprop=["']name["'][^>]*>([\s\S]*?)<\/(?:span|a)>/gi)]
+    .map(match => stripTags(match[1]!))
+    .filter(Boolean);
+  if (crumbs.length > 0) return crumbs[crumbs.length - 1]!;
+  return textOf(pageHtml, /<title\b[^>]*>([\s\S]*?)<\/title>/i) ?? decodedLastSegment(url);
+};
+
+// "大腸肛門病研修医師" is the page heading; the posting itself is the 研修医
+// role with that field in parentheses.
+const professionTitle = (label: string): string => {
+  const trainee = /^(.+?)研修医(?:師)?$/u.exec(label);
+  return trainee?.[1] ? `研修医（${trainee[1]}）` : label;
+};
+
+const bulletTitle = (bullet: string): string => {
+  const paren = bullet.indexOf("（");
+  return (paren > 0 ? bullet.slice(0, paren) : bullet).trim();
+};
+
+async function fetchProfessionPage(url: string, fetchImpl?: FetchImpl): Promise<string | null> {
+  const fetcher: FetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
+  try {
+    const res = await fetcher(url, {
+      headers: { "user-agent": EXTERNAL_FETCH_UA, accept: "text/html" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    return (await res.text()).slice(0, 2_000_000);
+  } catch {
+    return null;
+  }
+}
+
+export async function extractMatsudaHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const url of matsudaProfessionUrls(html)) {
+    const pageHtml = await fetchProfessionPage(url, fetchImpl);
+    if (!pageHtml) continue;
+    const content = sectionHtml(pageHtml, "content_recruit");
+    const label = professionLabel(pageHtml, content, url);
+    if (!label) continue;
+    const text = stripTags(content);
+    const baseRef = refOf(url, MATSUDA_RECRUIT_URL);
+    const bullets = bulletsOf(markerCell(content, "募集内容"));
+    const titles = bullets.length > 1
+      ? bullets.map(bulletTitle).filter(Boolean)
+      : [professionTitle(label)];
+    for (const title of titles) {
+      const externalRef = titles.length > 1 ? `${baseRef}#${title}` : baseRef;
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: MATSUDA_VENUE, venue_address: MATSUDA_ADDRESS, lat: null, lng: null,
+        organizer_name: MATSUDA_EMPLOYER, category: label,
+        employment_type: employmentFrom(text), apply_deadline: null, pay_text: payFrom(text),
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
+  "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
 };
