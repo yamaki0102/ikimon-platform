@@ -159,7 +159,7 @@ export function renderSpeciesSurfacePage(options: {
   const mapCard = regionMapCardHtml(data.cells, `${prefix}/map`, L, {
     title: ["この種の記録がある範囲", "Where this species was recorded"],
     aria: ["この種の記録がある範囲（大まかな位置）", "Area with records of this species (approximate location)"],
-    note: ["記録がある範囲を、大まかに表示しています。正確な場所は載せていません。", "The area with records is shown roughly. Exact places are not shown."],
+    note: ["記録がある範囲を、大まかに表示しています。正確な場所は載せていません。詳しい位置情報はZUKANが保管しています。研究・保全の目的で必要な場合は「報告・要望」からお問い合わせください。", "The area with records is shown roughly. Exact places are not shown. ZUKAN keeps the detailed location information. If you need it for research or conservation, contact us via Report / Request."],
   });
   const recentRows = data.recent.map((r) => `<a class="rs-row" data-species-record="${esc(r.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(r.id)}`)}">${thumb(r.photoUrl)}<span class="rs-b"><span class="rs-n">${esc(dateLabel(r.observedAt, L))}</span>${r.area ? `<span class="rs-m">${esc(r.area)}</span>` : ""}</span>${CHEV_ICON}</a>`).join("");
   const invasiveLink = data.invasiveSlug && options.invasiveAvailable

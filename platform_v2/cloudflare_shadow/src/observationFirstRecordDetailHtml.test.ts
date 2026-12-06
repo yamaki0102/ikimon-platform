@@ -604,6 +604,25 @@ test("detected records label learning and location protection without exposing i
   assert.match(rendered, /わかること/);
   assert.match(rendered, /おおよその場所を表示/);
   assert.doesNotMatch(rendered, /provisional|human_asserted|accepted identification|provenance|occurrence/i);
+  assert.match(rendered, /詳しい位置は、生きものの保全と場所のプライバシーのため公開していません/);
+  assert.match(rendered, /ZUKAN（IKIMON株式会社）が保管しています/);
+  assert.match(rendered, /研究・保全・行政の目的で必要な場合は、画面右下の「報告・要望」からご連絡ください/);
+});
+
+test("owner view does not carry the public location custody note", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, {
+    title: "庭のアゲハ",
+    observedLabel: "2026年7月22日",
+    note: null,
+    publicLocationLabel: "浜松市周辺",
+    locationProtectionLabel: "おおよその場所を表示",
+    detectionState: "detected",
+    sceneElements: [],
+    media: [{ mediaId: "butterfly", mediaKind: "photo", url: "https://media.example/butterfly.jpg" }],
+    actionNonce: "nonce-owner",
+    viewerAuthenticated: true,
+  });
+  assert.doesNotMatch(rendered, /<p class="of-location-note">/);
 });
 
 test("owner publication return distinguishes Review, eligible destination, and confirmed publication", () => {
