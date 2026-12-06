@@ -128,3 +128,27 @@ test("stored openings without details are caught up even when the listing is unc
   assert.equal(out[0]!.external_ref, "s1");
   assert.ok(out[0]!.pay_text?.includes("255,800"));
 });
+
+test("enrichJobDetails attempts fetch for J10-02 and skips J2-02", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  let calls = 0;
+  const fetchImpl = async (input: unknown) => {
+    calls++;
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nAllow: /", { status: 200 });
+    return new Response(DETAIL_HTML, { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const j10Src: ExtSourceRow = { ...SRC, source_id: "J10-02", listing_url: "https://example.jp/j10-02/index.html" };
+  const j10Fact: ExtractedFact = { ...jobFact("j10", "看護師"), source_id: "J10-02", url: "https://example.jp/j10-02/1.html" };
+  const enriched = await enrichJobDetails(db as never, j10Src, [j10Fact], fetchImpl as never, NOW);
+  assert.ok(calls > 0);
+  assert.equal(enriched[0]!.detail_fetched_at, NOW);
+  assert.ok(enriched[0]!.venue_address?.includes("半田山"));
+  const before = calls;
+  const j202Src: ExtSourceRow = { ...SRC, source_id: "J2-02", listing_url: "https://example.jp/j2-02/index.html" };
+  const j202Fact: ExtractedFact = { ...jobFact("j202", "技術職"), source_id: "J2-02", url: "https://example.jp/j2-02/1.html" };
+  const skipped = await enrichJobDetails(db as never, j202Src, [j202Fact], fetchImpl as never, NOW);
+  assert.equal(calls, before);
+  assert.equal(skipped[0]!.detail_fetched_at, undefined);
+});
