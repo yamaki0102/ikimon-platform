@@ -14,6 +14,13 @@ const fact = (src: string, ref: string, title: string, deadline: string, o: Part
 });
 const e1 = (ref: string, title: string, deadline: string) => fact("E1", ref, title, deadline, { organizer_name: "浜松市 健康福祉部", venue_address: "静岡県浜松市中央区1-1" });
 
+type Sqlite = ReturnType<typeof migratedDb>["sqlite"];
+
+function linkFacility(sqlite: Sqlite): void {
+  sqlite.exec("INSERT INTO ext_facilities (facility_id,facility_kind,name,registry_key,registry_source,created_at,updated_at) VALUES ('fac_src_link','hospital','連携施設','rk_src_link','test','2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')");
+  sqlite.prepare("UPDATE ext_sources SET facility_id='fac_src_link' WHERE source_id='E1'").run();
+}
+
 async function setup(t: { after: (f: () => void) => void }) {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
@@ -114,4 +121,37 @@ test("job shelf, region list, prefecture list and detail return trimmed place_ad
   assert.equal(detail?.place_address, "静岡県浜松市中央区半田山一丁目20番1号");
   const detailBlank = await loadExtJobDetail(db, blankCard!.job_id, nowDate);
   assert.equal(detailBlank?.place_address, null);
+});
+
+test("facility-linked source attributes the upserted job with match_basis source_link", async (t) => {
+  const { db, sqlite } = await setup(t);
+  linkFacility(sqlite);
+  await ingestFacts(db, "E1", [e1("fac_link", "理学療法士の募集", "2027-02-26")], T0);
+  await runCanonicalizeJobs(db, NOW);
+  const job = sqlite.prepare("SELECT job_id FROM ext_jobs").get() as { job_id: string };
+  const rows = sqlite.prepare("SELECT job_id,facility_id,match_basis,created_at FROM ext_job_facilities").all() as Array<{ job_id: string; facility_id: string; match_basis: string; created_at: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.job_id, job.job_id);
+  assert.equal(rows[0]!.facility_id, "fac_src_link");
+  assert.equal(rows[0]!.match_basis, "source_link");
+  assert.equal(rows[0]!.created_at, new Date(NOW).toISOString());
+});
+
+test("source without facility_id attributes nothing", async (t) => {
+  const { db, sqlite } = await setup(t);
+  await ingestFacts(db, "E1", [e1("fac_null", "作業療法士の募集", "2027-02-26")], T0);
+  await runCanonicalizeJobs(db, NOW);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_job_facilities").get() as { n: number }).n, 0);
+});
+
+test("running canonicalizeJobs twice does not duplicate the source_link attribution", async (t) => {
+  const { db, sqlite } = await setup(t);
+  linkFacility(sqlite);
+  await ingestFacts(db, "E1", [e1("fac_twice", "言語聴覚士の募集", "2027-02-26")], T0);
+  await runCanonicalizeJobs(db, NOW);
+  await runCanonicalizeJobs(db, NOW);
+  const rows = sqlite.prepare("SELECT facility_id,match_basis FROM ext_job_facilities").all() as Array<{ facility_id: string; match_basis: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.facility_id, "fac_src_link");
+  assert.equal(rows[0]!.match_basis, "source_link");
 });
