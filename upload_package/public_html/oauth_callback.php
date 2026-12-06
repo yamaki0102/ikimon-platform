@@ -26,7 +26,7 @@ Auth::init();
 
 $provider = $_GET['provider'] ?? '';
 
-if (!in_array($provider, ['google', 'twitter'], true)) {
+if (!in_array($provider, ['google', 'twitter', 'nocosil'], true)) {
     header('Location: login.php?error=invalid_provider');
     exit;
 }
@@ -41,10 +41,27 @@ try {
 
     // Step 2: Find or create user
     $user = UserStore::findByOAuth($provider, $profile['id']);
+    if ($provider === 'nocosil' && $profile['link_user_id'] !== null) {
+        if ($user && (string)$user['id'] !== $profile['link_user_id']) {
+            throw new \RuntimeException('NOCOSIL identity is already linked to another user');
+        }
+        $user = UserStore::findById($profile['link_user_id']);
+        if (!$user) {
+            throw new \RuntimeException('Linking user not found');
+        }
+        if (($user['auth_provider'] ?? '') === 'nocosil' && ($user['oauth_id'] ?? '') !== $profile['id']) {
+            throw new \RuntimeException('Unlink the existing NOCOSIL identity first');
+        }
+        foreach ($user['oauth_providers'] ?? [] as $linkedProvider) {
+            if (($linkedProvider['provider'] ?? '') === 'nocosil' && ($linkedProvider['oauth_id'] ?? '') !== $profile['id']) {
+                throw new \RuntimeException('Unlink the existing NOCOSIL identity first');
+            }
+        }
+    }
 
     if (!$user) {
         // Check if email already exists (account merging)
-        if (!empty($profile['email'])) {
+        if ($provider !== 'nocosil' && !empty($profile['email'])) {
             $existingUser = UserStore::findByEmail($profile['email'])
                 ?? UserStore::findBySecondaryEmail($profile['email']);
             if ($existingUser) {
@@ -81,6 +98,14 @@ try {
     if (!empty($user['banned'])) {
         header('Location: login.php?error=banned');
         exit;
+    }
+
+    if ($provider === 'nocosil') {
+        $user = UserStore::linkOAuth((string)$user['id'], 'nocosil', $profile['id'], $profile['avatar_url'], $profile['email']);
+        if (!$user) {
+            throw new \RuntimeException('Failed to link NOCOSIL identity');
+        }
+        OAuthClient::bindNocosil($profile['id'], (string)$user['id']);
     }
 
     // Step 4: Migrate guest data (if any)

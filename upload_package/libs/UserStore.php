@@ -271,4 +271,37 @@ class UserStore
 
         return self::update($userId, $fields);
     }
+
+    public static function unlinkOAuth(string $userId, string $provider): ?array
+    {
+        if ($provider !== 'nocosil') {
+            throw new \InvalidArgumentException('Unsupported unlink provider');
+        }
+        $user = self::findById($userId);
+        if (!$user) return null;
+        $subjects = [];
+        if (($user['auth_provider'] ?? '') === 'nocosil' && !empty($user['oauth_id'])) {
+            $subjects[] = $user['oauth_id'];
+        }
+        $remaining = [];
+        foreach ($user['oauth_providers'] ?? [] as $entry) {
+            if (($entry['provider'] ?? '') === 'nocosil') {
+                if (!empty($entry['oauth_id'])) $subjects[] = $entry['oauth_id'];
+            } else {
+                $remaining[] = $entry;
+            }
+        }
+        if (!$subjects) return $user;
+        require_once __DIR__ . '/OAuthClient.php';
+        foreach (array_unique($subjects) as $sub) {
+            OAuthClient::unlinkNocosil($sub, $userId);
+        }
+        $fields = ['oauth_providers' => $remaining];
+        if (($user['auth_provider'] ?? '') === 'nocosil') {
+            $fields['auth_provider'] = $remaining[0]['provider'] ?? 'local';
+            $fields['oauth_id'] = $remaining[0]['oauth_id'] ?? null;
+        }
+        return self::update($userId, $fields);
+    }
+
 }
