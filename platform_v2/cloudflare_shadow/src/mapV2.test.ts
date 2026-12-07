@@ -250,6 +250,27 @@ test("/api/v1/map/places?v2=1 computes the place-page count for places without m
   assert.equal(failBody.places.find((p) => p.placeId === "plc_adjacent")?.recordCount, 0);
 });
 
+test("map v2 header logo is the official lockup asset, not a redrawn mark", () => {
+  const html = renderMapExplorerV2Document({
+    basePath: "",
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.match(html, /<a class="zv2-logo" href="\/ja\/"><img src="\/assets\/brand\/zukan-lockup\.svg" alt="ZUKAN" width="140" height="30"><\/a>/u);
+  assert.ok(!html.includes("<span>ZUKAN</span>"), "no text-drawn pseudo logo");
+});
+
+test("map v2 header nav pins its colors for the visited state too", () => {
+  const html = renderMapExplorerV2Document({
+    basePath: "",
+    lang: "ja",
+    authenticated: false,
+  });
+  assert.match(html, /\.zv2-pcnav a:visited\{color:#55615A\}/u);
+  assert.match(html, /\.zv2-pcnav a\[aria-current="page"\]:visited\{color:#143F2E\}/u);
+  assert.ok(!html.includes("#663399"), "the map document never carries the off-palette purple");
+});
+
 test("map v2 HTML includes Japanese-only symbol label override on load and single-line mobile nav CSS", () => {
   const html = renderMapExplorerV2Document({
     basePath: "",
