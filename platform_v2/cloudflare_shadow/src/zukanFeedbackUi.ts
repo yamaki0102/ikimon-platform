@@ -36,7 +36,11 @@ const FEEDBACK_CSS = `
 .zt-fb-photo-note{color:#55615A;font-size:12px;margin-top:6px}
 `;
 
-export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: boolean; nonce?: string }): string {
+const MAP_PILL_CSS = `@media (min-width:960px){.zt-fb-pill--map{right:18px;bottom:176px}}`;
+
+export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: boolean; nonce?: string; variant?: "map" }): string {
+  const pillClass = options.variant === "map" ? "zt-fb-pill zt-fb-pill--map" : "zt-fb-pill";
+  const css = options.variant === "map" ? `${FEEDBACK_CSS}\n${MAP_PILL_CSS}` : FEEDBACK_CSS;
   const isEn = options.lang !== "ja";
   const nonceAttr = options.nonce ? ` nonce="${esc(options.nonce)}"` : "";
   const t = {
@@ -156,9 +160,9 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
     if(wait>0){setTimeout(attempt,wait);}else{attempt();}
   });
 })();`;
-  return `<style>${FEEDBACK_CSS}</style>
+  return `<style>${css}</style>
 <div data-fb-root>
-  <button type="button" class="zt-fb-pill" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
+  <button type="button" class="${pillClass}" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
   <div class="zt-fb-back" data-fb-back hidden></div>
   <section class="zt-fb-sheet" data-fb-sheet hidden role="dialog" aria-modal="true" aria-label="${esc(t.title)}">
     <div data-fb-form>

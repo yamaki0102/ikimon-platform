@@ -4533,7 +4533,7 @@ export const worker = {
             const body = renderedMap
               ? renderedMap.replace(
                   "</body>",
-                  `${renderZukanFeedbackUi({ lang: mapLang, authenticated: Boolean(session && !session.banned), nonce: cspNonce })}</body>`,
+                  `${renderZukanFeedbackUi({ lang: mapLang, authenticated: Boolean(session && !session.banned), nonce: cspNonce, variant: "map" })}</body>`,
                 )
               : null;
             return new Response(body, {

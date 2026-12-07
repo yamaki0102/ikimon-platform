@@ -36,6 +36,15 @@ test("unit 2: the sheet carries the photo control, the 10MB note and the attach 
   assert.match(html, /報告は送りました。写真は付けられませんでした。/);
 });
 
+test("map variant lifts the pill above the map control column on wide screens only", () => {
+  const mapHtml = renderZukanFeedbackUi({ lang: "ja", authenticated: true, variant: "map" });
+  assert.ok(mapHtml.includes('class="zt-fb-pill zt-fb-pill--map"'));
+  assert.match(mapHtml, /@media \(min-width:960px\)\{\.zt-fb-pill--map\{right:18px;bottom:176px\}\}/);
+  const plainHtml = renderZukanFeedbackUi({ lang: "ja", authenticated: true });
+  assert.ok(plainHtml.includes('class="zt-fb-pill"'));
+  assert.ok(!plainHtml.includes("zt-fb-pill--map"), "non-map pages stay byte-identical: no map rule, no map class");
+});
+
 test("the pill steps aside while scrolling down and returns on scroll up, at the top and near the bottom", () => {
   const html = renderZukanFeedbackUi({ lang: "ja", authenticated: true });
   assert.match(html, /\.zt-fb-pill\.is-away\{transform:translateY\(160%\);opacity:0;pointer-events:none\}/);
