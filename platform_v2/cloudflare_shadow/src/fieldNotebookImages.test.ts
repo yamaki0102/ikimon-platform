@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env, ImagesBinding, R2Bucket } from "./core/env";
-import type { SessionSnapshot } from "./core/shared";
+import { SESSION_COOKIE_NAME, type SessionSnapshot } from "./core/shared";
 import {
   handleFieldNotebookCreate,
   handleFieldNotebookGet,
@@ -701,6 +702,103 @@ test("pending and public_display_consent=0 images return 404 to public/participa
     );
     assert.equal(imgRes.status, 404);
   }
+});
+
+test("account withdrawal withdraws a published public notebook and refuses its public page image", async (t) => {
+  const { obsSqlite, obsDb, coreDb, env, organizer } = setup(t);
+  const entryId = await createNotebook(obsDb, coreDb, organizer);
+  const pubRes = await handleFieldNotebookPublicationUpdate(
+    jsonRequest(`/api/v1/notebooks/${entryId}/publication`, "PATCH", {
+      publicationState: "published",
+      visibilityScope: "public",
+    }),
+    organizer,
+    obsDb,
+    entryId,
+    coreDb
+  );
+  assert.equal(pubRes.status, 200);
+
+  const attachRes = await handleFieldNotebookPageAttach(
+    multipartRequest(`/api/v1/notebooks/${entryId}/pages`, [{ data: JPEG, name: "p1.jpg", type: "image/jpeg" }]),
+    organizer,
+    env,
+    entryId
+  );
+  assert.equal(attachRes.status, 201);
+  const page = ((await attachRes.json()) as { page: FieldNotebookPageView }).page;
+  const verifyRes = await handleFieldNotebookPagePrivacyVerify(
+    jsonRequest(`/api/v1/notebooks/${entryId}/pages/${page.pageAssetId}/privacy-verify`, "POST", {
+      mode: "visual",
+      status: "redacted_verified",
+      privacyConfirmed: true,
+      rightsConfirmed: true,
+      publicDisplayConsent: true,
+    }),
+    organizer,
+    env,
+    entryId,
+    page.pageAssetId
+  );
+  assert.equal(verifyRes.status, 200);
+
+  const beforeRes = await handleFieldNotebookPageImageGet(
+    new Request(`https://zukan.earth${page.imageUrl}`),
+    null,
+    env,
+    entryId,
+    page.pageAssetId
+  );
+  assert.equal(beforeRes.status, 200);
+
+  obsSqlite.exec(readMigration("observations/0013_reverse_delta_ledger.sql"));
+  obsSqlite.exec(`
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+  `);
+  const withdrawCoreSqlite = new DatabaseSync(":memory:");
+  t.after(() => withdrawCoreSqlite.close());
+  withdrawCoreSqlite.exec(`
+    CREATE TABLE auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', role_name TEXT NOT NULL DEFAULT 'member', rank_label TEXT, banned INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, last_used_at TEXT);
+    CREATE TABLE sessions (user_id TEXT);
+    CREATE TABLE user_language_preferences (user_id TEXT);
+    CREATE TABLE users (user_id TEXT);
+  `);
+  const rawToken = "account-withdraw-notebook-token";
+  withdrawCoreSqlite.prepare(
+    "INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, banned, expires_at) VALUES (?, ?, ?, ?, 0, ?)"
+  ).run(createHash("sha256").update(rawToken).digest("hex"), "org", "やまき", "member", "2027-01-01T00:00:00Z");
+  const withdrawEnv = { ...env, CORE_DB: d1(withdrawCoreSqlite) as unknown as Env["CORE_DB"] };
+
+  const withdrawRes = await worker.fetch(new Request("https://zukan.earth/api/v1/account/withdraw", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://zukan.earth",
+      cookie: `${SESSION_COOKIE_NAME}=${rawToken}`,
+    },
+    body: JSON.stringify({ acknowledged: true }),
+  }), withdrawEnv);
+  assert.equal(withdrawRes.status, 200);
+
+  const row = obsSqlite.prepare(
+    "SELECT publication_state, visibility_scope, withdrawn_at FROM field_notebook_entries WHERE entry_id = ?"
+  ).get(entryId) as { publication_state: string; visibility_scope: string; withdrawn_at: string | null };
+  assert.equal(row.publication_state, "withdrawn");
+  assert.equal(row.visibility_scope, "private");
+  assert.ok(row.withdrawn_at);
+
+  const afterRes = await handleFieldNotebookPageImageGet(
+    new Request(`https://zukan.earth${page.imageUrl}`),
+    null,
+    env,
+    entryId,
+    page.pageAssetId
+  );
+  assert.equal(afterRes.status, 404);
 });
 
 test("auto Gemini privacy screening, fail-closed derivative metadata verification, and no bypass path for public_derivative_key", async (t) => {

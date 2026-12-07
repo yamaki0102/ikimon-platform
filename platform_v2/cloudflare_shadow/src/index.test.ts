@@ -5286,6 +5286,10 @@ class FakeStatement {
       return { meta: { changes } };
     }
 
+    if (normalized.indexOf("UPDATE field_notebook_entries SET publication_state = 'withdrawn', visibility_scope = 'private'") === 0) {
+      return { meta: { changes: 0 } };
+    }
+
     if (normalized.startsWith("UPDATE observation_data_rights SET record_consent = CASE WHEN ? = 'public' THEN 'public_summary' ELSE 'private' END")) {
       const row = this.db.observationDataRights.get(string(v[1]));
       if (row) {
@@ -36159,6 +36163,7 @@ test("account withdrawal skips hidden records, resumes after a partial failure, 
     CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
   `);
   sqlite.exec(await readFile(new URL("../migrations/observations/0013_reverse_delta_ledger.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0109_field_notebook_records.sql", import.meta.url), "utf8"));
   sqlite.exec(`
     INSERT INTO observations VALUES
       ('own-visible', '${userId}', '2026-11', 0),
@@ -36171,6 +36176,11 @@ test("account withdrawal skips hidden records, resumes after a partial failure, 
       ('public-map:v1:global', 'occ:own-hidden:0'),
       ('public-map:v1:global', 'occ:other:0');
     INSERT INTO observation_data_rights VALUES ('own-visible', 'active'), ('own-hidden', 'active'), ('other', 'active');
+    INSERT INTO field_notebook_entries
+      (entry_id, owner_user_id, observed_date, observed_year, notebook_title, publication_state, visibility_scope, published_at)
+    VALUES
+      ('own-notebook', '${userId}', '2026-11-10', 2026, 'own', 'published', 'public', '2026-11-10T00:00:00Z'),
+      ('other-notebook', 'someone-else', '2026-11-10', 2026, 'other', 'published', 'public', '2026-11-10T00:00:00Z');
   `);
   let failingPrefix = "";
   const prepare = (query: string) => {
@@ -36230,6 +36240,13 @@ test("account withdrawal skips hidden records, resumes after a partial failure, 
   assert.deepEqual(column("SELECT observation_id FROM readmodel_public_observations"), ["other"]);
   assert.deepEqual(column("SELECT occurrence_id FROM public_map_snapshot_records_v1"), ["occ:other:0"]);
   assert.deepEqual(column("SELECT withdrawal_status FROM observation_data_rights ORDER BY visit_id"), ["active", "withdrawn", "withdrawn"]);
+  const withdrawnNotebook = sqlite.prepare(
+    "SELECT publication_state, visibility_scope, withdrawn_at FROM field_notebook_entries WHERE entry_id = 'own-notebook'"
+  ).get() as { publication_state: string; visibility_scope: string; withdrawn_at: string | null };
+  assert.equal(withdrawnNotebook.publication_state, "withdrawn");
+  assert.equal(withdrawnNotebook.visibility_scope, "private");
+  assert.ok(withdrawnNotebook.withdrawn_at);
+  assert.deepEqual(column("SELECT publication_state FROM field_notebook_entries WHERE entry_id = 'other-notebook'"), ["published"]);
   const ledger = sqlite.prepare("SELECT * FROM rollback_write_ledger ORDER BY target_id").all() as Array<Record<string, string | null>>;
   assert.deepEqual(ledger.map((row) => row.target_id), ["own-'quoted", "own-visible"]);
   assert.deepEqual(ledger.map((row) => row.partition_month), [null, "2026-11"]);
