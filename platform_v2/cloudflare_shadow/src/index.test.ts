@@ -25561,7 +25561,7 @@ test("production public derived image transform route is bounded and copy-free",
     }), productionEnv);
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "tiny-webp");
-    assert.equal(response.headers.get("cache-control"), "public, max-age=86400");
+    assert.equal(response.headers.get("cache-control"), "public, max-age=3600");
     assert.equal(response.headers.get("vary"), "Accept");
     assert.equal(response.headers.get("x-ikimon-image-transform"), "cloudflare");
     assert.equal(response.headers.get("x-ikimon-image-transform-width"), "680");
@@ -25783,7 +25783,7 @@ test("public derived image transform reads R2 through Images binding and preserv
     assert.equal(publicResponse.status, 200);
     assert.equal(await publicResponse.text(), "transformed-avif");
     assert.equal(publicResponse.headers.get("content-type"), "image/avif");
-    assert.equal(publicResponse.headers.get("cache-control"), "public, max-age=86400");
+    assert.equal(publicResponse.headers.get("cache-control"), "public, max-age=3600");
     assert.equal(publicResponse.headers.get("vary"), "Accept");
     assert.equal(publicResponse.headers.get("x-ikimon-image-transform-result"), "internal=ok");
     assert.deepEqual(imageCalls, [
@@ -25795,7 +25795,7 @@ test("public derived image transform reads R2 through Images binding and preserv
       headers: { accept: "image/avif,image/webp" }
     }), productionEnv);
     assert.equal(thumbResponse.status, 200);
-    assert.equal(thumbResponse.headers.get("cache-control"), "public, max-age=86400");
+    assert.equal(thumbResponse.headers.get("cache-control"), "public, max-age=3600");
     assert.deepEqual(imageCalls, [
       { kind: "transform", options: { fit: "scale-down", width: 200 } },
       { kind: "output", options: { format: "image/avif", quality: 60, anim: false } }
