@@ -6,6 +6,7 @@ const esc = (value: string): string =>
 const FEEDBACK_CSS = `
 .zt-fb-pill{position:fixed;right:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;display:inline-flex;align-items:center;gap:6px;background:#fff;color:#143F2E;border:1.5px solid #143F2E;border-radius:999px;padding:9px 14px;font:inherit;font-weight:800;font-size:13px;box-shadow:0 4px 14px rgba(23,33,27,.18);cursor:pointer;transition:transform .28s ease,opacity .28s ease}
 .zt-fb-pill.is-away{transform:translateY(160%);opacity:0;pointer-events:none}
+@media (min-width:960px){.zt-fb-pill--map{right:18px;bottom:176px}}
 @media (prefers-reduced-motion:reduce){.zt-fb-pill{transition:none}}
 .zt-fb-back{position:fixed;inset:0;z-index:70;background:rgba(23,33,27,.45)}
 .zt-fb-sheet{position:fixed;left:0;right:0;bottom:0;z-index:71;background:#fff;border-radius:22px 22px 0 0;padding:10px 20px calc(24px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
@@ -36,7 +37,8 @@ const FEEDBACK_CSS = `
 .zt-fb-photo-note{color:#55615A;font-size:12px;margin-top:6px}
 `;
 
-export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: boolean; nonce?: string }): string {
+export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: boolean; nonce?: string; variant?: "map" }): string {
+  const pillClass = options.variant === "map" ? "zt-fb-pill zt-fb-pill--map" : "zt-fb-pill";
   const isEn = options.lang !== "ja";
   const nonceAttr = options.nonce ? ` nonce="${esc(options.nonce)}"` : "";
   const t = {
@@ -158,7 +160,7 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
 })();`;
   return `<style>${FEEDBACK_CSS}</style>
 <div data-fb-root>
-  <button type="button" class="zt-fb-pill" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
+  <button type="button" class="${pillClass}" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
   <div class="zt-fb-back" data-fb-back hidden></div>
   <section class="zt-fb-sheet" data-fb-sheet hidden role="dialog" aria-modal="true" aria-label="${esc(t.title)}">
     <div data-fb-form>
