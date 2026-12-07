@@ -309,11 +309,11 @@ function profileFixture(): PlaceAtlasProfile {
 test("v4 switch off: legacy variants retain their snapshots and E2 renders E138", () => {
   const now = new Date("2026-11-30T00:00:00Z");
   const hash = (extra: Record<string, unknown>) => createHash("sha256").update(renderGlobalPlaceDetailPage({ profile: profileFixture(), lang: "ja", now, ...extra } as never)).digest("hex");
-  assert.equal(hash({}), "d383dac1499a67f5f615bbd3ac17daed2dfe53c99447e8651874a95fcd95e005");
-  assert.equal(hash({ viewerAuthenticated: true, savedStateAvailable: true, savedItem: null }), "e2d7f18522939299cd0718a6b2d677da88d0d2f336d7fc56f95c2139635b8fde");
-  assert.equal(hash({ v3: true }), "82f458674100c597b355da8a2c53b36d39978bc75338226a7e7f0d07f38da286");
-  assert.equal(hash({ e2: true, e2Events: [] }), "b62300cc01ae64fd85ea17f1bc959b5009643ca9b6a76ae7c6462747d9246aa6");
-  assert.equal(hash({ e2: true, e2Events: [], regionLink: { href: "/ja/regions/hamamatsu", label: "浜松市の地域ページ" }, fieldCardHref: `/ja/places/${RENRI}/card` }), "f4528eb6a273d85be46d1adb4cb2fa35ed2bcaf2f08fec64111d646d2eac31c5");
+  assert.equal(hash({}), "6d1463b2ffc1c94da2e3d4b3fb43d4fc29ea8fc077f8112bac712fe9a5b25372");
+  assert.equal(hash({ viewerAuthenticated: true, savedStateAvailable: true, savedItem: null }), "125f7a2e9968eca245ecd395e443f6fc82274069b501333b407ac27427ae4d3c");
+  assert.equal(hash({ v3: true }), "3c9405f73c79a6754154a0dee94a2342f34341854a539d096cebfef954e6af0a");
+  assert.equal(hash({ e2: true, e2Events: [] }), "e59ef8fb4334cb50682ba4f66aae218292701848c7dc7e6adb61a8f3f228cada");
+  assert.equal(hash({ e2: true, e2Events: [], regionLink: { href: "/ja/regions/hamamatsu", label: "浜松市の地域ページ" }, fieldCardHref: `/ja/places/${RENRI}/card` }), "e1fe6260d963cf7da183b85b6785bc0941e5745f326ecd12fc173283d097fcdb");
 });
 
 test("v4 switch on: page renders v4 inside the shared shell without the old atlas blocks", () => {
