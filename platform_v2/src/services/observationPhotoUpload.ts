@@ -501,6 +501,8 @@ export async function uploadObservationPhoto(input: ObservationPhotoUploadInput)
     await client.query(
       `update visits
           set public_visibility = case
+                when public_visibility = 'hidden'
+                then 'hidden'
                 when coalesce(source_payload->>'experience_key', '') = $2
                 then 'hidden'
                 when visit_id like 'prod-media-smoke-%'
@@ -509,6 +511,8 @@ export async function uploadObservationPhoto(input: ObservationPhotoUploadInput)
                 else 'public'
               end,
               quality_review_status = case
+                when public_visibility = 'hidden'
+                then quality_review_status
                 when visit_id like 'prod-media-smoke-%'
                   or coalesce(source_payload->>'source', '') = 'prod_media_smoke'
                 then 'archived'
@@ -545,6 +549,12 @@ export async function uploadObservationPhoto(input: ObservationPhotoUploadInput)
                      )
                 )
                 then 'archived'
+                when exists (
+                  select 1 from visits v
+                   where v.visit_id = observation_quality_reviews.visit_id
+                     and v.public_visibility = 'hidden'
+                )
+                then review_status
                 else 'accepted'
               end,
               public_visibility = case
@@ -558,9 +568,27 @@ export async function uploadObservationPhoto(input: ObservationPhotoUploadInput)
                      )
                 )
                 then 'hidden'
+                when exists (
+                  select 1 from visits v
+                   where v.visit_id = observation_quality_reviews.visit_id
+                     and v.public_visibility = 'hidden'
+                )
+                then public_visibility
                 else 'public'
               end,
-              reviewed_at = coalesce(reviewed_at, now()),
+              reviewed_at = case
+                when exists (
+                  select 1 from visits v
+                   where v.visit_id = observation_quality_reviews.visit_id
+                     and v.public_visibility = 'hidden'
+                     and not (
+                       v.visit_id like 'prod-media-smoke-%'
+                       or coalesce(v.source_payload->>'source', '') = 'prod_media_smoke'
+                     )
+                )
+                then reviewed_at
+                else coalesce(reviewed_at, now())
+              end,
               updated_at = now()
         where visit_id = $1
           and reason_code = 'native_no_photo'
