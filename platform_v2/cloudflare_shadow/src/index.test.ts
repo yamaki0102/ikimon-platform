@@ -25157,6 +25157,212 @@ test("production public derived media uses bounded cache headers and HEAD withou
   }
 });
 
+test("no-row derived media public default is scoped to the five historical pre-ledger families", async () => {
+  const { env } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production" };
+  const deniedKeys = [
+    "derived/original/2026/09/asset_x/display.webp",
+    "derived/v1-compat-other/asset_x/display.webp"
+  ];
+  const historicalKeys = [
+    "derived/import/20260615/observation_photo/hist-import/display.webp",
+    "derived/import-smoke/20260615/observation_photo/hist-smoke/display.webp",
+    "derived/v1-compat/obs-1/hist-v1/display.webp",
+    "derived/v1-compat-video/obs-1/hist-v1-video/poster.webp",
+    "derived/acceptance-v1/obs-1/hist-acc/display.webp"
+  ];
+  for (const key of [...deniedKeys, ...historicalKeys]) {
+    await env.ASSET_BUCKET.put(key, `bytes:${key}`, { httpMetadata: { contentType: "image/webp" } });
+  }
+  const bucket = env.ASSET_BUCKET as FakeBucket;
+  bucket.getCalls.length = 0;
+  bucket.headCalls.length = 0;
+
+  for (const key of deniedKeys) {
+    const getRes = await worker.fetch(new Request(`https://ikimon.life/${key}`), productionEnv);
+    assert.equal(getRes.status, 404, key);
+    assert.equal(getRes.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+    const headRes = await worker.fetch(new Request(`https://ikimon.life/${key}`, { method: "HEAD" }), productionEnv);
+    assert.equal(headRes.status, 404, key);
+    assert.equal(headRes.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+  }
+  assert.deepEqual(bucket.getCalls, []);
+  assert.deepEqual(bucket.headCalls, []);
+
+  for (const key of historicalKeys) {
+    const getRes = await worker.fetch(new Request(`https://ikimon.life/${key}`), productionEnv);
+    assert.equal(getRes.status, 200, key);
+    assert.equal(await getRes.text(), `bytes:${key}`);
+    assert.equal(getRes.headers.get("cache-control"), "public, max-age=3600");
+  }
+});
+
+test("replacement media discard deletes bucket objects first and preserves asset_ledger row on bucket delete failure", async () => {
+  const runCase = async (failDelete: boolean) => {
+    const { env, core, obs } = createEnv();
+    const recordId = "replace-discard-record";
+    const ownerId = "replace-discard-owner";
+    const existingMediaId = "asset-existing-target";
+    const rawToken = "replace-discard-token";
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    core.authSessions.set(tokenHash, {
+      token_hash: tokenHash,
+      user_id: ownerId,
+      display_name: "Replace Owner",
+      role_name: "Observer",
+      rank_label: null,
+      banned: 0,
+      expires_at: "2099-01-01T00:00:00.000Z",
+      last_used_at: null
+    });
+    obs.observations.set(recordId, {
+      observation_id: recordId,
+      draft_id: "draft-replace-discard",
+      owner_user_id: ownerId,
+      observed_at: "2026-12-01T00:00:00.000Z",
+      partition_month: "2026-12",
+      taxon_label: null,
+      note: null,
+      exact_lat: null,
+      exact_lng: null,
+      location_accuracy_m: null,
+      public_cell: "34.71,137.81",
+      visibility: "private",
+      emergency_hidden: 0,
+      processing_state: "complete"
+    });
+    obs.assets.set(existingMediaId, {
+      asset_id: existingMediaId,
+      draft_id: "draft-replace-discard",
+      observation_id: recordId,
+      owner_user_id: ownerId,
+      object_key: `original/v1-compat/${recordId}/${existingMediaId}.jpg`,
+      partition_month: "2026-12",
+      sha256: "existing-sha",
+      mime: "image/jpeg",
+      bytes: 128,
+      processing_state: "uploaded",
+      public_derivative_key: null,
+      public_derivative_sha256: null,
+      public_derivative_verified_at: null,
+      public_derivative_metadata_json: null,
+      exif_scrub_state: "not_started",
+      public_ready_at: null
+    });
+
+    const events: string[] = [];
+    const bucket = env.ASSET_BUCKET as FakeBucket;
+    bucket.failDelete = failDelete;
+    const origDelete = bucket.delete.bind(bucket);
+    bucket.delete = async (key: string) => {
+      events.push(`bucket.delete:${key}`);
+      return origDelete(key);
+    };
+
+    const obsDbAdapter = {
+      prepare(sql: string) {
+        const normalized = sql.replace(/\s+/g, " ").trim();
+        if (normalized.includes("FROM asset_ledger a JOIN observations o") && normalized.includes("JOIN record_observation_media rom")) {
+          return {
+            bind() {
+              return {
+                async first() {
+                  return {
+                    asset_id: existingMediaId,
+                    object_key: `original/v1-compat/${recordId}/${existingMediaId}.jpg`,
+                    sha256: "existing-sha",
+                    mime: "image/jpeg",
+                    draft_id: "draft-replace-discard",
+                    partition_month: "2026-12",
+                    link_id: "link-existing-1",
+                    observation_id: recordId,
+                    role: "primary",
+                    locator_kind: "r2_asset",
+                    locator_json: "{}"
+                  };
+                }
+              };
+            }
+          };
+        }
+        if (normalized.startsWith("SELECT position FROM record_media_order")) {
+          return {
+            bind() {
+              return { async first() { return { position: 0 }; } };
+            }
+          };
+        }
+        if (normalized === "DELETE FROM asset_ledger WHERE asset_id = ?") {
+          return {
+            bind(assetId: string) {
+              return {
+                async run() {
+                  events.push(`db.delete:${assetId}`);
+                  const deleted = obs.assets.delete(assetId);
+                  return { meta: { changes: deleted ? 1 : 0 } };
+                }
+              };
+            }
+          };
+        }
+        return obs.prepare(sql);
+      },
+      async batch() {
+        throw new Error("simulated link swap failure");
+      }
+    };
+
+    const testEnv = {
+      ...env,
+      OBS_DB: obsDbAdapter as unknown as typeof env.OBS_DB,
+      ENVIRONMENT: "production",
+      OBSERVATION_DUAL_WRITE_MODE: "on",
+      OBSERVATION_READ_CUTOVER_MODE: "on"
+    };
+
+    const form = new FormData();
+    form.set("action", "replace_media");
+    form.set("media_id", existingMediaId);
+    form.set("operation_id", `replace-discard-op-${failDelete ? "fail" : "ok"}`);
+    form.set("photo", new File([Buffer.from(tinyPngBase64(), "base64")], "replacement.png", { type: "image/png" }));
+
+    const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/records/${recordId}/observation-actions`, {
+      method: "POST",
+      headers: {
+        origin: "https://ikimon.life",
+        cookie: `ikimon_v2_session=${rawToken}`
+      },
+      body: form
+    }), testEnv);
+
+    return { response, obs, bucket, events, testEnv, existingMediaId };
+  };
+
+  const failResult = await runCase(true);
+  assert.equal(failResult.response.status, 502);
+  const survivingReplacementRows = [...failResult.obs.assets.values()].filter((row) => row.asset_id !== failResult.existingMediaId);
+  assert.equal(survivingReplacementRows.length, 1);
+  const survivingRow = survivingReplacementRows[0]!;
+  assert.ok(survivingRow.public_derivative_key);
+  assert.equal(failResult.bucket.objects.has(survivingRow.public_derivative_key!), true);
+  assert.equal(failResult.bucket.objects.has(survivingRow.object_key), true);
+  assert.equal(failResult.events.some((entry) => entry.startsWith("db.delete:")), false);
+  const leakedRead = await worker.fetch(new Request(`https://ikimon.life/${survivingRow.public_derivative_key}`), failResult.testEnv);
+  assert.equal(leakedRead.status, 404);
+
+  const okResult = await runCase(false);
+  assert.equal(okResult.response.status, 502);
+  const remainingReplacementRows = [...okResult.obs.assets.values()].filter((row) => row.asset_id !== okResult.existingMediaId);
+  assert.equal(remainingReplacementRows.length, 0);
+  assert.equal(okResult.bucket.objects.size, 0);
+  const dbDeleteIndex = okResult.events.findIndex((entry) => entry.startsWith("db.delete:"));
+  const bucketDeleteIndices = okResult.events
+    .map((entry, idx) => (entry.startsWith("bucket.delete:") ? idx : -1))
+    .filter((idx) => idx >= 0);
+  assert.equal(bucketDeleteIndices.length, 2);
+  assert.ok(dbDeleteIndex > Math.max(...bucketDeleteIndices));
+});
+
 test("ledger-backed derived bytes require verified public-ready scrubbed metadata and retain binary WebP history", async () => {
   const { env, obs } = createEnv();
   const productionEnv = { ...env, ENVIRONMENT: "production", IMAGES: undefined };

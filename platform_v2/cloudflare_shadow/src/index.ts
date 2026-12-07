@@ -26801,9 +26801,18 @@ async function publicDerivedMediaAccess(
     exif_scrub_state: string | null;
     public_ready_at: string | null;
   }>();
-  // Historical materialized public assets predate the ledger. Their existing
-  // public contract remains intact; public eligibility for ledger rows is gated.
-  if (!row) return "public";
+  // Historical materialized public assets predate the ledger; the no-row public
+  // default is limited to the measured pre-ledger families, while ledger rows are gated.
+  if (!row) {
+    const historicalPrefixes = [
+      "derived/import/",
+      "derived/import-smoke/",
+      "derived/v1-compat/",
+      "derived/v1-compat-video/",
+      "derived/acceptance-v1/"
+    ];
+    return historicalPrefixes.some((prefix) => key.indexOf(prefix) === 0) ? "public" : "denied";
+  }
   if (row.visibility === "public" && row.emergency_hidden === 0
     && (row.withdrawal_status === null || row.withdrawal_status === "active")
     && Number(row.public_asset_count ?? 0) >= 0) {
@@ -28850,15 +28859,25 @@ type RecordMediaReplacementTarget = UploadedAssetRow & {
 };
 
 async function discardReplacementMediaAsset(env: Env, input: { assetId: string; objectKey: string; derivedKey: string }): Promise<void> {
-  await env.OBS_DB.prepare("DELETE FROM asset_ledger WHERE asset_id = ?").bind(input.assetId).run().catch((error) => {
-    console.error("[record-media-replace] asset cleanup failed", error);
-  });
-  await Promise.all([
-    env.ASSET_BUCKET.delete(input.derivedKey),
-    env.ASSET_BUCKET.delete(input.objectKey)
-  ]).catch((error) => {
+  try {
+    const results = await Promise.allSettled([
+      env.ASSET_BUCKET.delete(input.derivedKey),
+      env.ASSET_BUCKET.delete(input.objectKey)
+    ]);
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failed) {
+      console.error("[record-media-replace] object cleanup failed", failed.reason);
+      return;
+    }
+  } catch (error) {
     console.error("[record-media-replace] object cleanup failed", error);
-  });
+    return;
+  }
+  try {
+    await env.OBS_DB.prepare("DELETE FROM asset_ledger WHERE asset_id = ?").bind(input.assetId).run();
+  } catch (error) {
+    console.error("[record-media-replace] asset cleanup failed", error);
+  }
 }
 
 async function replaceRecordObservationMedia(input: {
