@@ -182,11 +182,11 @@ export async function handleResolveShareLinkPage(
   }
 
   const obs = await env.OBS_DB
-    .prepare("SELECT observation_id, visibility, note, observed_at, taxon_label FROM observations WHERE observation_id = ?")
+    .prepare("SELECT observation_id, visibility, emergency_hidden, note, observed_at, taxon_label FROM observations WHERE observation_id = ?")
     .bind(share.observationId)
-    .first<{ observation_id: string; visibility: string; note: string | null; observed_at: string | null; taxon_label?: string | null }>();
+    .first<{ observation_id: string; visibility: string; emergency_hidden: number; note: string | null; observed_at: string | null; taxon_label?: string | null }>();
 
-  if (!obs || obs.visibility !== "public") {
+  if (!obs || obs.visibility !== "public" || Number(obs.emergency_hidden) !== 0) {
     return new Response("Not found", { status: 404 });
   }
 

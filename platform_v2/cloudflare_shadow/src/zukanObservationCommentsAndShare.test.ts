@@ -74,6 +74,7 @@ test("Share link creation (owner-only 401/403) and D8 guest resolution work for 
                   observation_id: "obs_pub",
                   user_id: "owner_1",
                   visibility: "public",
+                  emergency_hidden: 0,
                   note: "公開のアゲハ",
                   observed_at: "2026-11-25T10:00:00Z",
                 };
@@ -139,6 +140,7 @@ test("handleResolveShareLinkPage redacts note containing phone/personal info and
                   observation_id: "obs_pii",
                   user_id: "owner_1",
                   visibility: "public",
+                  emergency_hidden: 0,
                   note: "連絡先 090-1234-5678 までお願いします",
                   observed_at: "2026-11-25T10:00:00Z",
                 };
@@ -187,6 +189,7 @@ test("D8 guest share page shows identity, place, status, and the register entry"
                   observation_id: "obs_fest",
                   user_id: "owner_1",
                   visibility: "public",
+                  emergency_hidden: 0,
                   note: "夕方の光の中で商店街を進む山車",
                   observed_at: "2026-11-03T06:40:00.000Z",
                   taxon_label: "本町 秋まつり の山車",
@@ -224,4 +227,51 @@ test("D8 guest share page shows identity, place, status, and the register entry"
   assert.match(html, /登録して、自分の写真も加える/);
   assert.match(html, /\/ja\/places\/plc_honmachi/);
   assert.match(html, /この記録は公開中のため、リンクを知っている人が見られます/);
+});
+
+test("handleResolveShareLinkPage returns 404 for a public observation with emergency_hidden 1", async () => {
+  const r2Store = new Map<string, string>();
+  const fakeEnv = {
+    OBS_DB: {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async first() {
+                return {
+                  observation_id: "obs_emergency",
+                  user_id: "owner_1",
+                  visibility: "public",
+                  emergency_hidden: 1,
+                  note: "緊急非公開の記録",
+                  observed_at: "2026-11-25T10:00:00Z",
+                };
+              },
+            };
+          },
+        };
+      },
+    },
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = r2Store.get(key);
+        return val ? { body: new Response(val).body } : null;
+      },
+      async put(key: string, val: string) {
+        r2Store.set(key, val);
+      },
+    },
+  };
+
+  const okShare = await handleCreateObservationShareLink(
+    "obs_emergency",
+    { userId: "owner_1", banned: false },
+    fakeEnv as any,
+    { expiresInDays: 7 }
+  );
+  assert.equal(okShare.status, 201);
+  const shareBody = (await okShare.json()) as { token: string };
+  const guestPage = await handleResolveShareLinkPage(shareBody.token, "ja", null, fakeEnv as any);
+  assert.equal(guestPage.status, 404);
+  assert.equal(await guestPage.text(), "Not found");
 });
