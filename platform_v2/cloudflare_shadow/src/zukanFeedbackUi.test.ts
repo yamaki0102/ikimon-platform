@@ -42,7 +42,7 @@ test("map variant lifts the pill above the map control column on wide screens on
   assert.match(mapHtml, /@media \(min-width:960px\)\{\.zt-fb-pill--map\{right:18px;bottom:176px\}\}/);
   const plainHtml = renderZukanFeedbackUi({ lang: "ja", authenticated: true });
   assert.ok(plainHtml.includes('class="zt-fb-pill"'));
-  assert.ok(!plainHtml.includes("zt-fb-pill--map\" data-fb-open"));
+  assert.ok(!plainHtml.includes("zt-fb-pill--map"), "non-map pages stay byte-identical: no map rule, no map class");
 });
 
 test("the pill steps aside while scrolling down and returns on scroll up, at the top and near the bottom", () => {
