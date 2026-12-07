@@ -1642,6 +1642,119 @@ export async function extractSakumaHospitalJobs(body: string, sourceId: string, 
   return [fact("会計年度任用職員随時募集", null)];
 }
 
+const HAMA_MED_HUB_URL = "https://www.hama-med.ac.jp/jobs/index.html";
+const HAMA_MED_JOBS_ROOT = "/jobs/";
+const HAMA_MED_ORGANIZER = "国立大学法人浜松医科大学";
+const HAMA_MED_VENUE = "浜松医科大学医学部附属病院";
+const HAMA_MED_ADDRESS = "静岡県浜松市中央区半田山一丁目20番1号";
+const HAMA_MED_INACTIVE = ["募集終了", "現在募集はありません"];
+
+interface HamaMedLeafLink { url: string; title: string }
+
+// The university posts every opening on one hub, so attribution follows the
+// section headings: only these h3/h4 combinations belong to the hospital.
+const hamaMedLeafAllowed = (section: string | null, subsection: string | null, label: string): boolean => {
+  if (section === "看護職員募集") return subsection === "看護部" || subsection === "看護部以外";
+  if (section === "医療系職員募集") return subsection === "病院";
+  if (section === "技術補佐員募集") return label.indexOf("看護部") >= 0;
+  if (section === "事務補佐員募集") return label.indexOf("医事課") >= 0;
+  return false;
+};
+
+const hamaMedLeafUrl = (href: string): string | null => {
+  const url = absoluteUrl(decodeEntities(href), HAMA_MED_HUB_URL);
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return null; }
+  const path = parsed.pathname;
+  if (path.indexOf(HAMA_MED_JOBS_ROOT) !== 0) return null;
+  if (path.slice(-5) !== ".html") return null;
+  return url;
+};
+
+const hamaMedLeafLinks = (hubHtml: string): HamaMedLeafLink[] => {
+  const html = hubHtml.replace(/<!--[\s\S]*?-->/g, "");
+  const heads: Array<{ level: string; text: string; start: number; end: number }> = [];
+  const headingRe = /<h([34])\b[^>]*>([\s\S]*?)<\/h\1>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    heads.push({ level: match[1]!, text: stripTags(match[2]!), start: match.index, end: match.index + match[0].length });
+  }
+  const out: HamaMedLeafLink[] = [];
+  const seen = new Set<string>();
+  let section: string | null = null;
+  let subsection: string | null = null;
+  for (let idx = 0; idx < heads.length; idx++) {
+    const head = heads[idx]!;
+    if (head.level === "3") {
+      section = head.text;
+      subsection = null;
+    } else {
+      subsection = head.text;
+    }
+    const body = html.slice(head.end, idx + 1 < heads.length ? heads[idx + 1]!.start : html.length);
+    const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    for (let link = linkRe.exec(body); link; link = linkRe.exec(body)) {
+      const title = stripTags(link[2]!);
+      if (!hamaMedLeafAllowed(section, subsection, title)) continue;
+      const url = hamaMedLeafUrl(link[1]!);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push({ url, title });
+    }
+  }
+  return out;
+};
+
+// 給与 is the label cell of a two-column table row; its value cell holds the
+// pay text. Leaves publish it as plain text, spans, <p> or an inner <div>.
+const hamaMedPayRow = (html: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let row = rowRe.exec(html); row; row = rowRe.exec(html)) {
+    const cells = [...row[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    if (cells.length < 2) continue;
+    if (cells[0]!.replace(/\s+/gu, "") !== "給与") continue;
+    return cells[1]!;
+  }
+  return null;
+};
+
+const hamaMedPayText = (html: string): string | null => {
+  const row = hamaMedPayRow(html);
+  if (!row) return null;
+  const ascii = toAsciiDigits(row).replace(/，/g, ",");
+  const annual = /年俸制\s*[：:]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*万円\s*[（(]\s*月額\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*万円\s*[）)]/u.exec(ascii);
+  if (annual?.[1] && annual[2]) return `年俸制${annual[1]}万円（月額${annual[2]}万円）`;
+  const range = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(円)?\s*[～〜~]\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*円/u.exec(ascii);
+  if (!range?.[1] || !range[3]) return null;
+  const prefix = /(時間給|月給)\s*[：:]?\s*$/u.exec(ascii.slice(0, range.index));
+  const amount = `${range[1]}${range[2] ?? ""}～${range[3]}円`;
+  return prefix?.[1] ? `${prefix[1]}${amount}` : amount;
+};
+
+export async function extractHamamatsuUniversityHospitalJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const leaf of hamaMedLeafLinks(body)) {
+    const pageHtml = await fetchProfessionPage(leaf.url, fetchImpl);
+    if (!pageHtml) continue;
+    const pageText = stripTags(pageHtml);
+    if (HAMA_MED_INACTIVE.some(marker => pageText.indexOf(marker) >= 0)) continue;
+    const externalRef = refOf(leaf.url, HAMA_MED_HUB_URL);
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: leaf.url, title: leaf.title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: HAMA_MED_VENUE, venue_address: HAMA_MED_ADDRESS, lat: null, lng: null,
+      organizer_name: HAMA_MED_ORGANIZER, category: null,
+      employment_type: null,
+      apply_deadline: null,
+      pay_text: hamaMedPayText(pageHtml),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -1658,4 +1771,5 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-13": { url: TENRYU_RECRUIT_URL, extract: extractTenryuHospitalJobs },
   "J11-14": { url: HM_RECRUIT_URL, extract: extractAzumaKaiHeianNoMoriHospitalJobs },
   "J11-15": { url: SAKUMA_RECRUIT_URL, extract: extractSakumaHospitalJobs },
+  "J11-16": { url: HAMA_MED_HUB_URL, extract: extractHamamatsuUniversityHospitalJobs },
 };

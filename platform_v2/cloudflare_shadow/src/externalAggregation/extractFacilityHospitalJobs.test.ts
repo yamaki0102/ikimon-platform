@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, extractSakumaHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, extractSakumaHospitalJobs, extractHamamatsuUniversityHospitalJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -2032,4 +2032,106 @@ test("registers the J11-15 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J11-15"]);
   assert.equal(SOURCE_ADAPTERS["J11-15"]!.url, SAKUMA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-15"]!.extract, extractSakumaHospitalJobs);
+});
+
+const huFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/hu-${name}`, import.meta.url), "utf8");
+
+const HU_HUB = "https://www.hama-med.ac.jp/jobs/index.html";
+const HU_LEAF_BASE = "https://www.hama-med.ac.jp/jobs/";
+const HU_LEAF_NAMES = [
+  "kangojosyu",
+  "rehabili_kangoshi",
+  "kensabugishi2",
+  "crc2",
+  "crc3",
+  "rihabirijun",
+  "tyourisi",
+  "byouribu_rinsyoukensa",
+  "kensabu_rinsyoukensa_r3",
+  "sikaeisei",
+  "kangobu_hoikusi",
+  "ijika_junnsyoku_jimuhosa_isijimu3",
+];
+const huLeafUrl = (name: string): string => `${HU_LEAF_BASE}${name}.html`;
+
+const HU_PAGES: Record<string, string> = {};
+for (const name of HU_LEAF_NAMES) HU_PAGES[huLeafUrl(name)] = huFixture(`${name}.html`);
+
+const huFetchFor = (onRequest?: (url: string) => void): FetchImpl => async (input) => {
+  onRequest?.(input);
+  const body = HU_PAGES[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+test("extracts exactly the twelve Hamamatsu University Hospital postings from the hub", async () => {
+  const requested: string[] = [];
+  const facts = await extractHamamatsuUniversityHospitalJobs(huFixture("hub.html"), "J11-16", T0, huFetchFor(url => requested.push(url)));
+  assert.equal(facts.length, 12);
+  assert.equal(new Set(facts.map(fact => fact.url)).size, 12);
+  assert.equal(requested.length, 12);
+  assert.equal(new Set(requested).size, 12);
+
+  const expectedTitles = [
+    "看護部看護助手",
+    "リハビリテーション科",
+    "検査部 主任臨床検査技師／臨床検査技師",
+    "臨床研究センター（臨床研究サポート部） 臨床研究コーディネーター",
+    "臨床研究センター（治験部） 臨床研究コーディネーター",
+    "リハビリテーション部 理学療法士",
+    "栄養部 調理師",
+    "病理部 臨床検査技師",
+    "検査部 臨床検査技師",
+    "歯科口腔外科 歯科衛生士",
+    "看護部保育士",
+    "医事課医療支援係",
+  ].sort();
+  assert.deepEqual(facts.map(fact => fact.title).sort(), expectedTitles);
+
+  const byUrl = new Map(facts.map(fact => [fact.url, fact]));
+  assert.equal(byUrl.get(huLeafUrl("kangojosyu"))!.pay_text, "時間給1,154円～1,500円");
+  assert.equal(byUrl.get(huLeafUrl("kangobu_hoikusi"))!.pay_text, "年俸制240万円（月額20万円）");
+
+  for (const fact of facts) {
+    assert.ok(HU_LEAF_NAMES.some(name => fact.url === huLeafUrl(name)), `unexpected url ${fact.url}`);
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J11-16");
+    assert.equal(fact.organizer_name, "国立大学法人浜松医科大学");
+    assert.equal(fact.venue_name, "浜松医科大学医学部附属病院");
+    assert.equal(fact.venue_address, "静岡県浜松市中央区半田山一丁目20番1号");
+    assert.equal(fact.employment_type, null);
+    assert.equal(fact.apply_deadline, null);
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(HU_LEAF_BASE), 0);
+  }
+
+  // 教員募集, 講座等補佐員 rows, /hos/ pages and PDFs are other sections.
+  assert.ok(!requested.some(url => url.indexOf("kyouinsenkouhousin") >= 0));
+  assert.ok(!requested.some(url => url.indexOf("saiboubunsi_kensagishi") >= 0));
+  assert.ok(!requested.some(url => url.indexOf("seizinkangojyunkyo") >= 0));
+  assert.ok(!requested.some(url => url.indexOf("bunsibyoutai_gijutuhosa") >= 0));
+  assert.ok(!requested.some(url => url.indexOf("/hos/") >= 0));
+  assert.ok(!requested.some(url => url.slice(-4) === ".pdf"));
+});
+
+test("skips a Hamamatsu University Hospital leaf that announces the opening is closed", async () => {
+  const closed = `${huFixture("kangojosyu.html")}<p>募集終了</p>`;
+  const fetchImpl = huFetchFor();
+  const facts = await extractHamamatsuUniversityHospitalJobs(huFixture("hub.html"), "J11-16", T0, async (input) => {
+    if (input === huLeafUrl("kangojosyu")) return new Response(closed, { status: 200 });
+    return fetchImpl(input);
+  });
+  assert.equal(facts.length, 11);
+  assert.ok(!facts.some(fact => fact.url === huLeafUrl("kangojosyu")));
+});
+
+test("registers the J11-16 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J11-16"]);
+  assert.equal(SOURCE_ADAPTERS["J11-16"]!.url, HU_HUB);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J11-16"]!.extract, extractHamamatsuUniversityHospitalJobs);
 });
