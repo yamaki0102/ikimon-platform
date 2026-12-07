@@ -149,9 +149,6 @@ const ICON_BACK =
   '<svg class="zv2-ic zv2-ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 const ICON_PIN =
   '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/></svg>';
-const ICON_LOGO =
-  '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13M12 3v16M12 8c-1.8-.4-3-1.6-3.4-3.4C10.4 4.9 11.6 6.1 12 8zM12 8c1.8-.4 3-1.6 3.4-3.4C13.6 4.9 12.4 6.1 12 8z"/></svg>';
-
 const TAB_ICONS = {
   home: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 5-4.5 3.5 3L15 13.5l5 4.5"/></svg>',
   events: '<svg class="zv2-ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>',
@@ -313,7 +310,8 @@ a,button{font:inherit;color:inherit}
 /* Desktop (>= 960px): single 372px left panel + full remaining canvas */
 @media(min-width:960px){
   .zv2-pchead{position:absolute;top:0;left:0;right:0;height:64px;z-index:40;background:#fff;border-bottom:1px solid #E4E9E4;display:flex;align-items:center;gap:22px;padding:0 22px}
-  .zv2-logo{display:flex;align-items:center;gap:8px;min-height:44px;font-size:20px;font-weight:800;color:#143F2E;text-decoration:none}
+  .zv2-logo{display:flex;align-items:center;min-height:44px;text-decoration:none}
+  .zv2-logo img{display:block;height:30px;width:auto}
   .zv2-pcnav{display:flex;gap:6px;margin-left:8px}
   .zv2-pcnav a{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:700;color:#55615A;padding:0 14px;border-radius:999px;text-decoration:none}
   .zv2-pcnav a:visited{color:#55615A}
@@ -431,7 +429,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
 <div class="zv2-app${options.placeTab ? " zv2-pt" : ""}" role="main" data-map-v2="1"${options.placeTab ? ' data-place-tab="1"' : ""}>
   <h1 style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">${escapeHtml(placesLabel)}</h1>
   <header class="zv2-pchead">
-    <a class="zv2-logo" href="${escapeHtml(`${prefix}/`)}">${ICON_LOGO}<span>ZUKAN</span></a>
+    <a class="zv2-logo" href="${escapeHtml(`${prefix}/`)}"><img src="${escapeHtml(withBasePath(options.basePath, "/assets/brand/zukan-lockup.svg"))}" alt="ZUKAN" width="140" height="30"></a>
     <nav class="zv2-pcnav" aria-label="${isEn ? "Primary" : "メインナビ"}">
       <a href="${escapeHtml(homeHref)}">${escapeHtml(homeLabel)}</a>
       <a href="${escapeHtml(eventsHref)}">${escapeHtml(eventsLabel)}</a>
