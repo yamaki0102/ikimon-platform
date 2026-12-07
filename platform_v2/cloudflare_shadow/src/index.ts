@@ -41599,6 +41599,14 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
       ).bind(session.userId),
       env.OBS_DB.prepare(
         "UPDATE observations SET emergency_hidden = 1 WHERE owner_user_id = ? AND emergency_hidden = 0"
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        `UPDATE field_notebook_entries
+            SET publication_state = 'withdrawn',
+                visibility_scope = 'private',
+                withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP),
+                updated_at = CURRENT_TIMESTAMP
+          WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
       ).bind(session.userId)
     ]);
     hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
