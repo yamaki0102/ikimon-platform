@@ -316,6 +316,8 @@ a,button{font:inherit;color:inherit}
   .zv2-logo{display:flex;align-items:center;gap:8px;min-height:44px;font-size:20px;font-weight:800;color:#143F2E;text-decoration:none}
   .zv2-pcnav{display:flex;gap:6px;margin-left:8px}
   .zv2-pcnav a{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:700;color:#55615A;padding:0 14px;border-radius:999px;text-decoration:none}
+  .zv2-pcnav a:visited{color:#55615A}
+  .zv2-pcnav a[aria-current="page"]:visited{color:#143F2E}
   .zv2-pcnav a[aria-current="page"]{background:#EFF3EE;color:#143F2E}
   .zv2-grow{flex:1}
   .zv2-login{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:700;color:#143F2E;text-decoration:none;padding:0 14px;border-radius:999px}

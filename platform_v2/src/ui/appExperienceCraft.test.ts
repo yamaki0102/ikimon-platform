@@ -20,6 +20,11 @@ test("guest controls reuse canonical shape and touch targets", () => {
   assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /prefers-reduced-motion:reduce/);
 });
 
+test("visited links stay on the palette green in both themes", () => {
+  assert.ok(!ZUKAN_DESIGN_FOUNDATION_STYLES.includes("#663399"), "no off-palette purple anywhere in the foundation styles");
+  assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /--zukan-link:#143f2e;\s*\n\s*--zukan-link-visited:#143f2e;/);
+});
+
 test("capture navigation uses its dedicated deep-green action with white text", () => {
   assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /--zukan-action-primary:#143f2e/);
   assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /--zukan-action-capture:#143f2e/);

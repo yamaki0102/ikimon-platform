@@ -168,7 +168,7 @@ export const ZUKAN_DESIGN_FOUNDATION_STYLES = `
   --zukan-border-control:#52685a;
   --zukan-border-decorative:#dde2dc;
   --zukan-link:#143f2e;
-  --zukan-link-visited:#663399;
+  --zukan-link-visited:#143f2e;
   --zukan-status-success:#146c43;
   --zukan-status-warning:#8a4b00;
   --zukan-status-error:#b42318;
