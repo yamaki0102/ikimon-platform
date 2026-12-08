@@ -28608,6 +28608,25 @@ function recordCountBandDeps(env: Env): BandDeps {
     safeAreaLabel: normalizeSafePublicAreaLabelCandidate,
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
     nameMeta: (ids) => queryPublicMapCardMeta(env, ids),
+    recordTitles: async (ids) => {
+      const rows = await Promise.all(
+        ids.map(async (id) => {
+          const [customTitleObj, signboardTitle] = await Promise.all([
+            env.ASSET_BUCKET?.get(`record-title/${id}.json`).catch(() => null) ?? Promise.resolve(null),
+            resolveLiveSignboardTitle(id, null, env),
+          ]);
+          const parsed = customTitleObj
+            ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+            : null;
+          const customTitle = typeof parsed?.title === "string" ? parsed.title.trim() || null : null;
+          const signboard = typeof signboardTitle === "string" ? signboardTitle.trim() || null : null;
+          return [id, customTitle || signboard ? { customTitle, signboardTitle: signboard } : null] as const;
+        }),
+      );
+      const titles = new Map<string, { customTitle?: string | null; signboardTitle?: string | null }>();
+      for (const [id, entry] of rows) if (entry) titles.set(id, entry);
+      return titles;
+    },
   };
 }
 
