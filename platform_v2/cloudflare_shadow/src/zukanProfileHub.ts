@@ -178,8 +178,8 @@ export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string
     `<li><a class="zt-sp-row" href="${escapeHtml(href)}" style="min-height:64px"><span class="zt-sp-body"><strong>${escapeHtml(title)}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${CHEV}</a></li>`;
   const pub = opts.publicRecordCount ?? 0;
   const wLines = en
-    ? `If you delete your account, your ${opts.recordCount} ${opts.recordCount === 1 ? "record" : "records"}${pub > 0 ? ` (${pub} of them published)` : ""} and your account will be removed entirely, including records published to the field guide. This cannot be undone.`
-    : `退会すると、自分の記録${opts.recordCount}件${pub > 0 ? `（うち公開 ${pub}件）` : ""}とアカウントが全部消えます。図鑑に載せた記録も消えます。消したあとは、元に戻せません。`;
+    ? `If you delete your account, your ${opts.recordCount} ${opts.recordCount === 1 ? "record" : "records"}${pub > 0 ? ` (${pub} of them published)` : ""} and your account will be removed entirely, including records published to the field guide. Any field notebooks you have published will also be taken down. This cannot be undone.`
+    : `退会すると、自分の記録${opts.recordCount}件${pub > 0 ? `（うち公開 ${pub}件）` : ""}とアカウントが全部消えます。図鑑に載せた記録も消えます。公開している野帳も一緒に取り下げられます。消したあとは、元に戻せません。`;
   const body = `<style>${ZUKAN_SUBPAGE_CSS}
 .zt-ps-id{display:flex;align-items:center;gap:16px;padding:8px 0 16px;border-bottom:1px solid #dde2dc}
 .zt-ps-av{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#143F2E;color:#fff;font-size:1.75rem;font-weight:700}
