@@ -1,6 +1,7 @@
 import { isLocationDelayed24Hours } from "./locationPrivacy.js";
 import type { AiNoteCountFact } from "./recordAiNote.js";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { resolveUnifiedTaxonName } from "./taxonNameResolver";
 
 export type BandQuery = (sql: string, values: unknown[]) => Promise<Array<Record<string, unknown>>>;
 export type BandPublicRow = { observation_id: string; public_cell: string; observed_at: string; public_area_label?: string | null; taxon_label?: string | null };
@@ -9,6 +10,8 @@ export type BandDeps = {
   publicRows: () => Promise<BandPublicRow[]>;
   nowMs: number;
   safeAreaLabel?: (value: unknown) => string | null;
+  photoUrls?: (ids: string[]) => Promise<Map<string, string>>;
+  nameMeta?: (ids: string[]) => Promise<Map<string, { taxonLabel?: string | null; aiCandidateLabel?: string | null }>>;
 };
 export type BandViewer = { userId: string | null };
 export type RecordCountBand =
@@ -17,7 +20,7 @@ export type RecordCountBand =
   | { kind: "owner_total_milestone"; count: number; text: string; href: null; scope: "owner" }
   | { kind: "owner_place_nth"; count: number; text: string; href: null; scope: "owner" }
   | { kind: "owner_first_place_type"; count: null; text: string; href: null; scope: "owner" };
-export type PlaceSeasonList = { count: number; anchorId: string; seasonLabel: string; placeLabel: string; items: Array<{ visitId: string; observedAt: string; displayName: string | null; href: string }> };
+export type PlaceSeasonList = { count: number; anchorId: string; seasonLabel: string; placeLabel: string; items: Array<{ visitId: string; observedAt: string; displayName: string; thumbnailUrl: string | null; href: string }> };
 
 export const BAND_MIN_PUBLIC_COUNT = 3;
 const PLACE_TYPE_LABELS: Record<string, string> = { water_edge: "水辺", wetland: "湿地", coast: "海岸", woodland: "林の中", grassland_urban_edge: "草地と市街地の境界", urban: "市街地" };
@@ -187,12 +190,29 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
   if (!resolved) return null;
   if (resolved.rows.length < BAND_MIN_PUBLIC_COUNT && !(resolved.rows.length >= 2 && earliestRow(resolved.rows)?.observation_id === recordId)) return null;
   const sorted = [...resolved.rows].sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.observation_id.localeCompare(b.observation_id));
+  const ids = sorted.map((row) => row.observation_id).filter((id, index, all) => all.indexOf(id) === index);
+  const [photoMap, metaMap]: [Map<string, string> | null, Map<string, { taxonLabel?: string | null; aiCandidateLabel?: string | null }> | null] = await Promise.all([
+    deps.photoUrls ? deps.photoUrls(ids) : Promise.resolve(null),
+    deps.nameMeta ? deps.nameMeta(ids) : Promise.resolve(null),
+  ]);
   return {
     count: sorted.length,
     anchorId: recordId,
     seasonLabel: resolved.seasonLabel,
     placeLabel: resolved.placeLabel,
-    items: sorted.map((row) => ({ visitId: row.observation_id, observedAt: row.observed_at.slice(0, 10), displayName: row.taxon_label ?? null, href: `/observations/${encodeURIComponent(row.observation_id)}` })),
+    items: sorted.map((row) => {
+      const readmodelTaxonLabel = row.taxon_label ?? null;
+      const meta = metaMap?.get(row.observation_id);
+      return {
+        visitId: row.observation_id,
+        observedAt: row.observed_at.slice(0, 10),
+        displayName: metaMap
+          ? resolveUnifiedTaxonName({ readmodelTaxonLabel, observationTaxonLabel: meta?.taxonLabel ?? null, aiCandidateLabel: meta?.aiCandidateLabel ?? null }).displayName
+          : resolveUnifiedTaxonName({ readmodelTaxonLabel }).displayName,
+        thumbnailUrl: photoMap?.get(row.observation_id) ?? null,
+        href: `/observations/${encodeURIComponent(row.observation_id)}`,
+      };
+    }),
   };
 }
 

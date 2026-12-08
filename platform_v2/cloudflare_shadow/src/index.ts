@@ -28606,6 +28606,8 @@ function recordCountBandDeps(env: Env): BandDeps {
     publicRows: () => queryPublicMapRows(env),
     nowMs: Date.now(),
     safeAreaLabel: normalizeSafePublicAreaLabelCandidate,
+    photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    nameMeta: (ids) => queryPublicMapCardMeta(env, ids),
   };
 }
 
