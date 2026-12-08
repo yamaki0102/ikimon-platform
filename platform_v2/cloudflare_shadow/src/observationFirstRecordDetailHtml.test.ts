@@ -2378,6 +2378,7 @@ test("owner sees the face-privacy hold and the completion script only while phot
   assert.match(owner, /replace_media/);
   assert.match(owner, /image\/jpeg/);
   assert.match(owner, /opaqueredirect/);
+  assert.match(owner, /sniffType/);
   const ownerDone = renderObservationFirstRecordDetailHtml(detail, options);
   assert.doesNotMatch(ownerDone, /data-owner-face-privacy-pending/);
   assert.doesNotMatch(ownerDone, /complete_face_privacy/);
