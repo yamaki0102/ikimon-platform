@@ -48,7 +48,7 @@ export const ZUKAN_ORG_ALBUM_STYLES = `
 *{box-sizing:border-box}
 body{margin:0;background:#fff;color:var(--zk-ink);font-family:"Noto Sans JP",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.6}
 .oa-top{display:flex;align-items:center;justify-content:space-between;padding:12px 20px}
-.oa-logo,.oa-logo:visited{color:var(--zk-g);font-weight:800;font-size:22px;letter-spacing:.04em;text-decoration:none}
+.oa-logo{display:inline-flex;align-items:center;text-decoration:none}.oa-logo img{display:block}
 .oa-login,.oa-login:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 22px;border:1.5px solid var(--zk-g);border-radius:999px;color:var(--zk-g);font-weight:800;text-decoration:none}
 .oa-back{display:flex;align-items:center;justify-content:center;position:relative;min-height:56px;font-weight:800;font-size:18px}
 .oa-back a{position:absolute;left:8px;top:6px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--zk-ink)}
@@ -262,8 +262,8 @@ export function renderSharedAlbumPage(options: {
   const prefix = `/${options.lang}`;
   const { record } = options;
   const top = options.authenticated
-    ? `<a class="oa-logo" href="${prefix}/library">ZUKAN</a>`
-    : `<a class="oa-logo" href="${prefix}/">ZUKAN</a><a class="oa-login" href="${prefix}/login">ログイン</a>`;
+    ? `<a class="oa-logo" href="${prefix}/library"><img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN" width="121" height="26"></a>`
+    : `<a class="oa-logo" href="${prefix}/"><img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN" width="121" height="26"></a><a class="oa-login" href="${prefix}/login">ログイン</a>`;
   const placeHref = record.placeId ? `${prefix}/places/${encodeURIComponent(record.placeId)}` : `${prefix}/map`;
   return pageDoc(
     `${record.placeName} のアルバム`,

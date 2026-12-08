@@ -237,7 +237,7 @@ test("J8: 共有アルバムはログインなしで見られ、期限切れ・�
   assert.match(j8, />みなと通りの図鑑を見る</);
   assert.match(j8, />ログイン</);
   assert.doesNotMatch(j8, /はまっこ/);
-  assert.equal((j8.match(/<img /g) ?? []).length, 3);
+  assert.equal((j8.match(/<img [^>]*loading="lazy"/g) ?? []).length, 3);
 
   obs.prepare("UPDATE observations SET emergency_hidden = 1 WHERE observation_id = 'o1'").run();
   const hidden = await (await worker.fetch(new Request(`${base}/ja/share/${token}`), env)).text();
@@ -288,7 +288,7 @@ test("J8: 非公開の記録は共有アルバムに入らず、あとで非公�
   const token = /token=(share_[a-f0-9]{32})/.exec(location)![1]!;
   const guestHtml = await (await worker.fetch(new Request(`${base}/ja/share/${token}`), env)).text();
   assert.match(guestHtml, /写真 2枚/);
-  assert.equal((guestHtml.match(/<img /g) ?? []).length, 2);
+  assert.equal((guestHtml.match(/<img [^>]*loading="lazy"/g) ?? []).length, 2);
   assert.doesNotMatch(guestHtml, /derived\/o3|a-o3|はまっこ|exact_l|"lat"|"lng"|u1/);
 
   obs.prepare("UPDATE observations SET visibility = 'private' WHERE observation_id = 'o2'").run();
