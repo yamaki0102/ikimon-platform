@@ -464,6 +464,7 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
        LEFT JOIN record_reading_revision_voids v ON v.revision_id = r.revision_id
       WHERE i.record_runtime = 'cloudflare_d1' AND i.record_id = ? ORDER BY r.item_id, r.seq`,
   ).bind(recordId).all<Record<string, unknown>>()).results;
+  const revertedRevisionIds = new Set(revisionRows.filter((row) => row.action === "revert").map((row) => str(row.reverts_revision_id)).filter((id): id is string => Boolean(id)));
   const suspended = await suspendedSet(db);
   const actorIds = [...new Set(revisionRows.filter((row) => row.actor_kind !== "ai").map((row) => str(row.actor_id)).filter((id): id is string => Boolean(id)))];
   const names = deps.fieldNames && actorIds.length > 0 ? await deps.fieldNames(actorIds).catch(() => new Map<string, string>()) : new Map<string, string>();
@@ -488,13 +489,14 @@ export async function readReadingHistory(deps: { db: ProposalDb; fieldNames?: Fi
         const actorKind = String(revision.actor_kind);
         const actorId = str(revision.actor_id);
         const valueJson = (() => { try { return JSON.parse(String(revision.value_json ?? "{}")) as Record<string, unknown>; } catch { return {}; } })();
+        const withdrawn = num(revision.voided) === 1 || revertedRevisionIds.has(String(revision.revision_id));
         return {
           revisionId: String(revision.revision_id), seq: num(revision.seq), action: String(revision.action), actorKind,
           fieldName: actorKind === "ai" ? null : actorKind === "owner" || actorId ? names.get(actorId ?? "") ?? null : null,
           mine: Boolean(viewer.userId && actorId === viewer.userId),
           valueCode: code,
           labelJa: kind === "feature" ? (code ? featureLabelJa(code) : null) : kind === "place_field" && isPlaceSlot(slot) && code ? placeLabelJa(slot, code) : null,
-          name: typeof valueJson.name === "string" ? valueJson.name : null,
+          name: withdrawn ? null : typeof valueJson.name === "string" ? valueJson.name : null,
           reasonCode: str(revision.reason_code), revertsRevisionId: str(revision.reverts_revision_id),
           voided: num(revision.voided) === 1, voidReason: str(revision.void_reason), suspendedProposer: Boolean(actorId && suspended.has(actorId)), createdAt: str(revision.created_at),
         };

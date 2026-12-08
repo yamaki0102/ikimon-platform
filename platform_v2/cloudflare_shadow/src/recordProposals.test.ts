@@ -645,6 +645,49 @@ test("withdraw: shares the proposal rate window on other people's records", asyn
   assert.equal((await withdraw(f, "user-a", ids[1])).status, 200);
 });
 
+test("history: a withdrawn proposal keeps its entry but hides its name", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const proposed = await go(f, "user-a", { requestId: rid(), op: "propose", observationId: organism.observation_id, name: "アオサギ" });
+  assert.equal(proposed.status, 200);
+  assert.equal((await withdraw(f, "user-a", proposed.body.revisionId)).status, 200);
+  assert.equal(voidRows(f).some((row) => row.revision_id === proposed.body.revisionId), true);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  const item = (history.body.items as Array<{ slot: string; revisions: Array<{ revisionId: string; action: string; voided: boolean; name: string | null }> }>).find((entry) => entry.slot === "organism")!;
+  const entry = item.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!;
+  assert.equal(entry.action, "propose");
+  assert.equal(entry.voided, true);
+  assert.equal(entry.name, null);
+});
+
+test("history: a reverted proposal keeps its entry but hides its name", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const proposed = await go(f, "user-a", { requestId: rid(), op: "propose", observationId: organism.observation_id, name: "アオサギ" });
+  assert.equal(proposed.status, 200);
+  const reverted = await go(f, OWNER, { requestId: rid(), op: "revert", observationId: organism.observation_id, targetRevisionId: proposed.body.revisionId });
+  assert.equal(reverted.status, 200);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  const item = (history.body.items as Array<{ slot: string; revisions: Array<{ revisionId: string; action: string; name: string | null }> }>).find((entry) => entry.slot === "organism")!;
+  const entry = item.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!;
+  assert.equal(entry.action, "propose");
+  assert.equal(entry.name, null);
+  assert.equal(item.revisions.some((revision) => revision.action === "revert"), true);
+});
+
+test("history: a live proposal still carries its name", async () => {
+  const f = await openFixture({ withOrganism: true });
+  const organism = f.db.prepare("SELECT observation_id FROM record_observations WHERE record_id = ?").get(RECORD) as { observation_id: string };
+  const proposed = await go(f, "user-a", { requestId: rid(), op: "propose", observationId: organism.observation_id, name: "ダイサギ" });
+  assert.equal(proposed.status, 200);
+  const history = await readReadingHistory({ db: f.d1 }, RECORD, { userId: "user-z" });
+  const item = (history.body.items as Array<{ slot: string; revisions: Array<{ revisionId: string; action: string; voided: boolean; name: string | null }> }>).find((entry) => entry.slot === "organism")!;
+  const entry = item.revisions.find((revision) => revision.revisionId === proposed.body.revisionId)!;
+  assert.equal(entry.action, "propose");
+  assert.equal(entry.voided, false);
+  assert.equal(entry.name, "ダイサギ");
+});
+
 test("migration 0116 keeps existing voids and still rejects unknown reasons", () => {
   const db = new DatabaseSync(":memory:");
   for (const file of ["0001_observation_write_contract.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql"]) db.exec(migration(file));
