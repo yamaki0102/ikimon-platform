@@ -599,7 +599,7 @@ ${ZUKAN_SHELL_CSS}
 .id3-strip{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid #eef1ee}
 .id3-strip img{width:40px;height:40px;border-radius:9px;object-fit:cover;flex:none;background:#eff3ee}
 .id3-strip .id3-st{flex:1;font-size:13.5px;font-weight:600;color:#3c4a41}
-.id3-strip .id3-undo{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;font-weight:700;color:#0055ad;background:none;border:0;padding:8px 10px;min-height:44px;cursor:pointer}
+.id3-strip .id3-undo{display:inline-flex;align-items:center;gap:4px;font-size:13.5px;font-weight:700;color:#143f2e;background:none;border:0;padding:8px 10px;min-height:44px;cursor:pointer}
 .id3-feed{display:grid;gap:26px;margin-top:16px}
 .id3-card{padding-top:16px;border-top:8px solid #f7f7f3;transition:opacity 240ms ease,transform 240ms ease}
 .id3-card.is-collapsing{opacity:0;transform:scale(.98)}
@@ -917,7 +917,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
     innerHtml = `
       <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
         <h1 style="margin:0;font-size:17px;font-weight:800">${t("あなたの得意", "Your strengths")}</h1>
-        <a href="${prefix}/identify?view=skills" style="margin-left:auto;font-size:13.5px;font-weight:700;color:#0055ad;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:0 6px">${t("変える", "Change")}</a>
+        <a href="${prefix}/identify?view=skills" style="margin-left:auto;font-size:13.5px;font-weight:700;color:#143f2e;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:0 6px">${t("変える", "Change")}</a>
       </div>
       <div class="id3-mychips">
         ${myChips || `<a class="id3-chip" href="${prefix}/identify?view=skills">${t("得意を選ぶ", "Choose strengths")}</a>`}

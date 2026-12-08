@@ -246,7 +246,7 @@ export const PLACE_V4_STYLES = `
 .pv4-panel .pv4-btn-primary{margin-top:14px}
 .pv4-sec{margin-top:0}
 .pv4-h{font-size:20px;font-weight:800;letter-spacing:-.01em;margin:36px 0 14px;display:flex;align-items:baseline;gap:8px;line-height:1.4}
-.pv4-h .more,.pv4-h .more:visited{margin-left:auto;font-size:13.5px;color:#0055AD;font-weight:600;display:inline-flex;align-items:center;gap:2px;min-height:44px;text-decoration:none}
+.pv4-h .more,.pv4-h .more:visited{margin-left:auto;font-size:13.5px;color:#143F2E;font-weight:600;display:inline-flex;align-items:center;gap:2px;min-height:44px;text-decoration:none}
 .pv4-strip{display:flex;border-top:1px solid #DDE2DC;border-bottom:1px solid #DDE2DC;padding:15px 0 14px;margin-top:22px}
 .pv4-strip>div{flex:1;min-width:0}
 .pv4-strip>div+div{border-left:1px solid #DDE2DC;padding-left:16px}
@@ -258,7 +258,7 @@ export const PLACE_V4_STYLES = `
 .pv4-kv:last-child{border-bottom:none}
 .pv4-kv .k{width:92px;flex:none;color:#55615A;font-weight:600}
 .pv4-kv .v{flex:1;min-width:0;font-weight:600;line-height:1.65}
-.pv4-kv .v a{color:#0055AD}
+.pv4-kv .v a{color:#143F2E}
 .pv4-p{margin:0;font-size:14.5px;line-height:1.75}
 .pv4-note{font-size:14px;color:#55615A;line-height:1.7;margin:12px 0 0}
 .pv4-invite{background:#F7F7F3;border-radius:18px;padding:24px 20px;margin-top:26px}
@@ -300,7 +300,7 @@ export const PLACE_V4_STYLES = `
 .pv4-parkcard .pkv .k{width:64px;flex:none;color:#55615A;font-weight:600}
 .pv4-parkcard .pkv .v{flex:1;font-weight:600;line-height:1.6}
 .pv4-parkcard .linkrow{display:flex;flex-wrap:wrap;gap:0 22px;margin-top:14px;border-top:1px solid #DDE2DC;padding-top:3px}
-.pv4-parkcard .lk,.pv4-parkcard .lk:visited{display:inline-flex;align-items:center;gap:5px;min-height:44px;color:#0055AD;font-size:14.5px;font-weight:700;text-decoration:none}
+.pv4-parkcard .lk,.pv4-parkcard .lk:visited{display:inline-flex;align-items:center;gap:5px;min-height:44px;color:#143F2E;font-size:14.5px;font-weight:700;text-decoration:none}
 .pv4 a:focus-visible,.pv4 button:focus-visible{outline:3px solid #0055AD;outline-offset:3px}
 @media(min-width:768px){.pv4-band{margin:20px 20px 0;border-radius:18px}.pv4-topbar{height:64px}}
 @media(min-width:960px){

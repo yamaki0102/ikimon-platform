@@ -21,7 +21,7 @@ export const ZUKAN_SHELL_ICONS = {
 };
 
 export const ZUKAN_SHELL_CSS = `
-    :root{color-scheme:light;--bg:#fff;--surface:#f7f7f3;--surface-2:#e8efea;--ink:#17211b;--muted:#55615a;--green:#143f2e;--green-hover:#0f3023;--capture:#143f2e;--line:#dde2dc;--control:#68746c;--link:#0055ad}
+    :root{color-scheme:light;--bg:#fff;--surface:#f7f7f3;--surface-2:#e8efea;--ink:#17211b;--muted:#55615a;--green:#143f2e;--green-hover:#0f3023;--capture:#143f2e;--line:#dde2dc;--control:#68746c;--link:#143f2e}
     *{box-sizing:border-box}
     body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans JP",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.6}
     a,a:visited{color:var(--green)}

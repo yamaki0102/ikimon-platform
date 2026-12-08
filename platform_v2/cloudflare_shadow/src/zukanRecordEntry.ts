@@ -332,7 +332,7 @@ export const ZUKAN_RECORD_ENTRY_STYLES = `
   .zt-cap[data-zukan-capture-stage] .zt-rv-x::after{content:"";position:absolute;inset:-9px}
   .zt-cap[data-zukan-capture-stage] .zt-rv-help{margin:14px 0 0;font-size:13px;line-height:1.7;color:#55615a}
   .zt-cap[data-zukan-capture-stage] .zt-rv-foot{margin:14px 0 0;font-size:13.5px;line-height:1.7;color:#55615a;text-align:center}
-  .zt-cap[data-zukan-capture-stage] .zt-rv-more{align-self:center;min-height:44px;margin-top:2px;padding:0 16px;border:0;background:transparent;color:#0055ad;font-weight:700;font-size:15px;cursor:pointer}
+  .zt-cap[data-zukan-capture-stage] .zt-rv-more{align-self:center;min-height:44px;margin-top:2px;padding:0 16px;border:0;background:transparent;color:#143f2e;font-weight:700;font-size:15px;cursor:pointer}
   .zt-cap[data-zukan-capture-stage] .zt-cap-review .zt-btn,.zt-cap[data-zukan-capture-stage] .zt-cap-saved .zt-btn{width:100%;min-height:54px;padding:15px;border-radius:14px;background:#143f2e;color:#fff;font-size:16px}
   .zt-cap[data-zukan-capture-stage] .zt-cap-review .zt-btn{margin-top:16px}
   .zt-cap[data-zukan-capture-stage] .zt-cap-review .zt-btn[disabled]{opacity:.7}

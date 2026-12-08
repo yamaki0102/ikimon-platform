@@ -423,7 +423,7 @@ const ORG_CSS = `
 .org-feed-title{font-size:16.5px;font-weight:800;line-height:1.48;margin-top:6px;color:#17211b}
 .org-feed-body{font-size:14px;color:#55615a;line-height:1.65;margin-top:4px}
 .org-feed-src{font-size:13px;color:#55615a;margin-top:5px}
-.org-feed-ext{color:#0055ad;font-weight:700;text-decoration:underline}
+.org-feed-ext{color:#143f2e;font-weight:700;text-decoration:underline}
 .org-kv{display:flex;gap:14px;padding:11px 0;border-bottom:1px solid #dde2dc;font-size:14.5px;line-height:1.6}
 .org-kv:last-child{border-bottom:none}
 .org-kk{width:64px;flex:none;color:#55615a;font-weight:700}

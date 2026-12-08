@@ -100,7 +100,7 @@ const HUB_CSS = `
 .zt-ph-sec{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .zt-ph-sec h2{margin:0;font-size:1.25rem}
 .zt-ph-side h2{margin:0;font-size:1.125rem}
-.zt-ph-more,.zt-ph-more:visited{min-height:44px;color:#0055ad;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
+.zt-ph-more,.zt-ph-more:visited{min-height:44px;color:#143f2e;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
 .zt-ph-more svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .zt-ph-mosaic{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;aspect-ratio:3/1;border-radius:16px;overflow:hidden;border:1px solid #dde2dc}
 .zt-ph-mosaic a{display:block;overflow:hidden;background:#eef1ed}

@@ -123,7 +123,7 @@ export const PLACE_V3_STYLES = `
 .pv3-invite .pv3-cta .gpd-primary{max-width:none}
 .pv3-h{display:flex;align-items:baseline;gap:8px;margin:36px 0 14px;font-size:20px;font-weight:800;letter-spacing:-.01em}
 .pv3-h h2{margin:0;font-size:inherit;font-weight:inherit}
-.pv3-h a,.pv3-h a:visited{margin-left:auto;display:inline-flex;align-items:center;gap:2px;font-size:13.5px;font-weight:600;color:#0055AD;text-decoration:none;min-height:44px}
+.pv3-h a,.pv3-h a:visited{margin-left:auto;display:inline-flex;align-items:center;gap:2px;font-size:13.5px;font-weight:600;color:#143F2E;text-decoration:none;min-height:44px}
 .pv3-h a svg{width:18px;height:18px}
 .pv3-season{display:block;background:#fff;border:1px solid #DDE2DC;border-radius:16px;overflow:hidden;color:inherit;text-decoration:none}
 .pv3-season img{display:block;width:100%;height:208px;object-fit:cover}
