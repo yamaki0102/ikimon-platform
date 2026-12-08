@@ -155,7 +155,7 @@ test("band link opens an HTML list whose rows equal the band count, only for nav
   const res = await handleRecordCountBandRoute(depsOf(db), async () => null, "/api/v1/records/r2/place-season", (list) => new Response(renderPlaceSeasonListHtml(list), { headers: { "content-type": "text/html; charset=utf-8" } }));
   assert.ok(res);
   const page = await res.text();
-  assert.equal((page.match(/<li>/g) ?? []).length, band.json.band.count);
+  assert.equal((page.match(/class="ps-card"/g) ?? []).length, band.json.band.count);
   assert.match(page, /みなと川の土手の秋の記録/);
   assert.match(page, /<meta name="robots" content="noindex">/);
   assert.doesNotMatch(page, /cell:|34\.71|137\.73/);
