@@ -28525,6 +28525,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         aiNote: recordLang === "ja" ? await loadRecordAiNoteForPage(env, detail.visitId, observationFirst.detail.owner, ctx, observationFirst.ownerUserId) : [],
         notice: url.searchParams.get("action") === "updated" ? copy.updatedNotice : null,
         ownerPublicMediaWithheld: observationFirst.detail.owner && detail.ownerPublicMediaWithheld,
+        ownerFacePrivacyPending: observationFirst.detail.owner && detail.ownerFacePrivacyPending,
         viewerAuthenticated: Boolean(session && !session.banned),
         savedControlHtml: savedContinuity.controlHtml,
         savedScriptHtml: savedContinuity.scriptHtml,

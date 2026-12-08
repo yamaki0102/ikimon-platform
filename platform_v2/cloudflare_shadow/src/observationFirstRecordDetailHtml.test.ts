@@ -2361,6 +2361,29 @@ test("owner sees one line when the public side shows no photos, and visitors nev
   assert.doesNotMatch(visitor, /<img[^>]+media\.example/);
 });
 
+test("owner sees the face-privacy hold and the completion script only while photos are pending", () => {
+  const options = {
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [{ mediaId: "asset-1", mediaKind: "photo" as const, url: "https://media.example/safe.jpg" }],
+    actionNonce: "nonce-face-privacy",
+    viewerAuthenticated: true,
+  };
+  const owner = renderObservationFirstRecordDetailHtml(detail, { ...options, ownerFacePrivacyPending: true });
+  assert.match(owner, /data-owner-face-privacy-pending="1"/);
+  assert.match(owner, /顔の確認が終わっていない写真があるため、この記録はまだ公開されていません。/);
+  assert.match(owner, /complete_face_privacy/);
+  assert.match(owner, /"assetId":"asset-1"/);
+  assert.match(owner, /replace_media/);
+  const ownerDone = renderObservationFirstRecordDetailHtml(detail, options);
+  assert.doesNotMatch(ownerDone, /data-owner-face-privacy-pending/);
+  assert.doesNotMatch(ownerDone, /complete_face_privacy/);
+  const visitor = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, { ...options, media: [], ownerFacePrivacyPending: true });
+  assert.doesNotMatch(visitor, /data-owner-face-privacy-pending/);
+  assert.doesNotMatch(visitor, /complete_face_privacy/);
+});
+
 test("reading panel wires proposals, agree/object, owner revert and history only to the existing reading routes", () => {
   const reading = {
     recordId: "visit-ui-contract", analyzed: true, media: [],
