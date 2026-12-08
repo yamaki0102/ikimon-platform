@@ -847,7 +847,7 @@ export async function handleGuestEntryPageRoute(
     body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans JP",system-ui,-apple-system,sans-serif;font-size:16px;line-height:1.7}
     .zg-main{max-width:640px;margin:0 auto;padding:24px 20px 56px;display:grid;gap:16px}
     .zg-header{display:grid;gap:4px}
-    .zg-brand{margin:0;color:var(--logo);font-size:14px;font-weight:800;letter-spacing:.06em}
+    .zg-brand{margin:0}.zg-brand img{display:block}
     .zg-dest-kind{margin:0;color:var(--muted);font-size:14px}
     .zg-title{margin:0;font-size:24px;line-height:1.35;overflow-wrap:anywhere}
     .zg-card{padding:20px;border:1px solid var(--line);border-radius:8px;background:var(--surface);display:grid;gap:12px}
@@ -911,7 +911,7 @@ export async function handleGuestEntryPageRoute(
 <body>
   <main class="zg-main" data-guest-entry-page="1" data-guest-dest="${escapeHtml(key)}">
     <header class="zg-header">
-      <p class="zg-brand">ZUKAN</p>
+      <p class="zg-brand"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/brand/zukan-lockup-dark.svg"><img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN" width="121" height="26"></picture></p>
       <p class="zg-dest-kind">${dest.kind === "event" ? (isEn ? "Observation Event" : "観察会") : (isEn ? "Place" : "場所")}</p>
       <h1 class="zg-title">${escapeHtml(destTitle)}</h1>
     </header>
