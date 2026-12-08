@@ -609,7 +609,7 @@ browserTest("review and saved screens match the mock sizes and the 動画 tab is
     });
     assert.equal(rv.save.h, 54);
     assert.deepEqual({ fs: rv.save.fs, fw: rv.save.fw, radius: rv.save.radius }, { fs: "16px", fw: "800", radius: "14px" });
-    assert.deepEqual({ fs: rv.more.fs, fw: rv.more.fw, color: rv.more.color }, { fs: "15px", fw: "700", color: "rgb(0, 85, 173)" });
+    assert.deepEqual({ fs: rv.more.fs, fw: rv.more.fw, color: rv.more.color }, { fs: "15px", fw: "700", color: "rgb(20, 63, 46)" });
     assert.deepEqual({ w: rv.x.w, h: rv.x.h, color: rv.x.color }, { w: 26, h: 26, color: "rgb(255, 255, 255)" });
     assert.equal(rv.thumb.border, "0px");
     await page.click("[data-zt-review-save]");
