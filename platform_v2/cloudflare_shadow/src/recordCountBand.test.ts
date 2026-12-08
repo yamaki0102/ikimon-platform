@@ -37,6 +37,10 @@ const depsOf = (db: DatabaseSync): BandDeps => ({
   publicRows: async () => db.prepare("SELECT observation_id, public_cell, observed_at, taxon_label, public_area_label FROM readmodel_public_observations ORDER BY observed_at DESC").all() as unknown as BandPublicRow[],
   nowMs: NOW,
 });
+function putEnvironment(db: DatabaseSync, occurrenceId: string, environment: Record<string, string>, at = "2025-10-01T00:00:00Z", suffix = "1") {
+  db.prepare("INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json, created_at) VALUES (?,?,?,?,?,?)")
+    .run(`env-${occurrenceId}-${suffix}`, occurrenceId, 34.7, 137.7, JSON.stringify(environment), at);
+}
 const call = async (db: DatabaseSync, pathname: string, userId: string | null) => {
   const res = await handleRecordCountBandRoute(depsOf(db), async () => (userId ? { userId } : null), pathname);
   assert.ok(res);
@@ -243,7 +247,7 @@ test("place-season list shows the batchNames ai candidate display name when no c
   assert.equal(list?.items.find((entry) => entry.visitId === "n2")?.displayName, "アオサギ（AI候補）");
 });
 
-test("place-season list falls back to the neutral name when batchNames resolves no name material", async () => {
+test("place-season list falls back to the observation date name when batchNames resolves no name material", async () => {
   const db = openDb();
   seedUnnamed(db);
   const deps: BandDeps = {
@@ -251,7 +255,7 @@ test("place-season list falls back to the neutral name when batchNames resolves 
     batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n3");
-  assert.equal(list?.items.find((entry) => entry.visitId === "n3")?.displayName, "自然の記録");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n3")?.displayName, "10月3日");
 });
 
 test("place-season list treats the neutral fallback taxon label as unnamed and shows the batchNames ai candidate", async () => {
@@ -296,11 +300,11 @@ test("place-season list treats the neutral fallback taxon label as unnamed and s
   assert.equal(list?.items.find((entry) => entry.visitId === "f2")?.displayName, "旧工房の案内板");
 });
 
-test("place-season list without batchNames resolves the neutral fallback taxon label to the neutral name", async () => {
+test("place-season list without batchNames resolves the neutral fallback taxon label to the observation date name", async () => {
   const db = openDb();
   seedFallbackLabeled(db);
   const list = await readPlaceSeasonList(depsOf(db), "f1");
-  assert.equal(list?.items.find((entry) => entry.visitId === "f1")?.displayName, NEUTRAL_TAXON_FALLBACK_JA);
+  assert.equal(list?.items.find((entry) => entry.visitId === "f1")?.displayName, "10月1日");
 });
 
 test("place-season list carries the photo URL when available and null when the photo is not public", async () => {
@@ -390,7 +394,66 @@ test("place-season list keeps the taxon resolution when the recordTitles loader 
     ...depsOf(db),
     batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
   };
-  assert.equal((await readPlaceSeasonList(weak, "n2"))?.items.find((entry) => entry.visitId === "n2")?.displayName, "自然の記録");
+  assert.equal((await readPlaceSeasonList(weak, "n2"))?.items.find((entry) => entry.visitId === "n2")?.displayName, "10月2日");
   const plain = await readPlaceSeasonList(depsOf(db), "n1");
-  for (const item of plain?.items ?? []) assert.equal(item.displayName, "自然の記録");
+  assert.deepEqual(plain?.items.map((item) => item.displayName).sort(), ["10月1日", "10月2日", "10月3日"]);
+});
+
+test("place-season list composes the scene name for an unnamed record with a derived environment", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  putEnvironment(db, "n1", {
+    place_type: "water_edge",
+    place_type_source: "derived",
+    contact_surface: "soil",
+    contact_surface_source: "derived",
+  });
+  const list = await readPlaceSeasonList(depsOf(db), "n1");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.displayName, "水面と土");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n2")?.displayName, "10月2日");
+});
+
+test("place-season list keeps only the first scene noun when the joined name exceeds the length budget", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  putEnvironment(db, "n1", {
+    place_type: "woodland",
+    place_type_source: "derived",
+    surrounding_cover: "built_surface",
+    surrounding_cover_source: "derived",
+  });
+  const list = await readPlaceSeasonList(depsOf(db), "n1");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.displayName, "樹木・低木");
+});
+
+test("place-season list falls back to the observation date name for an unnamed record without an environment", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  const list = await readPlaceSeasonList(depsOf(db), "n1");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.displayName, "10月1日");
+});
+
+test("place-season list keeps a resolved name and skips the environment lookup", async () => {
+  const db = openDb();
+  put(db, { id: "o1", owner: "u-a", at: autumn(1) });
+  put(db, { id: "o2", owner: "u-b", at: autumn(2) });
+  put(db, { id: "o3", owner: "u-c", at: autumn(3) });
+  putEnvironment(db, "o1", {
+    place_type: "water_edge",
+    place_type_source: "derived",
+    contact_surface: "soil",
+    contact_surface_source: "derived",
+  });
+  const base = depsOf(db);
+  const environmentCalls: string[] = [];
+  const deps: BandDeps = {
+    ...base,
+    query: async (sql, values) => {
+      if (sql.includes("observation_environment_records")) environmentCalls.push(sql);
+      return base.query(sql, values);
+    },
+  };
+  const list = await readPlaceSeasonList(deps, "o1");
+  assert.equal(list?.items.find((entry) => entry.visitId === "o1")?.displayName, "アオサギ");
+  assert.equal(environmentCalls.length, 0);
 });
