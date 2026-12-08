@@ -166,6 +166,8 @@ function setup(t: test.TestContext, options: { withSensitiveList?: boolean } = {
   `);
 
   obsSqlite.exec(`
+    CREATE TABLE IF NOT EXISTS zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0, updated_at TEXT);
+    INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('org', 1);
     INSERT INTO places (place_id, canonical_name) VALUES ('pl1', 'みなと通り');
     INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, ended_at, config_json, field_id) VALUES
       ('ev-past', 'c-past', '先月の朝市観察会', 'org', '2026-11-10T09:00:00+09:00', '2026-11-10T11:30:00+09:00', '{}', 'pl1'),

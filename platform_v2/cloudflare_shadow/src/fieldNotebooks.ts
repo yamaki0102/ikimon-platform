@@ -784,15 +784,33 @@ async function loadEntryRow(obsDb: ObsDb, entryId: string): Promise<FieldNoteboo
 }
 
 async function resolveProfileDisplayNames(
+  obsDb: ObsDb,
   coreDb: CoreDb | undefined,
   userIds: readonly string[]
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
-  if (!coreDb || userIds.length === 0) return result;
+  if (userIds.length === 0) return result;
   const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return result;
+  const publicIds = new Set<string>();
   try {
     for (let offset = 0; offset < uniqueIds.length; offset += SPECIES_QUERY_CHUNK) {
       const chunk = uniqueIds.slice(offset, offset + SPECIES_QUERY_CHUNK);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = await obsDb
+        .prepare(`SELECT user_id FROM zukan_profile_visibility WHERE is_public = 1 AND user_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ user_id: string }>();
+      for (const row of rows.results ?? []) publicIds.add(row.user_id);
+    }
+  } catch {
+    return result;
+  }
+  if (!coreDb || publicIds.size === 0) return result;
+  try {
+    for (let offset = 0; offset < uniqueIds.length; offset += SPECIES_QUERY_CHUNK) {
+      const chunk = uniqueIds.slice(offset, offset + SPECIES_QUERY_CHUNK).filter((id) => publicIds.has(id));
+      if (chunk.length === 0) continue;
       const placeholders = chunk.map(() => "?").join(", ");
       const rows = await coreDb
         .prepare(`SELECT user_id, display_name FROM user_profiles WHERE user_id IN (${placeholders})`)
@@ -1126,7 +1144,7 @@ async function createFieldNotebookFromBody(
 
   const saved = await loadEntryRow(obsDb, entryId);
   if (!saved) return createFailure(500, "notebook_unavailable");
-  const profiles = saved.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [saved.owner_user_id]);
+  const profiles = saved.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(obsDb, coreDb, [saved.owner_user_id]);
   return {
     status: 201,
     payload: {
@@ -1394,7 +1412,7 @@ export async function handleFieldNotebookUpdate(
   const updated = await loadEntryRow(obsDb, entryId);
   if (!updated) return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
   const lang = resolveLang(request);
-  const profiles = updated.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [updated.owner_user_id]);
+  const profiles = updated.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(obsDb, coreDb, [updated.owner_user_id]);
   return json(
     {
       ok: true,
@@ -1615,7 +1633,7 @@ export async function handleFieldNotebookPublicationUpdate(
   const updated = await loadEntryRow(obsDb, entryId);
   if (!updated) return json({ ok: false, error: "notebook_not_found" }, 404, NO_STORE);
   const lang = resolveLang(request);
-  const profiles = updated.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [updated.owner_user_id]);
+  const profiles = updated.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(obsDb, coreDb, [updated.owner_user_id]);
   return json(
     {
       ok: true,
@@ -1695,7 +1713,7 @@ export async function handleFieldNotebookGet(
   }
 
   const lang = resolveLang(request);
-  const profiles = row.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(coreDb, [row.owner_user_id]);
+  const profiles = row.recorder_label ? new Map<string, string>() : await resolveProfileDisplayNames(obsDb, coreDb, [row.owner_user_id]);
   const rawPages = await loadActivePagesForEntry(obsDb, row.entry_id);
   const pages = filterPagesForViewer(row, rawPages, access);
   return json(
@@ -1751,7 +1769,7 @@ export async function loadOwnFieldNotebookEntries(
 
   const rows = res.results ?? [];
   const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
-  const profiles = await resolveProfileDisplayNames(options.coreDb, needsProfile);
+  const profiles = await resolveProfileDisplayNames(obsDb, options.coreDb, needsProfile);
   return rows.map((row) => toEntryView(row, options.lang ?? "ja", profiles.get(row.owner_user_id) ?? ""));
 }
 
@@ -1815,7 +1833,7 @@ export async function listPublicFieldNotebooksForPlace(
     throw error;
   }
   const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
-  const profiles = await resolveProfileDisplayNames(options.coreDb, needsProfile);
+  const profiles = await resolveProfileDisplayNames(obsDb, options.coreDb, needsProfile);
   const pagesByEntry = await loadActivePagesForEntries(obsDb, rows.map((r) => r.entry_id));
   return rows.map((row) => ({
     ...toEntryView(row, options.lang ?? "ja", profiles.get(row.owner_user_id) ?? ""),
@@ -1929,7 +1947,7 @@ export async function handleEventFieldNotebooksList(
   const rows = res.results ?? [];
   const lang = resolveLang(request);
   const needsProfile = rows.filter((r) => !r.recorder_label).map((r) => r.owner_user_id);
-  const profiles = await resolveProfileDisplayNames(coreDb, needsProfile);
+  const profiles = await resolveProfileDisplayNames(obsDb, coreDb, needsProfile);
   const pagesByEntry = await loadActivePagesForEntries(obsDb, rows.map((r) => r.entry_id));
   const entries = rows.map((row) => {
     const publicPages = filterPublicSurfacePages(row, pagesByEntry.get(row.entry_id) ?? []);
