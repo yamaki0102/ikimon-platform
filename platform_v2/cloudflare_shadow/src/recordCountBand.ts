@@ -11,7 +11,7 @@ export type BandDeps = {
   nowMs: number;
   safeAreaLabel?: (value: unknown) => string | null;
   photoUrls?: (ids: string[]) => Promise<Map<string, string>>;
-  nameMeta?: (ids: string[]) => Promise<Map<string, { taxonLabel?: string | null; aiCandidateLabel?: string | null }>>;
+  batchNames?: (items: Array<{ observationId: string; readmodelTaxonLabel?: string | null }>) => Promise<Map<string, { effectiveTaxonLabel: string | null; displayName: string }>>;
   recordTitles?: (ids: string[]) => Promise<Map<string, { customTitle?: string | null; signboardTitle?: string | null }>>;
 };
 export type BandViewer = { userId: string | null };
@@ -192,13 +192,15 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
   if (resolved.rows.length < BAND_MIN_PUBLIC_COUNT && !(resolved.rows.length >= 2 && earliestRow(resolved.rows)?.observation_id === recordId)) return null;
   const sorted = [...resolved.rows].sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.observation_id.localeCompare(b.observation_id));
   const ids = sorted.map((row) => row.observation_id).filter((id, index, all) => all.indexOf(id) === index);
-  const [photoMap, metaMap, titleMap]: [
+  const [photoMap, nameMap, titleMap]: [
     Map<string, string> | null,
-    Map<string, { taxonLabel?: string | null; aiCandidateLabel?: string | null }> | null,
+    Map<string, { effectiveTaxonLabel: string | null; displayName: string }> | null,
     Map<string, { customTitle?: string | null; signboardTitle?: string | null }> | null,
   ] = await Promise.all([
     deps.photoUrls ? deps.photoUrls(ids) : Promise.resolve(null),
-    deps.nameMeta ? deps.nameMeta(ids) : Promise.resolve(null),
+    deps.batchNames
+      ? deps.batchNames(sorted.map((row) => ({ observationId: row.observation_id, readmodelTaxonLabel: row.taxon_label ?? null })))
+      : Promise.resolve(null),
     deps.recordTitles ? deps.recordTitles(ids) : Promise.resolve(null),
   ]);
   return {
@@ -208,10 +210,7 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
     placeLabel: resolved.placeLabel,
     items: sorted.map((row) => {
       const readmodelTaxonLabel = row.taxon_label ?? null;
-      const meta = metaMap?.get(row.observation_id);
-      const name = metaMap
-        ? resolveUnifiedTaxonName({ readmodelTaxonLabel, observationTaxonLabel: meta?.taxonLabel ?? null, aiCandidateLabel: meta?.aiCandidateLabel ?? null })
-        : resolveUnifiedTaxonName({ readmodelTaxonLabel });
+      const name = nameMap?.get(row.observation_id) ?? resolveUnifiedTaxonName({ readmodelTaxonLabel });
       const titles = titleMap?.get(row.observation_id);
       const customTitle = typeof titles?.customTitle === "string" ? titles.customTitle.trim() : "";
       const signboardTitle = typeof titles?.signboardTitle === "string" ? titles.signboardTitle.trim() : "";

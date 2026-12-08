@@ -205,36 +205,43 @@ function seedUnnamed(db: DatabaseSync) {
   put(db, { id: "n3", owner: "u-c", at: autumn(3), taxonLabel: null });
 }
 
-test("place-season list shows the nameMeta taxon label when the row has no taxon label", async () => {
+test("place-season list shows the batchNames resolved name when the row has no taxon label", async () => {
   const db = openDb();
   seedUnnamed(db);
+  const calls: Array<Array<{ observationId: string; readmodelTaxonLabel?: string | null }>> = [];
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, id === "n1" ? { taxonLabel: "カワセミ" } : { taxonLabel: null }] as const)),
+    batchNames: async (items) => {
+      calls.push(items);
+      return new Map(items.map((item) => [item.observationId, item.observationId === "n1" ? { effectiveTaxonLabel: "カワセミ", displayName: "カワセミ" } : { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const));
+    },
   };
   const list = await readPlaceSeasonList(deps, "n1");
   assert.ok(list);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]?.map((item) => item.observationId).sort(), ["n1", "n2", "n3"]);
+  assert.deepEqual(calls[0]?.find((item) => item.observationId === "n1"), { observationId: "n1", readmodelTaxonLabel: null });
   const item = list.items.find((entry) => entry.visitId === "n1");
   assert.equal(item?.displayName, "カワセミ");
 });
 
-test("place-season list shows the aiCandidateLabel from nameMeta when no confirmed name exists", async () => {
+test("place-season list shows the batchNames ai candidate display name when no confirmed name exists", async () => {
   const db = openDb();
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, id === "n2" ? { aiCandidateLabel: "アオサギ（AI候補）" } : {}] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, item.observationId === "n2" ? { effectiveTaxonLabel: null, displayName: "アオサギ（AI候補）" } : { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n2");
   assert.equal(list?.items.find((entry) => entry.visitId === "n2")?.displayName, "アオサギ（AI候補）");
 });
 
-test("place-season list falls back to the neutral name when no name material exists", async () => {
+test("place-season list falls back to the neutral name when batchNames resolves no name material", async () => {
   const db = openDb();
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: null, aiCandidateLabel: null }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n3");
   assert.equal(list?.items.find((entry) => entry.visitId === "n3")?.displayName, "自然の記録");
@@ -254,7 +261,7 @@ test("place-season list carries the photo URL when available and null when the p
   assert.ok(list?.items.some((entry) => entry.visitId === "n2"));
 });
 
-test("place-season list works without the optional loaders", async () => {
+test("place-season list without batchNames falls back to the row taxon label and no optional loaders", async () => {
   const db = openDb();
   put(db, { id: "o1", owner: "u-a", at: autumn(1) });
   put(db, { id: "o2", owner: "u-b", at: autumn(2) });
@@ -272,7 +279,7 @@ test("place-season list shows the record custom title even when a strong taxon l
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: "カワセミ", aiCandidateLabel: null }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: "カワセミ", displayName: "カワセミ" }] as const)),
     recordTitles: async (ids) => new Map(ids.filter((id) => id === "n1").map((id) => [id, { customTitle: "工房の記録", signboardTitle: null }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n1");
@@ -284,7 +291,7 @@ test("place-season list shows the signboard title when no taxon name material ex
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: null, aiCandidateLabel: null }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
     recordTitles: async (ids) => new Map(ids.filter((id) => id === "n2").map((id) => [id, { customTitle: null, signboardTitle: "旧工房の案内板" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n2");
@@ -296,7 +303,7 @@ test("place-season list prefers the confirmed taxon label over a signboard title
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: "カワセミ", aiCandidateLabel: null }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: "カワセミ", displayName: "カワセミ" }] as const)),
     recordTitles: async (ids) => new Map(ids.filter((id) => id === "n1").map((id) => [id, { customTitle: null, signboardTitle: "旧工房の案内板" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n1");
@@ -308,7 +315,7 @@ test("place-season list shows the signboard title over an AI candidate", async (
   seedUnnamed(db);
   const deps: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: null, aiCandidateLabel: "アオサギ（AI候補）" }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "アオサギ（AI候補）" }] as const)),
     recordTitles: async (ids) => new Map(ids.filter((id) => id === "n3").map((id) => [id, { customTitle: null, signboardTitle: "旧工房の案内板" }] as const)),
   };
   const list = await readPlaceSeasonList(deps, "n3");
@@ -320,12 +327,12 @@ test("place-season list keeps the taxon resolution when the recordTitles loader 
   seedUnnamed(db);
   const strong: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: "カワセミ" }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: "カワセミ", displayName: "カワセミ" }] as const)),
   };
   assert.equal((await readPlaceSeasonList(strong, "n1"))?.items.find((entry) => entry.visitId === "n1")?.displayName, "カワセミ");
   const weak: BandDeps = {
     ...depsOf(db),
-    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: null, aiCandidateLabel: null }] as const)),
+    batchNames: async (items) => new Map(items.map((item) => [item.observationId, { effectiveTaxonLabel: null, displayName: "自然の記録" }] as const)),
   };
   assert.equal((await readPlaceSeasonList(weak, "n2"))?.items.find((entry) => entry.visitId === "n2")?.displayName, "自然の記録");
   const plain = await readPlaceSeasonList(depsOf(db), "n1");
