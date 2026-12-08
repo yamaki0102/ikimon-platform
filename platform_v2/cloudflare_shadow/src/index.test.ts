@@ -12326,7 +12326,7 @@ test("scheduled public readmodel reconcile processes at most the 25 row batch li
 
   assert.equal(processed, 25);
   assert.equal(missingIds.filter((id) => obs.readmodel.has(id)).length, 25);
-  assert.equal(obs.readmodel.has(missingIds[missingIds.length - 1]), false);
+  assert.equal(obs.readmodel.has(missingIds[missingIds.length - 1] as string), false);
 });
 
 test("v1 observation public safety gate removes existing public surfaces when visibility becomes private", async () => {
