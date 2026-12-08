@@ -2807,10 +2807,14 @@ async function withZukanGa4Tag(response: Response, request: Request, env: Pick<E
   }
 }
 
+function bareStatusPage(title: string, detail: string, homeHref: string, homeLabel: string): string {
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} | ZUKAN</title><style>body{margin:0;padding:24px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#17211B;background:#F7F7F3;line-height:1.7}main{max-width:560px;margin:8vh auto 0}h1{font-size:22px;margin:0 0 8px}p{margin:0 0 16px}a{color:#143F2E;font-weight:700}</style></head><body><main><h1>${title}</h1><p>${detail}</p><p><a href="${homeHref}">${homeLabel}</a></p></main></body></html>`;
+}
+
 type PublicPlaceProfile = NonNullable<Awaited<ReturnType<typeof loadCloudflarePlaceAtlasProfile>>>;
 async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promise<Response | PublicPlaceProfile> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,159}$/u.test(canonicalPlaceId)) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
 
   let result;
@@ -2818,19 +2822,19 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
     const search = await searchD1PublicPlaces({ db: env.OBS_DB, query: canonicalPlaceId, limit: 2 });
     result = search.results.find((candidate) => candidate.canonicalPlaceId === canonicalPlaceId) ?? null;
   } catch {
-    return html("<!doctype html><html><body><main><h1>Place information is unavailable</h1></main></body></html>", 503, {
+    return html(bareStatusPage("Place information is unavailable", "This information is temporarily unavailable. Please try again in a little while.", "/", "Back to ZUKAN home"), 503, {
       "cache-control": "no-store",
       "retry-after": "60",
     });
   }
   const registeredCircle = Boolean(result && !result.osmSourceId && ["owner_registered", "osm_node", "moe_30by30", "hamamatsu_cultural_property", "shizuoka_cultural_property", "record_extent_redraw"].includes(result.source?.sourceType ?? ""));
   if (!result || (!result.osmSourceId && !registeredCircle)) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
 
   const sourceMatch = registeredCircle ? null : result.osmSourceId?.match(/^(way|relation):(\d+)$/u);
   if (!registeredCircle && (!sourceMatch?.[1] || !sourceMatch[2])) {
-    return html("<!doctype html><html><body><main><h1>Place information is unavailable</h1></main></body></html>", 503, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place information is unavailable", "This information is temporarily unavailable. Please try again in a little while.", "/", "Back to ZUKAN home"), 503, { "cache-control": "no-store" });
   }
 
   let profile;
@@ -2848,14 +2852,14 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
       fetchFn: fetch,
     });
   } catch {
-    return html("<!doctype html><html><body><main><h1>Place information is unavailable</h1></main></body></html>", 503, {
+    return html(bareStatusPage("Place information is unavailable", "This information is temporarily unavailable. Please try again in a little while.", "/", "Back to ZUKAN home"), 503, {
       "cache-control": "no-store",
       "retry-after": "60",
     });
   }
 
   if (!isPublicGlobalPlaceDetailProfile(profile, canonicalPlaceId)) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   return profile;
 }
@@ -2970,12 +2974,12 @@ async function getPlaceV4EditProposePage(
   try {
     placeId = decodeURIComponent(rawPlaceId);
   } catch {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const lang = publicLangFromPath(url.pathname) ?? "ja";
   const session = await readCompatibleSession(request, env).catch(() => null);
   if (lang !== "ja" || !placePageV4On(env, session)) {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const authenticated = Boolean(session && !session.banned);
   const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
@@ -2986,7 +2990,7 @@ async function getPlaceV4EditProposePage(
     viewerUserId: viewerAuthenticated && session ? session.userId : null,
   });
   if (!data) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const rendered = renderPlaceV4ProposePage({
     data,
@@ -3013,12 +3017,12 @@ async function getPlaceV4EditReviewPage(
   try {
     placeId = decodeURIComponent(rawPlaceId);
   } catch {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const lang = publicLangFromPath(url.pathname) ?? "ja";
   const session = await readCompatibleSession(request, env).catch(() => null);
   if (lang !== "ja" || !placePageV4On(env, session)) {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const authenticated = Boolean(session && !session.banned);
   const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
@@ -3030,7 +3034,7 @@ async function getPlaceV4EditReviewPage(
     viewerUserId: viewerAuthenticated && session ? session.userId : null,
   });
   if (!data) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const status = viewerAuthenticated && !data.isManager ? 403 : 200;
   const rendered = renderPlaceV4ReviewPage({
@@ -3058,12 +3062,12 @@ async function getPlaceV4MyProposalsPage(
   try {
     placeId = decodeURIComponent(rawPlaceId);
   } catch {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const lang = publicLangFromPath(url.pathname) ?? "ja";
   const session = await readCompatibleSession(request, env).catch(() => null);
   if (lang !== "ja" || !placePageV4On(env, session)) {
-    return html("<!doctype html><html><body><main><h1>Not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const authenticated = Boolean(session && !session.banned);
   const v4GuestPreview = authenticated && viewAsGuest(request, env, PLACE_PAGE_V4_FLAG, session);
@@ -3074,7 +3078,7 @@ async function getPlaceV4MyProposalsPage(
     viewerUserId: viewerAuthenticated && session ? session.userId : null,
   });
   if (!data) {
-    return html("<!doctype html><html><body><main><h1>Place not found</h1></main></body></html>", 404, { "cache-control": "no-store" });
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
   const rendered = renderPlaceV4MyProposalsPage({
     data,
@@ -3506,7 +3510,7 @@ export const worker = {
         const stationId = decodeURIComponent(fixedPointQrSignMatch[2]);
         const station = await loadFixedPointStationById(env, placeId, stationId);
         if (!station) {
-          return html("<!doctype html><html><body><main><h1>定点が見つかりません</h1></main></body></html>", 404, { "cache-control": "no-store" });
+          return html(bareStatusPage("定点が見つかりません", "指定された定点は見つかりませんでした。", "/ja/", "ZUKAN トップへ"), 404, { "cache-control": "no-store" });
         }
         const fp = await listFixedPointsAndRecordsForPlace(env, placeId, stationId);
         const lang = publicLangFromPath(url.pathname) ?? "ja";
@@ -3980,7 +3984,7 @@ export const worker = {
         const guideId = decodeURIComponent(guidePageMatch[1]);
         const guide = await loadGuideProfileById(env, guideId);
         if (!guide || guide.publish_status !== "published") {
-          return html("<!doctype html><html><body><main><h1>案内人ページが見つかりません</h1></main></body></html>", 404, { "cache-control": "no-store" });
+          return html(bareStatusPage("案内人ページが見つかりません", "指定された案内人ページは見つかりませんでした。", "/ja/", "ZUKAN トップへ"), 404, { "cache-control": "no-store" });
         }
         await env.CORE_DB.prepare(PLACE_SUPPORT_SEATS_CREATE_SQL).run();
         const seatsRes = await env.CORE_DB.prepare(
@@ -15854,7 +15858,7 @@ a{color:inherit}
 
 async function getMunicipalWalkMapPublicDetailPage(walkMapId: string, env: Env): Promise<Response> {
   const detail = await getMunicipalWalkMapPublicDetail(walkMapId, env);
-  if (!detail) return html("<!doctype html><meta charset=\"utf-8\"><title>散策マップが見つかりません</title><main><h1>散策マップが見つかりません</h1></main>", 404, { "cache-control": "public, max-age=60" });
+  if (!detail) return html(bareStatusPage("散策マップが見つかりません", "指定された散策マップは見つかりませんでした。", "/ja/", "ZUKAN トップへ"), 404, { "cache-control": "public, max-age=60" });
   return html(renderMunicipalWalkMapPublicDetailHtml(detail), 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
 }
 
