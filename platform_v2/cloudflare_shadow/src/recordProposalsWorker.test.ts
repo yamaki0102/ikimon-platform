@@ -52,6 +52,7 @@ async function setup() {
   const obs = new DatabaseSync(":memory:");
   obs.exec("PRAGMA foreign_keys = ON;");
   applyAll(obs, "observations");
+  obs.exec("CREATE TABLE IF NOT EXISTS zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0, updated_at TEXT)");
   const core = new DatabaseSync(":memory:");
   applyAll(core, "core", ["0002", "0003"]);
   obs.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility) VALUES (?, 'draft-1', 'owner-1', '2026-11-20T00:00:00Z', 'cell:35.00,139.00', 'public')").run(RECORD);
@@ -74,13 +75,14 @@ async function setup() {
     obs.prepare(guarded.sql).run(...guarded.values);
   }
   const cookies = new Map<string, string>();
-  for (const [user, role] of [["user-a", "Observer"], ["owner-1", "Observer"], ["admin-1", "admin"]] as const) {
+  for (const [user, role] of [["user-a", "Observer"], ["user-b", "Observer"], ["owner-1", "Observer"], ["admin-1", "admin"]] as const) {
     const token = `token-${user}-with-enough-entropy-1234567890`;
     const hash = await sha256Hex(textToArrayBuffer(token));
     core.prepare("INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, expires_at) VALUES (?, ?, ?, ?, '2099-01-01T00:00:00Z')").run(hash, user, `${user}の名前`, role);
     core.prepare("INSERT OR IGNORE INTO auth_users (user_id, email, display_name, password_hash) VALUES (?, ?, ?, 'x')").run(user, `${user}@example.com`, `${user}の名前`);
     cookies.set(user, `ikimon_v2_session=${token}`);
   }
+  obs.prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('user-a', 1)").run();
   const env = { OBS_DB: shim(obs), CORE_DB: shim(core), OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" } as never;
   const call = (user: string | null, pathname: string, init: { method?: string; json?: unknown; form?: Record<string, string> } = {}) =>
     worker.fetch(new Request(`${ORIGIN}${pathname}`, {
@@ -131,6 +133,22 @@ test("real routes: proposal API, history, form identify and legacy identify shar
   assert.equal(count(obs, "SELECT COUNT(*) AS c FROM observation_identification_claims WHERE proposed_name IN ('ダイサギ', 'ゴイサギ')"), 0);
   const ownerStillFree = await call("owner-1", `/api/v1/records/${RECORD}/reading-proposals`, { json: { requestId: "request-owner-0001", op: "set", itemId: placeItem, valueCode: "coast" } });
   assert.equal(ownerStillFree.status, 200);
+});
+
+test("real routes: reading history hides a private actor's display name and shows a public actor's name", async () => {
+  const { obs, call } = await setup();
+  const placeItem = (obs.prepare("SELECT item_id FROM record_reading_items WHERE slot = 'place_type'").get() as { item_id: string }).item_id;
+  const privateProposal = await call("user-b", `/api/v1/records/${RECORD}/reading-proposals`, { json: { requestId: "request-private-0001", op: "propose", itemId: placeItem, valueCode: "wetland" } });
+  assert.equal(privateProposal.status, 200, await privateProposal.clone().text());
+  const publicProposal = await call("user-a", `/api/v1/records/${RECORD}/reading-proposals`, { json: { requestId: "request-public-0001", op: "propose", itemId: placeItem, valueCode: "coast" } });
+  assert.equal(publicProposal.status, 200, await publicProposal.clone().text());
+
+  const history = await call(null, `/api/v1/records/${RECORD}/reading-history`);
+  assert.equal(history.status, 200);
+  const historyBody = (await history.json()) as { items: Array<{ slot: string; revisions: Array<{ action: string; fieldName: string | null }> }> };
+  const place = historyBody.items.find((item) => item.slot === "place_type")!;
+  assert.deepEqual(place.revisions.map((revision) => [revision.action, revision.fieldName]), [["read", null], ["propose", null], ["propose", "user-aの名前"]]);
+  assert.doesNotMatch(JSON.stringify(historyBody), /user-bの名前/);
 });
 
 test("real routes: legacy identification endpoint records one history row and still writes its own data", async () => {

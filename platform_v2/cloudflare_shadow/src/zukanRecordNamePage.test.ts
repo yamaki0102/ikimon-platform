@@ -53,12 +53,20 @@ const coreStub = {
   }),
 } as unknown as Env["CORE_DB"];
 
+function coreWithNames(names: Record<string, string>): Env["CORE_DB"] {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE auth_users (user_id TEXT PRIMARY KEY, display_name TEXT)");
+  for (const [userId, displayName] of Object.entries(names)) db.prepare("INSERT INTO auth_users (user_id, display_name) VALUES (?, ?)").run(userId, displayName);
+  return d1(db) as unknown as Env["CORE_DB"];
+}
+
 async function openFixture() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON;");
   for (const file of ["0001_observation_write_contract.sql", "0053_observation_public_area_label.sql", "0067_record_observation_foundation.sql", "0081_record_reading_items.sql", "0084_record_proposals.sql", "0116_record_reading_void_self_withdrawn.sql"]) {
     db.exec(migration(file));
   }
+  db.exec("CREATE TABLE IF NOT EXISTS zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0, updated_at TEXT)");
   db.exec("CREATE TABLE observation_reassessment_requests (request_id TEXT PRIMARY KEY, request_state TEXT, source_payload_json TEXT)");
   db.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, public_area_label) VALUES (?, 'draft-1', ?, '2026-11-20T00:00:00Z', 'cell:35.00,139.00', 'public', '東川の河川敷')").run(RECORD, OWNER);
   db.prepare("INSERT INTO record_observation_policies (record_runtime, record_id, owner_user_id, visibility, accepts_identification_proposals) VALUES ('cloudflare_d1', ?, ?, 'public', 1)").run(RECORD, OWNER);
@@ -177,4 +185,38 @@ test("a guest sees the login invitation instead of the proposal form", async () 
   const html = renderRecordNamePageBody({ prefix: "/ja", data });
   assert.match(html, /ログインして名前を提案する/);
   assert.doesNotMatch(html, /<form class="np-form"/);
+});
+
+async function proposeAndReadActorLabel(f: Awaited<ReturnType<typeof openFixture>>, coreDb: Env["CORE_DB"]) {
+  const target = f.db.prepare("SELECT item_id, observation_id FROM record_reading_items WHERE kind = 'organism' AND status = 'active'").get() as { item_id: string; observation_id: string };
+  const proposed = await submitReadingProposal(f.deps, { recordId: RECORD, actor: { userId: "user-2" }, body: { requestId: rid(), op: "propose", observationId: target.observation_id, name: "アオサギ" } });
+  assert.equal(proposed.status, 200);
+  const data = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreDb, RECORD, session("user-9"));
+  assert.ok(data);
+  const revision = data.items[0]!.revisions.find((entry) => entry.action === "propose");
+  assert.ok(revision);
+  return { revision, html: renderRecordNamePageBody({ prefix: "/ja", data }) };
+}
+
+test("the name page shows a public actor's field name in the history", async () => {
+  const f = await openFixture();
+  f.db.prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('user-2', 1)").run();
+  const { revision, html } = await proposeAndReadActorLabel(f, coreWithNames({ "user-2": "公開ユーザー" }));
+  assert.equal(revision.actorLabel, "公開ユーザー");
+  assert.match(html, /公開ユーザー/);
+});
+
+test("the name page hides the field name of an actor whose profile is private", async () => {
+  const f = await openFixture();
+  f.db.prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('user-2', 0)").run();
+  const { revision, html } = await proposeAndReadActorLabel(f, coreWithNames({ "user-2": "非公開ユーザー" }));
+  assert.equal(revision.actorLabel, "利用者");
+  assert.doesNotMatch(html, /非公開ユーザー/);
+});
+
+test("the name page hides the field name of an actor with no visibility row", async () => {
+  const f = await openFixture();
+  const { revision, html } = await proposeAndReadActorLabel(f, coreWithNames({ "user-2": "未設定ユーザー" }));
+  assert.equal(revision.actorLabel, "利用者");
+  assert.doesNotMatch(html, /未設定ユーザー/);
 });
