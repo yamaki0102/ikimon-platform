@@ -191,6 +191,67 @@ const normalizeReadmodelTaxonLabel = (value: string | null | undefined): string 
   return !trimmed || trimmed === NEUTRAL_TAXON_FALLBACK_JA ? null : trimmed;
 };
 
+const SCENE_FIELD_MAPPINGS: Array<[string, Record<string, string>]> = [
+  ["place_type", { water_edge: "water", wetland: "wetland", coast: "coast", woodland: "trees_shrubs", urban: "urban", grassland_urban_edge: "low_grass" }],
+  ["contact_surface", { water: "water", soil_gravel_litter: "soil", soil: "soil", plant: "plant", rock: "rock", artificial: "artificial" }],
+  ["surrounding_cover", { water: "water", low_grass: "low_grass", trees_shrubs: "trees_shrubs", bare_ground: "bare_ground", built_surface: "built_surface" }],
+];
+const SCENE_NOUN_LABELS_JA: Record<string, string> = {
+  water: "水面",
+  low_grass: "草むら",
+  trees_shrubs: "樹木・低木",
+  bare_ground: "地面",
+  built_surface: "舗装・構造物",
+  soil: "土",
+  plant: "植物",
+  rock: "岩・石",
+  artificial: "人工物",
+  urban: "建物",
+  coast: "海岸",
+  wetland: "湿地",
+};
+const GENERIC_SCENE_NOUN = /不明|未決定|記録|候補|可能性|自然|生きもの|対象|AI/u;
+
+async function latestEnvironment(query: BandQuery, occurrenceId: string): Promise<Record<string, unknown> | null> {
+  try {
+    const rows = await query("SELECT structured_json FROM observation_environment_records WHERE occurrence_id = ? ORDER BY created_at DESC LIMIT 1", [occurrenceId]);
+    const raw = rows[0]?.structured_json;
+    if (typeof raw !== "string") return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function derivedSceneNouns(environment: Record<string, unknown> | null): string[] {
+  if (!environment) return [];
+  const keys = SCENE_FIELD_MAPPINGS.flatMap(([field, values]) => {
+    if (environment[`${field}_source`] !== "derived") return [];
+    const key = values[String(environment[field] ?? "")];
+    return key ? [key] : [];
+  });
+  return [...new Set(keys)].map((key) => SCENE_NOUN_LABELS_JA[key] ?? "").filter((name) => name.length >= 1 && name.length <= 9 && !GENERIC_SCENE_NOUN.test(name));
+}
+
+function sceneNamePart(nouns: string[]): string | null {
+  const first = nouns[0];
+  if (!first) return null;
+  const second = nouns[1];
+  return second && first.length + 1 + second.length <= 9 ? `${first}と${second}` : first;
+}
+
+function dateNamePart(observedAt: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(observedAt);
+  if (!match) return null;
+  return `${Number(match[2])}月${Number(match[3])}日`;
+}
+
+async function sceneFallbackDisplayName(query: BandQuery, recordId: string, observedAt: string): Promise<string | null> {
+  const environment = await latestEnvironment(query, recordId);
+  return sceneNamePart(derivedSceneNouns(environment)) ?? dateNamePart(observedAt);
+}
+
 export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Promise<PlaceSeasonList | null> {
   const resolved = await resolvePlaceSeason(deps, recordId);
   if (!resolved) return null;
@@ -209,28 +270,32 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
       : Promise.resolve(null),
     deps.recordTitles ? deps.recordTitles(ids) : Promise.resolve(null),
   ]);
+  const items: PlaceSeasonList["items"] = [];
+  for (const { row, readmodelTaxonLabel } of labeledRows) {
+    const name = nameMap?.get(row.observation_id) ?? resolveUnifiedTaxonName({ readmodelTaxonLabel });
+    const titles = titleMap?.get(row.observation_id);
+    const customTitle = typeof titles?.customTitle === "string" ? titles.customTitle.trim() : "";
+    const signboardTitle = typeof titles?.signboardTitle === "string" ? titles.signboardTitle.trim() : "";
+    const resolvedName = customTitle
+      ? customTitle
+      : name.effectiveTaxonLabel !== null
+        ? name.effectiveTaxonLabel
+        : signboardTitle || name.displayName;
+    const needsSceneFallback = !customTitle && name.effectiveTaxonLabel === null && !signboardTitle && resolvedName === NEUTRAL_TAXON_FALLBACK_JA;
+    items.push({
+      visitId: row.observation_id,
+      observedAt: row.observed_at.slice(0, 10),
+      displayName: needsSceneFallback ? (await sceneFallbackDisplayName(deps.query, row.observation_id, row.observed_at)) ?? resolvedName : resolvedName,
+      thumbnailUrl: photoMap?.get(row.observation_id) ?? null,
+      href: `/observations/${encodeURIComponent(row.observation_id)}`,
+    });
+  }
   return {
     count: sorted.length,
     anchorId: recordId,
     seasonLabel: resolved.seasonLabel,
     placeLabel: resolved.placeLabel,
-    items: labeledRows.map(({ row, readmodelTaxonLabel }) => {
-      const name = nameMap?.get(row.observation_id) ?? resolveUnifiedTaxonName({ readmodelTaxonLabel });
-      const titles = titleMap?.get(row.observation_id);
-      const customTitle = typeof titles?.customTitle === "string" ? titles.customTitle.trim() : "";
-      const signboardTitle = typeof titles?.signboardTitle === "string" ? titles.signboardTitle.trim() : "";
-      return {
-        visitId: row.observation_id,
-        observedAt: row.observed_at.slice(0, 10),
-        displayName: customTitle
-          ? customTitle
-          : name.effectiveTaxonLabel !== null
-            ? name.effectiveTaxonLabel
-            : signboardTitle || name.displayName,
-        thumbnailUrl: photoMap?.get(row.observation_id) ?? null,
-        href: `/observations/${encodeURIComponent(row.observation_id)}`,
-      };
-    }),
+    items,
   };
 }
 
