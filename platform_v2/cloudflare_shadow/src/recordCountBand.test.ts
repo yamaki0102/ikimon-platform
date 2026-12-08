@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { handleRecordCountBandRoute, readPlaceSeasonList, renderPlaceSeasonListHtml, seasonOf, type BandDeps, type BandPublicRow } from "./recordCountBand.js";
+import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver.js";
 
 const migration = (name: string) => readFileSync(path.join(process.cwd(), "migrations", "observations", name), "utf8");
 const NOW = Date.parse("2026-11-25T12:00:00+09:00");
@@ -205,6 +206,12 @@ function seedUnnamed(db: DatabaseSync) {
   put(db, { id: "n3", owner: "u-c", at: autumn(3), taxonLabel: null });
 }
 
+function seedFallbackLabeled(db: DatabaseSync) {
+  put(db, { id: "f1", owner: "u-a", at: autumn(1), taxonLabel: NEUTRAL_TAXON_FALLBACK_JA });
+  put(db, { id: "f2", owner: "u-b", at: autumn(2), taxonLabel: NEUTRAL_TAXON_FALLBACK_JA });
+  put(db, { id: "f3", owner: "u-c", at: autumn(3), taxonLabel: NEUTRAL_TAXON_FALLBACK_JA });
+}
+
 test("place-season list shows the batchNames resolved name when the row has no taxon label", async () => {
   const db = openDb();
   seedUnnamed(db);
@@ -245,6 +252,55 @@ test("place-season list falls back to the neutral name when batchNames resolves 
   };
   const list = await readPlaceSeasonList(deps, "n3");
   assert.equal(list?.items.find((entry) => entry.visitId === "n3")?.displayName, "自然の記録");
+});
+
+test("place-season list treats the neutral fallback taxon label as unnamed and shows the batchNames ai candidate", async () => {
+  const db = openDb();
+  seedFallbackLabeled(db);
+  const calls: Array<Array<{ observationId: string; readmodelTaxonLabel?: string | null }>> = [];
+  const deps: BandDeps = {
+    ...depsOf(db),
+    batchNames: async (items) => {
+      calls.push(items);
+      return new Map(
+        items.map((item) => {
+          const confirmed = item.readmodelTaxonLabel ?? null;
+          return [
+            item.observationId,
+            item.observationId === "f1" ? { effectiveTaxonLabel: confirmed, displayName: confirmed ?? "アオサギ（AI候補）" } : { effectiveTaxonLabel: confirmed, displayName: confirmed ?? NEUTRAL_TAXON_FALLBACK_JA },
+          ] as const;
+        }),
+      );
+    },
+  };
+  const list = await readPlaceSeasonList(deps, "f1");
+  assert.deepEqual(calls[0]?.find((item) => item.observationId === "f1"), { observationId: "f1", readmodelTaxonLabel: null });
+  assert.equal(list?.items.find((entry) => entry.visitId === "f1")?.displayName, "アオサギ（AI候補）");
+});
+
+test("place-season list treats the neutral fallback taxon label as unnamed and shows the signboard title", async () => {
+  const db = openDb();
+  seedFallbackLabeled(db);
+  const deps: BandDeps = {
+    ...depsOf(db),
+    batchNames: async (items) =>
+      new Map(
+        items.map((item) => {
+          const confirmed = item.readmodelTaxonLabel ?? null;
+          return [item.observationId, { effectiveTaxonLabel: confirmed, displayName: confirmed ?? NEUTRAL_TAXON_FALLBACK_JA }] as const;
+        }),
+      ),
+    recordTitles: async (ids) => new Map(ids.filter((id) => id === "f2").map((id) => [id, { customTitle: null, signboardTitle: "旧工房の案内板" }] as const)),
+  };
+  const list = await readPlaceSeasonList(deps, "f2");
+  assert.equal(list?.items.find((entry) => entry.visitId === "f2")?.displayName, "旧工房の案内板");
+});
+
+test("place-season list without batchNames resolves the neutral fallback taxon label to the neutral name", async () => {
+  const db = openDb();
+  seedFallbackLabeled(db);
+  const list = await readPlaceSeasonList(depsOf(db), "f1");
+  assert.equal(list?.items.find((entry) => entry.visitId === "f1")?.displayName, NEUTRAL_TAXON_FALLBACK_JA);
 });
 
 test("place-season list carries the photo URL when available and null when the photo is not public", async () => {
