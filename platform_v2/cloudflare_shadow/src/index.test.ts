@@ -25622,6 +25622,302 @@ test("no-row derived media public default is scoped to the five historical pre-l
   }
 });
 
+function seedReplacementMediaFixture(obs: FakeD1, input: { recordId: string; ownerId: string; assetId: string; draftId: string }): void {
+  obs.observations.set(input.recordId, {
+    observation_id: input.recordId,
+    draft_id: input.draftId,
+    owner_user_id: input.ownerId,
+    observed_at: "2026-12-01T00:00:00.000Z",
+    partition_month: "2026-12",
+    taxon_label: null,
+    note: null,
+    exact_lat: null,
+    exact_lng: null,
+    location_accuracy_m: null,
+    public_cell: "34.71,137.81",
+    visibility: "private",
+    emergency_hidden: 0,
+    processing_state: "complete"
+  });
+  obs.assets.set(input.assetId, {
+    asset_id: input.assetId,
+    draft_id: input.draftId,
+    observation_id: input.recordId,
+    owner_user_id: input.ownerId,
+    object_key: `original/v1-compat/${input.recordId}/${input.assetId}.jpg`,
+    partition_month: "2026-12",
+    sha256: "existing-sha",
+    mime: "image/jpeg",
+    bytes: 128,
+    processing_state: "uploaded",
+    public_derivative_key: null,
+    public_derivative_sha256: null,
+    public_derivative_verified_at: null,
+    public_derivative_metadata_json: null,
+    exif_scrub_state: "not_started",
+    public_ready_at: null
+  });
+}
+
+function seedReplacementMediaSession(core: FakeD1, rawToken: string, userId: string): void {
+  const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+  core.authSessions.set(tokenHash, {
+    token_hash: tokenHash,
+    user_id: userId,
+    display_name: "Replacement Owner",
+    role_name: "Observer",
+    rank_label: null,
+    banned: 0,
+    expires_at: "2099-01-01T00:00:00.000Z",
+    last_used_at: null
+  });
+}
+
+function createReplacementMediaObsDb(obs: FakeD1, legacyShape: boolean) {
+  const mediaOrder: Array<{ recordId: string; assetId: string; position: D1Value }> = [];
+  let fallbackLookups = 0;
+  let mediaLinkInserts = 0;
+  const targetFor = (assetId: D1Value, recordId: D1Value, ownerUserId: D1Value) => {
+    const asset = obs.assets.get(String(assetId));
+    if (!asset || asset.observation_id !== String(recordId) || asset.owner_user_id !== String(ownerUserId)) return null;
+    if (asset.mime.indexOf("image/") !== 0) return null;
+    if (!obs.observations.has(String(recordId))) return null;
+    return {
+      asset_id: asset.asset_id,
+      object_key: asset.object_key,
+      sha256: asset.sha256,
+      mime: asset.mime,
+      draft_id: asset.draft_id,
+      partition_month: asset.partition_month,
+      link_id: asset.asset_id,
+      observation_id: String(recordId),
+      role: "primary_evidence",
+      locator_kind: "full",
+      locator_json: "{}"
+    };
+  };
+  const db = {
+    prepare(sql: string) {
+      const normalized = normalize(sql);
+      if (normalized.includes("JOIN record_observation_media rom")) {
+        return {
+          bind(assetId: D1Value, recordId: D1Value, ownerUserId: D1Value) {
+            return {
+              async first() {
+                if (legacyShape) return null;
+                const target = targetFor(assetId, recordId, ownerUserId);
+                return target ? { ...target, link_id: "link-existing-1" } : null;
+              }
+            };
+          }
+        };
+      }
+      if (normalized.includes("FROM asset_ledger a JOIN observations o")) {
+        return {
+          bind(assetId: D1Value, recordId: D1Value, ownerUserId: D1Value) {
+            return {
+              async first() {
+                fallbackLookups += 1;
+                if (!legacyShape) return null;
+                return targetFor(assetId, recordId, ownerUserId);
+              }
+            };
+          }
+        };
+      }
+      if (normalized.indexOf("SELECT position FROM record_media_order") === 0) {
+        return {
+          bind() {
+            return { async first() { return null; } };
+          }
+        };
+      }
+      if (normalized.indexOf("UPDATE record_observation_media SET active = 0") === 0) {
+        return {
+          bind() {
+            return { async run() { return { meta: { changes: 0 } }; } };
+          }
+        };
+      }
+      if (normalized.indexOf("INSERT INTO record_observation_media") === 0) {
+        return {
+          bind() {
+            return {
+              async run() {
+                mediaLinkInserts += 1;
+                return { meta: { changes: 1 } };
+              }
+            };
+          }
+        };
+      }
+      if (normalized.indexOf("DELETE FROM record_media_order") === 0) {
+        return {
+          bind() {
+            return { async run() { return { meta: { changes: 0 } }; } };
+          }
+        };
+      }
+      if (normalized.indexOf("INSERT INTO record_media_order") === 0) {
+        return {
+          bind(recordId: D1Value, assetId: D1Value, position: D1Value) {
+            return {
+              async run() {
+                mediaOrder.push({ recordId: String(recordId), assetId: String(assetId), position: position ?? null });
+                return { meta: { changes: 1 } };
+              }
+            };
+          }
+        };
+      }
+      if (normalized.indexOf("UPDATE record_reading_items") === 0) {
+        return {
+          bind() {
+            return { async run() { return { meta: { changes: 0 } }; } };
+          }
+        };
+      }
+      if (normalized.indexOf("UPDATE asset_ledger SET processing_state = 'replaced'") === 0) {
+        return {
+          bind(assetId: D1Value) {
+            return {
+              async run() {
+                const asset = obs.assets.get(String(assetId));
+                if (asset) asset.processing_state = "replaced";
+                return { meta: { changes: asset ? 1 : 0 } };
+              }
+            };
+          }
+        };
+      }
+      return obs.prepare(sql);
+    },
+    async batch(statements: Array<{ run(): Promise<unknown> }>) {
+      const results: unknown[] = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    }
+  };
+  return { db, mediaOrder, fallbackLookups: () => fallbackLookups, mediaLinkInserts: () => mediaLinkInserts };
+}
+
+test("replace_media replaces a legacy-import asset without a runtime media link", async () => {
+  const { env, core, obs } = createEnv();
+  const recordId = "replace-legacy-record";
+  const ownerId = "replace-legacy-owner";
+  const existingMediaId = "asset-legacy-target";
+  const rawToken = "replace-legacy-token";
+  seedReplacementMediaFixture(obs, { recordId, ownerId, assetId: existingMediaId, draftId: "draft-replace-legacy" });
+  seedReplacementMediaSession(core, rawToken, ownerId);
+  const replacement = createReplacementMediaObsDb(obs, true);
+  const testEnv = {
+    ...env,
+    OBS_DB: replacement.db as unknown as typeof env.OBS_DB,
+    ENVIRONMENT: "production",
+    OBSERVATION_DUAL_WRITE_MODE: "on",
+    OBSERVATION_READ_CUTOVER_MODE: "on"
+  };
+  const form = new FormData();
+  form.set("action", "replace_media");
+  form.set("media_id", existingMediaId);
+  form.set("operation_id", "replace-legacy-op");
+  form.set("photo", new File([Buffer.from(tinyPngBase64(), "base64")], "replacement.png", { type: "image/png" }));
+  const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/records/${recordId}/observation-actions`, {
+    method: "POST",
+    headers: {
+      origin: "https://ikimon.life",
+      cookie: `ikimon_v2_session=${rawToken}`
+    },
+    body: form
+  }), testEnv);
+  assert.equal(response.status, 303);
+  assert.equal(replacement.fallbackLookups(), 1);
+  assert.equal(replacement.mediaLinkInserts(), 0);
+  assert.equal(obs.assets.get(existingMediaId)?.processing_state, "replaced");
+  const replacementAssets = [...obs.assets.values()].filter((asset) => asset.asset_id !== existingMediaId);
+  assert.equal(replacementAssets.length, 1);
+  assert.equal(replacementAssets[0]!.observation_id, recordId);
+  assert.equal(replacementAssets[0]!.owner_user_id, ownerId);
+  assert.equal(replacement.mediaOrder.length, 1);
+  assert.equal(replacement.mediaOrder[0]!.assetId, replacementAssets[0]!.asset_id);
+});
+
+test("replace_media rejects a non-owner for a legacy-import asset", async () => {
+  const { env, core, obs } = createEnv();
+  const recordId = "replace-legacy-owner-check-record";
+  const ownerId = "replace-legacy-owner-check-owner";
+  const otherUserId = "replace-legacy-owner-check-other";
+  const existingMediaId = "asset-legacy-owner-check-target";
+  const rawToken = "replace-legacy-owner-check-token";
+  seedReplacementMediaFixture(obs, { recordId, ownerId, assetId: existingMediaId, draftId: "draft-replace-legacy-owner-check" });
+  seedReplacementMediaSession(core, rawToken, otherUserId);
+  const replacement = createReplacementMediaObsDb(obs, true);
+  const testEnv = {
+    ...env,
+    OBS_DB: replacement.db as unknown as typeof env.OBS_DB,
+    ENVIRONMENT: "production",
+    OBSERVATION_DUAL_WRITE_MODE: "on",
+    OBSERVATION_READ_CUTOVER_MODE: "on"
+  };
+  const form = new FormData();
+  form.set("action", "replace_media");
+  form.set("media_id", existingMediaId);
+  form.set("operation_id", "replace-legacy-owner-check-op");
+  form.set("photo", new File([Buffer.from(tinyPngBase64(), "base64")], "replacement.png", { type: "image/png" }));
+  const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/records/${recordId}/observation-actions`, {
+    method: "POST",
+    headers: {
+      origin: "https://ikimon.life",
+      cookie: `ikimon_v2_session=${rawToken}`
+    },
+    body: form
+  }), testEnv);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { ok: false, error: "owner_required" });
+  assert.equal(replacement.fallbackLookups(), 0);
+  assert.equal(obs.assets.size, 1);
+  assert.equal(obs.assets.get(existingMediaId)?.processing_state, "uploaded");
+});
+
+test("replace_media keeps the strict runtime-link path and inserts the media link", async () => {
+  const { env, core, obs } = createEnv();
+  const recordId = "replace-strict-record";
+  const ownerId = "replace-strict-owner";
+  const existingMediaId = "asset-strict-target";
+  const rawToken = "replace-strict-token";
+  seedReplacementMediaFixture(obs, { recordId, ownerId, assetId: existingMediaId, draftId: "draft-replace-strict" });
+  seedReplacementMediaSession(core, rawToken, ownerId);
+  const replacement = createReplacementMediaObsDb(obs, false);
+  const testEnv = {
+    ...env,
+    OBS_DB: replacement.db as unknown as typeof env.OBS_DB,
+    ENVIRONMENT: "production",
+    OBSERVATION_DUAL_WRITE_MODE: "on",
+    OBSERVATION_READ_CUTOVER_MODE: "on"
+  };
+  const form = new FormData();
+  form.set("action", "replace_media");
+  form.set("media_id", existingMediaId);
+  form.set("operation_id", "replace-strict-op");
+  form.set("photo", new File([Buffer.from(tinyPngBase64(), "base64")], "replacement.png", { type: "image/png" }));
+  const response = await worker.fetch(new Request(`https://ikimon.life/api/v1/records/${recordId}/observation-actions`, {
+    method: "POST",
+    headers: {
+      origin: "https://ikimon.life",
+      cookie: `ikimon_v2_session=${rawToken}`
+    },
+    body: form
+  }), testEnv);
+  assert.equal(response.status, 303);
+  assert.equal(replacement.fallbackLookups(), 0);
+  assert.equal(replacement.mediaLinkInserts(), 1);
+  assert.equal(obs.assets.get(existingMediaId)?.processing_state, "replaced");
+  const replacementAssets = [...obs.assets.values()].filter((asset) => asset.asset_id !== existingMediaId);
+  assert.equal(replacementAssets.length, 1);
+  assert.equal(replacement.mediaOrder.length, 1);
+  assert.equal(replacement.mediaOrder[0]!.assetId, replacementAssets[0]!.asset_id);
+});
+
 test("replacement media discard deletes bucket objects first and preserves asset_ledger row on bucket delete failure", async () => {
   const runCase = async (failDelete: boolean) => {
     const { env, core, obs } = createEnv();

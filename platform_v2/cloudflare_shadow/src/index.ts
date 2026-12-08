@@ -28862,6 +28862,7 @@ type RecordMediaReplacementTarget = UploadedAssetRow & {
   role: string;
   locator_kind: string;
   locator_json: string;
+  legacyLink?: boolean;
 };
 
 async function discardReplacementMediaAsset(env: Env, input: { assetId: string; objectKey: string; derivedKey: string }): Promise<void> {
@@ -28895,7 +28896,7 @@ async function replaceRecordObservationMedia(input: {
   env: Env;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const { env, recordId, ownerUserId, mediaId, photo, operationId } = input;
-  const target = await env.OBS_DB.prepare(
+  let target = await env.OBS_DB.prepare(
     `SELECT a.asset_id, a.object_key, a.sha256, a.mime, a.draft_id, o.partition_month,
             rom.link_id, rom.observation_id, rom.role, rom.locator_kind, rom.locator_json
        FROM asset_ledger a
@@ -28906,6 +28907,39 @@ async function replaceRecordObservationMedia(input: {
         AND a.mime LIKE 'image/%' AND ro.record_runtime = 'cloudflare_d1' AND ro.record_id = ?
       ORDER BY rom.created_at, rom.link_id LIMIT 1`
   ).bind(mediaId, recordId, ownerUserId, recordId).first<RecordMediaReplacementTarget>();
+  if (!target) {
+    const legacy = await env.OBS_DB.prepare(
+      `SELECT a.asset_id, a.object_key, a.sha256, a.mime, a.draft_id, a.partition_month
+         FROM asset_ledger a
+         JOIN observations o ON o.observation_id = a.observation_id
+        WHERE a.asset_id = ? AND a.observation_id = ? AND a.owner_user_id = ?
+          AND a.mime LIKE 'image/%'
+        LIMIT 1`
+    ).bind(mediaId, recordId, ownerUserId).first<{
+      asset_id: string;
+      object_key: string;
+      sha256: string | null;
+      mime: string;
+      draft_id: string;
+      partition_month: string | null;
+    }>();
+    if (legacy) {
+      target = {
+        asset_id: legacy.asset_id,
+        object_key: legacy.object_key,
+        sha256: legacy.sha256,
+        mime: legacy.mime,
+        draft_id: legacy.draft_id,
+        partition_month: legacy.partition_month,
+        link_id: legacy.asset_id,
+        observation_id: recordId,
+        role: "primary_evidence",
+        locator_kind: "full",
+        locator_json: "{}",
+        legacyLink: true
+      };
+    }
+  }
   if (!target) return { ok: false, status: 400, error: "media_replacement_target_invalid" };
   const sourceBytes = new Uint8Array(await photo.arrayBuffer());
   const mime = (photo.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
@@ -28942,33 +28976,40 @@ async function replaceRecordObservationMedia(input: {
   ).bind(recordId, target.asset_id).first<{ position: number }>();
   const linkId = crypto.randomUUID();
   const provenance = JSON.stringify({ source: "record_media_replacement", operationId, replacedAssetId: target.asset_id });
-  try {
-    await env.OBS_DB.batch([
-      env.OBS_DB.prepare(
-        `UPDATE record_observation_media SET active = 0, updated_at = CURRENT_TIMESTAMP
-          WHERE media_id = ? AND active = 1
-            AND observation_id IN (SELECT observation_id FROM record_observations WHERE record_runtime = 'cloudflare_d1' AND record_id = ?)`
-      ).bind(target.asset_id, recordId),
+  const linkStatements = [
+    env.OBS_DB.prepare(
+      `UPDATE record_observation_media SET active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE media_id = ? AND active = 1
+          AND observation_id IN (SELECT observation_id FROM record_observations WHERE record_runtime = 'cloudflare_d1' AND record_id = ?)`
+    ).bind(target.asset_id, recordId)
+  ];
+  if (!target.legacyLink) {
+    linkStatements.push(
       env.OBS_DB.prepare(
         `INSERT INTO record_observation_media (
            link_id, observation_id, media_source_runtime, media_id, role,
            locator_kind, locator_json, origin, active, source_key,
            provenance_json, created_at, updated_at
          ) VALUES (?, ?, 'cloudflare_d1', ?, ?, ?, ?, 'owner', 1, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-      ).bind(linkId, target.observation_id, assetId, target.role, target.locator_kind, target.locator_json, `owner_replacement:${target.link_id}`, provenance),
-      env.OBS_DB.prepare(
-        "DELETE FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND asset_id = ?"
-      ).bind(recordId, target.asset_id),
-      env.OBS_DB.prepare(
-        `INSERT INTO record_media_order (record_runtime, record_id, asset_id, position)
+      ).bind(linkId, target.observation_id, assetId, target.role, target.locator_kind, target.locator_json, `owner_replacement:${target.link_id}`, provenance)
+    );
+  }
+  linkStatements.push(
+    env.OBS_DB.prepare(
+      "DELETE FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND asset_id = ?"
+    ).bind(recordId, target.asset_id),
+    env.OBS_DB.prepare(
+      `INSERT INTO record_media_order (record_runtime, record_id, asset_id, position)
          VALUES ('cloudflare_d1', ?, ?, COALESCE(?, (SELECT COALESCE(MAX(position), -1) + 1 FROM record_media_order WHERE record_runtime = 'cloudflare_d1' AND record_id = ?)))`
-      ).bind(recordId, assetId, typeof order?.position === "number" ? order.position : null, recordId),
-      env.OBS_DB.prepare(
-        `UPDATE record_reading_items SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
-          WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND anchor_asset_id = ? AND status = 'active'`
-      ).bind(recordId, target.asset_id),
-      env.OBS_DB.prepare("UPDATE asset_ledger SET processing_state = 'replaced' WHERE asset_id = ?").bind(target.asset_id)
-    ]);
+    ).bind(recordId, assetId, typeof order?.position === "number" ? order.position : null, recordId),
+    env.OBS_DB.prepare(
+      `UPDATE record_reading_items SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
+        WHERE record_runtime = 'cloudflare_d1' AND record_id = ? AND anchor_asset_id = ? AND status = 'active'`
+    ).bind(recordId, target.asset_id),
+    env.OBS_DB.prepare("UPDATE asset_ledger SET processing_state = 'replaced' WHERE asset_id = ?").bind(target.asset_id)
+  );
+  try {
+    await env.OBS_DB.batch(linkStatements);
   } catch (error) {
     console.error("[record-media-replace] link swap failed", error);
     await discardReplacementMediaAsset(env, { assetId, objectKey, derivedKey });
