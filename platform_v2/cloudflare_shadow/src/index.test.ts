@@ -15849,6 +15849,30 @@ async function postFacePrivacyCompletion(
   }), env);
 }
 
+async function runWithFacePrivacyLogs(run: () => Promise<Response>): Promise<{ response: Response; logs: string[] }> {
+  const originalError = console.error;
+  const logs: string[] = [];
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  };
+  try {
+    return { response: await run(), logs };
+  } finally {
+    console.error = originalError;
+  }
+}
+
+function facePrivacyRejections(logs: string[]): Array<Record<string, unknown>> {
+  return logs.flatMap((line) => {
+    try {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      return parsed.message === "record_face_privacy_rejected" ? [parsed] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 test("complete_face_privacy updates a pending asset and refreshes the public readmodel", async () => {
   const { env: baseEnv, obs } = createEnv();
   const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
@@ -15860,12 +15884,13 @@ test("complete_face_privacy updates a pending asset and refreshes the public rea
   obs.readmodel.delete(recordId);
   const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-1");
 
-  const response = await postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "no_faces" }], "face-privacy-op-1");
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "no_faces" }], "face-privacy-op-1"));
   const body = await response.json() as { ok: boolean; updated: number; skipped: number };
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.updated, 1);
   assert.equal(body.skipped, 0);
+  assert.equal(facePrivacyRejections(logs).length, 0);
   const metadata = JSON.parse(obs.assets.get(assetId)?.public_derivative_metadata_json ?? "{}") as Record<string, unknown>;
   assert.equal(metadata.facePrivacy, "no_faces");
   assert.equal(metadata.contentType, "image/webp");
@@ -15902,10 +15927,13 @@ test("complete_face_privacy rejects a pending or non-terminal status without cha
   const before = obs.assets.get(assetId)?.public_derivative_metadata_json;
   const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-3");
 
-  const response = await postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "pending" }], "face-privacy-op-3");
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "pending" }], "face-privacy-op-3"));
   const body = await response.json() as { ok: boolean; error: string };
   assert.equal(response.status, 400);
   assert.equal(body.error, "face_privacy_result_invalid");
+  const rejections = facePrivacyRejections(logs);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]?.reason, "face_result_entry_invalid");
   assert.equal(obs.assets.get(assetId)?.public_derivative_metadata_json, before);
 });
 
@@ -15922,11 +15950,14 @@ test("complete_face_privacy skips an asset belonging to a different record", asy
   const before = obs.assets.get(otherAssetId)?.public_derivative_metadata_json;
   const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-4");
 
-  const response = await postFacePrivacyCompletion(env, recordId, cookie, [{ assetId: otherAssetId, status: "no_faces" }], "face-privacy-op-4");
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId: otherAssetId, status: "no_faces" }], "face-privacy-op-4"));
   const body = await response.json() as { ok: boolean; updated: number; skipped: number };
   assert.equal(response.status, 200);
   assert.equal(body.updated, 0);
   assert.equal(body.skipped, 1);
+  const rejections = facePrivacyRejections(logs);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]?.reason, "asset_record_mismatch");
   assert.equal(obs.assets.get(otherAssetId)?.public_derivative_metadata_json, before);
 });
 
@@ -15941,11 +15972,15 @@ test("complete_face_privacy skips an asset whose status is already terminal", as
   const before = obs.assets.get(assetId)?.public_derivative_metadata_json;
   const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-5");
 
-  const response = await postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "redacted" }], "face-privacy-op-5");
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "redacted" }], "face-privacy-op-5"));
   const body = await response.json() as { ok: boolean; updated: number; skipped: number };
   assert.equal(response.status, 200);
   assert.equal(body.updated, 0);
   assert.equal(body.skipped, 1);
+  const rejections = facePrivacyRejections(logs);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]?.reason, "asset_not_pending");
+  assert.equal(rejections[0]?.status, "no_faces");
   assert.equal(obs.assets.get(assetId)?.public_derivative_metadata_json, before);
 });
 

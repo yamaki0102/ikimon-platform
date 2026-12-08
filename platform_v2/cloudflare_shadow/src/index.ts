@@ -29073,27 +29073,32 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
   if (action === "complete_face_privacy") {
     const callerIsAdmin = (session.roleName ?? "").trim().toLowerCase() === "admin";
     if (!owner && !callerIsAdmin) {
+      console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "not_owner_or_admin" }));
       return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
     }
     let rawResults: unknown;
     try {
       rawResults = JSON.parse(String(form.get("face_results") ?? ""));
     } catch {
+      console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "face_results_unparseable" }));
       return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
     }
     if (!Array.isArray(rawResults) || rawResults.length > 50) {
+      console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "face_results_shape_invalid" }));
       return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
     }
     const acceptedStatuses = new Set(["no_faces", "redacted", "unavailable"]);
     const faceResults: Array<{ assetId: string; status: string }> = [];
     for (const rawResult of rawResults) {
       if (!rawResult || typeof rawResult !== "object" || Array.isArray(rawResult)) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "face_result_entry_invalid", assetId: null, status: null }));
         return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
       }
       const entry = rawResult as Record<string, unknown>;
       const assetId = typeof entry.assetId === "string" ? entry.assetId : "";
       const status = typeof entry.status === "string" ? entry.status : "";
       if (!assetId || !acceptedStatuses.has(status)) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "face_result_entry_invalid", assetId: typeof entry.assetId === "string" ? entry.assetId : null, status: typeof entry.status === "string" ? entry.status : null }));
         return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
       }
       faceResults.push({ assetId, status });
@@ -29113,13 +29118,23 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
         processing_state: string;
         public_derivative_metadata_json: string | null;
       }>();
-      if (
-        !asset
-        || asset.observation_id !== recordId
-        || typeof asset.mime !== "string"
-        || asset.mime.indexOf("image/") !== 0
-        || asset.processing_state !== "uploaded"
-      ) {
+      if (!asset) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_not_found", assetId: result.assetId }));
+        skipped += 1;
+        continue;
+      }
+      if (asset.observation_id !== recordId) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_record_mismatch", assetId: result.assetId }));
+        skipped += 1;
+        continue;
+      }
+      if (typeof asset.mime !== "string" || asset.mime.indexOf("image/") !== 0) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_not_image", assetId: result.assetId }));
+        skipped += 1;
+        continue;
+      }
+      if (asset.processing_state !== "uploaded") {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_not_uploaded_state", assetId: result.assetId }));
         skipped += 1;
         continue;
       }
@@ -29130,13 +29145,25 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       } catch {
         metadata = null;
       }
-      if (!metadata || facePrivacyStatusFromMetadata(metadata) !== "pending") {
+      if (!metadata) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_metadata_unparseable", assetId: result.assetId }));
         skipped += 1;
         continue;
       }
-      await env.OBS_DB.prepare(
-        "UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = ?"
-      ).bind(JSON.stringify({ ...metadata, facePrivacy: result.status }), asset.asset_id).run();
+      const currentFacePrivacy = facePrivacyStatusFromMetadata(metadata);
+      if (currentFacePrivacy !== "pending") {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_not_pending", assetId: result.assetId, status: currentFacePrivacy }));
+        skipped += 1;
+        continue;
+      }
+      try {
+        await env.OBS_DB.prepare(
+          "UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = ?"
+        ).bind(JSON.stringify({ ...metadata, facePrivacy: result.status }), asset.asset_id).run();
+      } catch (error) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_update_failed", assetId: result.assetId, error: error instanceof Error ? error.message : String(error) }));
+        throw error;
+      }
       updated += 1;
     }
     await refreshPublicReadmodel(recordId, env).catch((error) => {
