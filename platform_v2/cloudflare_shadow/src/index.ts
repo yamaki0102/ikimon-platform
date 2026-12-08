@@ -28607,7 +28607,7 @@ function recordCountBandDeps(env: Env): BandDeps {
     nowMs: Date.now(),
     safeAreaLabel: normalizeSafePublicAreaLabelCandidate,
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
-    nameMeta: (ids) => queryPublicMapCardMeta(env, ids),
+    batchNames: (items) => resolveTaxonNamesForObservations(env.OBS_DB as never, items),
     recordTitles: async (ids) => {
       const rows = await Promise.all(
         ids.map(async (id) => {
