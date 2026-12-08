@@ -29065,6 +29065,80 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
     if (!replaced.ok) return json({ ok: false, error: replaced.error }, replaced.status, { "cache-control": "no-store" });
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
+  if (action === "complete_face_privacy") {
+    const callerIsAdmin = (session.roleName ?? "").trim().toLowerCase() === "admin";
+    if (!owner && !callerIsAdmin) {
+      return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
+    }
+    let rawResults: unknown;
+    try {
+      rawResults = JSON.parse(String(form.get("face_results") ?? ""));
+    } catch {
+      return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
+    }
+    if (!Array.isArray(rawResults) || rawResults.length > 50) {
+      return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
+    }
+    const acceptedStatuses = new Set(["no_faces", "redacted", "unavailable"]);
+    const faceResults: Array<{ assetId: string; status: string }> = [];
+    for (const rawResult of rawResults) {
+      if (!rawResult || typeof rawResult !== "object" || Array.isArray(rawResult)) {
+        return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
+      }
+      const entry = rawResult as Record<string, unknown>;
+      const assetId = typeof entry.assetId === "string" ? entry.assetId : "";
+      const status = typeof entry.status === "string" ? entry.status : "";
+      if (!assetId || !acceptedStatuses.has(status)) {
+        return json({ ok: false, error: "face_privacy_result_invalid" }, 400, { "cache-control": "no-store" });
+      }
+      faceResults.push({ assetId, status });
+    }
+    let updated = 0;
+    let skipped = 0;
+    for (const result of faceResults) {
+      const asset = await env.OBS_DB.prepare(
+        `SELECT asset_id, observation_id, mime, processing_state, public_derivative_metadata_json
+           FROM asset_ledger
+          WHERE asset_id = ?
+          LIMIT 1`
+      ).bind(result.assetId).first<{
+        asset_id: string;
+        observation_id: string | null;
+        mime: string;
+        processing_state: string;
+        public_derivative_metadata_json: string | null;
+      }>();
+      if (
+        !asset
+        || asset.observation_id !== recordId
+        || typeof asset.mime !== "string"
+        || asset.mime.indexOf("image/") !== 0
+        || asset.processing_state !== "uploaded"
+      ) {
+        skipped += 1;
+        continue;
+      }
+      let metadata: Record<string, unknown> | null = null;
+      try {
+        const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed as Record<string, unknown>;
+      } catch {
+        metadata = null;
+      }
+      if (!metadata || facePrivacyStatusFromMetadata(metadata) !== "pending") {
+        skipped += 1;
+        continue;
+      }
+      await env.OBS_DB.prepare(
+        "UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = ?"
+      ).bind(JSON.stringify({ ...metadata, facePrivacy: result.status }), asset.asset_id).run();
+      updated += 1;
+    }
+    await refreshPublicReadmodel(recordId, env).catch((error) => {
+      console.error("[record-face-privacy] readmodel refresh failed", error);
+    });
+    return json({ ok: true, updated, skipped }, 200, { "cache-control": "no-store" });
+  }
   if (action === "add") {
     if (!owner) return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
     const subjectType = String(form.get("subject_type") ?? "unknown_subject");
@@ -29251,7 +29325,7 @@ async function buildPublicObservationDetail(rawId: string, env: Env, metaOut?: {
     metaOut.recordClass = recordClassOut.value;
     metaOut.aiPersonPrimaryNames = detail.aiPersonPrimaryNames;
   }
-  const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ...publicDetail } = detail;
+  const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ownerFacePrivacyPending: _ownerFacePrivacyPending, ...publicDetail } = detail;
   return publicDetail;
 }
 
@@ -29265,7 +29339,7 @@ async function hasExplicitlyWithdrawnNativeObservation(observationId: string, en
   return row?.withdrawal_status != null && row.withdrawal_status !== "active";
 }
 
-async function buildObservationDetail(rawId: string, env: Env, ownerUserId: string | null, recordClassOut?: { value: string | null }) {
+export async function buildObservationDetail(rawId: string, env: Env, ownerUserId: string | null, recordClassOut?: { value: string | null }) {
   const visitId = detailIdToVisitId(rawId);
   const row = ownerUserId
     ? await env.OBS_DB.prepare(
@@ -29352,6 +29426,22 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     : publicMediaWithheld
       ? []
       : assets.results.filter((asset) => publicDerivedLedgerAssetIsPublic(asset));
+  const ownerFacePrivacyPending = Boolean(ownerUserId) && (await env.OBS_DB.prepare(
+    `SELECT public_derivative_metadata_json
+       FROM asset_ledger
+      WHERE observation_id = ?
+        AND processing_state = 'uploaded'
+        AND mime LIKE 'image/%'
+        AND public_derivative_metadata_json IS NOT NULL`
+  ).bind(visitId).all<{ public_derivative_metadata_json: string | null }>()).results.some((asset) => {
+    try {
+      const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
+      return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        && facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "pending";
+    } catch {
+      return false;
+    }
+  });
 
   const mediaRegions = !ownerUserId && publicMediaWithheld ? [] : await readPublicObservationMediaRegions(env, visitId);
   const regionsByAssetId = new Map<string, PublicDetailMediaRegion[]>();
@@ -29556,6 +29646,7 @@ async function buildObservationDetail(rawId: string, env: Env, ownerUserId: stri
     assetCount: photoAssets.length + videoAssets.length + audioAssets.length,
     sourceAssetCount: eligibleAssets.length,
     ownerPublicMediaWithheld: Boolean(ownerUserId) && publicMediaWithheld && eligibleAssets.length > 0,
+    ownerFacePrivacyPending,
     mediaDedup: {
       ruleVersion: photoDedupPlan.ruleVersion,
       sourcePhotoCount: sourcePhotoAssets.length,
