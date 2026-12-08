@@ -67,9 +67,19 @@ export async function loadRecordNamePageData(
 
   const fieldNames = async (userIds: string[]) => {
     if (userIds.length === 0) return new Map<string, string>();
+    let publicIds: string[] = [];
+    try {
+      publicIds = (await obsDb
+        .prepare(`SELECT user_id FROM zukan_profile_visibility WHERE user_id IN (${userIds.map(() => "?").join(", ")}) AND is_public = 1`)
+        .bind(...userIds)
+        .all<{ user_id: string }>()).results.map((r) => r.user_id);
+    } catch {
+      return new Map<string, string>();
+    }
+    if (publicIds.length === 0) return new Map<string, string>();
     const rows = (await coreDb
-      .prepare(`SELECT user_id, display_name FROM auth_users WHERE user_id IN (${userIds.map(() => "?").join(", ")})`)
-      .bind(...userIds)
+      .prepare(`SELECT user_id, display_name FROM auth_users WHERE user_id IN (${publicIds.map(() => "?").join(", ")})`)
+      .bind(...publicIds)
       .all<{ user_id: string; display_name: string }>()
       .catch(() => ({ results: [] as Array<{ user_id: string; display_name: string }> }))).results;
     return new Map(rows.map((r) => [r.user_id, r.display_name]));
