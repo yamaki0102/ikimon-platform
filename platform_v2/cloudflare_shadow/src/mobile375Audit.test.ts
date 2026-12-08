@@ -63,7 +63,7 @@ test("mobile 375px audit: ZUKAN UI renderers prevent purple :visited links and 3
   const templateKey = Object.values(EVENT_TEMPLATE_PREVIEW_ROUTES)[0]!;
   const templateRes = handleEventTemplatePreviewPage(new Request(`https://ikimon.life${templateKey}`), templateKey);
   assert.ok(templateRes);
-  assert.match(await templateRes.text(), /a,a:visited\{color:#0055ad/);
+  assert.match(await templateRes.text(), /a,a:visited\{color:#143f2e/);
 
   const personHtml = renderPersonPublication(PERSON_PUBLICATIONS[0]!, true);
   assert.match(personHtml, /\.person-page a,\.person-page a:visited\{color:inherit/);
