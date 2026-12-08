@@ -18,7 +18,7 @@ import {
 import { renderSiteDocument } from "../../src/ui/siteShell";
 import { RYUYO_FIELD_ID } from "./areaEncyclopediaNative";
 import { safeRedirectPath } from "./core/shared";
-import { exchangeOAuthCode, renderRecordsProductSection, withPublicPlacesInSitemap, worker } from "./index";
+import { exchangeOAuthCode, renderRecordsProductSection, runScheduledPublicReadmodelReconcile, withPublicPlacesInSitemap, worker } from "./index";
 import publicPresentationEntry from "./publicPresentationEntry";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 
@@ -6867,6 +6867,14 @@ class FakeStatement {
     const normalized = normalize(this.query);
     const v = this.values;
 
+    if (normalized.startsWith("SELECT observation_id FROM observations WHERE visibility = 'public' AND emergency_hidden = 0 AND NOT EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = observations.observation_id)")) {
+      const rows = [...this.db.observations.values()]
+        .filter((row) => row.visibility === "public" && Number(row.emergency_hidden) === 0 && !this.db.readmodel.has(row.observation_id))
+        .sort((left, right) => left.observed_at.localeCompare(right.observed_at))
+        .slice(0, 25)
+        .map((row) => ({ observation_id: row.observation_id }));
+      return { results: rows as T[] };
+    }
     if (normalized.includes("FROM place_local_experts WHERE user_id = ?1")) {
       return { results: [] as T[] };
     }
@@ -12180,6 +12188,113 @@ test("v1 observation public stream blocks site precision even for public civic a
   assert.equal(obs.readmodel.has("public-site-precision-safety-contract"), false);
   assert.equal(obs.observations.get("public-site-precision-safety-contract")?.public_area_label, null);
   assert.equal(obs.publicMapSnapshotRecords.some((row) => row.visit_id === "public-site-precision-safety-contract"), false);
+});
+
+test("scheduled public readmodel reconcile restores a public observation missing from the readmodel", async () => {
+  const { env, obs, queue } = createEnv();
+  const observationId = "reconcile-legacy-public";
+  const upsertResponse = await post("/api/v1/observations/upsert", env, {
+    observationId,
+    userId: "reconcile-legacy-user",
+    observedAt: "2026-11-21T01:00:00.000Z",
+    latitude: 34.71234,
+    longitude: 137.81234,
+    visibility: "public",
+    municipality: "浜松市中央区",
+    prefecture: "静岡県",
+    taxon: { vernacularName: "復元テスト", rank: "species" }
+  });
+  assert.equal(upsertResponse.ok, true);
+  await post(`/api/v1/observations/${observationId}/photos/upload`, env, {
+    filename: "reconcile-legacy.png",
+    mimeType: "image/png",
+    base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK8QAAAAASUVORK5CYII="
+  });
+  await worker.queue({ messages: queue.messages.map((body) => ({ body: body as any })) }, env);
+  obs.readmodel.delete(observationId);
+  assert.equal(obs.readmodel.has(observationId), false);
+
+  const processed = await runScheduledPublicReadmodelReconcile(env);
+
+  assert.equal(processed, 1);
+  assert.equal(obs.readmodel.has(observationId), true);
+});
+
+test("scheduled public readmodel reconcile skips private and emergency-hidden observations", async () => {
+  const { env, obs } = createEnv();
+  const privateId = "reconcile-private-skip";
+  const hiddenId = "reconcile-hidden-skip";
+  await post("/api/v1/observations/upsert", env, {
+    observationId: privateId,
+    userId: "reconcile-private-user",
+    observedAt: "2026-11-21T02:00:00.000Z",
+    latitude: 34.71234,
+    longitude: 137.81234,
+    visibility: "private",
+    taxon: { vernacularName: "非公開テスト", rank: "species" }
+  });
+  await post("/api/v1/observations/upsert", env, {
+    observationId: hiddenId,
+    userId: "reconcile-hidden-user",
+    observedAt: "2026-11-21T03:00:00.000Z",
+    latitude: 34.71234,
+    longitude: 137.81234,
+    visibility: "public",
+    taxon: { vernacularName: "緊急非表示テスト", rank: "species" }
+  });
+  const hidden = obs.observations.get(hiddenId);
+  assert.ok(hidden);
+  hidden.emergency_hidden = 1;
+  obs.readmodel.delete(privateId);
+  obs.readmodel.delete(hiddenId);
+
+  const processed = await runScheduledPublicReadmodelReconcile(env);
+
+  assert.equal(processed, 0);
+  assert.equal(obs.readmodel.has(privateId), false);
+  assert.equal(obs.readmodel.has(hiddenId), false);
+});
+
+test("scheduled public readmodel reconcile processes at most the 25 row batch limit", async () => {
+  const { env, obs, queue } = createEnv();
+  const templateId = "reconcile-batch-template";
+  await post("/api/v1/observations/upsert", env, {
+    observationId: templateId,
+    userId: "reconcile-batch-user",
+    observedAt: "2026-11-21T04:00:00.000Z",
+    latitude: 34.71234,
+    longitude: 137.81234,
+    visibility: "public",
+    municipality: "浜松市中央区",
+    prefecture: "静岡県",
+    taxon: { vernacularName: "批次限界テスト", rank: "species" }
+  });
+  await post(`/api/v1/observations/${templateId}/photos/upload`, env, {
+    filename: "reconcile-batch.png",
+    mimeType: "image/png",
+    base64Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK8QAAAAASUVORK5CYII="
+  });
+  await worker.queue({ messages: queue.messages.map((body) => ({ body: body as any })) }, env);
+  obs.readmodel.delete(templateId);
+  const template = obs.observations.get(templateId);
+  assert.ok(template);
+  const missingIds = [templateId];
+  for (let index = 0; index < 30; index += 1) {
+    const id = `reconcile-batch-${String(index).padStart(2, "0")}`;
+    obs.observations.set(id, {
+      ...template,
+      observation_id: id,
+      observed_at: `2026-01-01T00:${String(index).padStart(2, "0")}:00.000Z`
+    });
+    missingIds.push(id);
+  }
+  assert.equal(missingIds.filter((id) => obs.readmodel.has(id)).length, 0);
+
+  const processed = await runScheduledPublicReadmodelReconcile(env);
+
+  assert.equal(processed, 25);
+  assert.equal(missingIds.filter((id) => obs.readmodel.has(id)).length, 25);
+  assert.equal(obs.readmodel.has(missingIds[missingIds.length - 1]), false);
 });
 
 test("v1 observation public safety gate removes existing public surfaces when visibility becomes private", async () => {
