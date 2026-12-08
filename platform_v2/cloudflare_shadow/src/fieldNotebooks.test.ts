@@ -84,6 +84,47 @@ function userSession(
   };
 }
 
+async function createNotebookAs(
+  obsDb: Db,
+  coreDb: Env["CORE_DB"],
+  userId: string,
+  options: { recorderLabel?: string; notebookTitle?: string } = {}
+): Promise<string> {
+  const res = await handleFieldNotebookCreate(
+    jsonRequest("/api/v1/notebooks", "POST", {
+      placeId: "place_park_1",
+      observedDate: "2026-05-10",
+      notebookTitle: options.notebookTitle ?? "公開範囲テスト野帳",
+      speciesList: ["シジュウカラ"],
+      ...(options.recorderLabel === undefined ? {} : { recorderLabel: options.recorderLabel }),
+    }),
+    userSession(userId),
+    obsDb,
+    coreDb
+  );
+  assert.equal(res.status, 201);
+  return ((await res.json()) as { entry: { entryId: string } }).entry.entryId;
+}
+
+async function publishNotebookPublic(
+  obsDb: Db,
+  coreDb: Env["CORE_DB"],
+  userId: string,
+  entryId: string
+): Promise<void> {
+  const res = await handleFieldNotebookPublicationUpdate(
+    jsonRequest(`/api/v1/notebooks/${entryId}/publication`, "PATCH", {
+      publicationState: "published",
+      visibilityScope: "public",
+    }),
+    userSession(userId),
+    obsDb,
+    entryId,
+    coreDb
+  );
+  assert.equal(res.status, 200);
+}
+
 function setup(t: test.TestContext, options: { withSensitiveList?: boolean } = {}) {
   const obsSqlite = new DatabaseSync(":memory:");
   const coreSqlite = new DatabaseSync(":memory:");
@@ -113,6 +154,11 @@ function setup(t: test.TestContext, options: { withSensitiveList?: boolean } = {
       display_name TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'registered',
       checked_in_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS zukan_profile_visibility (
+      user_id TEXT PRIMARY KEY,
+      is_public INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
     );
   `);
   obsSqlite.exec(readMigration("observations/0107_event_hosts.sql"));
@@ -156,6 +202,9 @@ function setup(t: test.TestContext, options: { withSensitiveList?: boolean } = {
   `);
   coreSqlite.prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('organizer', 'やまき')").run();
   coreSqlite.prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('participant', 'さとう')").run();
+  obsSqlite
+    .prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('organizer', 1)")
+    .run();
 
   obsSqlite
     .prepare(
@@ -912,4 +961,77 @@ test("unverified public-consented page blocks public publish while private page 
   );
   assert.equal(pubUnverifiedPublicImage.status, 409);
   assert.equal((await pubUnverifiedPublicImage.json() as { error: string }).error, "image_privacy_verification_required");
+});
+
+test("public profile visibility shows the display name for an entry with empty recorder_label", async (t) => {
+  const { obsDb, coreDb, coreSqlite, obsSqlite } = setup(t);
+  coreSqlite
+    .prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('public_user', '公開ユーザー')")
+    .run();
+  obsSqlite
+    .prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('public_user', 1)")
+    .run();
+
+  const entryId = await createNotebookAs(obsDb, coreDb, "public_user");
+  await publishNotebookPublic(obsDb, coreDb, "public_user", entryId);
+
+  const res = await handleFieldNotebookGet(getRequest(`/api/v1/notebooks/${entryId}`), null, obsDb, entryId, coreDb);
+  assert.equal(res.status, 200);
+  const entry = (await res.json() as { entry: { recorderLabel: string; provenanceLine: string } }).entry;
+  assert.equal(entry.recorderLabel, "公開ユーザー");
+  assert.equal(entry.provenanceLine, "2026年5月10日「公開範囲テスト野帳」（記録：公開ユーザー）より");
+});
+
+test("private profile visibility hides the display name for an entry with empty recorder_label", async (t) => {
+  const { obsDb, coreDb, coreSqlite, obsSqlite } = setup(t);
+  coreSqlite
+    .prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('private_user', '非公開ユーザー')")
+    .run();
+  obsSqlite
+    .prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('private_user', 0)")
+    .run();
+
+  const entryId = await createNotebookAs(obsDb, coreDb, "private_user");
+  await publishNotebookPublic(obsDb, coreDb, "private_user", entryId);
+
+  const res = await handleFieldNotebookGet(getRequest(`/api/v1/notebooks/${entryId}`), null, obsDb, entryId, coreDb);
+  assert.equal(res.status, 200);
+  const entry = (await res.json() as { entry: { recorderLabel: string; provenanceLine: string } }).entry;
+  assert.equal(entry.recorderLabel, "");
+  assert.equal(entry.provenanceLine, "2026年5月10日「公開範囲テスト野帳」より");
+});
+
+test("missing profile visibility row hides the display name for an entry with empty recorder_label", async (t) => {
+  const { obsDb, coreDb, coreSqlite } = setup(t);
+  coreSqlite
+    .prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('hidden_user', '未設定ユーザー')")
+    .run();
+
+  const entryId = await createNotebookAs(obsDb, coreDb, "hidden_user");
+  await publishNotebookPublic(obsDb, coreDb, "hidden_user", entryId);
+
+  const res = await handleFieldNotebookGet(getRequest(`/api/v1/notebooks/${entryId}`), null, obsDb, entryId, coreDb);
+  assert.equal(res.status, 200);
+  const entry = (await res.json() as { entry: { recorderLabel: string; provenanceLine: string } }).entry;
+  assert.equal(entry.recorderLabel, "");
+  assert.equal(entry.provenanceLine, "2026年5月10日「公開範囲テスト野帳」より");
+});
+
+test("entry recorder_label is shown regardless of profile visibility", async (t) => {
+  const { obsDb, coreDb, coreSqlite, obsSqlite } = setup(t);
+  coreSqlite
+    .prepare("INSERT INTO user_profiles (user_id, display_name) VALUES ('private_label_user', '非公開ラベル')")
+    .run();
+  obsSqlite
+    .prepare("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('private_label_user', 0)")
+    .run();
+
+  const entryId = await createNotebookAs(obsDb, coreDb, "private_label_user", { recorderLabel: "現地ラベル" });
+  await publishNotebookPublic(obsDb, coreDb, "private_label_user", entryId);
+
+  const res = await handleFieldNotebookGet(getRequest(`/api/v1/notebooks/${entryId}`), null, obsDb, entryId, coreDb);
+  assert.equal(res.status, 200);
+  const entry = (await res.json() as { entry: { recorderLabel: string; provenanceLine: string } }).entry;
+  assert.equal(entry.recorderLabel, "現地ラベル");
+  assert.equal(entry.provenanceLine, "2026年5月10日「公開範囲テスト野帳」（記録：現地ラベル）より");
 });
