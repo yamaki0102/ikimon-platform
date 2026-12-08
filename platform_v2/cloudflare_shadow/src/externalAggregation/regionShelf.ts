@@ -293,7 +293,7 @@ export const EXT_SHELF_CSS = `
 .rs-ev-pl{color:#44546E;font-size:15.5px;font-weight:700;margin-top:3px}
 .rs-ev-src{display:flex;align-items:flex-start;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #E3E6DF}
 .rs-ev-from{color:#44546E;font-size:14px;font-weight:700}
-.rs-ev-src a{margin-left:auto;display:inline-flex;align-items:center;min-height:44px;color:#1B5FBF;font-size:14.5px;font-weight:800;text-decoration:none;white-space:nowrap}
+.rs-ev-src a{margin-left:auto;display:inline-flex;align-items:center;min-height:44px;color:#143F2E;font-size:14.5px;font-weight:800;text-decoration:none;white-space:nowrap}
 .rs-nb{white-space:nowrap}
 .rs-ext-more{text-align:center;background:#fff;border:1px solid #E3E6DF;border-radius:14px;padding:13px 16px;margin:10px 0 0;color:#143F2E;font-size:15.5px;font-weight:800}
 .rs-ext-note{color:#44546E;font-size:13.5px;margin:16px 0 0}

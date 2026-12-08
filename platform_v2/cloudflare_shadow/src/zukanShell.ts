@@ -23,7 +23,7 @@ export const ZUKAN_SHELL_TOKENS = {
     greenHover: "#0f3023",
     line: "#dde2dc",
     control: "#68746c",
-    link: "#0055ad",
+    link: "#143f2e",
     danger: "#b3261e",
     dangerBg: "#fdeceb",
   },

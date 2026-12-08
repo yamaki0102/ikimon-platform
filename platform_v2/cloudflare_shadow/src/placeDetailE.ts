@@ -146,7 +146,7 @@ export const PLACE_E_STYLES = `
 .pe-inv-n{font-size:18px;font-weight:800;line-height:1.45;overflow-wrap:anywhere}
 .pe-warn{display:inline-flex;margin-top:5px;background:#FAF3E3;border:1px solid #E0CD9E;color:#8A4B00;font-size:13px;font-weight:800;border-radius:999px;padding:4px 11px;white-space:nowrap}
 .pe-inv p{margin:13px 0 0;font-size:15.5px;line-height:1.75}
-.pe-inv-l,.pe-inv-l:visited{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:6px;border-top:1px solid #EFE7D2;font-size:15.5px;font-weight:700;color:#0055AD;text-decoration:none}
+.pe-inv-l,.pe-inv-l:visited{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:6px;border-top:1px solid #EFE7D2;font-size:15.5px;font-weight:700;color:#143F2E;text-decoration:none}
 .pe-inv-l svg{margin-left:auto}
 .pe-caution{background:#FAF6EA;border-radius:16px;padding:18px}
 .pe-caution b{font-size:16px;font-weight:800;color:#8A4B00}

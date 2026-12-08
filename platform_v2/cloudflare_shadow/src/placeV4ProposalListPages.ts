@@ -790,7 +790,7 @@ export const PLACE_V4_PROPOSAL_LIST_STYLES = `
   --pv4r-on-brand:#FFFFFF;
   --pv4r-border:#DDE2DC;
   --pv4r-control:#68746C;
-  --pv4r-link:#0055AD;
+  --pv4r-link:#143F2E;
   --pv4r-ok:#146C43;
   --pv4r-warn:#8A4B00;
   --pv4r-err:#B42318;

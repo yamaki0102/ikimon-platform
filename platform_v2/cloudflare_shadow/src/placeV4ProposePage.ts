@@ -373,7 +373,7 @@ html,body{margin:0;padding:0;background:#FFFFFF;color:#17211B;font-family:"Hirag
 .pv4p-note{font-size:14px;color:#55615A;line-height:1.7;margin:16px 0 0}
 .pv4p-note b{color:#8A4B00;font-weight:700}
 .pv4p-note.is-immediate b{color:#146C43}
-.pv4p-inline-link,.pv4p-inline-link:visited{color:#0055AD;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.pv4p-inline-link,.pv4p-inline-link:visited{color:#143F2E;font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .pv4p-error{margin-top:16px;padding:14px 16px;border:1.5px solid #B42318;border-radius:12px;background:#FFFFFF;color:#B42318;font-size:15px;font-weight:700;line-height:1.6}
 .pv4p-error[hidden]{display:none}
 .pv4p-error-actions{margin-top:10px}
