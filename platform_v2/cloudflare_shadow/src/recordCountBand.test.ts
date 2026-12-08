@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { handleRecordCountBandRoute, renderPlaceSeasonListHtml, seasonOf, type BandDeps, type BandPublicRow } from "./recordCountBand.js";
+import { handleRecordCountBandRoute, readPlaceSeasonList, renderPlaceSeasonListHtml, seasonOf, type BandDeps, type BandPublicRow } from "./recordCountBand.js";
 
 const migration = (name: string) => readFileSync(path.join(process.cwd(), "migrations", "observations", name), "utf8");
 const NOW = Date.parse("2026-11-25T12:00:00+09:00");
 const CELL = "cell:34.71,137.73";
 const OTHER_CELL = "cell:35.10,138.00";
 
-type Rec = { id: string; owner?: string; at: string; cell?: string; visibility?: string; hiddenFlag?: number; risk?: string; scope?: string; precision?: string; withdrawn?: boolean; placeType?: string; noObservationRow?: boolean };
+type Rec = { id: string; owner?: string; at: string; cell?: string; visibility?: string; hiddenFlag?: number; risk?: string; scope?: string; precision?: string; withdrawn?: boolean; placeType?: string; noObservationRow?: boolean; taxonLabel?: string | null };
 
 function openDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
@@ -19,11 +19,12 @@ function openDb(): DatabaseSync {
 }
 function put(db: DatabaseSync, r: Rec) {
   const cell = r.cell ?? CELL;
+  const taxonLabel = r.taxonLabel === undefined ? "アオサギ" : r.taxonLabel;
   if (!r.noObservationRow) {
     db.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, taxon_label, public_cell, visibility, emergency_hidden) VALUES (?,?,?,?,?,?,?,?)")
-      .run(r.id, `d-${r.id}`, r.owner ?? "u-other", r.at, "アオサギ", cell, r.visibility ?? "public", r.hiddenFlag ?? 0);
+      .run(r.id, `d-${r.id}`, r.owner ?? "u-other", r.at, taxonLabel, cell, r.visibility ?? "public", r.hiddenFlag ?? 0);
   }
-  db.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, public_area_label) VALUES (?,?,?,?,?)").run(r.id, cell, r.at, "アオサギ", "みなと川の土手");
+  db.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, public_area_label) VALUES (?,?,?,?,?)").run(r.id, cell, r.at, taxonLabel, "みなと川の土手");
   if (r.risk || r.scope || r.precision) {
     db.prepare("INSERT INTO civic_observation_contexts (context_id, visit_id, audience_scope, public_precision, risk_lane) VALUES (?,?,?,?,?)").run(`c-${r.id}`, r.id, r.scope ?? "public", r.precision ?? "municipality", r.risk ?? "normal");
   }
@@ -196,4 +197,72 @@ test("case 3: the owner's record that reaches a round total gets the milestone b
   const other = (await call(db, "/api/v1/records/m10/count-band", "u-other")).json.band;
   assert.notEqual(other?.kind, "owner_total_milestone");
   db.close();
+});
+
+function seedUnnamed(db: DatabaseSync) {
+  put(db, { id: "n1", owner: "u-a", at: autumn(1), taxonLabel: null });
+  put(db, { id: "n2", owner: "u-b", at: autumn(2), taxonLabel: null });
+  put(db, { id: "n3", owner: "u-c", at: autumn(3), taxonLabel: null });
+}
+
+test("place-season list shows the nameMeta taxon label when the row has no taxon label", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  const deps: BandDeps = {
+    ...depsOf(db),
+    nameMeta: async (ids) => new Map(ids.map((id) => [id, id === "n1" ? { taxonLabel: "カワセミ" } : { taxonLabel: null }] as const)),
+  };
+  const list = await readPlaceSeasonList(deps, "n1");
+  assert.ok(list);
+  const item = list.items.find((entry) => entry.visitId === "n1");
+  assert.equal(item?.displayName, "カワセミ");
+});
+
+test("place-season list shows the aiCandidateLabel from nameMeta when no confirmed name exists", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  const deps: BandDeps = {
+    ...depsOf(db),
+    nameMeta: async (ids) => new Map(ids.map((id) => [id, id === "n2" ? { aiCandidateLabel: "アオサギ（AI候補）" } : {}] as const)),
+  };
+  const list = await readPlaceSeasonList(deps, "n2");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n2")?.displayName, "アオサギ（AI候補）");
+});
+
+test("place-season list falls back to the neutral name when no name material exists", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  const deps: BandDeps = {
+    ...depsOf(db),
+    nameMeta: async (ids) => new Map(ids.map((id) => [id, { taxonLabel: null, aiCandidateLabel: null }] as const)),
+  };
+  const list = await readPlaceSeasonList(deps, "n3");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n3")?.displayName, "自然の記録");
+});
+
+test("place-season list carries the photo URL when available and null when the photo is not public", async () => {
+  const db = openDb();
+  seedUnnamed(db);
+  const deps: BandDeps = {
+    ...depsOf(db),
+    photoUrls: async (ids) => new Map(ids.filter((id) => id === "n1").map((id) => [id, "https://media.example/n1.jpg"] as const)),
+  };
+  const list = await readPlaceSeasonList(deps, "n1");
+  assert.equal(list?.items.length, 3);
+  assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.thumbnailUrl, "https://media.example/n1.jpg");
+  assert.equal(list?.items.find((entry) => entry.visitId === "n2")?.thumbnailUrl, null);
+  assert.ok(list?.items.some((entry) => entry.visitId === "n2"));
+});
+
+test("place-season list works without the optional loaders", async () => {
+  const db = openDb();
+  put(db, { id: "o1", owner: "u-a", at: autumn(1) });
+  put(db, { id: "o2", owner: "u-b", at: autumn(2) });
+  put(db, { id: "o3", owner: "u-c", at: autumn(3) });
+  const list = await readPlaceSeasonList(depsOf(db), "o1");
+  assert.equal(list?.items.length, 3);
+  for (const item of list?.items ?? []) {
+    assert.equal(item.displayName, "アオサギ");
+    assert.equal(item.thumbnailUrl, null);
+  }
 });
