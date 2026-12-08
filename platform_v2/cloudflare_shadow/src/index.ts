@@ -6668,6 +6668,7 @@ export const worker = {
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
+    ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
     ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },
@@ -35678,6 +35679,22 @@ export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200
     (observationId) => refreshPublicReadmodel(observationId, env),
     limit
   );
+}
+
+export async function runScheduledPublicReadmodelReconcile(env: Env): Promise<number> {
+  const rows = await env.OBS_DB.prepare(
+    `SELECT observation_id FROM observations WHERE visibility = 'public' AND emergency_hidden = 0 AND NOT EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = observations.observation_id) ORDER BY observed_at ASC LIMIT 25`
+  ).all<{ observation_id: string }>();
+  let processed = 0;
+  for (const row of rows.results ?? []) {
+    processed += 1;
+    try {
+      await refreshPublicReadmodel(row.observation_id, env);
+    } catch {
+      continue;
+    }
+  }
+  return processed;
 }
 
 export async function addPublicSafetyOverrideAndReevaluate(
