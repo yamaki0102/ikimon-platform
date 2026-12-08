@@ -1,7 +1,7 @@
 import { isLocationDelayed24Hours } from "./locationPrivacy.js";
 import type { AiNoteCountFact } from "./recordAiNote.js";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
-import { resolveUnifiedTaxonName } from "./taxonNameResolver";
+import { NEUTRAL_TAXON_FALLBACK_JA, resolveUnifiedTaxonName } from "./taxonNameResolver";
 
 export type BandQuery = (sql: string, values: unknown[]) => Promise<Array<Record<string, unknown>>>;
 export type BandPublicRow = { observation_id: string; public_cell: string; observed_at: string; public_area_label?: string | null; taxon_label?: string | null };
@@ -186,12 +186,18 @@ export const placeSeasonHref = (recordId: string) => `/api/v1/records/${encodeUR
 const earliestRow = (rows: BandPublicRow[]): BandPublicRow | null =>
   [...rows].sort((a, b) => a.observed_at.localeCompare(b.observed_at) || a.observation_id.localeCompare(b.observation_id))[0] ?? null;
 
+const normalizeReadmodelTaxonLabel = (value: string | null | undefined): string | null => {
+  const trimmed = (value ?? "").trim();
+  return !trimmed || trimmed === NEUTRAL_TAXON_FALLBACK_JA ? null : trimmed;
+};
+
 export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Promise<PlaceSeasonList | null> {
   const resolved = await resolvePlaceSeason(deps, recordId);
   if (!resolved) return null;
   if (resolved.rows.length < BAND_MIN_PUBLIC_COUNT && !(resolved.rows.length >= 2 && earliestRow(resolved.rows)?.observation_id === recordId)) return null;
   const sorted = [...resolved.rows].sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.observation_id.localeCompare(b.observation_id));
   const ids = sorted.map((row) => row.observation_id).filter((id, index, all) => all.indexOf(id) === index);
+  const labeledRows = sorted.map((row) => ({ row, readmodelTaxonLabel: normalizeReadmodelTaxonLabel(row.taxon_label) }));
   const [photoMap, nameMap, titleMap]: [
     Map<string, string> | null,
     Map<string, { effectiveTaxonLabel: string | null; displayName: string }> | null,
@@ -199,7 +205,7 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
   ] = await Promise.all([
     deps.photoUrls ? deps.photoUrls(ids) : Promise.resolve(null),
     deps.batchNames
-      ? deps.batchNames(sorted.map((row) => ({ observationId: row.observation_id, readmodelTaxonLabel: row.taxon_label ?? null })))
+      ? deps.batchNames(labeledRows.map(({ row, readmodelTaxonLabel }) => ({ observationId: row.observation_id, readmodelTaxonLabel })))
       : Promise.resolve(null),
     deps.recordTitles ? deps.recordTitles(ids) : Promise.resolve(null),
   ]);
@@ -208,8 +214,7 @@ export async function readPlaceSeasonList(deps: BandDeps, recordId: string): Pro
     anchorId: recordId,
     seasonLabel: resolved.seasonLabel,
     placeLabel: resolved.placeLabel,
-    items: sorted.map((row) => {
-      const readmodelTaxonLabel = row.taxon_label ?? null;
+    items: labeledRows.map(({ row, readmodelTaxonLabel }) => {
       const name = nameMap?.get(row.observation_id) ?? resolveUnifiedTaxonName({ readmodelTaxonLabel });
       const titles = titleMap?.get(row.observation_id);
       const customTitle = typeof titles?.customTitle === "string" ? titles.customTitle.trim() : "";
