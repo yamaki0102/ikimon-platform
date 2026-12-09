@@ -71,13 +71,20 @@ function fixture(options: Options = {}) {
     },
     input: file,
   });
-  new vm.Script(PHOTO_UPLOAD_PREPARATION_SCRIPT + "\nresult = preparePhotoUpload(input);").runInContext(context);
-  return { result: context.result as Promise<{ filename: string; mimeType: string; base64Data: string; facePrivacy?: { status: string; error: string | null; faceCount?: number; detector?: string } }>, facts: () => ({ closed, decoded, drawn, encodings, canvas, scratchSizes }) };
+  new vm.Script(PHOTO_UPLOAD_PREPARATION_SCRIPT + "\nresult = preparePhotoUpload(input);\nstatus = result.then((upload) => photoFacePrivacyStatus(upload));").runInContext(context);
+  return { result: context.result as Promise<{ filename: string; mimeType: string; base64Data: string; facePrivacy?: { status: string; error: string | null; faceCount?: number; detector?: string } }>, status: context.status as Promise<string>, facts: () => ({ closed, decoded, drawn, encodings, canvas, scratchSizes }) };
+}
+
+async function waitForFace<T extends { facePrivacy?: unknown }>(result: T): Promise<T> {
+  for (let attempt = 0; attempt < 50 && !result.facePrivacy; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  return result;
 }
 
 test("large photos use WebP and release decoded/canvas memory", async () => {
   const f = fixture();
-  const result = await f.result;
+  const result = await waitForFace(await f.result);
   assert.equal(result.filename, "field.photo.webp");
   assert.equal(result.mimeType, "image/webp");
   assert.match(result.base64Data, /^data:image\/webp;base64,/);
@@ -129,7 +136,7 @@ test("GIF bypass and preparation failures retain the original with privacy state
 
 test("already smaller originals can be reused without dropping privacy metadata", async () => {
   const f = fixture({ width: 800, height: 600, size: 1, type: "image/jpeg" });
-  const result = await f.result;
+  const result = await waitForFace(await f.result);
   assert.equal(result.base64Data, "data:image/jpeg;base64,b3JpZ2luYWw=");
   assert.equal(result.filename, "field.photo.jpg");
   assert.equal(result.mimeType, "image/jpeg");
@@ -154,26 +161,26 @@ test("does not reuse an AVIF original that the upload API does not accept", asyn
 
 test("face check marks face-free photos no_faces on a downscaled copy without changing the upload", async () => {
   const f = fixture({ faceDetector: async () => ({ available: true, redacted: false, faceCount: 0, error: null, detector: "mediapipe_wasm_face_detector" }) });
-  const result = await f.result;
+  const result = await waitForFace(await f.result);
   assert.equal(result.facePrivacy?.status, "no_faces");
   assert.equal(result.facePrivacy?.detector, "mediapipe_wasm_face_detector");
-  assert.deepEqual(f.facts().scratchSizes, [[1280, 960]]);
+  assert.deepEqual(f.facts().scratchSizes, [[640, 480]]);
   assert.deepEqual(f.facts().drawn, [2560, 1920]);
   assert.match(result.base64Data, /^data:image\/webp;base64,/);
 });
 
 test("detected faces keep the photo pending so it is never syndicated externally", async () => {
   const f = fixture({ faceDetector: async () => ({ available: true, redacted: true, faceCount: 2, error: null, detector: "mediapipe_wasm_face_detector" }) });
-  const result = await f.result;
+  const result = await waitForFace(await f.result);
   assert.equal(result.facePrivacy?.status, "pending");
   assert.equal(result.facePrivacy?.error, "faces_detected");
   assert.equal(result.facePrivacy?.faceCount, 2);
 });
 
 test("an unavailable or failing detector never reports no_faces", async () => {
-  const unavailable = await fixture({ faceDetector: async () => ({ available: false, redacted: false, faceCount: 0, error: "wasm_face_detector_failed", detector: "mediapipe_wasm_face_detector" }) }).result;
+  const unavailable = await waitForFace(await fixture({ faceDetector: async () => ({ available: false, redacted: false, faceCount: 0, error: "wasm_face_detector_failed", detector: "mediapipe_wasm_face_detector" }) }).result);
   assert.equal(unavailable.facePrivacy?.status, "unavailable");
-  const throwing = await fixture({ faceDetector: async () => { throw new Error("boom"); } }).result;
+  const throwing = await waitForFace(await fixture({ faceDetector: async () => { throw new Error("boom"); } }).result);
   assert.equal(throwing.facePrivacy?.status, "unavailable");
   assert.equal(throwing.facePrivacy?.error, "face_check_failed");
 });
@@ -184,10 +191,10 @@ test("the upload request carries only a server-accepted face privacy status", ()
   assert.equal(JSON.stringify(context.statuses), JSON.stringify(["no_faces", "unavailable", "pending", "pending", "pending"]));
 });
 
-test("preparePhotoUpload reuses in-flight/completed work for the same file and runs face check concurrently with encoding", async () => {
+test("preparePhotoUpload reuses in-flight/completed work for the same file and starts face check after encoding", async () => {
   let decoded = 0;
   let encoded = 0;
-  let faceCheckStartedBeforeEncodeFinished = false;
+  let faceCheckStartedAfterEncodeFinished = false;
   let resolveBlob!: (blob: unknown) => void;
   const blobReady = new Promise((resolve) => { resolveBlob = resolve; });
   const file = { name: "heavy.jpg", type: "image/jpeg", size: 8_000_000 };
@@ -198,7 +205,7 @@ test("preparePhotoUpload reuses in-flight/completed work for the same file and r
       createImageBitmap: async () => { decoded++; return { width: 4000, height: 3000, close: () => undefined }; },
       ikimonFacePrivacy: {
         redactCanvasFaces: async () => {
-          faceCheckStartedBeforeEncodeFinished = encoded === 0;
+          faceCheckStartedAfterEncodeFinished = encoded === 1;
           return { available: true, redacted: false, faceCount: 0, error: null, detector: "mediapipe_wasm_face_detector" };
         },
         summarizeFacePrivacy: (raw: FaceResult) => ({ detector: raw.detector, status: "no_faces", faceCount: raw.faceCount, error: raw.error }),
@@ -217,9 +224,9 @@ test("preparePhotoUpload reuses in-flight/completed work for the same file and r
   });
   new vm.Script(PHOTO_UPLOAD_PREPARATION_SCRIPT + "\nfirst = preparePhotoUpload(input);\nsecond = preparePhotoUpload(input);").runInContext(context);
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(faceCheckStartedBeforeEncodeFinished, true);
   resolveBlob(undefined);
   const [a, b] = await Promise.all([context.first as Promise<unknown>, context.second as Promise<unknown>]);
+  assert.equal(faceCheckStartedAfterEncodeFinished, true);
   assert.equal(decoded, 1);
   assert.equal(encoded, 1);
   assert.deepEqual(a, b);
@@ -258,4 +265,74 @@ test("PNG rule: keeps PNG only when transparent pixels exist and size <= 2MB", a
   }).result;
   assert.equal(overTwoMb.mimeType, "image/webp");
   assert.equal(overTwoMb.filename, "field.photo.webp");
+});
+
+test("preparePhotoUpload returns the encoded upload before an unresolved face detection finishes", async () => {
+  const f = fixture({ faceDetector: () => new Promise<FaceResult>(() => {}) });
+  const result = await f.result;
+  assert.equal(result.filename, "field.photo.webp");
+  assert.equal(result.mimeType, "image/webp");
+  assert.match(result.base64Data, /^data:image\/webp;base64,/);
+  assert.equal(result.facePrivacy, undefined);
+  assert.equal(await f.status, "pending");
+});
+
+test("a completed face detection is written to the already returned upload object", async () => {
+  const f = fixture({ faceDetector: async () => ({ available: true, redacted: false, faceCount: 0, error: null, detector: "mediapipe_wasm_face_detector" }) });
+  const result = await f.result;
+  await waitForFace(result);
+  assert.notEqual(result.facePrivacy, undefined);
+  assert.equal(result.facePrivacy?.status, "no_faces");
+  assert.equal(result.facePrivacy?.detector, "mediapipe_wasm_face_detector");
+  assert.match(result.base64Data, /^data:image\/webp;base64,/);
+});
+
+test("the face check scratch copy is capped at 640px on its longest edge", async () => {
+  const f = fixture({ width: 4000, height: 3000, faceDetector: async () => ({ available: true, redacted: false, faceCount: 0, error: null, detector: "mediapipe_wasm_face_detector" }) });
+  const result = await waitForFace(await f.result);
+  assert.deepEqual(f.facts().scratchSizes, [[640, 480]]);
+  assert.deepEqual(f.facts().drawn, [2560, 1920]);
+  assert.equal(result.facePrivacy?.status, "no_faces");
+});
+
+test("preparePhotoUpload never runs more than two preparations at once", async () => {
+  let active = 0;
+  let peak = 0;
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  class Reader { result = ""; onload?: () => void; readAsDataURL(blob: { data: string }) { this.result = blob.data; this.onload?.(); } }
+  const files = [0, 1, 2, 3].map((index) => ({ name: `photo-${index}.jpg`, type: "image/jpeg", size: 8_000_000 }));
+  const context = vm.createContext({
+    FileReader: Reader,
+    window: {
+      createImageBitmap: async () => {
+        started += 1;
+        active += 1;
+        peak = Math.max(peak, active);
+        await gate;
+        return { width: 4000, height: 3000, close: () => undefined };
+      },
+    },
+    document: {
+      createElement: () => ({
+        width: 0, height: 0,
+        getContext: () => ({ drawImage: () => undefined }),
+        toBlob: (callback: (blob: unknown) => void, type: string) => {
+          active -= 1;
+          callback({ data: `data:${type};base64,ZmFrZQ==`, type });
+        },
+      }),
+    },
+    inputs: files,
+  });
+  new vm.Script(PHOTO_UPLOAD_PREPARATION_SCRIPT + "\ntasks = inputs.map((file) => preparePhotoUpload(file));").runInContext(context);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(started, 2);
+  assert.equal(active, 2);
+  release();
+  const results = await Promise.all(context.tasks as Promise<unknown>[]);
+  assert.equal(results.length, 4);
+  assert.equal(started, 4);
+  assert.equal(peak, 2);
 });
