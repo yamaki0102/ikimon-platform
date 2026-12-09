@@ -35897,7 +35897,19 @@ export async function runScheduledPublicReadmodelReconcile(env: Env): Promise<nu
 
 export async function runScheduledMembershipAutoConfirm(env: Env, limit = 25): Promise<number> {
   const rows = await env.OBS_DB.prepare(
-    `SELECT DISTINCT record_id FROM record_place_memberships WHERE membership_state = 'candidate' AND reviewed_state NOT IN ('approved', 'rejected') AND removed_at IS NULL ORDER BY created_at ASC LIMIT ?`
+    `SELECT m.record_id AS record_id
+       FROM record_place_memberships m
+       JOIN places p ON p.place_id = m.place_id AND p.public_profile_status = 'published'
+      WHERE m.membership_state = 'candidate'
+        AND m.reviewed_state NOT IN ('approved', 'rejected')
+        AND m.removed_at IS NULL
+        AND m.membership_type = 'within'
+        AND EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = m.record_id)
+        AND NOT EXISTS (SELECT 1 FROM production_import_visits pv WHERE pv.visit_id = m.record_id)
+      GROUP BY m.record_id
+     HAVING COUNT(*) = 1
+      ORDER BY MIN(m.created_at) ASC
+      LIMIT ?`
   ).bind(limit).all<{ record_id: string }>();
   let confirmed = 0;
   for (const row of rows.results ?? []) {
