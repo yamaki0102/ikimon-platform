@@ -3,7 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { refreshPublicReadmodel } from "./index";
 import {
+  AUTO_CONFIRM_REVIEWER_ID,
   PLACE_MEMBERSHIP_CALCULATION_VERSION,
+  autoConfirmEligibleMemberships,
   deriveRecordPlaceMemberships,
   promoteDerivedMembership,
   type PlaceMembershipDb,
@@ -415,4 +417,104 @@ test("a new record with unready public assets never gets a readmodel row", async
   assert.equal(sqlite.prepare("SELECT 1 FROM readmodel_public_observations WHERE observation_id = 'obs-new'").get(), undefined);
   assert.equal(sqlite.prepare("SELECT 1 FROM public_map_snapshot_records_v1 WHERE occurrence_id = 'occ:obs-new:0'").get(), undefined);
   assert.equal(memberships(sqlite, "obs-new").length, 0);
+});
+
+function addAutoConfirmTables(sqlite: Sqlite) {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS places (
+      place_id TEXT PRIMARY KEY,
+      public_profile_status TEXT
+    );
+    CREATE TABLE IF NOT EXISTS production_import_visits (
+      visit_id TEXT PRIMARY KEY
+    );
+  `);
+}
+
+function addPlace(sqlite: Sqlite, placeId: string, status = "published") {
+  sqlite.prepare("INSERT INTO places (place_id, public_profile_status) VALUES (?, ?)").run(placeId, status);
+}
+
+function addReadmodelRow(sqlite: Sqlite, recordId: string) {
+  sqlite.prepare(
+    "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at) VALUES (?, 'cell-1', '2026-05-01T00:00:00Z')"
+  ).run(recordId);
+}
+
+test("auto-confirm promotes a single candidate at a published place when the record is public and native", async () => {
+  const { sqlite, db } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  addReadmodelRow(sqlite, "obs-1");
+  insertMembership(sqlite, { id: "m-1", record: "obs-1", place: "plc-a" });
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 1 });
+  const rows = memberships(sqlite, "obs-1");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.membership_state, "confirmed");
+  assert.equal(rows[0]?.reviewed_state, "approved");
+  assert.equal(JSON.parse(String(rows[0]?.derivation_details_json)).reviewedBy, AUTO_CONFIRM_REVIEWER_ID);
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 0 });
+});
+
+test("auto-confirm leaves candidates when the record is not in the public readmodel", async () => {
+  const { sqlite, db } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  insertMembership(sqlite, { id: "m-1", record: "obs-1", place: "plc-a" });
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 0 });
+  assert.equal(active(sqlite, "obs-1")[0]?.membership_state, "candidate");
+});
+
+test("auto-confirm leaves candidates for imported visits", async () => {
+  const { sqlite, db } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  addReadmodelRow(sqlite, "obs-1");
+  sqlite.prepare("INSERT INTO production_import_visits (visit_id) VALUES ('obs-1')").run();
+  insertMembership(sqlite, { id: "m-1", record: "obs-1", place: "plc-a" });
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 0 });
+  assert.equal(active(sqlite, "obs-1")[0]?.membership_state, "candidate");
+});
+
+test("auto-confirm leaves candidates at places that are not published", async () => {
+  const { sqlite, db } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a", "draft");
+  addReadmodelRow(sqlite, "obs-1");
+  insertMembership(sqlite, { id: "m-1", record: "obs-1", place: "plc-a" });
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 0 });
+  assert.equal(active(sqlite, "obs-1")[0]?.membership_state, "candidate");
+});
+
+test("auto-confirm leaves ambiguous records with several candidates to review", async () => {
+  const { sqlite, db } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  addPlace(sqlite, "plc-b");
+  addReadmodelRow(sqlite, "obs-1");
+  insertMembership(sqlite, { id: "m-1", record: "obs-1", place: "plc-a" });
+  insertMembership(sqlite, { id: "m-2", record: "obs-1", place: "plc-b" });
+
+  assert.deepEqual(await autoConfirmEligibleMemberships(db, "obs-1"), { confirmed: 0 });
+  assert.deepEqual(active(sqlite, "obs-1").map((row) => row.membership_state), ["candidate", "candidate"]);
+});
+
+test("a fresh public record at a published place is auto-confirmed during the readmodel refresh", async () => {
+  const { sqlite, env } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  addBoundary(sqlite, "b-a", "plc-a", [137, 34, 138, 35]);
+  addObservation(sqlite, "obs-1", 34.5, 137.5);
+  await refreshPublicReadmodel("obs-1", env);
+
+  const rows = active(sqlite, "obs-1");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.place_id, "plc-a");
+  assert.equal(rows[0]?.membership_state, "confirmed");
+  assert.equal(rows[0]?.reviewed_state, "approved");
 });

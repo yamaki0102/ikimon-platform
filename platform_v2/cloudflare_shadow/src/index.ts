@@ -652,7 +652,7 @@ import {
   loadCloudflarePlaceAtlasProfile,
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
-import { deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
+import { autoConfirmEligibleMemberships, deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
 import {
   handleListPlaceMembershipCandidates,
   handlePromotePlaceMembershipCandidate,
@@ -6684,6 +6684,7 @@ export const worker = {
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
+    ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
     ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },
@@ -35867,6 +35868,7 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
   await syncPublicSafetyGeneralizationMetadata(observationId, generalizationForPublishedCell(safetyGate, publicCell), env);
   await markPublicSafetyGateEvaluated(env.OBS_DB as unknown as PublicSafetyGateDb, observationId);
   await deriveRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
+  await autoConfirmEligibleMemberships(membershipDb, observationId).catch(() => undefined);
 }
 
 export async function runScheduledPublicSafetyGateBackfill(env: Env, limit = 200): Promise<{ processed: number; remaining: number }> {
@@ -35891,6 +35893,18 @@ export async function runScheduledPublicReadmodelReconcile(env: Env): Promise<nu
     }
   }
   return processed;
+}
+
+export async function runScheduledMembershipAutoConfirm(env: Env, limit = 25): Promise<number> {
+  const rows = await env.OBS_DB.prepare(
+    `SELECT DISTINCT record_id FROM record_place_memberships WHERE membership_state = 'candidate' AND reviewed_state NOT IN ('approved', 'rejected') AND removed_at IS NULL ORDER BY created_at ASC LIMIT ?`
+  ).bind(limit).all<{ record_id: string }>();
+  let confirmed = 0;
+  for (const row of rows.results ?? []) {
+    const result = await autoConfirmEligibleMemberships(env.OBS_DB as unknown as PlaceMembershipDb, row.record_id).catch(() => ({ confirmed: 0 }));
+    confirmed += result.confirmed;
+  }
+  return confirmed;
 }
 
 export async function addPublicSafetyOverrideAndReevaluate(

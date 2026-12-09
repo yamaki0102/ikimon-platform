@@ -147,3 +147,51 @@ export async function promoteDerivedMembership(
 
   return { promoted: true };
 }
+
+export const AUTO_CONFIRM_REVIEWER_ID = "system:auto-confirm";
+
+export async function autoConfirmEligibleMemberships(
+  db: PlaceMembershipDb,
+  observationId: string
+): Promise<{ confirmed: number }> {
+  try {
+    const readmodel = await db
+      .prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?")
+      .bind(observationId)
+      .first<{ observation_id: string }>();
+    if (!readmodel) return { confirmed: 0 };
+
+    const imported = await db
+      .prepare("SELECT visit_id FROM production_import_visits WHERE visit_id = ?")
+      .bind(observationId)
+      .first<{ visit_id: string }>();
+    if (imported) return { confirmed: 0 };
+
+    const candidates = await db
+      .prepare(
+        `SELECT membership_id, place_id
+           FROM record_place_memberships
+          WHERE record_id = ?
+            AND ${OWN_UNREVIEWED_CANDIDATE_SQL}
+            AND membership_type = 'within'
+            AND removed_at IS NULL`
+      )
+      .bind(observationId)
+      .all<{ membership_id: string; place_id: string }>();
+    const rows = candidates.results ?? [];
+    if (rows.length !== 1) return { confirmed: 0 };
+    const target = rows[0];
+    if (!target) return { confirmed: 0 };
+
+    const place = await db
+      .prepare("SELECT place_id FROM places WHERE place_id = ? AND public_profile_status = 'published'")
+      .bind(target.place_id)
+      .first<{ place_id: string }>();
+    if (!place) return { confirmed: 0 };
+
+    const { promoted } = await promoteDerivedMembership(db, target.membership_id, AUTO_CONFIRM_REVIEWER_ID);
+    return { confirmed: promoted ? 1 : 0 };
+  } catch {
+    return { confirmed: 0 };
+  }
+}
