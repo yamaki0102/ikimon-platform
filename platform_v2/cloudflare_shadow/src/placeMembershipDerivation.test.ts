@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { refreshPublicReadmodel } from "./index";
+import { refreshPublicReadmodel, runScheduledMembershipAutoConfirm } from "./index";
 import {
   AUTO_CONFIRM_REVIEWER_ID,
   PLACE_MEMBERSHIP_CALCULATION_VERSION,
@@ -517,4 +517,26 @@ test("a fresh public record at a published place is auto-confirmed during the re
   assert.equal(rows[0]?.place_id, "plc-a");
   assert.equal(rows[0]?.membership_state, "confirmed");
   assert.equal(rows[0]?.reviewed_state, "approved");
+});
+
+function insertMembershipAt(sqlite: Sqlite, row: { id: string; record: string; place: string; createdAt: string }) {
+  sqlite.prepare(
+    `INSERT INTO record_place_memberships (membership_id, record_id, place_id, membership_type, membership_state, derivation_source, reviewed_state, calculation_version, created_at, updated_at)
+     VALUES (?, ?, ?, 'within', 'candidate', 'readmodel_refresh', 'unreviewed', ?, ?, ?)`
+  ).run(row.id, row.record, row.place, PLACE_MEMBERSHIP_CALCULATION_VERSION, row.createdAt, row.createdAt);
+}
+
+test("the scheduled sweep reaches eligible records behind permanently ineligible ones", async () => {
+  const { sqlite, env } = createTestEnv();
+  addAutoConfirmTables(sqlite);
+  addPlace(sqlite, "plc-a");
+  addReadmodelRow(sqlite, "obs-import");
+  addReadmodelRow(sqlite, "obs-native");
+  sqlite.prepare("INSERT INTO production_import_visits (visit_id) VALUES ('obs-import')").run();
+  insertMembershipAt(sqlite, { id: "m-old", record: "obs-import", place: "plc-a", createdAt: "2026-01-01T00:00:00Z" });
+  insertMembershipAt(sqlite, { id: "m-new", record: "obs-native", place: "plc-a", createdAt: "2026-06-01T00:00:00Z" });
+
+  assert.equal(await runScheduledMembershipAutoConfirm(env, 1), 1);
+  assert.equal(active(sqlite, "obs-native")[0]?.membership_state, "confirmed");
+  assert.equal(active(sqlite, "obs-import")[0]?.membership_state, "candidate");
 });
