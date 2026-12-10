@@ -1,0 +1,532 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import type { Env } from "./core/env";
+import {
+  generatePlaceCells,
+  recomputeEstimate,
+  refreshPlaceEstimateGround,
+  runScheduledPlaceEstimateGroundRefresh,
+} from "./placeEstimateCells";
+import {
+  parsePlaceAtlasGeometry,
+  pointInPlaceAtlasGeometry,
+} from "./placeAtlasProfileNative";
+
+function wrapSqlite(db: DatabaseSync): Env["OBS_DB"] {
+  return {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async all<T>() {
+          return { results: db.prepare(query).all(...(values as never[])) as T[] };
+        },
+        async run() {
+          return { meta: { changes: Number(db.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt as unknown as ReturnType<Env["OBS_DB"]["prepare"]>;
+    },
+  } as unknown as Env["OBS_DB"];
+}
+
+function createEstimateDb() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      exact_lat REAL,
+      exact_lng REAL,
+      observed_at TEXT,
+      visibility TEXT,
+      emergency_hidden INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE readmodel_public_observations (
+      observation_id TEXT PRIMARY KEY,
+      public_cell TEXT,
+      updated_at TEXT
+    );
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT);
+    CREATE TABLE place_boundaries (
+      boundary_id TEXT,
+      place_id TEXT,
+      is_primary INTEGER,
+      valid_to TEXT,
+      superseded_by_boundary_id TEXT,
+      boundary_version INTEGER,
+      bbox_west REAL,
+      bbox_south REAL,
+      bbox_east REAL,
+      bbox_north REAL,
+      boundary_geojson TEXT
+    );
+    CREATE TABLE asset_ledger (
+      asset_id TEXT PRIMARY KEY,
+      observation_id TEXT,
+      mime TEXT,
+      processing_state TEXT
+    );
+    CREATE TABLE place_estimate_cells (
+      cell_id TEXT PRIMARY KEY,
+      place_id TEXT NOT NULL,
+      cell_row INTEGER NOT NULL,
+      cell_col INTEGER NOT NULL,
+      center_lat REAL NOT NULL,
+      center_lng REAL NOT NULL,
+      sat_veg_fraction REAL,
+      sat_canopy_fraction REAL,
+      sat_ndvi_mean REAL,
+      sat_winter_ndvi_mean REAL,
+      sat_updated_at TEXT,
+      sat_source TEXT,
+      ground_record_count INTEGER NOT NULL DEFAULT 0,
+      ground_photo_count INTEGER NOT NULL DEFAULT 0,
+      ground_last_record_at TEXT,
+      ground_updated_at TEXT,
+      est_veg_fraction REAL,
+      est_confidence REAL,
+      est_updated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE place_estimate_cell_records (
+      cell_id TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      counted_at TEXT NOT NULL,
+      PRIMARY KEY (cell_id, record_id)
+    );
+  `);
+  return { sqlite, db: wrapSqlite(sqlite) };
+}
+
+const FINE_CELL = "cell:35.60,139.70";
+const NOW_MS = Date.parse("2026-06-01T00:00:00Z");
+const NOW_ISO = new Date(NOW_MS).toISOString();
+const BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
+const L_SHAPE_BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
+const TRIANGLE_BBOX = { west: 139.7, south: 35.6, east: 139.702, north: 35.602 };
+
+const rectanglePolygon = (bbox: { west: number; south: number; east: number; north: number }): string =>
+  JSON.stringify({
+    type: "Polygon",
+    coordinates: [[
+      [bbox.west, bbox.south],
+      [bbox.east, bbox.south],
+      [bbox.east, bbox.north],
+      [bbox.west, bbox.north],
+      [bbox.west, bbox.south],
+    ]],
+  });
+
+const lShapePolygon = (bbox: { west: number; south: number; east: number; north: number }): string => {
+  const midLat = (bbox.south + bbox.north) / 2;
+  const midLng = (bbox.west + bbox.east) / 2;
+  return JSON.stringify({
+    type: "Polygon",
+    coordinates: [[
+      [bbox.west, bbox.south],
+      [bbox.east, bbox.south],
+      [bbox.east, midLat],
+      [midLng, midLat],
+      [midLng, bbox.north],
+      [bbox.west, bbox.north],
+      [bbox.west, bbox.south],
+    ]],
+  });
+};
+
+const trianglePolygon = (bbox: { west: number; south: number; east: number; north: number }): string =>
+  JSON.stringify({
+    type: "Polygon",
+    coordinates: [[
+      [bbox.west, bbox.south],
+      [bbox.east, bbox.south],
+      [bbox.west, bbox.north],
+      [bbox.west, bbox.south],
+    ]],
+  });
+
+const coverageSamplePolygon = (
+  bbox: { west: number; south: number; east: number; north: number },
+  row: number,
+  col: number,
+): string => {
+  const lngStep = 0.00027 / Math.cos((((bbox.south + bbox.north) / 2) * Math.PI) / 180);
+  const point = (latFraction: number, lngFraction: number): [number, number] => [
+    bbox.west + (col + lngFraction) * lngStep,
+    bbox.south + (row + latFraction) * 0.00027,
+  ];
+  const rectangle = (westFraction: number, southFraction: number, eastFraction: number, northFraction: number) => [
+    point(southFraction, westFraction),
+    point(southFraction, eastFraction),
+    point(northFraction, eastFraction),
+    point(northFraction, westFraction),
+    point(southFraction, westFraction),
+  ];
+  return JSON.stringify({
+    type: "MultiPolygon",
+    coordinates: [
+      [rectangle(0.17, 0, 0.49, 1)],
+      [rectangle(0.9, 0.9, 1, 1)],
+    ],
+  });
+};
+
+const sampledInsideCount = (
+  geometry: NonNullable<ReturnType<typeof parsePlaceAtlasGeometry>>,
+  bbox: { west: number; south: number; east: number; north: number },
+  row: number,
+  col: number,
+  grid: number,
+): number => {
+  const lngStep = 0.00027 / Math.cos((((bbox.south + bbox.north) / 2) * Math.PI) / 180);
+  let inside = 0;
+  for (let subRow = 0; subRow < grid; subRow += 1) {
+    const lat = bbox.south + (row + (2 * subRow + 1) / (2 * grid)) * 0.00027;
+    for (let subCol = 0; subCol < grid; subCol += 1) {
+      const lng = bbox.west + (col + (2 * subCol + 1) / (2 * grid)) * lngStep;
+      if (pointInPlaceAtlasGeometry(lng, lat, geometry)) inside += 1;
+    }
+  }
+  return inside;
+};
+
+const addPlace = (sqlite: DatabaseSync, placeId: string, status = "published"): void => {
+  sqlite.prepare("INSERT INTO places (place_id, public_profile_status) VALUES (?, ?)").run(placeId, status);
+};
+
+const addBoundary = (
+  sqlite: DatabaseSync,
+  placeId: string,
+  bbox: { west: number; south: number; east: number; north: number },
+  geometry: string,
+): void => {
+  sqlite
+    .prepare(
+      `INSERT INTO place_boundaries
+         (boundary_id, place_id, is_primary, valid_to, superseded_by_boundary_id, boundary_version,
+          bbox_west, bbox_south, bbox_east, bbox_north, boundary_geojson)
+       VALUES (?, ?, 1, NULL, NULL, 1, ?, ?, ?, ?, ?)`,
+    )
+    .run(`bnd_${placeId}`, placeId, bbox.west, bbox.south, bbox.east, bbox.north, geometry);
+};
+
+const updateBoundary = (
+  sqlite: DatabaseSync,
+  placeId: string,
+  bbox: { west: number; south: number; east: number; north: number },
+  geometry: string,
+): void => {
+  sqlite
+    .prepare(
+      `UPDATE place_boundaries
+          SET bbox_west = ?, bbox_south = ?, bbox_east = ?, bbox_north = ?, boundary_geojson = ?
+        WHERE place_id = ? AND is_primary = 1`,
+    )
+    .run(bbox.west, bbox.south, bbox.east, bbox.north, geometry, placeId);
+};
+
+const addRights = (sqlite: DatabaseSync, id: string, consent: string): void => {
+  sqlite
+    .prepare("INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, 'active', ?)")
+    .run(id, consent);
+};
+
+const addObservation = (
+  sqlite: DatabaseSync,
+  id: string,
+  lat: number,
+  lng: number,
+  observedAt: string,
+  publicCell = FINE_CELL,
+  updatedAt = observedAt,
+): void => {
+  sqlite
+    .prepare(
+      "INSERT INTO observations (observation_id, exact_lat, exact_lng, observed_at, visibility, emergency_hidden) VALUES (?, ?, ?, ?, 'public', 0)",
+    )
+    .run(id, lat, lng, observedAt);
+  sqlite
+    .prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, updated_at) VALUES (?, ?, ?)")
+    .run(id, publicCell, updatedAt);
+};
+
+const addPhoto = (sqlite: DatabaseSync, assetId: string, observationId: string, mime = "image/jpeg", state = "uploaded"): void => {
+  sqlite
+    .prepare("INSERT INTO asset_ledger (asset_id, observation_id, mime, processing_state) VALUES (?, ?, ?, ?)")
+    .run(assetId, observationId, mime, state);
+};
+
+const cellsFor = (sqlite: DatabaseSync, placeId: string) =>
+  sqlite
+    .prepare("SELECT * FROM place_estimate_cells WHERE place_id = ? ORDER BY cell_row, cell_col")
+    .all(placeId) as Array<Record<string, unknown>>;
+
+const cellById = (sqlite: DatabaseSync, cellId: string) =>
+  sqlite.prepare("SELECT * FROM place_estimate_cells WHERE cell_id = ?").get(cellId) as Record<string, unknown> | undefined;
+
+test("recomputeEstimate covers the sat-absent and sat-present confidence branches", () => {
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: null,
+      satAgreement: null,
+      groundRecordCount: 0,
+      groundPhotoCount: 0,
+      groundLastRecordAt: null,
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: null, estConfidence: 0 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: null,
+      satAgreement: null,
+      groundRecordCount: 2,
+      groundPhotoCount: 0,
+      groundLastRecordAt: null,
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: null, estConfidence: 0.25 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: null,
+      satAgreement: null,
+      groundRecordCount: 1,
+      groundPhotoCount: 0,
+      groundLastRecordAt: "2026-05-01T00:00:00Z",
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: null, estConfidence: 0.45 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: null,
+      satAgreement: null,
+      groundRecordCount: 1,
+      groundPhotoCount: 5,
+      groundLastRecordAt: "2024-01-01T00:00:00Z",
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: null, estConfidence: 0.45 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: 0.4,
+      satAgreement: true,
+      groundRecordCount: 0,
+      groundPhotoCount: 0,
+      groundLastRecordAt: null,
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: 0.4, estConfidence: 0.55 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: 0.4,
+      satAgreement: false,
+      groundRecordCount: 0,
+      groundPhotoCount: 0,
+      groundLastRecordAt: null,
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: 0.4, estConfidence: 0.35 },
+  );
+  assert.deepEqual(
+    recomputeEstimate({
+      satVegFraction: 0.4,
+      satAgreement: true,
+      groundRecordCount: 1,
+      groundPhotoCount: 0,
+      groundLastRecordAt: "2026-05-01T00:00:00Z",
+      nowMs: NOW_MS,
+    }),
+    { estVegFraction: 0.4, estConfidence: 1 },
+  );
+});
+
+test("generatePlaceCells builds in-polygon centers and omits a bbox cell outside the polygon", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-grid");
+  addBoundary(sqlite, "place-grid", L_SHAPE_BBOX, lShapePolygon(L_SHAPE_BBOX));
+  const count = await generatePlaceCells(db, "place-grid");
+  const rows = cellsFor(sqlite, "place-grid");
+  assert.equal(count, rows.length);
+  assert.equal(count, 79);
+  assert.ok(rows.every((row) => row.place_id === "place-grid"));
+  const ids = rows.map((row) => String(row.cell_id));
+  assert.ok(ids.indexOf("pec_place-grid_0_0") >= 0);
+  assert.ok(ids.indexOf("pec_place-grid_0_8") >= 0);
+  assert.ok(ids.indexOf("pec_place-grid_10_0") >= 0);
+  assert.ok(ids.indexOf("pec_place-grid_10_8") < 0);
+  const lngStep = 0.00027 / Math.cos((((L_SHAPE_BBOX.south + L_SHAPE_BBOX.north) / 2) * Math.PI) / 180);
+  const corner = cellById(sqlite, "pec_place-grid_0_0");
+  assert.equal(corner?.cell_row, 0);
+  assert.equal(corner?.cell_col, 0);
+  assert.equal(corner?.center_lat, Number((L_SHAPE_BBOX.south + 0.5 * 0.00027).toFixed(6)));
+  assert.equal(corner?.center_lng, Number((L_SHAPE_BBOX.west + 0.5 * lngStep).toFixed(6)));
+});
+
+test("generatePlaceCells includes a cell whose center is outside the polygon when its coverage reaches 30 percent", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-coverage-in");
+  addBoundary(sqlite, "place-coverage-in", TRIANGLE_BBOX, trianglePolygon(TRIANGLE_BBOX));
+  const count = await generatePlaceCells(db, "place-coverage-in");
+  assert.equal(count, 24);
+  const cell = cellById(sqlite, "pec_place-coverage-in_4_2");
+  assert.ok(cell);
+  const geometry = parsePlaceAtlasGeometry(trianglePolygon(TRIANGLE_BBOX));
+  assert.ok(geometry);
+  assert.equal(pointInPlaceAtlasGeometry(Number(cell?.center_lng), Number(cell?.center_lat), geometry), false);
+});
+
+test("generatePlaceCells excludes a boundary cell whose coverage stays below 30 percent", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-coverage-out");
+  addBoundary(sqlite, "place-coverage-out", TRIANGLE_BBOX, trianglePolygon(TRIANGLE_BBOX));
+  const count = await generatePlaceCells(db, "place-coverage-out");
+  assert.equal(count, 24);
+  assert.ok(cellById(sqlite, "pec_place-coverage-out_2_3"));
+  assert.equal(cellById(sqlite, "pec_place-coverage-out_3_3"), undefined);
+});
+
+test("generatePlaceCells includes a cell above 30 percent coverage that the 3x3 sample missed", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-coverage-refined");
+  const boundaryGeometry = coverageSamplePolygon(TRIANGLE_BBOX, 2, 2);
+  addBoundary(sqlite, "place-coverage-refined", TRIANGLE_BBOX, boundaryGeometry);
+  const geometry = parsePlaceAtlasGeometry(boundaryGeometry);
+  assert.ok(geometry);
+  assert.ok(sampledInsideCount(geometry, TRIANGLE_BBOX, 2, 2, 3) < 3);
+  assert.ok(sampledInsideCount(geometry, TRIANGLE_BBOX, 2, 2, 10) >= 30);
+  const count = await generatePlaceCells(db, "place-coverage-refined");
+  assert.ok(count >= 1);
+  assert.ok(cellById(sqlite, "pec_place-coverage-refined_2_2"));
+});
+
+test("refreshPlaceEstimateGround counts a boundary record in a cell the center rule omits", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-coverage-record");
+  addBoundary(sqlite, "place-coverage-record", TRIANGLE_BBOX, trianglePolygon(TRIANGLE_BBOX));
+  addObservation(sqlite, "edge-1", 35.6011, 139.7007, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "edge-1", "public_summary");
+  const result = await refreshPlaceEstimateGround(db, "place-coverage-record", NOW_MS);
+  assert.deepEqual(result, { cells: 24, records: 1 });
+  assert.equal(cellById(sqlite, "pec_place-coverage-record_4_2")?.ground_record_count, 1);
+  const pairs = sqlite
+    .prepare("SELECT cell_id, record_id FROM place_estimate_cell_records ORDER BY cell_id, record_id")
+    .all() as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    pairs.map((row) => [row.cell_id, row.record_id]),
+    [["pec_place-coverage-record_4_2", "edge-1"]],
+  );
+});
+
+test("refreshPlaceEstimateGround counts eligible records, rewrites cell records, preserves sat, and rebuilds on boundary change", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-refresh");
+  addBoundary(sqlite, "place-refresh", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r1", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addObservation(sqlite, "r2", 35.6002, 139.7002, "2026-05-21T09:00:00Z");
+  addObservation(sqlite, "r3", 35.601, 139.701, "2026-05-19T09:00:00Z");
+  addObservation(sqlite, "r-private", 35.6003, 139.7003, "2026-05-20T09:00:00Z");
+  addObservation(sqlite, "r-coarse", 35.6003, 139.7003, "2026-05-20T09:00:00Z", "cell:35.6,139.7");
+  addObservation(sqlite, "r-fresh", 35.6003, 139.7003, "2026-05-31T23:00:00Z");
+  addRights(sqlite, "r1", "public_summary");
+  addRights(sqlite, "r2", "external_export");
+  addRights(sqlite, "r3", "public_summary");
+  addRights(sqlite, "r-private", "private");
+  addRights(sqlite, "r-coarse", "public_summary");
+  addRights(sqlite, "r-fresh", "public_summary");
+  addPhoto(sqlite, "a1", "r1", "image/jpeg", "uploaded");
+  addPhoto(sqlite, "a2", "r1", "image/png", "uploaded");
+  addPhoto(sqlite, "a3", "r1", "application/pdf", "uploaded");
+  addPhoto(sqlite, "a4", "r1", "image/jpeg", "awaiting_upload");
+  addPhoto(sqlite, "a5", "r2", "image/jpeg", "failed");
+  const first = await refreshPlaceEstimateGround(db, "place-refresh", NOW_MS);
+  assert.deepEqual(first, { cells: 99, records: 3 });
+  const firstCell = cellById(sqlite, "pec_place-refresh_0_0");
+  assert.equal(firstCell?.ground_record_count, 2);
+  assert.equal(firstCell?.ground_photo_count, 2);
+  assert.equal(firstCell?.ground_last_record_at, "2026-05-21T09:00:00Z");
+  assert.equal(firstCell?.ground_updated_at, NOW_ISO);
+  assert.equal(firstCell?.est_veg_fraction, null);
+  assert.equal(firstCell?.est_confidence, 0.45);
+  assert.equal(firstCell?.sat_veg_fraction, null);
+  const secondCell = cellById(sqlite, "pec_place-refresh_3_3");
+  assert.equal(secondCell?.ground_record_count, 1);
+  assert.equal(secondCell?.ground_photo_count, 0);
+  assert.equal(secondCell?.ground_last_record_at, "2026-05-19T09:00:00Z");
+  const emptyCell = cellById(sqlite, "pec_place-refresh_1_1");
+  assert.equal(emptyCell?.ground_record_count, 0);
+  assert.equal(emptyCell?.ground_photo_count, 0);
+  assert.equal(emptyCell?.ground_last_record_at, null);
+  assert.equal(emptyCell?.est_confidence, 0);
+  const pairs = sqlite
+    .prepare("SELECT cell_id, record_id, counted_at FROM place_estimate_cell_records ORDER BY cell_id, record_id")
+    .all() as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    pairs.map((row) => [row.cell_id, row.record_id, row.counted_at]),
+    [
+      ["pec_place-refresh_0_0", "r1", NOW_ISO],
+      ["pec_place-refresh_0_0", "r2", NOW_ISO],
+      ["pec_place-refresh_3_3", "r3", NOW_ISO],
+    ],
+  );
+  assert.ok(!pairs.some((row) => row.record_id === "r-private" || row.record_id === "r-coarse" || row.record_id === "r-fresh"));
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_canopy_fraction = 0.4, sat_ndvi_mean = 0.6,
+              sat_winter_ndvi_mean = 0.2, sat_updated_at = '2026-05-01T00:00:00Z', sat_source = 'sentinel-2'
+        WHERE cell_id = 'pec_place-refresh_0_0'`,
+    )
+    .run();
+  const second = await refreshPlaceEstimateGround(db, "place-refresh", NOW_MS);
+  assert.deepEqual(second, { cells: 99, records: 3 });
+  const preserved = cellById(sqlite, "pec_place-refresh_0_0");
+  assert.equal(preserved?.sat_veg_fraction, 0.5);
+  assert.equal(preserved?.sat_canopy_fraction, 0.4);
+  assert.equal(preserved?.sat_ndvi_mean, 0.6);
+  assert.equal(preserved?.sat_winter_ndvi_mean, 0.2);
+  assert.equal(preserved?.sat_updated_at, "2026-05-01T00:00:00Z");
+  assert.equal(preserved?.sat_source, "sentinel-2");
+  assert.equal(preserved?.est_veg_fraction, 0.5);
+  assert.equal(preserved?.est_confidence, 1);
+  assert.equal(cellById(sqlite, "pec_place-refresh_3_3")?.sat_veg_fraction, null);
+  const smaller = { west: 139.7, south: 35.6, east: 139.702, north: 35.602 };
+  updateBoundary(sqlite, "place-refresh", smaller, rectanglePolygon(smaller));
+  const rebuilt = await refreshPlaceEstimateGround(db, "place-refresh", NOW_MS);
+  assert.deepEqual(rebuilt, { cells: 48, records: 3 });
+  assert.equal(cellById(sqlite, "pec_place-refresh_0_8"), undefined);
+  assert.equal(cellById(sqlite, "pec_place-refresh_10_8"), undefined);
+  assert.equal(cellById(sqlite, "pec_place-refresh_0_0")?.sat_veg_fraction, null);
+  const rebuiltPairs = sqlite
+    .prepare("SELECT cell_id, record_id FROM place_estimate_cell_records ORDER BY cell_id, record_id")
+    .all() as Array<Record<string, unknown>>;
+  assert.equal(rebuiltPairs.length, 3);
+  assert.ok(rebuiltPairs.every((row) => String(row.cell_id).indexOf("pec_place-refresh_") === 0));
+});
+
+test("runScheduledPlaceEstimateGroundRefresh refreshes only the stale places within the limit", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-a");
+  addBoundary(sqlite, "place-a", BBOX, rectanglePolygon(BBOX));
+  addPlace(sqlite, "place-b");
+  addBoundary(sqlite, "place-b", BBOX, rectanglePolygon(BBOX));
+  addPlace(sqlite, "place-hidden", "draft");
+  addBoundary(sqlite, "place-hidden", BBOX, rectanglePolygon(BBOX));
+  const refreshed = await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 1);
+  assert.equal(refreshed, 1);
+  assert.ok(cellsFor(sqlite, "place-a").length > 0);
+  assert.equal(cellsFor(sqlite, "place-b").length, 0);
+  assert.equal(cellsFor(sqlite, "place-hidden").length, 0);
+});
