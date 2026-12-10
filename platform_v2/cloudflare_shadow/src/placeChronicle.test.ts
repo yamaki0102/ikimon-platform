@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver";
-import { readPlaceChronicle, type ChronicleDeps } from "./placeChronicle";
+import { readPlaceChronicle, toChronicleViewItems, type ChronicleDeps, type ChronicleItem } from "./placeChronicle";
 
 type Row = { id: string; observedAt: string };
 type Name = { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean };
@@ -159,4 +159,64 @@ test("breaks the earliest tie by smallest record id", async () => {
       ["b", false],
     ],
   );
+});
+
+function makeChronicleItem(overrides: Partial<ChronicleItem> = {}): ChronicleItem {
+  return {
+    recordId: "r1",
+    observedAt: "2026-03-01T09:00:00+09:00",
+    dayKey: "2026-03-01",
+    title: "アオサギ",
+    kind: "organism",
+    thumbnailUrl: null,
+    href: "/ja/observations/r1",
+    firstDiscovery: false,
+    ...overrides,
+  };
+}
+
+test("maps every chronicle kind to the view kind, with record becoming null", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({ recordId: "r1", kind: "organism" }),
+    makeChronicleItem({ recordId: "r2", kind: "unidentified" }),
+    makeChronicleItem({ recordId: "r3", kind: "record" }),
+  ]);
+  assert.deepEqual(
+    view.map((item) => item.kind),
+    ["organism", "unidentified", null],
+  );
+});
+
+test("maps firstDiscovery to the discovery tag and otherwise emits no tags", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({ recordId: "r1", firstDiscovery: true }),
+    makeChronicleItem({ recordId: "r2", firstDiscovery: false }),
+  ]);
+  assert.deepEqual(view[0]!.tags, ["第一発見"]);
+  assert.deepEqual(view[1]!.tags, []);
+});
+
+test("renames thumbnailUrl to thumbUrl and passes the remaining fields through", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({
+      observedAt: "2026-04-06T09:00:00+09:00",
+      title: "カスタム題名",
+      href: "/ja/observations/r9",
+      thumbnailUrl: "https://cdn.example/r9.jpg",
+    }),
+  ]);
+  assert.deepEqual(view, [
+    {
+      observedAt: "2026-04-06T09:00:00+09:00",
+      title: "カスタム題名",
+      href: "/ja/observations/r9",
+      thumbUrl: "https://cdn.example/r9.jpg",
+      kind: "organism",
+      tags: [],
+    },
+  ]);
+});
+
+test("maps an empty chronicle to an empty view list", () => {
+  assert.deepEqual(toChronicleViewItems([]), []);
 });
