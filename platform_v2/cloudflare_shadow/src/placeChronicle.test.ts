@@ -1,7 +1,111 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import type { Env } from "./core/env";
+import {
+  loadChronicleCandidates,
+  loadChronicleConfirmed,
+  readPlaceChronicle,
+  toChronicleViewItems,
+  type ChronicleDeps,
+  type ChronicleItem,
+} from "./placeChronicle";
 import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver";
-import { readPlaceChronicle, toChronicleViewItems, type ChronicleDeps, type ChronicleItem } from "./placeChronicle";
+
+function wrapSqlite(db: DatabaseSync): Env["OBS_DB"] {
+  return {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async all<T>() {
+          return { results: db.prepare(query).all(...(values as never[])) as T[] };
+        },
+        async run() {
+          return { meta: { changes: Number(db.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt as unknown as ReturnType<Env["OBS_DB"]["prepare"]>;
+    },
+  } as unknown as Env["OBS_DB"];
+}
+
+function createChronicleDb() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      exact_lat REAL,
+      exact_lng REAL,
+      observed_at TEXT,
+      visibility TEXT,
+      emergency_hidden INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
+    CREATE TABLE record_place_memberships (
+      record_id TEXT,
+      place_id TEXT,
+      membership_state TEXT,
+      removed_at TEXT,
+      public_precision TEXT
+    );
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT);
+    CREATE TABLE place_boundaries (
+      place_id TEXT,
+      is_primary INTEGER,
+      valid_to TEXT,
+      superseded_by_boundary_id TEXT,
+      bbox_west REAL,
+      bbox_south REAL,
+      bbox_east REAL,
+      bbox_north REAL,
+      boundary_geojson TEXT
+    );
+  `);
+  return { sqlite, db: wrapSqlite(sqlite) };
+}
+
+const addObservation = (sqlite: DatabaseSync, id: string, observedAt: string, lat = 35, lng = 139) => {
+  sqlite
+    .prepare(
+      "INSERT INTO observations (observation_id, exact_lat, exact_lng, observed_at, visibility, emergency_hidden) VALUES (?, ?, ?, ?, 'public', 0)",
+    )
+    .run(id, lat, lng, observedAt);
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id) VALUES (?)").run(id);
+};
+
+const addRights = (sqlite: DatabaseSync, id: string, consent: string) => {
+  sqlite
+    .prepare("INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, 'active', ?)")
+    .run(id, consent);
+};
+
+const addMembership = (sqlite: DatabaseSync, id: string, placeId: string, precision = "place") => {
+  sqlite
+    .prepare(
+      "INSERT INTO record_place_memberships (record_id, place_id, membership_state, removed_at, public_precision) VALUES (?, ?, 'confirmed', NULL, ?)",
+    )
+    .run(id, placeId, precision);
+};
+
+const addPlace = (sqlite: DatabaseSync, placeId: string, status: string) => {
+  sqlite.prepare("INSERT INTO places (place_id, public_profile_status) VALUES (?, ?)").run(placeId, status);
+};
+
+const addBoundary = (sqlite: DatabaseSync, placeId: string) => {
+  sqlite
+    .prepare(
+      "INSERT INTO place_boundaries (place_id, is_primary, valid_to, superseded_by_boundary_id, bbox_west, bbox_south, bbox_east, bbox_north, boundary_geojson) VALUES (?, 1, NULL, NULL, 138, 34, 140, 36, NULL)",
+    )
+    .run(placeId);
+};
 
 type Row = { id: string; observedAt: string };
 type Name = { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean };
@@ -312,4 +416,60 @@ test("never groups organism or kindless records sharing a day", () => {
   ]);
   assert.deepEqual(view.map((item) => item.kind), ["organism", "organism", null, null]);
   assert.deepEqual(view.map((item) => item.title), ["アオサギ", "ヒヨドリ", "6月2日の記録", "6月2日の記録"]);
+});
+
+test("loadChronicleConfirmed keeps public_summary consent and drops private consent", async () => {
+  const { sqlite, db } = createChronicleDb();
+  addPlace(sqlite, "place-1", "published");
+  addObservation(sqlite, "consent-private", "2026-03-02T09:00:00+09:00");
+  addRights(sqlite, "consent-private", "private");
+  addMembership(sqlite, "consent-private", "place-1");
+  addObservation(sqlite, "consent-public", "2026-03-01T09:00:00+09:00");
+  addRights(sqlite, "consent-public", "public_summary");
+  addMembership(sqlite, "consent-public", "place-1");
+  assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
+    { id: "consent-public", observedAt: "2026-03-01T09:00:00+09:00" },
+  ]);
+});
+
+test("loadChronicleConfirmed drops memberships whose public precision is not place", async () => {
+  const { sqlite, db } = createChronicleDb();
+  addPlace(sqlite, "place-1", "published");
+  addObservation(sqlite, "precision-mesh", "2026-03-02T09:00:00+09:00");
+  addRights(sqlite, "precision-mesh", "public_summary");
+  addMembership(sqlite, "precision-mesh", "place-1", "mesh");
+  addObservation(sqlite, "precision-place", "2026-03-01T09:00:00+09:00");
+  addRights(sqlite, "precision-place", "public_summary");
+  addMembership(sqlite, "precision-place", "place-1");
+  assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
+    { id: "precision-place", observedAt: "2026-03-01T09:00:00+09:00" },
+  ]);
+});
+
+test("chronicle drops an unpublished place from both the confirmed and candidates paths", async () => {
+  const { sqlite, db } = createChronicleDb();
+  addPlace(sqlite, "hidden-place", "draft");
+  addBoundary(sqlite, "hidden-place");
+  addObservation(sqlite, "hidden-record", "2026-03-01T09:00:00+09:00");
+  addRights(sqlite, "hidden-record", "public_summary");
+  addMembership(sqlite, "hidden-record", "hidden-place");
+  assert.deepEqual(await loadChronicleConfirmed(db, "hidden-place"), []);
+  assert.deepEqual(await loadChronicleCandidates(db, "hidden-place"), []);
+});
+
+test("chronicle returns a confirmed record and a candidate when every condition is met", async () => {
+  const { sqlite, db } = createChronicleDb();
+  addPlace(sqlite, "place-1", "published");
+  addBoundary(sqlite, "place-1");
+  addObservation(sqlite, "confirmed-record", "2026-03-01T09:00:00+09:00", 10, 10);
+  addRights(sqlite, "confirmed-record", "public_summary");
+  addMembership(sqlite, "confirmed-record", "place-1");
+  addObservation(sqlite, "candidate-record", "2026-03-02T09:00:00+09:00");
+  addRights(sqlite, "candidate-record", "external_export");
+  assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
+    { id: "confirmed-record", observedAt: "2026-03-01T09:00:00+09:00" },
+  ]);
+  assert.deepEqual(await loadChronicleCandidates(db, "place-1"), [
+    { id: "candidate-record", observedAt: "2026-03-02T09:00:00+09:00" },
+  ]);
 });

@@ -151,6 +151,9 @@ export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string
             `SELECT o.observation_id AS record_id, o.exact_lat AS lat, o.exact_lng AS lng,
                     o.observed_at AS observed_at, b.boundary_geojson AS geojson
                FROM place_boundaries b
+               JOIN places p
+                 ON p.place_id = b.place_id
+                AND p.public_profile_status = 'published'
                JOIN observations o
                  ON o.exact_lat BETWEEN b.bbox_south - ? AND b.bbox_north + ?
                 AND o.exact_lng BETWEEN b.bbox_west - ? AND b.bbox_east + ?
@@ -199,12 +202,22 @@ export async function loadChronicleConfirmed(db: Env["OBS_DB"], placeId: string)
           .prepare(
             `SELECT m.record_id AS id, o.observed_at AS observed_at
                FROM record_place_memberships m
+               JOIN places p
+                 ON p.place_id = m.place_id
+                AND p.public_profile_status = 'published'
                JOIN observations o ON o.observation_id = m.record_id
               WHERE m.place_id = ?
                 AND m.membership_state = 'confirmed'
                 AND m.removed_at IS NULL
+                AND m.public_precision = 'place'
                 AND ${publicReadmodelGateSql("o")}
                 AND COALESCE(o.emergency_hidden, 0) = 0
+                AND EXISTS (
+                  SELECT 1 FROM observation_data_rights rights
+                   WHERE rights.visit_id = o.observation_id
+                     AND rights.withdrawal_status = 'active'
+                     AND rights.record_consent IN ('public_summary', 'external_export')
+                )
               ORDER BY o.observed_at DESC`,
           )
           .bind(placeId)
