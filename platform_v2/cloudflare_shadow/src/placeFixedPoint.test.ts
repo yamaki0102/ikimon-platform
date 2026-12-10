@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
-import { loadFixedPointRecords, readPlaceFixedPoints, type FixedPointDeps, type FixedPointRecord } from "./placeFixedPoint";
+import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps, type FixedPointFrame, type FixedPointRecord, type FixedPointSeries, type PlaceFixedPoints } from "./placeFixedPoint";
 
 const METERS_PER_LAT_DEGREE = 111_194.9;
 
@@ -267,4 +267,83 @@ test("loadFixedPointRecords returns a confirmed record and a candidate when ever
   addFixedPointRights(sqlite, "candidate-record", "external_export");
   const records = await loadFixedPointRecords(db, "place-1");
   assert.deepEqual(records.map((record) => record.recordId).sort(), ["candidate-record", "confirmed-record"]);
+});
+
+const viewFrame = (recordId: string, observedAt: string, thumbnailUrl: string | null): FixedPointFrame => ({
+  recordId,
+  observedAt,
+  dayKey: observedAt.slice(0, 10),
+  thumbnailUrl,
+  href: `/ja/observations/${recordId}`,
+});
+
+const viewSeries = (frames: FixedPointFrame[]): FixedPointSeries => ({
+  recordCount: frames.length,
+  dayCount: frames.length,
+  frames,
+});
+
+test("toFixedPointView uses the first series with at least two photo frames", () => {
+  const result: PlaceFixedPoints = {
+    placeId: "place-1",
+    approximate: true,
+    series: [
+      viewSeries([
+        viewFrame("top-1", "2026-03-01T09:00:00+09:00", "https://cdn.example/top-1.jpg"),
+        viewFrame("top-2", "2026-03-02T09:00:00+09:00", "https://cdn.example/top-2.jpg"),
+      ]),
+      viewSeries([
+        viewFrame("second-1", "2026-04-01T09:00:00+09:00", "https://cdn.example/second-1.jpg"),
+        viewFrame("second-2", "2026-04-02T09:00:00+09:00", "https://cdn.example/second-2.jpg"),
+      ]),
+    ],
+  };
+  assert.deepEqual(toFixedPointView(result), {
+    frames: [
+      { observedAt: "2026-03-01T09:00:00+09:00", imageUrl: "https://cdn.example/top-1.jpg", href: "/ja/observations/top-1" },
+      { observedAt: "2026-03-02T09:00:00+09:00", imageUrl: "https://cdn.example/top-2.jpg", href: "/ja/observations/top-2" },
+    ],
+  });
+});
+
+test("toFixedPointView skips a series without two photo frames and drops frames without a photo", () => {
+  const result: PlaceFixedPoints = {
+    placeId: "place-1",
+    approximate: true,
+    series: [
+      viewSeries([
+        viewFrame("thin-1", "2026-03-01T09:00:00+09:00", "https://cdn.example/thin-1.jpg"),
+        viewFrame("thin-2", "2026-03-02T09:00:00+09:00", null),
+      ]),
+      viewSeries([
+        viewFrame("full-1", "2026-04-01T09:00:00+09:00", "https://cdn.example/full-1.jpg"),
+        viewFrame("full-2", "2026-04-02T09:00:00+09:00", null),
+        viewFrame("full-3", "2026-04-03T09:00:00+09:00", "https://cdn.example/full-3.jpg"),
+      ]),
+    ],
+  };
+  assert.deepEqual(toFixedPointView(result), {
+    frames: [
+      { observedAt: "2026-04-01T09:00:00+09:00", imageUrl: "https://cdn.example/full-1.jpg", href: "/ja/observations/full-1" },
+      { observedAt: "2026-04-03T09:00:00+09:00", imageUrl: "https://cdn.example/full-3.jpg", href: "/ja/observations/full-3" },
+    ],
+  });
+});
+
+test("toFixedPointView returns null when no series has two photo frames", () => {
+  const result: PlaceFixedPoints = {
+    placeId: "place-1",
+    approximate: true,
+    series: [
+      viewSeries([
+        viewFrame("only-1", "2026-03-01T09:00:00+09:00", "https://cdn.example/only-1.jpg"),
+        viewFrame("only-2", "2026-03-02T09:00:00+09:00", null),
+      ]),
+    ],
+  };
+  assert.equal(toFixedPointView(result), null);
+});
+
+test("toFixedPointView returns null when there is no series", () => {
+  assert.equal(toFixedPointView({ placeId: "place-1", approximate: true, series: [] }), null);
 });

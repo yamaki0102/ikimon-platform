@@ -680,7 +680,7 @@ import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, a
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
-import { loadFixedPointRecords, readPlaceFixedPoints, type FixedPointDeps } from "./placeFixedPoint";
+import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import {
   COMPATIBLE_ENVIRONMENT_RECORD_FIELD_LABELS,
   COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS,
@@ -2937,6 +2937,9 @@ async function getGlobalPlaceDetailPage(
   const v4Chronicle = v4Data && profile.publication?.status !== "suppressed"
     ? await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId, 100).then((c) => toChronicleViewItems(c.items)).catch(() => null)
     : null;
+  const v4FixedPoint = v4Data && profile.publication?.status !== "suppressed"
+    ? await readPlaceFixedPoints(placeFixedPointDeps(env), canonicalPlaceId).then((r) => toFixedPointView(r)).catch(() => null)
+    : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
@@ -2953,7 +2956,7 @@ async function getGlobalPlaceDetailPage(
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
-    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle } : {}) } } : {}),
+    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle } : {}), ...(v4FixedPoint ? { fixedPoint: v4FixedPoint } : {}) } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
     ...(e2On ? { e2: true, e2Events, e2Discovery } : {}),
     ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
