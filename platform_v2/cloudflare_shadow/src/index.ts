@@ -2934,7 +2934,7 @@ async function getGlobalPlaceDetailPage(
     ? await loadPlaceV4ProposalEntrySummary({ db: env.OBS_DB, placeId: canonicalPlaceId, viewerUserId: session.userId })
     : null;
   const v4Chronicle = v4Data && profile.publication?.status !== "suppressed"
-    ? await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId, 60).then((c) => toChronicleViewItems(c.items)).catch(() => null)
+    ? await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId, 100).then((c) => toChronicleViewItems(c.items)).catch(() => null)
     : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,

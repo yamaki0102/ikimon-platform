@@ -39,15 +39,45 @@ export type ChronicleViewItem = {
   tags: string[];
 };
 
+const toViewItem = (item: ChronicleItem): ChronicleViewItem => ({
+  observedAt: item.observedAt,
+  title: item.title,
+  href: item.href,
+  thumbUrl: item.thumbnailUrl,
+  kind: item.kind === "record" ? null : item.kind,
+  tags: item.firstDiscovery ? ["第一発見"] : [],
+});
+
 export function toChronicleViewItems(items: ChronicleItem[]): ChronicleViewItem[] {
-  return items.map((item) => ({
-    observedAt: item.observedAt,
-    title: item.title,
-    href: item.href,
-    thumbUrl: item.thumbnailUrl,
-    kind: item.kind === "record" ? null : item.kind,
-    tags: item.firstDiscovery ? ["第一発見"] : [],
-  }));
+  const unidentifiedByDay = new Map<string, ChronicleItem[]>();
+  for (const item of items) {
+    if (item.kind !== "unidentified") continue;
+    const group = unidentifiedByDay.get(item.dayKey);
+    if (group) group.push(item);
+    else unidentifiedByDay.set(item.dayKey, [item]);
+  }
+  const out: ChronicleViewItem[] = [];
+  for (const item of items) {
+    if (item.kind !== "unidentified") {
+      out.push(toViewItem(item));
+      continue;
+    }
+    const group = unidentifiedByDay.get(item.dayKey)!;
+    if (group.length < 2) {
+      out.push(toViewItem(item));
+      continue;
+    }
+    if (group[0] !== item) continue;
+    out.push({
+      observedAt: item.observedAt,
+      title: `未同定の記録（この日${group.length}件）`,
+      href: item.href,
+      thumbUrl: item.thumbnailUrl,
+      kind: "unidentified",
+      tags: [],
+    });
+  }
+  return out;
 }
 
 export const PLACE_CHRONICLE_DEFAULT_LIMIT = 100;
@@ -80,14 +110,16 @@ export async function readPlaceChronicle(
   const count = sorted.length;
   const earliest = [...byId.values()].sort(orderOldestFirst)[0];
   const page = sorted.slice(0, limit);
-  const ids = page.map((row) => row.id);
+  const pageIds = new Set(page.map((row) => row.id));
+  const rows = earliest !== undefined && !pageIds.has(earliest.id) ? [...page, earliest] : page;
+  const ids = rows.map((row) => row.id);
   const [nameMap, photoMap, titlePairs] = await Promise.all([
-    deps.names(page.map((row) => ({ observationId: row.id }))),
+    deps.names(rows.map((row) => ({ observationId: row.id }))),
     deps.photoUrls(ids),
-    Promise.all(page.map(async (row) => [row.id, await deps.recordTitles(row.id)] as const)),
+    Promise.all(rows.map(async (row) => [row.id, await deps.recordTitles(row.id)] as const)),
   ]);
   const titleMap = new Map(titlePairs);
-  const items = page.map((row): ChronicleItem => {
+  const items = rows.map((row): ChronicleItem => {
     const name = nameMap.get(row.id);
     const titles = titleMap.get(row.id);
     const customTitle = (titles?.customTitle ?? "").trim() || null;
