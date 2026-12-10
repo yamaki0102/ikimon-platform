@@ -11350,6 +11350,8 @@ function publicDerivedLedgerAssetIsReady(asset: Pick<PublicAreaWatchAssetRow,
     const contentType = metadata.contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
     const scannedContainer = metadata.scannedContainer.trim().toLowerCase();
     if (asset.mime.startsWith("image/")) {
+      const facePrivacy = facePrivacyStatusFromMetadata(metadata);
+      if (facePrivacy === "pending" || facePrivacy === "unavailable") return false;
       // `binary` is the stored legacy result from the same byte inspector for
       // historical WebP derivatives; current producer rows say `webp`.
       return contentType === "image/webp" && (scannedContainer === "webp" || scannedContainer === "binary");

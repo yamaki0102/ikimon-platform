@@ -26257,6 +26257,88 @@ test("ledger-backed derived GET, HEAD, and transforms fail closed for unready or
   }
 });
 
+test("ledger-backed derived image with failed face check is not served publicly until face safety is confirmed", async () => {
+  const { env, obs } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production", IMAGES: undefined };
+  const baseMetadata = {
+    tool: "cloudflare-images-public-derivative-v1",
+    inspectionVersion: "webp-chunk-v2",
+    contentType: "image/webp",
+    scannedContainer: "webp",
+    gpsExifPresent: false,
+    exifPresent: false,
+    gpsPresent: false,
+    xmpPresent: false,
+    exactCoordinateLiteralPresent: false,
+    derivativeFormat: "webp"
+  };
+  const addAsset = async (assetId: string, facePrivacy: string) => {
+    const observationId = `derived-face-${assetId}`;
+    const key = `derived/import/20261011/observation_photo/${assetId}/display.webp`;
+    obs.observations.set(observationId, {
+      observation_id: observationId,
+      draft_id: `draft-${assetId}`,
+      owner_user_id: `owner-${assetId}`,
+      observed_at: "2026-10-11T00:00:00.000Z",
+      partition_month: "2026-10",
+      taxon_label: null,
+      note: null,
+      exact_lat: null,
+      exact_lng: null,
+      location_accuracy_m: null,
+      public_cell: "34.71,137.81",
+      visibility: "public",
+      emergency_hidden: 0,
+      processing_state: "complete"
+    });
+    obs.assets.set(assetId, {
+      asset_id: assetId,
+      draft_id: `draft-${assetId}`,
+      observation_id: observationId,
+      owner_user_id: `owner-${assetId}`,
+      object_key: `original/${assetId}/photo.jpg`,
+      partition_month: "2026-10",
+      sha256: `${assetId}-source-sha`,
+      mime: "image/jpeg",
+      bytes: 1024,
+      processing_state: "uploaded",
+      public_derivative_key: key,
+      public_derivative_sha256: `${assetId}-derivative-sha`,
+      public_derivative_verified_at: "2026-10-11T00:00:00.000Z",
+      public_derivative_metadata_json: JSON.stringify({ ...baseMetadata, facePrivacy }),
+      exif_scrub_state: "scrubbed",
+      public_ready_at: "2026-10-11T00:00:00.000Z"
+    });
+    await env.ASSET_BUCKET.put(key, `face-bytes-${assetId}`, { httpMetadata: { contentType: "image/webp" } });
+    return key;
+  };
+  const unavailableKey = await addAsset("face-unavailable", "unavailable");
+  const noFacesKey = await addAsset("face-no-faces", "no_faces");
+
+  const originalFetch = globalThis.fetch;
+  let transformFetches = 0;
+  globalThis.fetch = (async () => {
+    transformFetches += 1;
+    return new Response("must not transform face-unchecked ledger media", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const denied = await Promise.all([
+      worker.fetch(new Request(`https://ikimon.life/${unavailableKey}`), productionEnv),
+      worker.fetch(new Request(`https://ikimon.life/${unavailableKey}`, { method: "HEAD" }), productionEnv),
+      worker.fetch(new Request(`https://ikimon.life/derived-transform/w680/${unavailableKey}`), productionEnv)
+    ]);
+    assert.deepEqual(denied.map((response) => response.status), [404, 404, 404]);
+    for (const response of denied) assert.equal(response.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+    assert.equal(transformFetches, 0);
+
+    const served = await worker.fetch(new Request(`https://ikimon.life/${noFacesKey}`), productionEnv);
+    assert.equal(served.status, 200);
+    assert.equal(await served.text(), "face-bytes-face-no-faces");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("production public derived image transform route is bounded and copy-free", async () => {
   const { env, core } = createEnv();
   const productionEnv = {
