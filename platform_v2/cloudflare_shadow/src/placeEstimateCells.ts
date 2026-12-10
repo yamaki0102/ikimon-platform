@@ -582,7 +582,29 @@ const STALE_PLACE_SQL = `SELECT b.place_id AS place_id
            )
       )
     )
-  ORDER BY b.place_id
+  ORDER BY CASE
+    WHEN EXISTS (
+      SELECT 1
+        FROM place_estimate_cell_records cr
+        JOIN place_estimate_cells c3 ON c3.cell_id = cr.cell_id
+       WHERE c3.place_id = b.place_id
+         AND (
+           NOT EXISTS (
+             SELECT 1
+               FROM readmodel_public_observations rm2
+              WHERE rm2.observation_id = cr.record_id
+           )
+           OR EXISTS (
+             SELECT 1
+               FROM observations o2
+              WHERE o2.observation_id = cr.record_id
+                AND COALESCE(o2.emergency_hidden, 0) <> 0
+           )
+         )
+    ) THEN 0
+    ELSE 1
+  END,
+  b.place_id
   LIMIT ?`;
 
 export async function runScheduledPlaceEstimateGroundRefresh(
