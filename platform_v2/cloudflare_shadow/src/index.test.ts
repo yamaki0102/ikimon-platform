@@ -15984,6 +15984,57 @@ test("complete_face_privacy skips an asset whose status is already terminal", as
   assert.equal(obs.assets.get(assetId)?.public_derivative_metadata_json, before);
 });
 
+test("complete_face_privacy treats a repeated unavailable re-failure as not a success", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-refail-1";
+  const ownerId = "face-privacy-owner-refail-1";
+  const assetId = "face-privacy-asset-refail-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  obs.assets.set(assetId, facePrivacyAsset(assetId, recordId, ownerId, "unavailable"));
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-refail-1");
+
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "unavailable" }], "face-privacy-op-refail-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 0);
+  assert.equal(body.skipped, 1);
+  const rejections = facePrivacyRejections(logs);
+  assert.equal(rejections.length, 1);
+  assert.equal(rejections[0]?.reason, "asset_status_unchanged");
+  const metadata = JSON.parse(obs.assets.get(assetId)?.public_derivative_metadata_json ?? "{}") as Record<string, unknown>;
+  assert.equal(metadata.facePrivacy, "unavailable");
+
+  const second = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "unavailable" }], "face-privacy-op-refail-2"));
+  const secondBody = await second.response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(second.response.status, 200);
+  assert.equal(secondBody.ok, true);
+  assert.equal(secondBody.updated, 0);
+  assert.equal(secondBody.skipped, 1);
+});
+
+test("complete_face_privacy counts a pending to unavailable transition as a success", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-firstfail-1";
+  const ownerId = "face-privacy-owner-firstfail-1";
+  const assetId = "face-privacy-asset-firstfail-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  obs.assets.set(assetId, facePrivacyAsset(assetId, recordId, ownerId, "pending"));
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-firstfail-1");
+
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "unavailable" }], "face-privacy-op-firstfail-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.skipped, 0);
+  assert.equal(facePrivacyRejections(logs).length, 0);
+  const metadata = JSON.parse(obs.assets.get(assetId)?.public_derivative_metadata_json ?? "{}") as Record<string, unknown>;
+  assert.equal(metadata.facePrivacy, "unavailable");
+});
+
 test("buildObservationDetail exposes ownerFacePrivacyPending only for the owner", async () => {
   const { env: baseEnv, obs } = createEnv();
   const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };

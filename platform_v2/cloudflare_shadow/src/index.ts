@@ -29232,6 +29232,11 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
         skipped += 1;
         continue;
       }
+      if (result.status === currentFacePrivacy) {
+        console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_status_unchanged", assetId: result.assetId, status: currentFacePrivacy }));
+        skipped += 1;
+        continue;
+      }
       try {
         await env.OBS_DB.prepare(
           "UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE asset_id = ?"
