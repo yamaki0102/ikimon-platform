@@ -653,7 +653,10 @@ import {
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
 import { autoConfirmEligibleMemberships, deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
-import { runScheduledPlaceEstimateGroundRefresh } from "./placeEstimateCells";
+import {
+  runScheduledPlaceEstimateGroundRefresh,
+  runScheduledPlaceEstimateRecompute,
+} from "./placeEstimateCells";
 import {
   handleListPlaceMembershipCandidates,
   handlePromotePlaceMembershipCandidate,
@@ -6739,6 +6742,7 @@ export const worker = {
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
     ctx.waitUntil(runScheduledPlaceEstimateGroundRefresh(env).catch(() => null));
+    ctx.waitUntil(runScheduledPlaceEstimateRecompute(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
     ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },

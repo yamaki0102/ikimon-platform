@@ -5,8 +5,10 @@ import type { Env } from "./core/env";
 import {
   generatePlaceCells,
   recomputeEstimate,
+  recomputePlaceEstimates,
   refreshPlaceEstimateGround,
   runScheduledPlaceEstimateGroundRefresh,
+  runScheduledPlaceEstimateRecompute,
 } from "./placeEstimateCells";
 import {
   parsePlaceAtlasGeometry,
@@ -110,6 +112,7 @@ function createEstimateDb() {
 const FINE_CELL = "cell:35.60,139.70";
 const NOW_MS = Date.parse("2026-06-01T00:00:00Z");
 const NOW_ISO = new Date(NOW_MS).toISOString();
+const DAY_MS = 86_400_000;
 const BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
 const L_SHAPE_BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
 const TRIANGLE_BBOX = { west: 139.7, south: 35.6, east: 139.702, north: 35.602 };
@@ -604,4 +607,89 @@ test("runScheduledPlaceEstimateGroundRefresh does not reselect a place whose cou
   assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
   assert.equal(cellById(sqlite, cellId)?.ground_photo_count, 1);
   assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS total FROM place_estimate_cell_records").get() as { total: number }).total), 1);
+});
+
+test("runScheduledPlaceEstimateRecompute folds satellite values that landed after the last estimate into est", async () => {
+  const { sqlite, db } = createEstimateDb();
+  const liveNow = Date.now();
+  addPlace(sqlite, "place-sat-landed");
+  addBoundary(sqlite, "place-sat-landed", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-sat", 35.6001, 139.7001, new Date(liveNow - DAY_MS).toISOString());
+  addRights(sqlite, "r-sat", "public_summary");
+  const cellId = "pec_place-sat-landed_0_0";
+  await refreshPlaceEstimateGround(db, "place-sat-landed", liveNow);
+  assert.equal(cellById(sqlite, cellId)?.est_veg_fraction, null);
+  assert.equal(cellById(sqlite, cellId)?.est_confidence, 0.45);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_canopy_fraction = 0.4, sat_ndvi_mean = 0.6,
+              sat_winter_ndvi_mean = 0.2, sat_updated_at = ?, sat_source = 'sentinel-2'
+        WHERE cell_id = ?`,
+    )
+    .run(new Date(liveNow + 1000).toISOString(), cellId);
+  const before = cellById(sqlite, cellId);
+  assert.ok(before);
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
+  const after = cellById(sqlite, cellId);
+  assert.ok(after);
+  assert.equal(after.est_veg_fraction, 0.5);
+  assert.equal(after.est_confidence, 1);
+  assert.equal(typeof after.est_updated_at, "string");
+  for (const column of [
+    "sat_veg_fraction",
+    "sat_canopy_fraction",
+    "sat_ndvi_mean",
+    "sat_winter_ndvi_mean",
+    "sat_updated_at",
+    "sat_source",
+    "ground_record_count",
+    "ground_photo_count",
+    "ground_last_record_at",
+    "ground_updated_at",
+  ]) {
+    assert.equal(after[column], before[column], column);
+  }
+  assert.equal(await recomputePlaceEstimates(db, "place-sat-landed", liveNow + 2000), 0);
+});
+
+test("runScheduledPlaceEstimateRecompute skips a place whose estimate is newer than its satellite values", async () => {
+  const { sqlite, db } = createEstimateDb();
+  const liveNow = Date.now();
+  addPlace(sqlite, "place-est-newer");
+  addBoundary(sqlite, "place-est-newer", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-est-newer", 35.6001, 139.7001, new Date(liveNow - DAY_MS).toISOString());
+  addRights(sqlite, "r-est-newer", "public_summary");
+  const cellId = "pec_place-est-newer_0_0";
+  await refreshPlaceEstimateGround(db, "place-est-newer", liveNow);
+  const estimateBefore = cellById(sqlite, cellId);
+  assert.ok(estimateBefore);
+  assert.equal(estimateBefore.est_confidence, 0.45);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.7, sat_ndvi_mean = 0.8, sat_updated_at = ?, sat_source = 'sentinel-2'
+        WHERE cell_id = ?`,
+    )
+    .run(new Date(liveNow - 1000).toISOString(), cellId);
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 0);
+  const after = cellById(sqlite, cellId);
+  assert.ok(after);
+  assert.equal(after.est_veg_fraction, null);
+  assert.equal(after.est_confidence, 0.45);
+  assert.equal(after.est_updated_at, estimateBefore.est_updated_at);
+  assert.equal(after.sat_veg_fraction, 0.7);
+});
+
+test("recomputePlaceEstimates leaves a place without satellite values unchanged", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-no-sat");
+  addBoundary(sqlite, "place-no-sat", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-no-sat", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-no-sat", "public_summary");
+  await refreshPlaceEstimateGround(db, "place-no-sat", NOW_MS);
+  const before = cellsFor(sqlite, "place-no-sat");
+  assert.ok(before.length > 0);
+  assert.equal(await recomputePlaceEstimates(db, "place-no-sat", NOW_MS), 0);
+  assert.deepEqual(cellsFor(sqlite, "place-no-sat"), before);
 });

@@ -444,6 +444,101 @@ export async function refreshPlaceEstimateGround(
   return { cells: grid.cells.length, records: assignments.length };
 }
 
+type StoredEstimateCellRow = {
+  cell_id: string;
+  sat_veg_fraction: number | null;
+  sat_ndvi_mean: number | null;
+  ground_record_count: number | null;
+  ground_photo_count: number | null;
+  ground_last_record_at: string | null;
+  est_veg_fraction: number | null;
+  est_confidence: number | null;
+};
+
+export async function recomputePlaceEstimates(
+  db: PlaceEstimateDb,
+  placeId: string,
+  nowMs: number,
+): Promise<number> {
+  const rows = (
+    await db
+      .prepare(
+        `SELECT cell_id, sat_veg_fraction, sat_ndvi_mean, ground_record_count, ground_photo_count,
+                ground_last_record_at, est_veg_fraction, est_confidence
+           FROM place_estimate_cells
+          WHERE place_id = ?`,
+      )
+      .bind(placeId)
+      .all<StoredEstimateCellRow>()
+  ).results ?? [];
+  const nowIso = new Date(nowMs).toISOString();
+  const update = db.prepare(
+    `UPDATE place_estimate_cells
+        SET est_veg_fraction = ?,
+            est_confidence = ?,
+            est_updated_at = ?
+      WHERE cell_id = ?`,
+  );
+  let updated = 0;
+  for (const row of rows) {
+    const satVegFraction = toFiniteNumber(row.sat_veg_fraction);
+    const satNdviMean = toFiniteNumber(row.sat_ndvi_mean);
+    const satAgreement = satVegFraction !== null && satNdviMean !== null
+      ? (satVegFraction >= 0.3) === (satNdviMean >= 0.3)
+      : null;
+    const estimate = recomputeEstimate({
+      satVegFraction,
+      satAgreement,
+      groundRecordCount: toFiniteNumber(row.ground_record_count) ?? 0,
+      groundPhotoCount: toFiniteNumber(row.ground_photo_count) ?? 0,
+      groundLastRecordAt: row.ground_last_record_at === null ? null : String(row.ground_last_record_at),
+      nowMs,
+    });
+    const storedVegFraction = toFiniteNumber(row.est_veg_fraction);
+    const storedConfidence = toFiniteNumber(row.est_confidence);
+    if (storedVegFraction === estimate.estVegFraction && storedConfidence === estimate.estConfidence) {
+      continue;
+    }
+    await update.bind(estimate.estVegFraction, estimate.estConfidence, nowIso, String(row.cell_id)).run();
+    updated += 1;
+  }
+  return updated;
+}
+
+const STALE_SAT_PLACE_SQL = `SELECT b.place_id AS place_id
+   FROM place_boundaries b
+   JOIN places p
+     ON p.place_id = b.place_id
+    AND p.public_profile_status = 'published'
+   JOIN place_estimate_cells c
+     ON c.place_id = b.place_id
+  WHERE b.is_primary = 1
+    AND b.valid_to IS NULL
+    AND b.superseded_by_boundary_id IS NULL
+  GROUP BY b.place_id
+ HAVING MAX(c.sat_updated_at) IS NOT NULL
+    AND MAX(c.sat_updated_at) > COALESCE(MAX(c.est_updated_at), '')
+  ORDER BY b.place_id
+  LIMIT ?`;
+
+export async function runScheduledPlaceEstimateRecompute(
+  env: { OBS_DB: unknown },
+  limit = 3,
+): Promise<number> {
+  const db = env.OBS_DB as PlaceEstimateDb;
+  const rows = (await db.prepare(STALE_SAT_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];
+  let processed = 0;
+  for (const row of rows) {
+    try {
+      await recomputePlaceEstimates(db, String(row.place_id), Date.now());
+      processed += 1;
+    } catch {
+      continue;
+    }
+  }
+  return processed;
+}
+
 const STALE_PLACE_SQL = `SELECT b.place_id AS place_id
    FROM place_boundaries b
    JOIN places p
