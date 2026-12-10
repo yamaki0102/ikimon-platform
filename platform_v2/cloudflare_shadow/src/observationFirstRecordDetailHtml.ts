@@ -127,6 +127,7 @@ export type ObservationFirstRecordPresentation = {
   notice?: string | null;
   ownerPublicMediaWithheld?: boolean;
   ownerFacePrivacyPending?: boolean;
+  facePrivacyPhotos?: Array<{ assetId: string; url: string }>;
   viewerAuthenticated?: boolean;
   publicationReturn?: OwnerPublicationReturn | null;
   countBand?: { text: string; href: string | null } | null;
@@ -407,7 +408,7 @@ function renderFacePrivacyCompletionScript(
   lang: ObservationRecordLang,
 ): string {
   if (!detail.owner || !presentation.ownerFacePrivacyPending) return "";
-  const photos = media
+  const photos = presentation.facePrivacyPhotos ?? media
     .filter((item) => item.mediaKind === "photo" && item.url)
     .map((item) => ({ assetId: item.mediaId, url: item.url as string }));
   if (photos.length === 0) return "";
