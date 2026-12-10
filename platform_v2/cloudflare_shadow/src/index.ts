@@ -680,6 +680,7 @@ import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, a
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
+import { loadFixedPointRecords, readPlaceFixedPoints, type FixedPointDeps } from "./placeFixedPoint";
 import {
   COMPATIBLE_ENVIRONMENT_RECORD_FIELD_LABELS,
   COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS,
@@ -4684,6 +4685,12 @@ export const worker = {
       if (request.method === "GET" && placeChronicleMatch?.[1]) {
         const chronicle = await readPlaceChronicle(placeChronicleDeps(env), decodeURIComponent(placeChronicleMatch[1]));
         return json({ ok: true, placeId: chronicle.placeId, count: chronicle.count, items: chronicle.items }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
+      }
+
+      const placeFixedPointsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/fixed-points$/);
+      if (request.method === "GET" && placeFixedPointsMatch?.[1]) {
+        const fixedPoints = await readPlaceFixedPoints(placeFixedPointDeps(env), decodeURIComponent(placeFixedPointsMatch[1]));
+        return json({ ok: true, ...fixedPoints }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
       }
 
       const facePrivacyMediaMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/face-privacy-media\/([^/]+)$/);
@@ -28665,6 +28672,13 @@ function recordCountBandDeps(env: Env): BandDeps {
       for (const [id, entry] of rows) if (entry) titles.set(id, entry);
       return titles;
     },
+  };
+}
+
+function placeFixedPointDeps(env: Env): FixedPointDeps {
+  return {
+    records: (id) => loadFixedPointRecords(env.OBS_DB as never, id),
+    photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
   };
 }
 
