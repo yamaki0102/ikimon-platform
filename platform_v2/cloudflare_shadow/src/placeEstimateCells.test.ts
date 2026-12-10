@@ -530,3 +530,78 @@ test("runScheduledPlaceEstimateGroundRefresh refreshes only the stale places wit
   assert.equal(cellsFor(sqlite, "place-b").length, 0);
   assert.equal(cellsFor(sqlite, "place-hidden").length, 0);
 });
+
+test("runScheduledPlaceEstimateGroundRefresh reselects a place after a counted record readmodel row is deleted", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-withdrawn");
+  addBoundary(sqlite, "place-withdrawn", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-withdrawn", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-withdrawn", "public_summary");
+  addPhoto(sqlite, "a-withdrawn", "r-withdrawn");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cellId = "pec_place-withdrawn_0_0";
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
+  assert.equal(cellById(sqlite, cellId)?.ground_photo_count, 1);
+  assert.equal(cellById(sqlite, cellId)?.ground_last_record_at, "2026-05-20T09:00:00Z");
+  sqlite.prepare("DELETE FROM readmodel_public_observations WHERE observation_id = ?").run("r-withdrawn");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cleared = cellById(sqlite, cellId);
+  assert.equal(cleared?.ground_record_count, 0);
+  assert.equal(cleared?.ground_photo_count, 0);
+  assert.equal(cleared?.ground_last_record_at, null);
+  assert.equal(cleared?.est_confidence, 0);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS total FROM place_estimate_cell_records").get() as { total: number }).total), 0);
+});
+
+test("runScheduledPlaceEstimateGroundRefresh reselects a place after a counted record is emergency hidden and its readmodel row is removed", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-emergency-hidden");
+  addBoundary(sqlite, "place-emergency-hidden", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-emergency-hidden", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-emergency-hidden", "public_summary");
+  addPhoto(sqlite, "a-emergency-hidden", "r-emergency-hidden");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cellId = "pec_place-emergency-hidden_0_0";
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
+  assert.equal(cellById(sqlite, cellId)?.ground_photo_count, 1);
+  sqlite.prepare("UPDATE observations SET emergency_hidden = 1 WHERE observation_id = ?").run("r-emergency-hidden");
+  sqlite.prepare("DELETE FROM readmodel_public_observations WHERE observation_id = ?").run("r-emergency-hidden");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cleared = cellById(sqlite, cellId);
+  assert.equal(cleared?.ground_record_count, 0);
+  assert.equal(cleared?.ground_photo_count, 0);
+  assert.equal(cleared?.ground_last_record_at, null);
+  assert.equal(cleared?.est_confidence, 0);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS total FROM place_estimate_cell_records").get() as { total: number }).total), 0);
+});
+
+test("runScheduledPlaceEstimateGroundRefresh reselects a place after a counted record observation is emergency hidden", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-hidden-observation");
+  addBoundary(sqlite, "place-hidden-observation", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-hidden-observation", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-hidden-observation", "public_summary");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cellId = "pec_place-hidden-observation_0_0";
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
+  sqlite.prepare("UPDATE observations SET emergency_hidden = 1 WHERE observation_id = ?").run("r-hidden-observation");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 0);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS total FROM place_estimate_cell_records").get() as { total: number }).total), 0);
+});
+
+test("runScheduledPlaceEstimateGroundRefresh does not reselect a place whose counted records stay eligible", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-current");
+  addBoundary(sqlite, "place-current", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-current", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-current", "public_summary");
+  addPhoto(sqlite, "a-current", "r-current");
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  const cellId = "pec_place-current_0_0";
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 0);
+  assert.equal(cellById(sqlite, cellId)?.ground_record_count, 1);
+  assert.equal(cellById(sqlite, cellId)?.ground_photo_count, 1);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS total FROM place_estimate_cell_records").get() as { total: number }).total), 1);
+});
