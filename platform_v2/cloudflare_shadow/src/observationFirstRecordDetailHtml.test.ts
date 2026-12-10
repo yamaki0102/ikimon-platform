@@ -2387,6 +2387,36 @@ test("owner sees the face-privacy hold and the completion script only while phot
   assert.doesNotMatch(visitor, /complete_face_privacy/);
 });
 
+test("face-privacy completion script uses the provided blocked photo list when present", () => {
+  const options = {
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    note: null,
+    media: [],
+    actionNonce: "nonce-face-privacy-photos",
+    viewerAuthenticated: true,
+    ownerFacePrivacyPending: true,
+  };
+  const provided = renderObservationFirstRecordDetailHtml(detail, {
+    ...options,
+    facePrivacyPhotos: [{ assetId: "asset-blocked", url: "/api/v1/records/visit-ui-contract/face-privacy-media/asset-blocked" }],
+  });
+  assert.match(provided, /complete_face_privacy/);
+  assert.match(provided, /"assetId":"asset-blocked"/);
+  assert.match(provided, /\/api\/v1\/records\/visit-ui-contract\/face-privacy-media\/asset-blocked/);
+
+  const fallback = renderObservationFirstRecordDetailHtml(detail, {
+    ...options,
+    media: [{ mediaId: "asset-media", mediaKind: "photo" as const, url: "https://media.example/safe.jpg" }],
+  });
+  assert.match(fallback, /complete_face_privacy/);
+  assert.match(fallback, /"assetId":"asset-media"/);
+  assert.doesNotMatch(fallback, /"assetId":"asset-blocked"/);
+
+  const empty = renderObservationFirstRecordDetailHtml(detail, options);
+  assert.doesNotMatch(empty, /complete_face_privacy/);
+});
+
 test("reading panel wires proposals, agree/object, owner revert and history only to the existing reading routes", () => {
   const reading = {
     recordId: "visit-ui-contract", analyzed: true, media: [],

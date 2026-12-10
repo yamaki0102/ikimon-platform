@@ -4676,6 +4676,16 @@ export const worker = {
         if (bandResponse) return bandResponse;
       }
 
+      const facePrivacyMediaMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/face-privacy-media\/([^/]+)$/);
+      if (request.method === "GET" && facePrivacyMediaMatch?.[1] && facePrivacyMediaMatch?.[2]) {
+        return getFacePrivacyMediaRecordAsset(
+          decodeURIComponent(facePrivacyMediaMatch[1]),
+          decodeURIComponent(facePrivacyMediaMatch[2]),
+          request,
+          env
+        );
+      }
+
       if ((request.method === "GET" || request.method === "POST") && /^\/api\/v1\/records\/[^/]+\/gbif-consent$/.test(nativePathname)) {
         const consentResponse = await handleGbifConsentRoute({ db: gbifDbFromD1(env.OBS_DB) }, async () => readCompatibleSession(request, env), request, nativePathname);
         if (consentResponse) return consentResponse;
@@ -28540,6 +28550,9 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         notice: url.searchParams.get("action") === "updated" ? copy.updatedNotice : null,
         ownerPublicMediaWithheld: observationFirst.detail.owner && detail.ownerPublicMediaWithheld,
         ownerFacePrivacyPending: observationFirst.detail.owner && detail.ownerFacePrivacyPending,
+        facePrivacyPhotos: observationFirst.detail.owner && detail.ownerFacePrivacyPending
+          ? detail.facePrivacyBlockedPhotos
+          : undefined,
         viewerAuthenticated: Boolean(session && !session.banned),
         savedControlHtml: savedContinuity.controlHtml,
         savedScriptHtml: savedContinuity.scriptHtml,
@@ -29430,6 +29443,69 @@ async function getOwnerObservationProcessingStatusJson(rawId: string, request: R
   });
 }
 
+async function getFacePrivacyMediaRecordAsset(recordId: string, assetId: string, request: Request, env: Env): Promise<Response> {
+  const noStore = { "cache-control": "private, no-store" };
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (!session || session.banned) return new Response(null, { status: 401, headers: noStore });
+  const observation = await env.OBS_DB.prepare(
+    `SELECT owner_user_id, emergency_hidden
+       FROM observations
+      WHERE observation_id = ?
+      LIMIT 1`
+  ).bind(recordId).first<{ owner_user_id: string; emergency_hidden: number }>();
+  if (!observation || Number(observation.emergency_hidden) !== 0) return new Response(null, { status: 404, headers: noStore });
+  if (observation.owner_user_id !== session.userId) return new Response(null, { status: 403, headers: noStore });
+  const asset = await env.OBS_DB.prepare(
+    `SELECT asset_id, object_key, sha256, mime, processing_state,
+            public_derivative_key, public_derivative_verified_at,
+            exif_scrub_state, public_ready_at, public_derivative_metadata_json
+       FROM asset_ledger
+      WHERE asset_id = ? AND observation_id = ?
+      LIMIT 1`
+  ).bind(assetId, recordId).first<UploadedAssetRow & {
+    processing_state: string;
+    public_derivative_key: string | null;
+    public_derivative_verified_at: string | null;
+    exif_scrub_state: string | null;
+    public_ready_at: string | null;
+    public_derivative_metadata_json: string | null;
+  }>();
+  if (!asset || typeof asset.mime !== "string" || asset.mime.indexOf("image/") !== 0 || asset.processing_state !== "uploaded") {
+    return new Response(null, { status: 404, headers: noStore });
+  }
+  let metadata: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) metadata = parsed as Record<string, unknown>;
+  } catch {
+    metadata = null;
+  }
+  if (!metadata) return new Response(null, { status: 404, headers: noStore });
+  const currentFacePrivacy = facePrivacyStatusFromMetadata(metadata);
+  if (currentFacePrivacy !== "pending" && currentFacePrivacy !== "unavailable") {
+    return new Response(null, { status: 404, headers: noStore });
+  }
+  const regenerated = await createRealPublicImageDerivative(asset, env, {
+    preserveExistingOnFailure: true,
+    priorFacePrivacy: currentFacePrivacy,
+  }).catch(() => false);
+  if (regenerated) {
+    const derivativeKey = (await env.OBS_DB.prepare(
+      `SELECT public_derivative_key
+         FROM asset_ledger
+        WHERE asset_id = ? AND observation_id = ?
+        LIMIT 1`
+    ).bind(assetId, recordId).first<{ public_derivative_key: string | null }>())?.public_derivative_key ?? null;
+    if (!derivativeKey) return new Response(null, { status: 404, headers: noStore });
+    const derivative = await env.ASSET_BUCKET.get(derivativeKey);
+    if (!derivative?.body) return new Response(null, { status: 404, headers: noStore });
+    return new Response(derivative.body, { status: 200, headers: { ...noStore, "content-type": "image/webp" } });
+  }
+  const original = await env.ASSET_BUCKET.get(asset.object_key);
+  if (!original?.body) return new Response(null, { status: 404, headers: noStore });
+  return new Response(original.body, { status: 200, headers: { ...noStore, "content-type": asset.mime } });
+}
+
 async function buildPublicObservationDetail(rawId: string, env: Env, metaOut?: { recordClass: string | null; aiPersonPrimaryNames: string[] }) {
   const recordClassOut = { value: null as string | null };
   const detail = await buildObservationDetail(rawId, env, null, recordClassOut);
@@ -29438,7 +29514,7 @@ async function buildPublicObservationDetail(rawId: string, env: Env, metaOut?: {
     metaOut.recordClass = recordClassOut.value;
     metaOut.aiPersonPrimaryNames = detail.aiPersonPrimaryNames;
   }
-  const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ownerFacePrivacyPending: _ownerFacePrivacyPending, ...publicDetail } = detail;
+  const { aiPersonPrimaryNames: _aiPersonPrimaryNames, observedAtExact: _observedAtExact, ownerFacePrivacyPending: _ownerFacePrivacyPending, facePrivacyBlockedPhotos: _facePrivacyBlockedPhotos, ...publicDetail } = detail;
   return publicDetail;
 }
 
@@ -29539,23 +29615,50 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
     : publicMediaWithheld
       ? []
       : assets.results.filter((asset) => publicDerivedLedgerAssetIsPublic(asset));
-  const ownerFacePrivacyPending = Boolean(ownerUserId) && (await env.OBS_DB.prepare(
-    `SELECT public_derivative_metadata_json
-       FROM asset_ledger
-      WHERE observation_id = ?
-        AND processing_state = 'uploaded'
-        AND mime LIKE 'image/%'
-        AND public_derivative_metadata_json IS NOT NULL`
-  ).bind(visitId).all<{ public_derivative_metadata_json: string | null }>()).results.some((asset) => {
-    try {
-      const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
-      return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed))
-        && (facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "pending"
-          || facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "unavailable");
-    } catch {
-      return false;
+  const facePrivacyBlockedPhotos: Array<{ assetId: string; url: string }> = [];
+  if (ownerUserId) {
+    const facePrivacyAssets = (await env.OBS_DB.prepare(
+      `SELECT public_derivative_metadata_json, asset_id, public_derivative_key,
+              public_derivative_verified_at, exif_scrub_state, public_ready_at
+         FROM asset_ledger
+        WHERE observation_id = ?
+          AND processing_state = 'uploaded'
+          AND mime LIKE 'image/%'
+          AND public_derivative_metadata_json IS NOT NULL`
+    ).bind(visitId).all<{
+      asset_id: string;
+      public_derivative_key: string | null;
+      public_derivative_verified_at: string | null;
+      exif_scrub_state: string | null;
+      public_ready_at: string | null;
+      public_derivative_metadata_json: string | null;
+    }>()).results;
+    for (const asset of facePrivacyAssets) {
+      let status: string | null = null;
+      try {
+        const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          status = facePrivacyStatusFromMetadata(parsed as Record<string, unknown>);
+        }
+      } catch {
+        status = null;
+      }
+      if (status !== "pending" && status !== "unavailable") continue;
+      const derivativeReady = Boolean(
+        asset.public_derivative_key
+        && asset.public_derivative_verified_at
+        && asset.exif_scrub_state === "scrubbed"
+        && asset.public_ready_at
+      );
+      facePrivacyBlockedPhotos.push({
+        assetId: asset.asset_id,
+        url: derivativeReady
+          ? publicMediaUrl(asset.public_derivative_key)
+          : `/api/v1/records/${encodeURIComponent(visitId)}/face-privacy-media/${encodeURIComponent(asset.asset_id)}`,
+      });
     }
-  });
+  }
+  const ownerFacePrivacyPending = Boolean(ownerUserId) && facePrivacyBlockedPhotos.length > 0;
 
   const mediaRegions = !ownerUserId && publicMediaWithheld ? [] : await readPublicObservationMediaRegions(env, visitId);
   const regionsByAssetId = new Map<string, PublicDetailMediaRegion[]>();
@@ -29761,6 +29864,7 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
     sourceAssetCount: eligibleAssets.length,
     ownerPublicMediaWithheld: Boolean(ownerUserId) && publicMediaWithheld && eligibleAssets.length > 0,
     ownerFacePrivacyPending,
+    facePrivacyBlockedPhotos,
     mediaDedup: {
       ruleVersion: photoDedupPlan.ruleVersion,
       sourcePhotoCount: sourcePhotoAssets.length,

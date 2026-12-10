@@ -21,6 +21,7 @@ import { safeRedirectPath } from "./core/shared";
 import { buildObservationDetail, exchangeOAuthCode, renderRecordsProductSection, runScheduledPublicReadmodelReconcile, withPublicPlacesInSitemap, worker } from "./index";
 import publicPresentationEntry from "./publicPresentationEntry";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
+import { renderObservationFirstRecordDetailHtml } from "./observationFirstRecordDetailHtml";
 
 type D1Value = string | number | null;
 const INTERNAL_AUTH_TOKEN = "test-internal-token";
@@ -5562,6 +5563,28 @@ class FakeStatement {
       return asset ? ({ owner_user_id: asset.owner_user_id, object_key: asset.object_key, mime: asset.mime } as T) : null;
     }
 
+    if (normalized.startsWith("SELECT owner_user_id, emergency_hidden FROM observations")) {
+      const observation = this.db.observations.get(string(v[0]));
+      return observation ? ({ owner_user_id: observation.owner_user_id, emergency_hidden: observation.emergency_hidden } as T) : null;
+    }
+
+    if (normalized.startsWith("SELECT asset_id, object_key, sha256, mime, processing_state")) {
+      const asset = this.db.assets.get(string(v[0]));
+      if (!asset || asset.observation_id !== string(v[1])) return null;
+      return ({
+        asset_id: asset.asset_id,
+        object_key: asset.object_key,
+        sha256: asset.sha256,
+        mime: asset.mime,
+        processing_state: asset.processing_state,
+        public_derivative_key: asset.public_derivative_key,
+        public_derivative_verified_at: asset.public_derivative_verified_at,
+        exif_scrub_state: asset.exif_scrub_state,
+        public_ready_at: asset.public_ready_at,
+        public_derivative_metadata_json: asset.public_derivative_metadata_json,
+      } as T);
+    }
+
     if (normalized.startsWith("SELECT asset_id, observation_id, owner_user_id, object_key, sha256, mime, bytes, visibility, processing_state FROM asset_ledger")) {
       const asset = this.db.assets.get(string(v[0]));
       return asset ? ({
@@ -8529,7 +8552,8 @@ class FakeStatement {
     }
 
     if (
-      normalized.includes("SELECT public_derivative_metadata_json FROM asset_ledger")
+      normalized.includes("SELECT public_derivative_metadata_json")
+      && normalized.includes("FROM asset_ledger")
       && normalized.includes("processing_state = 'uploaded'")
     ) {
       const rows = [...this.db.assets.values()]
@@ -8539,7 +8563,14 @@ class FakeStatement {
           && asset.mime.indexOf("image/") === 0
           && asset.public_derivative_metadata_json !== null
         )
-        .map((asset) => ({ public_derivative_metadata_json: asset.public_derivative_metadata_json }));
+        .map((asset) => ({
+          public_derivative_metadata_json: asset.public_derivative_metadata_json,
+          asset_id: asset.asset_id,
+          public_derivative_key: asset.public_derivative_key,
+          public_derivative_verified_at: asset.public_derivative_verified_at,
+          exif_scrub_state: asset.exif_scrub_state,
+          public_ready_at: asset.public_ready_at,
+        }));
       return { results: rows as T[] };
     }
 
@@ -16111,6 +16142,146 @@ test("buildObservationDetail exposes ownerFacePrivacyPending for an unavailable 
   assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
   const visitorDetail = await buildObservationDetail(recordId, env, null);
   assert.equal(visitorDetail?.ownerFacePrivacyPending, false);
+});
+
+function renderOwnerFacePrivacyPage(recordId: string, facePrivacyPhotos: Array<{ assetId: string; url: string }>): string {
+  return renderObservationFirstRecordDetailHtml({
+    schema: "ikimon.observation-first-record-detail/v1",
+    recordId,
+    owner: true,
+    visibility: "public",
+    observationCount: 0,
+    proposalPolicy: { identification: false, media: false, disabledReason: "record_policy" },
+    observations: [],
+    privacy: { exactLocationExposed: false, publicLocationLabel: "位置情報は公開範囲に合わせて保護されています" },
+  }, {
+    title: "顔プライバシー",
+    observedLabel: "2026年12月1日",
+    note: null,
+    media: [],
+    actionNonce: "face-privacy-page",
+    ownerFacePrivacyPending: true,
+    facePrivacyPhotos,
+  });
+}
+
+test("face_privacy media route regenerates a failed derivative and releases the hold", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-blocked-1";
+  const ownerId = "face-privacy-owner-blocked-1";
+  const assetId = "face-privacy-asset-blocked-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  const blockedAsset = facePrivacyAsset(assetId, recordId, ownerId, "unavailable");
+  blockedAsset.public_derivative_verified_at = null;
+  blockedAsset.exif_scrub_state = "failed";
+  blockedAsset.public_ready_at = null;
+  obs.assets.set(assetId, blockedAsset);
+  obs.readmodel.delete(recordId);
+  await env.ASSET_BUCKET.put(blockedAsset.object_key, Buffer.from("original-image-bytes"), { httpMetadata: { contentType: "image/jpeg" } });
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-blocked-1");
+
+  assert.equal(obs.readmodel.has(recordId), false);
+
+  const ownerDetail = await buildObservationDetail(recordId, env, ownerId);
+  assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
+  assert.deepEqual(ownerDetail?.facePrivacyBlockedPhotos, [{
+    assetId,
+    url: `/api/v1/records/${recordId}/face-privacy-media/${assetId}`,
+  }]);
+  const pageHtml = renderOwnerFacePrivacyPage(recordId, ownerDetail?.facePrivacyBlockedPhotos ?? []);
+  assert.ok(pageHtml.includes(`"assetId":"${assetId}"`));
+  assert.ok(pageHtml.includes(`/api/v1/records/${recordId}/face-privacy-media/${assetId}`));
+
+  const mediaResponse = await worker.fetch(new Request(`https://shadow.test/api/v1/records/${recordId}/face-privacy-media/${assetId}`, {
+    headers: { cookie }
+  }), env);
+  assert.equal(mediaResponse.status, 200);
+  assert.equal(mediaResponse.headers.get("content-type"), "image/webp");
+  assert.equal(mediaResponse.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual([...new Uint8Array(await mediaResponse.arrayBuffer())], [...FAKE_WEBP_BYTES]);
+
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "no_faces" }], "face-privacy-op-blocked-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.skipped, 0);
+  assert.equal(facePrivacyRejections(logs).length, 0);
+  assert.equal(obs.readmodel.has(recordId), true);
+});
+
+test("face_privacy completion covers a blocked non-representative duplicate photo", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-dup-1";
+  const ownerId = "face-privacy-owner-dup-1";
+  const representativeId = "face-privacy-asset-dup-rep-1";
+  const duplicateId = "face-privacy-asset-dup-other-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  const representative = facePrivacyAsset(representativeId, recordId, ownerId, "no_faces");
+  const duplicate = facePrivacyAsset(duplicateId, recordId, ownerId, "unavailable");
+  for (const asset of [representative, duplicate]) {
+    asset.sha256 = "c".repeat(64);
+    asset.public_derivative_sha256 = "d".repeat(64);
+  }
+  obs.assets.set(representativeId, representative);
+  obs.assets.set(duplicateId, duplicate);
+  obs.readmodel.delete(recordId);
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-dup-1");
+
+  assert.equal(obs.readmodel.has(recordId), false);
+
+  const ownerDetail = await buildObservationDetail(recordId, env, ownerId);
+  assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
+  assert.deepEqual(ownerDetail?.facePrivacyBlockedPhotos, [{
+    assetId: duplicateId,
+    url: `/${duplicate.public_derivative_key}`,
+  }]);
+  const pageHtml = renderOwnerFacePrivacyPage(recordId, ownerDetail?.facePrivacyBlockedPhotos ?? []);
+  assert.ok(pageHtml.includes(`"assetId":"${duplicateId}"`));
+  assert.ok(pageHtml.includes(`"url":"/${duplicate.public_derivative_key}"`));
+  assert.equal(ownerDetail?.photoAssets.some((asset) => asset.assetId === duplicateId), false);
+
+  const { response } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId: duplicateId, status: "no_faces" }], "face-privacy-op-dup-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.skipped, 0);
+  assert.equal(obs.readmodel.has(recordId), true);
+});
+
+test("face_privacy media route enforces owner access and stops serving completed assets", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-access-1";
+  const ownerId = "face-privacy-owner-access-1";
+  const assetId = "face-privacy-asset-access-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  const blockedAsset = facePrivacyAsset(assetId, recordId, ownerId, "pending");
+  obs.assets.set(assetId, blockedAsset);
+  await env.ASSET_BUCKET.put(blockedAsset.object_key, Buffer.from("original-image-bytes"), { httpMetadata: { contentType: "image/jpeg" } });
+  const ownerCookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-access-1");
+  const outsiderCookie = await issueFacePrivacySession(env, "face-privacy-outsider-access-1", "face-privacy-token-access-2");
+  const mediaUrl = `https://shadow.test/api/v1/records/${recordId}/face-privacy-media/${assetId}`;
+
+  const outsider = await worker.fetch(new Request(mediaUrl, { headers: { cookie: outsiderCookie } }), env);
+  assert.equal(outsider.status, 403);
+  assert.equal(outsider.headers.get("cache-control"), "private, no-store");
+
+  const anonymous = await worker.fetch(new Request(mediaUrl), env);
+  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.headers.get("cache-control"), "private, no-store");
+
+  blockedAsset.public_derivative_metadata_json = JSON.stringify({
+    ...(JSON.parse(blockedAsset.public_derivative_metadata_json ?? "{}") as Record<string, unknown>),
+    facePrivacy: "no_faces",
+  });
+
+  const completed = await worker.fetch(new Request(mediaUrl, { headers: { cookie: ownerCookie } }), env);
+  assert.equal(completed.status, 404);
+  assert.equal(completed.headers.get("cache-control"), "private, no-store");
 });
 
 test("Cloudflare personal alerts page past suppressed rows to return older visible updates", async () => {
