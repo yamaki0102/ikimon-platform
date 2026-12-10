@@ -513,6 +513,40 @@ test("readPlaceChronicle drops a record observed within 24 hours and a record wh
   assert.deepEqual(result.items.map((item) => item.recordId), ["fine"]);
 });
 
+test("candidate path drops a coarse-cell record while the confirmed path keeps it and a fine candidate stays", async () => {
+  const coarseCell = "cell:35.0,139.0";
+  const coarseAt = "2026-03-01T09:00:00+09:00";
+  const candidatesOnly = await readPlaceChronicle(
+    makeDeps(
+      [
+        { id: "coarse-candidate", observedAt: coarseAt, publicCell: coarseCell },
+        { id: "fine-candidate", observedAt: "2026-03-02T09:00:00+09:00", publicCell: FINE_CELL },
+      ],
+      [],
+    ),
+    "place-1",
+  );
+  assert.equal(candidatesOnly.count, 1);
+  assert.deepEqual(candidatesOnly.items.map((item) => item.recordId), ["fine-candidate"]);
+
+  const confirmedOnly = await readPlaceChronicle(
+    makeDeps([], [{ id: "coarse-candidate", observedAt: coarseAt, publicCell: coarseCell }]),
+    "place-1",
+  );
+  assert.equal(confirmedOnly.count, 1);
+  assert.deepEqual(confirmedOnly.items.map((item) => item.recordId), ["coarse-candidate"]);
+
+  const bothPaths = await readPlaceChronicle(
+    makeDeps(
+      [{ id: "coarse-candidate", observedAt: coarseAt, publicCell: coarseCell }],
+      [{ id: "coarse-candidate", observedAt: coarseAt, publicCell: coarseCell }],
+    ),
+    "place-1",
+  );
+  assert.equal(bothPaths.count, 1);
+  assert.deepEqual(bothPaths.items.map((item) => item.recordId), ["coarse-candidate"]);
+});
+
 test("first discovery skips a withheld earlier record and lands on the next eligible record", async () => {
   const nowMs = Date.parse("2026-03-10T12:00:00Z");
   const deps = makeDeps(

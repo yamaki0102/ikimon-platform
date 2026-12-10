@@ -11,7 +11,7 @@ const latOffset = (meters: number): number => meters / METERS_PER_LAT_DEGREE;
 const FINE_CELL = "cell:35.00,139.00";
 const NOW_MS = Date.parse("2030-01-01T00:00:00Z");
 
-const at = (recordId: string, observedAt: string, lat: number, lng: number, publicCell: string | null = FINE_CELL): FixedPointRecord => ({ recordId, observedAt, lat, lng, publicCell });
+const at = (recordId: string, observedAt: string, lat: number, lng: number, publicCell: string | null = FINE_CELL, confirmed = false): FixedPointRecord => ({ recordId, observedAt, lat, lng, publicCell, confirmed });
 
 const depsFor = (records: FixedPointRecord[], photos: Record<string, string | null> = {}): FixedPointDeps => ({
   records: async () => records,
@@ -233,7 +233,7 @@ test("loadFixedPointRecords keeps public_summary consent and drops private conse
   addFixedPointRights(sqlite, "consent-public", "public_summary");
   addFixedPointMembership(sqlite, "consent-public", "place-1");
   assert.deepEqual(await loadFixedPointRecords(db, "place-1"), [
-    { recordId: "consent-public", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL },
+    { recordId: "consent-public", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL, confirmed: true },
   ]);
 });
 
@@ -247,7 +247,7 @@ test("loadFixedPointRecords drops memberships whose public precision is not plac
   addFixedPointRights(sqlite, "precision-place", "public_summary");
   addFixedPointMembership(sqlite, "precision-place", "place-1");
   assert.deepEqual(await loadFixedPointRecords(db, "place-1"), [
-    { recordId: "precision-place", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL },
+    { recordId: "precision-place", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL, confirmed: true },
   ]);
 });
 
@@ -309,6 +309,28 @@ test("readPlaceFixedPoints clusters only records eligible for public disclosure"
   assert.deepEqual(result.series[0]!.frames.map((frame) => frame.recordId), ["r1", "r2", "r3"]);
 });
 
+test("readPlaceFixedPoints drops a coarse-cell candidate but clusters a coarse-cell confirmed record", async () => {
+  const coarseCell = "cell:35.0,139.0";
+  const candidateRecords = [
+    at("r1", "2026-03-01T09:00:00+09:00", 35, 139),
+    at("r2", "2026-03-02T09:00:00+09:00", 35, 139),
+    at("r3", "2026-03-03T09:00:00+09:00", 35, 139, coarseCell, false),
+  ];
+  const dropped = await readPlaceFixedPoints(depsFor(candidateRecords), "place-1");
+  assert.deepEqual(dropped.series, []);
+
+  const confirmedRecords = [
+    at("r1", "2026-03-01T09:00:00+09:00", 35, 139),
+    at("r2", "2026-03-02T09:00:00+09:00", 35, 139),
+    at("r3", "2026-03-03T09:00:00+09:00", 35, 139, coarseCell, true),
+  ];
+  const kept = await readPlaceFixedPoints(depsFor(confirmedRecords), "place-1");
+  assert.equal(kept.series.length, 1);
+  assert.equal(kept.series[0]!.recordCount, 3);
+  assert.equal(kept.series[0]!.dayCount, 3);
+  assert.deepEqual(kept.series[0]!.frames.map((frame) => frame.recordId), ["r1", "r2", "r3"]);
+});
+
 test("loadFixedPointRecords returns each record's public cell", async () => {
   const { sqlite, db } = createFixedPointDb();
   addFixedPointPlace(sqlite, "place-1", "published");
@@ -320,7 +342,26 @@ test("loadFixedPointRecords returns each record's public cell", async () => {
   addFixedPointRights(sqlite, "candidate-fine", "external_export");
   const records = await loadFixedPointRecords(db, "place-1");
   assert.deepEqual(records.sort((a, b) => a.recordId.localeCompare(b.recordId)), [
-    { recordId: "candidate-fine", observedAt: "2026-03-02T09:00:00+09:00", lat: 35, lng: 139, publicCell: "cell:35.00,139.00" },
-    { recordId: "confirmed-hidden", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: "hidden" },
+    { recordId: "candidate-fine", observedAt: "2026-03-02T09:00:00+09:00", lat: 35, lng: 139, publicCell: "cell:35.00,139.00", confirmed: false },
+    { recordId: "confirmed-hidden", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: "hidden", confirmed: true },
   ]);
+});
+
+test("loadFixedPointRecords marks the confirmed flag for both queries", async () => {
+  const { sqlite, db } = createFixedPointDb();
+  addFixedPointPlace(sqlite, "place-1", "published");
+  addFixedPointBoundary(sqlite, "place-1");
+  addFixedPointObservation(sqlite, "candidate-record", "2026-03-02T09:00:00+09:00");
+  addFixedPointRights(sqlite, "candidate-record", "external_export");
+  addFixedPointObservation(sqlite, "confirmed-record", "2026-03-01T09:00:00+09:00");
+  addFixedPointRights(sqlite, "confirmed-record", "public_summary");
+  addFixedPointMembership(sqlite, "confirmed-record", "place-1");
+  const records = await loadFixedPointRecords(db, "place-1");
+  assert.deepEqual(
+    records.sort((a, b) => a.recordId.localeCompare(b.recordId)).map((record) => [record.recordId, record.confirmed]),
+    [
+      ["candidate-record", false],
+      ["confirmed-record", true],
+    ],
+  );
 });
