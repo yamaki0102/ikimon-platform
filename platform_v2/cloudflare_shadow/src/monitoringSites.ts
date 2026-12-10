@@ -27,9 +27,7 @@ export const MONITORING_SITES: readonly MonitoringSite[] = [
     label: "連理の木の下で",
     points: [
       { id: "p1", seq: 1, label: "連理の木", lat: 34.81435, lng: 137.7327, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
-      { id: "p2", seq: 2, label: "小川の橋", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
-      { id: "p3", seq: 3, label: "畑の縁", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
-      { id: "p4", seq: 4, label: "森の入口", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
+      { id: "p2", seq: 2, label: "畑の縁", lat: null, lng: null, headingDeg: null, shotTypes: ["overview"], referenceObservationIds: {} },
     ],
   },
   {

@@ -135,6 +135,7 @@ test("map page: layer is off by default and wired only when api is given", () =>
 test("map page: unset points never reach the client (api filters, page has no coordinates)", () => {
   const on = renderMapExplorerV2Document({ ...base, monitoringMapApi: MONITORING_MAP_API_PATH });
   assert.ok(!on.includes(SITE.siteId));
+  assert.ok(!on.includes("畑の縁"));
   assert.ok(!on.includes("小川の橋"));
 });
 
