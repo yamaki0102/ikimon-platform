@@ -47,7 +47,7 @@ function createChronicleDb() {
       visibility TEXT,
       emergency_hidden INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_cell TEXT);
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
     CREATE TABLE record_place_memberships (
       record_id TEXT,
@@ -72,13 +72,13 @@ function createChronicleDb() {
   return { sqlite, db: wrapSqlite(sqlite) };
 }
 
-const addObservation = (sqlite: DatabaseSync, id: string, observedAt: string, lat = 35, lng = 139) => {
+const addObservation = (sqlite: DatabaseSync, id: string, observedAt: string, lat = 35, lng = 139, publicCell = FINE_CELL) => {
   sqlite
     .prepare(
       "INSERT INTO observations (observation_id, exact_lat, exact_lng, observed_at, visibility, emergency_hidden) VALUES (?, ?, ?, ?, 'public', 0)",
     )
     .run(id, lat, lng, observedAt);
-  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id) VALUES (?)").run(id);
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell) VALUES (?, ?)").run(id, publicCell);
 };
 
 const addRights = (sqlite: DatabaseSync, id: string, consent: string) => {
@@ -107,16 +107,22 @@ const addBoundary = (sqlite: DatabaseSync, placeId: string) => {
     .run(placeId);
 };
 
-type Row = { id: string; observedAt: string };
+type Row = { id: string; observedAt: string; publicCell?: string | null };
 type Name = { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean };
+
+const FINE_CELL = "cell:35.00,139.00";
+const NOW_MS = Date.parse("2030-01-01T00:00:00Z");
+
+const withPublicCell = (rows: Row[]) => rows.map((row) => ({ publicCell: FINE_CELL, ...row }));
 
 function makeDeps(candidates: Row[], confirmed: Row[], overrides: Partial<ChronicleDeps> = {}): ChronicleDeps {
   return {
-    candidates: async () => candidates,
-    confirmed: async () => confirmed,
+    candidates: async () => withPublicCell(candidates),
+    confirmed: async () => withPublicCell(confirmed),
     names: async () => new Map<string, Name>(),
     photoUrls: async () => new Map<string, string | null>(),
     recordTitles: async () => ({ customTitle: null, signboardTitle: null }),
+    nowMs: () => NOW_MS,
     ...overrides,
   };
 }
@@ -428,7 +434,7 @@ test("loadChronicleConfirmed keeps public_summary consent and drops private cons
   addRights(sqlite, "consent-public", "public_summary");
   addMembership(sqlite, "consent-public", "place-1");
   assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
-    { id: "consent-public", observedAt: "2026-03-01T09:00:00+09:00" },
+    { id: "consent-public", observedAt: "2026-03-01T09:00:00+09:00", publicCell: FINE_CELL },
   ]);
 });
 
@@ -442,7 +448,7 @@ test("loadChronicleConfirmed drops memberships whose public precision is not pla
   addRights(sqlite, "precision-place", "public_summary");
   addMembership(sqlite, "precision-place", "place-1");
   assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
-    { id: "precision-place", observedAt: "2026-03-01T09:00:00+09:00" },
+    { id: "precision-place", observedAt: "2026-03-01T09:00:00+09:00", publicCell: FINE_CELL },
   ]);
 });
 
@@ -467,9 +473,64 @@ test("chronicle returns a confirmed record and a candidate when every condition 
   addObservation(sqlite, "candidate-record", "2026-03-02T09:00:00+09:00");
   addRights(sqlite, "candidate-record", "external_export");
   assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
-    { id: "confirmed-record", observedAt: "2026-03-01T09:00:00+09:00" },
+    { id: "confirmed-record", observedAt: "2026-03-01T09:00:00+09:00", publicCell: FINE_CELL },
   ]);
   assert.deepEqual(await loadChronicleCandidates(db, "place-1"), [
-    { id: "candidate-record", observedAt: "2026-03-02T09:00:00+09:00" },
+    { id: "candidate-record", observedAt: "2026-03-02T09:00:00+09:00", publicCell: FINE_CELL },
   ]);
+});
+
+test("chronicle loaders return each record's public cell", async () => {
+  const { sqlite, db } = createChronicleDb();
+  addPlace(sqlite, "place-1", "published");
+  addBoundary(sqlite, "place-1");
+  addObservation(sqlite, "confirmed-hidden", "2026-03-01T09:00:00+09:00", 10, 10, "hidden");
+  addRights(sqlite, "confirmed-hidden", "public_summary");
+  addMembership(sqlite, "confirmed-hidden", "place-1");
+  addObservation(sqlite, "candidate-fine", "2026-03-02T09:00:00+09:00", 35, 139, "cell:35.00,139.00");
+  addRights(sqlite, "candidate-fine", "external_export");
+  assert.deepEqual(await loadChronicleConfirmed(db, "place-1"), [
+    { id: "confirmed-hidden", observedAt: "2026-03-01T09:00:00+09:00", publicCell: "hidden" },
+  ]);
+  assert.deepEqual(await loadChronicleCandidates(db, "place-1"), [
+    { id: "candidate-fine", observedAt: "2026-03-02T09:00:00+09:00", publicCell: "cell:35.00,139.00" },
+  ]);
+});
+
+test("readPlaceChronicle drops a record observed within 24 hours and a record whose public cell is hidden", async () => {
+  const nowMs = Date.parse("2026-03-10T12:00:00Z");
+  const deps = makeDeps(
+    [
+      { id: "fresh", observedAt: "2026-03-10T11:00:00Z", publicCell: "cell:35.00,139.00" },
+      { id: "hidden", observedAt: "2026-03-02T09:00:00+09:00", publicCell: "hidden" },
+      { id: "fine", observedAt: "2026-03-01T09:00:00+09:00", publicCell: "cell:35.00,139.00" },
+    ],
+    [],
+    { nowMs: () => nowMs },
+  );
+  const result = await readPlaceChronicle(deps, "place-1");
+  assert.equal(result.count, 1);
+  assert.deepEqual(result.items.map((item) => item.recordId), ["fine"]);
+});
+
+test("first discovery skips a withheld earlier record and lands on the next eligible record", async () => {
+  const nowMs = Date.parse("2026-03-10T12:00:00Z");
+  const deps = makeDeps(
+    [
+      { id: "r1", observedAt: "2026-03-01T09:00:00+09:00", publicCell: "hidden" },
+      { id: "r2", observedAt: "2026-03-02T09:00:00+09:00" },
+      { id: "r3", observedAt: "2026-03-03T09:00:00+09:00" },
+    ],
+    [],
+    { nowMs: () => nowMs },
+  );
+  const result = await readPlaceChronicle(deps, "place-1");
+  assert.equal(result.count, 2);
+  assert.deepEqual(
+    result.items.map((item) => [item.recordId, item.firstDiscovery]),
+    [
+      ["r3", false],
+      ["r2", true],
+    ],
+  );
 });

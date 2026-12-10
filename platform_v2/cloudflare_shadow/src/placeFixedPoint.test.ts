@@ -8,11 +8,15 @@ const METERS_PER_LAT_DEGREE = 111_194.9;
 
 const latOffset = (meters: number): number => meters / METERS_PER_LAT_DEGREE;
 
-const at = (recordId: string, observedAt: string, lat: number, lng: number): FixedPointRecord => ({ recordId, observedAt, lat, lng });
+const FINE_CELL = "cell:35.00,139.00";
+const NOW_MS = Date.parse("2030-01-01T00:00:00Z");
+
+const at = (recordId: string, observedAt: string, lat: number, lng: number, publicCell: string | null = FINE_CELL): FixedPointRecord => ({ recordId, observedAt, lat, lng, publicCell });
 
 const depsFor = (records: FixedPointRecord[], photos: Record<string, string | null> = {}): FixedPointDeps => ({
   records: async () => records,
   photoUrls: async (ids) => new Map(ids.map((id) => [id, photos[id] ?? null])),
+  nowMs: () => NOW_MS,
 });
 
 test("joins points 10 metres apart and keeps a point 100 metres away in its own series", async () => {
@@ -88,6 +92,7 @@ test("collapses a day to its earliest record and orders frames by day", async ()
       photoCalls.push([...ids]);
       return new Map([["early-a", "https://cdn.example/early-a.jpg"]]);
     },
+    nowMs: () => NOW_MS,
   };
   const result = await readPlaceFixedPoints(deps, "place-1");
   const series = result.series[0]!;
@@ -158,7 +163,7 @@ function createFixedPointDb() {
       visibility TEXT,
       emergency_hidden INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_cell TEXT);
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
     CREATE TABLE record_place_memberships (
       record_id TEXT,
@@ -183,13 +188,13 @@ function createFixedPointDb() {
   return { sqlite, db: wrapSqlite(sqlite) };
 }
 
-const addFixedPointObservation = (sqlite: DatabaseSync, id: string, observedAt: string) => {
+const addFixedPointObservation = (sqlite: DatabaseSync, id: string, observedAt: string, publicCell = FINE_CELL) => {
   sqlite
     .prepare(
       "INSERT INTO observations (observation_id, exact_lat, exact_lng, observed_at, visibility, emergency_hidden) VALUES (?, ?, ?, ?, 'public', 0)",
     )
     .run(id, 35, 139, observedAt);
-  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id) VALUES (?)").run(id);
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell) VALUES (?, ?)").run(id, publicCell);
 };
 
 const addFixedPointRights = (sqlite: DatabaseSync, id: string, consent: string) => {
@@ -228,7 +233,7 @@ test("loadFixedPointRecords keeps public_summary consent and drops private conse
   addFixedPointRights(sqlite, "consent-public", "public_summary");
   addFixedPointMembership(sqlite, "consent-public", "place-1");
   assert.deepEqual(await loadFixedPointRecords(db, "place-1"), [
-    { recordId: "consent-public", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139 },
+    { recordId: "consent-public", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL },
   ]);
 });
 
@@ -242,7 +247,7 @@ test("loadFixedPointRecords drops memberships whose public precision is not plac
   addFixedPointRights(sqlite, "precision-place", "public_summary");
   addFixedPointMembership(sqlite, "precision-place", "place-1");
   assert.deepEqual(await loadFixedPointRecords(db, "place-1"), [
-    { recordId: "precision-place", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139 },
+    { recordId: "precision-place", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: FINE_CELL },
   ]);
 });
 
@@ -267,4 +272,55 @@ test("loadFixedPointRecords returns a confirmed record and a candidate when ever
   addFixedPointRights(sqlite, "candidate-record", "external_export");
   const records = await loadFixedPointRecords(db, "place-1");
   assert.deepEqual(records.map((record) => record.recordId).sort(), ["candidate-record", "confirmed-record"]);
+});
+
+test("readPlaceFixedPoints drops records inside the 24-hour publication delay", async () => {
+  const nowMs = Date.parse("2026-03-03T12:00:00Z");
+  const deps: FixedPointDeps = {
+    records: async () => [
+      at("r1", "2026-03-02T13:00:00Z", 35, 139),
+      at("r2", "2026-03-03T01:00:00Z", 35, 139),
+      at("r3", "2026-03-03T11:00:00Z", 35, 139),
+    ],
+    photoUrls: async () => new Map(),
+    nowMs: () => nowMs,
+  };
+  const result = await readPlaceFixedPoints(deps, "place-1");
+  assert.deepEqual(result.series, []);
+});
+
+test("readPlaceFixedPoints clusters only records eligible for public disclosure", async () => {
+  const nowMs = Date.parse("2026-03-10T12:00:00Z");
+  const deps: FixedPointDeps = {
+    records: async () => [
+      at("r1", "2026-03-01T09:00:00+09:00", 35, 139),
+      at("r2", "2026-03-02T09:00:00+09:00", 35, 139),
+      at("r3", "2026-03-03T09:00:00+09:00", 35, 139),
+      at("fresh", "2026-03-10T11:00:00+09:00", 35, 139),
+      at("hidden", "2026-03-04T09:00:00+09:00", 35, 139, "hidden"),
+    ],
+    photoUrls: async () => new Map(),
+    nowMs: () => nowMs,
+  };
+  const result = await readPlaceFixedPoints(deps, "place-1");
+  assert.equal(result.series.length, 1);
+  assert.equal(result.series[0]!.recordCount, 3);
+  assert.equal(result.series[0]!.dayCount, 3);
+  assert.deepEqual(result.series[0]!.frames.map((frame) => frame.recordId), ["r1", "r2", "r3"]);
+});
+
+test("loadFixedPointRecords returns each record's public cell", async () => {
+  const { sqlite, db } = createFixedPointDb();
+  addFixedPointPlace(sqlite, "place-1", "published");
+  addFixedPointBoundary(sqlite, "place-1");
+  addFixedPointObservation(sqlite, "confirmed-hidden", "2026-03-01T09:00:00+09:00", "hidden");
+  addFixedPointRights(sqlite, "confirmed-hidden", "public_summary");
+  addFixedPointMembership(sqlite, "confirmed-hidden", "place-1");
+  addFixedPointObservation(sqlite, "candidate-fine", "2026-03-02T09:00:00+09:00", "cell:35.00,139.00");
+  addFixedPointRights(sqlite, "candidate-fine", "external_export");
+  const records = await loadFixedPointRecords(db, "place-1");
+  assert.deepEqual(records.sort((a, b) => a.recordId.localeCompare(b.recordId)), [
+    { recordId: "candidate-fine", observedAt: "2026-03-02T09:00:00+09:00", lat: 35, lng: 139, publicCell: "cell:35.00,139.00" },
+    { recordId: "confirmed-hidden", observedAt: "2026-03-01T09:00:00+09:00", lat: 35, lng: 139, publicCell: "hidden" },
+  ]);
 });

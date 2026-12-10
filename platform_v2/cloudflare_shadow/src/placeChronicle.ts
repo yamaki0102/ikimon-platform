@@ -1,5 +1,6 @@
 import type { Env } from "./core/env";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { disclosePublicLocation } from "./recordPublicLocation";
 import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver";
 import { MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT } from "./zukanMapPlaceSummary";
 import {
@@ -12,11 +13,12 @@ import {
 } from "./placeAtlasProfileNative";
 
 export type ChronicleDeps = {
-  candidates: (placeId: string) => Promise<Array<{ id: string; observedAt: string }>>;
-  confirmed: (placeId: string) => Promise<Array<{ id: string; observedAt: string }>>;
+  candidates: (placeId: string) => Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>>;
+  confirmed: (placeId: string) => Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>>;
   names: (items: Array<{ observationId: string }>) => Promise<Map<string, { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean }>>;
   photoUrls: (ids: string[]) => Promise<Map<string, string | null>>;
   recordTitles: (recordId: string) => Promise<{ customTitle: string | null; signboardTitle: string | null }>;
+  nowMs: () => number;
 };
 
 export type ChronicleItem = {
@@ -104,8 +106,12 @@ export async function readPlaceChronicle(
   limit: number = PLACE_CHRONICLE_DEFAULT_LIMIT,
 ): Promise<{ placeId: string; count: number; items: ChronicleItem[] }> {
   const [candidates, confirmed] = await Promise.all([deps.candidates(placeId), deps.confirmed(placeId)]);
-  const byId = new Map<string, { id: string; observedAt: string }>();
-  for (const row of [...candidates, ...confirmed]) if (!byId.has(row.id)) byId.set(row.id, row);
+  const nowMs = deps.nowMs();
+  const eligible = [...candidates, ...confirmed].filter(
+    (row) => disclosePublicLocation({ publicCell: row.publicCell, observedAt: row.observedAt, nowMs }).status !== "withheld",
+  );
+  const byId = new Map<string, { id: string; observedAt: string; publicCell: string | null }>();
+  for (const row of eligible) if (!byId.has(row.id)) byId.set(row.id, row);
   const sorted = [...byId.values()].sort(orderNewestFirst);
   const count = sorted.length;
   const earliest = [...byId.values()].sort(orderOldestFirst)[0];
@@ -142,14 +148,14 @@ export async function readPlaceChronicle(
   return { placeId, count, items };
 }
 
-export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string }>> {
+export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>> {
   try {
     const pairs =
       (
         await db
           .prepare(
             `SELECT o.observation_id AS record_id, o.exact_lat AS lat, o.exact_lng AS lng,
-                    o.observed_at AS observed_at, b.boundary_geojson AS geojson
+                    o.observed_at AS observed_at, rm.public_cell AS public_cell, b.boundary_geojson AS geojson
                FROM place_boundaries b
                JOIN places p
                  ON p.place_id = b.place_id
@@ -157,6 +163,8 @@ export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string
                JOIN observations o
                  ON o.exact_lat BETWEEN b.bbox_south - ? AND b.bbox_north + ?
                 AND o.exact_lng BETWEEN b.bbox_west - ? AND b.bbox_east + ?
+               JOIN readmodel_public_observations rm
+                 ON rm.observation_id = o.observation_id
               WHERE b.place_id = ?
                 AND b.is_primary = 1
                 AND b.valid_to IS NULL
@@ -173,11 +181,11 @@ export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string
               LIMIT ${MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT}`,
           )
           .bind(BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LNG_DEG, BUFFER_BBOX_LNG_DEG, placeId)
-          .all<{ record_id: string; lat: number; lng: number; observed_at: string; geojson: string | null }>()
+          .all<{ record_id: string; lat: number; lng: number; observed_at: string; public_cell: string | null; geojson: string | null }>()
       ).results ?? [];
     let geometry: ReturnType<typeof parsePlaceAtlasGeometry> | undefined;
     const seen = new Set<string>();
-    const out: Array<{ id: string; observedAt: string }> = [];
+    const out: Array<{ id: string; observedAt: string; publicCell: string | null }> = [];
     for (const p of pairs) {
       if (seen.has(p.record_id)) continue;
       if (geometry === undefined) {
@@ -186,7 +194,7 @@ export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string
       }
       if (geometry && !pointNearPlaceAtlasGeometry(Number(p.lng), Number(p.lat), geometry, PLACE_ATLAS_GEOMETRY_BUFFER_M)) continue;
       seen.add(p.record_id);
-      out.push({ id: p.record_id, observedAt: String(p.observed_at ?? "") });
+      out.push({ id: p.record_id, observedAt: String(p.observed_at ?? ""), publicCell: p.public_cell === null || p.public_cell === undefined ? null : String(p.public_cell) });
     }
     return out;
   } catch {
@@ -194,18 +202,19 @@ export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string
   }
 }
 
-export async function loadChronicleConfirmed(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string }>> {
+export async function loadChronicleConfirmed(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>> {
   try {
     const rows =
       (
         await db
           .prepare(
-            `SELECT m.record_id AS id, o.observed_at AS observed_at
+            `SELECT m.record_id AS id, o.observed_at AS observed_at, rm.public_cell AS public_cell
                FROM record_place_memberships m
                JOIN places p
                  ON p.place_id = m.place_id
                 AND p.public_profile_status = 'published'
                JOIN observations o ON o.observation_id = m.record_id
+               JOIN readmodel_public_observations rm ON rm.observation_id = m.record_id
               WHERE m.place_id = ?
                 AND m.membership_state = 'confirmed'
                 AND m.removed_at IS NULL
@@ -221,9 +230,13 @@ export async function loadChronicleConfirmed(db: Env["OBS_DB"], placeId: string)
               ORDER BY o.observed_at DESC`,
           )
           .bind(placeId)
-          .all<{ id: string; observed_at: string }>()
+          .all<{ id: string; observed_at: string; public_cell: string | null }>()
       ).results ?? [];
-    return rows.map((row) => ({ id: String(row.id), observedAt: String(row.observed_at ?? "") }));
+    return rows.map((row) => ({
+      id: String(row.id),
+      observedAt: String(row.observed_at ?? ""),
+      publicCell: row.public_cell === null || row.public_cell === undefined ? null : String(row.public_cell),
+    }));
   } catch {
     return [];
   }
