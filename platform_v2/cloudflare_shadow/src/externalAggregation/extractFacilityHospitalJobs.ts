@@ -2175,6 +2175,260 @@ export async function extractShintoshiHospitalJobs(html: string, sourceId: strin
   return facts;
 }
 
+const IWATA_RECRUIT_URL = "https://www.hospital.iwata.shizuoka.jp/recruit/";
+const IWATA_VENUE = "磐田市立総合病院";
+const IWATA_ORGANIZER = "磐田市立総合病院";
+const IWATA_ADDRESS = "静岡県磐田市大久保512番地3";
+
+const iwataPostingUrl = (href: string, base: string): string | null => {
+  const url = absoluteUrl(decodeEntities(href), base);
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin !== new URL(IWATA_RECRUIT_URL).origin) return null;
+    let path = parsed.pathname;
+    const indexSuffix = "/index.html";
+    if (path.slice(-indexSuffix.length) === indexSuffix) path = path.slice(0, -indexSuffix.length);
+    const last = path.split("/").pop() ?? "";
+    if (last.indexOf(".") < 0 && path.slice(-1) !== "/") path += "/";
+    return `${parsed.origin}${path}`;
+  } catch {
+    return null;
+  }
+};
+
+const iwataLinks = (html: string, base: string): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(html); match; match = linkRe.exec(html)) {
+    const url = iwataPostingUrl(match[1]!, base);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+  }
+  return out;
+};
+
+const iwataPostingCandidate = (url: string): boolean => {
+  let path: string;
+  try { path = new URL(url).pathname; } catch { return false; }
+  const root = "/recruit/";
+  if (path.indexOf(root) !== 0) return false;
+  const parts = path.slice(root.length).split("/").filter(Boolean);
+  if (parts.length !== 3) return false;
+  if (parts[0] !== "occupation" && parts[0] !== "nurse") return false;
+  if (parts[0] === "nurse") return parts[1] === "part-time";
+  return parts[1] === "doctor" || parts[1] === "specialized-doctor" || parts[1] === "technician" || parts[1] === "office-worker";
+};
+
+const iwataIndexUrls = (rootHtml: string): string[] => {
+  const out: string[] = [];
+  for (const url of iwataLinks(rootHtml, IWATA_RECRUIT_URL)) {
+    let path: string;
+    try { path = new URL(url).pathname; } catch { continue; }
+    if (path === "/recruit/sitemap.html" || path === "/recruit/news/") out.push(url);
+  }
+  return out;
+};
+
+const iwataPostingTitle = (html: string): string | null => {
+  const article = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html)?.[1] ?? html;
+  const heading = textOf(article, /<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (heading) return heading;
+  const pageTitle = textOf(html, /<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  return pageTitle ? (pageTitle.split("|")[0] ?? "").trim() || null : null;
+};
+
+const iwataPayText = (html: string): string | null => {
+  const text = toAsciiDigits(stripTags(html));
+  const annual = /1年目年収目安\s*([0-9][0-9,]*円)/u.exec(text);
+  if (annual?.[1]) return `1年目年収目安${annual[1]}`;
+  const reward = /報酬月額\s*([0-9][0-9,]*円(?:\s*[～〜~])?)/u.exec(text);
+  if (reward?.[1]) return `報酬月額${reward[1]}`;
+  const labeled = /給料\s*[（(]\s*時給\s*[）)]\s*([0-9][0-9,]*)\s*円\s*[～〜~]\s*([0-9][0-9,]*)\s*円/u.exec(text);
+  if (labeled?.[1] && labeled[2]) return `時給${labeled[1]}円～${labeled[2]}円`;
+  const range = /時給\s*([0-9][0-9,]*)\s*円\s*[～〜~]\s*([0-9][0-9,]*)\s*円/u.exec(text);
+  if (range?.[1] && range[2]) return `時給${range[1]}円～${range[2]}円`;
+  const hourly = [...text.matchAll(/時給\s*([0-9][0-9,]*)\s*円/gu)].map(match => Number(match[1]!.replace(/,/g, "")));
+  if (hourly.length === 0) return null;
+  const min = Math.min(...hourly);
+  const max = Math.max(...hourly);
+  const format = (value: number): string => value.toLocaleString("en-US");
+  return min === max ? `時給${format(min)}円` : `時給${format(min)}円～${format(max)}円`;
+};
+
+export async function extractIwataMunicipalHospitalJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const candidates = new Set<string>();
+  for (const url of iwataLinks(body, IWATA_RECRUIT_URL)) {
+    if (iwataPostingCandidate(url)) candidates.add(url);
+  }
+  for (const indexUrl of iwataIndexUrls(body)) {
+    const indexHtml = await fetchProfessionPage(indexUrl, fetchImpl);
+    if (!indexHtml) continue;
+    for (const url of iwataLinks(indexHtml, indexUrl)) {
+      if (iwataPostingCandidate(url)) candidates.add(url);
+    }
+  }
+  for (const url of candidates) {
+    const pageHtml = await fetchProfessionPage(url, fetchImpl);
+    if (!pageHtml) continue;
+    const title = iwataPostingTitle(pageHtml);
+    if (!title || title.indexOf("404") >= 0 || title === "募集要項") continue;
+    const text = stripTags(pageHtml);
+    const externalRef = refOf(url, IWATA_RECRUIT_URL);
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: IWATA_VENUE, venue_address: IWATA_ADDRESS, lat: null, lng: null,
+      organizer_name: IWATA_ORGANIZER, category: null,
+      employment_type: employmentFrom(title) ?? employmentFrom(text),
+      apply_deadline: null, pay_text: iwataPayText(pageHtml),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SHIZUOKAMIND_NEWS_URL = "https://shizuokamind.hosp.go.jp/recruitinfo/news/";
+const SHIZUOKAMIND_VENUE = "静岡てんかん・神経医療センター";
+const SHIZUOKAMIND_ORGANIZER = "独立行政法人国立病院機構";
+const SHIZUOKAMIND_ADDRESS = "静岡県静岡市葵区漆山886";
+
+const shizuokamindPayText = (html: string): string | null => {
+  const text = toAsciiDigits(stripTags(html));
+  const match = /給与[\s\S]{0,60}?(時給|月給)\s*([0-9][0-9,]*)\s*円/u.exec(text);
+  return match?.[1] && match[2] ? `${match[1]}${match[2]}円` : null;
+};
+
+export async function extractShizuokamindEpilepsyCenterJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const headings = [...body.matchAll(/<h3\b[^>]*>([\s\S]*?)<\/h3>/gi)];
+  for (let index = 0; index < headings.length; index++) {
+    const heading = headings[index]!;
+    const headingHtml = heading[1]!;
+    const href = attr(headingHtml, /<a\b[^>]*class=["'][^"']*\bcollapse-header\b[^"']*["'][^>]*href=["']([^"']+)["']/i);
+    const title = stripTags(headingHtml);
+    if (!href || href.indexOf("#") !== 0 || !title) continue;
+    const url = absoluteUrl(href, SHIZUOKAMIND_NEWS_URL);
+    const externalRef = refOf(url, SHIZUOKAMIND_NEWS_URL);
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    const sectionHtml = body.slice(heading.index! + heading[0].length, headings[index + 1]?.index ?? body.length);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: SHIZUOKAMIND_VENUE, venue_address: SHIZUOKAMIND_ADDRESS, lat: null, lng: null,
+      organizer_name: SHIZUOKAMIND_ORGANIZER, category: null,
+      employment_type: employmentFrom(title), apply_deadline: null, pay_text: shizuokamindPayText(sectionHtml),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const KENSEIKAI_RECRUIT_URL = "https://www.kenseikai.or.jp/shizuoka/s_recruit/";
+const KENSEIKAI_VENUE = "静岡アオイ病院";
+const KENSEIKAI_ORGANIZER = "医療法人社団健正会";
+const KENSEIKAI_ADDRESS = "静岡県静岡市葵区吉津190-1";
+
+const kenseikaiRow = (html: string, label: string): string | null => {
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (let match = rowRe.exec(html); match; match = rowRe.exec(html)) {
+    const cells = [...match[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)];
+    if (cells.length < 2) continue;
+    if (stripTags(cells[0]![1]!) !== label) continue;
+    const value = stripTags(cells[1]![1]!);
+    return value || null;
+  }
+  return null;
+};
+
+const kenseikaiPayText = (html: string): string | null => {
+  const pay = kenseikaiRow(html, "給与");
+  if (!pay) return null;
+  const note = pay.indexOf("※");
+  const value = (note >= 0 ? pay.slice(0, note) : pay).trim();
+  return value || null;
+};
+
+const kenseikaiPanels = (html: string): Array<{ id: string; html: string }> => {
+  const starts = [...html.matchAll(/<div\b[^>]*id=["']panel([0-9]+)["'][^>]*class=["'][^"']*\bpanel\b[^"']*["'][^>]*>/gi)];
+  return starts.map((match, index) => ({
+    id: match[1]!,
+    html: html.slice(match.index! + match[0].length, starts[index + 1]?.index ?? html.length),
+  }));
+};
+
+export async function extractKenseikaiShizuokaAoiHospitalJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const baseRef = refOf(KENSEIKAI_RECRUIT_URL, KENSEIKAI_RECRUIT_URL);
+  for (const panel of kenseikaiPanels(body)) {
+    const title = textOf(panel.html, /<h3\b[^>]*>([\s\S]*?)<\/h3>/i);
+    if (!title) continue;
+    const externalRef = `${baseRef}#panel${panel.id}`;
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    const category = textOf(panel.html, /<p\b[^>]*class=["'][^"']*\brecruit_cat\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: `${KENSEIKAI_RECRUIT_URL}#panel${panel.id}`, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: KENSEIKAI_VENUE, venue_address: KENSEIKAI_ADDRESS, lat: null, lng: null,
+      organizer_name: KENSEIKAI_ORGANIZER, category: null,
+      employment_type: employmentFrom(category), apply_deadline: null, pay_text: kenseikaiPayText(panel.html),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const TSUBASA_RECRUIT_URL = "https://www.tsubasa-szok.net/topics/1724.html";
+const TSUBASA_VENUE = "重症心身障害児施設つばさ静岡";
+const TSUBASA_ORGANIZER = "社会福祉法人 小羊学園";
+const TSUBASA_ADDRESS = "静岡県静岡市葵区城北117";
+const TSUBASA_EMPLOYMENT: Record<string, string> = {
+  "相談員": "常勤",
+  "理学療法士": "常勤",
+  "業務員（運転手）": "非常勤",
+};
+
+const tsubasaTitles = (html: string): string[] => {
+  const heading = textOf(html, /<h3\b[^>]*>([\s\S]*?)<\/h3>/i);
+  if (!heading) return [];
+  const marker = "最新求人情報";
+  const at = heading.indexOf(marker);
+  if (at < 0) return [];
+  return heading.slice(at + marker.length).split("・").map(part => part.replace(/\s+/gu, " ").trim()).filter(Boolean);
+};
+
+export async function extractTsubasaShizuokaJobs(body: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void fetchImpl;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const baseRef = refOf(TSUBASA_RECRUIT_URL, TSUBASA_RECRUIT_URL);
+  for (const title of tsubasaTitles(body)) {
+    const externalRef = `${baseRef}#${title}`;
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: TSUBASA_RECRUIT_URL, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: TSUBASA_VENUE, venue_address: TSUBASA_ADDRESS, lat: null, lng: null,
+      organizer_name: TSUBASA_ORGANIZER, category: null,
+      employment_type: TSUBASA_EMPLOYMENT[title] ?? null, apply_deadline: null, pay_text: null,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
 export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J11-01": { url: ROHSAI_LISTING_URL, extract: extractHamamatsuRohsaiJobs },
   "J11-02": { url: MATSUDA_RECRUIT_URL, extract: extractMatsudaHospitalJobs },
@@ -2196,4 +2450,8 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J13-02": { url: SHIZUOKA_RED_CROSS_HUB_URL, extract: extractShizuokaRedCrossHospitalJobs },
   "J13-03": { url: HATTORI_HUB_URL, extract: extractShinseikaiHattoriHospitalJobs },
   "J13-04": { url: SHINTOSHI_HUB_URL, extract: extractShintoshiHospitalJobs },
+  "J13-05": { url: IWATA_RECRUIT_URL, extract: extractIwataMunicipalHospitalJobs },
+  "J13-06": { url: SHIZUOKAMIND_NEWS_URL, extract: extractShizuokamindEpilepsyCenterJobs },
+  "J13-07": { url: KENSEIKAI_RECRUIT_URL, extract: extractKenseikaiShizuokaAoiHospitalJobs },
+  "J13-08": { url: TSUBASA_RECRUIT_URL, extract: extractTsubasaShizuokaJobs },
 };
