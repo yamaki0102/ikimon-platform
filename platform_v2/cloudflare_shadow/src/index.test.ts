@@ -15999,6 +15999,69 @@ test("buildObservationDetail exposes ownerFacePrivacyPending only for the owner"
   assert.equal(visitorDetail?.ownerFacePrivacyPending, false);
 });
 
+test("complete_face_privacy updates an unavailable asset and refreshes the public readmodel", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-unavailable-1";
+  const ownerId = "face-privacy-owner-unavailable-1";
+  const assetId = "face-privacy-asset-unavailable-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  obs.assets.set(assetId, facePrivacyAsset(assetId, recordId, ownerId, "unavailable"));
+  obs.readmodel.delete(recordId);
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-unavailable-1");
+
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "no_faces" }], "face-privacy-op-unavailable-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.skipped, 0);
+  assert.equal(facePrivacyRejections(logs).length, 0);
+  const metadata = JSON.parse(obs.assets.get(assetId)?.public_derivative_metadata_json ?? "{}") as Record<string, unknown>;
+  assert.equal(metadata.facePrivacy, "no_faces");
+  assert.equal(obs.readmodel.has(recordId), true);
+});
+
+test("complete_face_privacy updates pending and unavailable assets in one mixed record", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-mixed-1";
+  const ownerId = "face-privacy-owner-mixed-1";
+  const pendingAssetId = "face-privacy-asset-mixed-pending-1";
+  const unavailableAssetId = "face-privacy-asset-mixed-unavailable-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  obs.assets.set(pendingAssetId, facePrivacyAsset(pendingAssetId, recordId, ownerId, "pending"));
+  obs.assets.set(unavailableAssetId, facePrivacyAsset(unavailableAssetId, recordId, ownerId, "unavailable"));
+  obs.readmodel.delete(recordId);
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-mixed-1");
+
+  const { response } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [
+    { assetId: pendingAssetId, status: "no_faces" },
+    { assetId: unavailableAssetId, status: "no_faces" }
+  ], "face-privacy-op-mixed-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 2);
+  assert.equal(body.skipped, 0);
+  assert.equal(obs.readmodel.has(recordId), true);
+});
+
+test("buildObservationDetail exposes ownerFacePrivacyPending for an unavailable asset", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-unavailable-2";
+  const ownerId = "face-privacy-owner-unavailable-2";
+  const assetId = "face-privacy-asset-unavailable-2";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  obs.assets.set(assetId, facePrivacyAsset(assetId, recordId, ownerId, "unavailable"));
+
+  const ownerDetail = await buildObservationDetail(recordId, env, ownerId);
+  assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
+  const visitorDetail = await buildObservationDetail(recordId, env, null);
+  assert.equal(visitorDetail?.ownerFacePrivacyPending, false);
+});
+
 test("Cloudflare personal alerts page past suppressed rows to return older visible updates", async () => {
   const { env, core, obs } = createEnv();
   const productionEnv = { ...env, ENVIRONMENT: "production" };
