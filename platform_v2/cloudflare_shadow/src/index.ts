@@ -685,7 +685,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
-import { loadEstimateMapCells, readPlaceEstimateMap, type EstimateMapDeps } from "./placeEstimateMap";
+import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
 import {
   loadPlaceUsageRows,
   loadPublicEligibleRecordIds,
@@ -2955,6 +2955,9 @@ async function getGlobalPlaceDetailPage(
   const v4FixedPoint = v4Data && profile.publication?.status !== "suppressed"
     ? await readPlaceFixedPoints(placeFixedPointDeps(env), canonicalPlaceId).then((r) => toFixedPointView(r)).catch(() => null)
     : null;
+  const v4EstimateMap = v4Data && profile.publication?.status !== "suppressed"
+    ? await readPlaceEstimateMap(placeEstimateMapDeps(env), canonicalPlaceId).then((m) => (m ? toEstimateMapView(m) : null)).catch(() => null)
+    : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
@@ -2971,7 +2974,7 @@ async function getGlobalPlaceDetailPage(
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
-    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle } : {}), ...(v4FixedPoint ? { fixedPoint: v4FixedPoint } : {}) } } : {}),
+    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle } : {}), ...(v4FixedPoint ? { fixedPoint: v4FixedPoint } : {}), ...(v4EstimateMap ? { estimateMap: v4EstimateMap } : {}) } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
     ...(e2On ? { e2: true, e2Events, e2Discovery } : {}),
     ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
