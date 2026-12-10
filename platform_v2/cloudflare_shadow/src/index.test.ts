@@ -26666,6 +26666,181 @@ test("ledger-backed derived image with failed face check is not served publicly 
   }
 });
 
+const derivedAccessReadyMetadata = JSON.stringify({
+  tool: "cloudflare-images-public-derivative-v1",
+  inspectionVersion: "webp-chunk-v2",
+  contentType: "image/webp",
+  scannedContainer: "webp",
+  gpsExifPresent: false,
+  exifPresent: false,
+  gpsPresent: false,
+  xmpPresent: false,
+  exactCoordinateLiteralPresent: false,
+  derivativeFormat: "webp"
+});
+
+function seedDerivedAccessAsset(
+  obs: FakeD1,
+  input: {
+    assetId: string;
+    ownerUserId: string;
+    metadata: string;
+    emergencyHidden?: number;
+    withdrawalStatus?: string;
+  }
+): string {
+  const observationId = `derived-access-${input.assetId}`;
+  const key = `derived/import/20261011/observation_photo/${input.assetId}/display.webp`;
+  obs.observations.set(observationId, {
+    observation_id: observationId,
+    draft_id: `draft-${input.assetId}`,
+    owner_user_id: input.ownerUserId,
+    observed_at: "2026-10-11T00:00:00.000Z",
+    partition_month: "2026-10",
+    taxon_label: null,
+    note: null,
+    exact_lat: null,
+    exact_lng: null,
+    location_accuracy_m: null,
+    public_cell: "34.71,137.81",
+    visibility: "public",
+    emergency_hidden: input.emergencyHidden ?? 0,
+    processing_state: "complete"
+  });
+  obs.assets.set(input.assetId, {
+    asset_id: input.assetId,
+    draft_id: `draft-${input.assetId}`,
+    observation_id: observationId,
+    owner_user_id: input.ownerUserId,
+    object_key: `original/${input.assetId}/photo.jpg`,
+    partition_month: "2026-10",
+    sha256: `${input.assetId}-source-sha`,
+    mime: "image/jpeg",
+    bytes: 1024,
+    processing_state: "uploaded",
+    public_derivative_key: key,
+    public_derivative_sha256: `${input.assetId}-derivative-sha`,
+    public_derivative_verified_at: "2026-10-11T00:00:00.000Z",
+    public_derivative_metadata_json: input.metadata,
+    exif_scrub_state: "scrubbed",
+    public_ready_at: "2026-10-11T00:00:00.000Z"
+  });
+  if (input.withdrawalStatus) {
+    obs.observationDataRights.set(observationId, {
+      visit_id: observationId,
+      occurrence_id: null,
+      record_consent: "public_summary",
+      research_use_consent: "none",
+      enterprise_report_consent: "none",
+      dataset_license: null,
+      media_license: null,
+      external_export_allowed: 0,
+      withdrawal_status: input.withdrawalStatus,
+      source_payload_json: "{}"
+    });
+  }
+  return key;
+}
+
+test("owner reads a face-blocked derived image while anonymous and non-owner stay denied", async () => {
+  const { env, core, obs } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production", IMAGES: undefined };
+  const ownerId = "derived-access-face-owner";
+  const otherId = "derived-access-face-other";
+  const key = seedDerivedAccessAsset(obs, {
+    assetId: "derived-access-face-pending",
+    ownerUserId: ownerId,
+    metadata: JSON.stringify({ ...JSON.parse(derivedAccessReadyMetadata), facePrivacy: "pending" })
+  });
+  await env.ASSET_BUCKET.put(key, "face-pending-bytes", { httpMetadata: { contentType: "image/webp" } });
+  const ownerToken = "derived-access-face-owner-token";
+  const otherToken = "derived-access-face-other-token";
+  seedReplacementMediaSession(core, ownerToken, ownerId);
+  seedReplacementMediaSession(core, otherToken, otherId);
+
+  const ownerResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+    headers: { cookie: `ikimon_v2_session=${ownerToken}` }
+  }), productionEnv);
+  assert.equal(ownerResponse.status, 200);
+  assert.equal(await ownerResponse.text(), "face-pending-bytes");
+  assert.equal(ownerResponse.headers.get("cache-control"), "private, no-cache, no-store, must-revalidate");
+
+  const anonymousResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`), productionEnv);
+  assert.equal(anonymousResponse.status, 404);
+  const otherResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+    headers: { cookie: `ikimon_v2_session=${otherToken}` }
+  }), productionEnv);
+  assert.equal(otherResponse.status, 404);
+});
+
+test("owner reads an EXIF-failed derived image while anonymous and non-owner stay denied", async () => {
+  const { env, core, obs } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production", IMAGES: undefined };
+  const ownerId = "derived-access-exif-owner";
+  const otherId = "derived-access-exif-other";
+  const key = seedDerivedAccessAsset(obs, {
+    assetId: "derived-access-exif-failed",
+    ownerUserId: ownerId,
+    metadata: JSON.stringify({ ...JSON.parse(derivedAccessReadyMetadata), gpsExifPresent: true })
+  });
+  await env.ASSET_BUCKET.put(key, "exif-failed-bytes", { httpMetadata: { contentType: "image/webp" } });
+  const ownerToken = "derived-access-exif-owner-token";
+  const otherToken = "derived-access-exif-other-token";
+  seedReplacementMediaSession(core, ownerToken, ownerId);
+  seedReplacementMediaSession(core, otherToken, otherId);
+
+  const ownerResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+    headers: { cookie: `ikimon_v2_session=${ownerToken}` }
+  }), productionEnv);
+  assert.equal(ownerResponse.status, 200);
+  assert.equal(await ownerResponse.text(), "exif-failed-bytes");
+
+  const anonymousResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`), productionEnv);
+  assert.equal(anonymousResponse.status, 404);
+  const otherResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+    headers: { cookie: `ikimon_v2_session=${otherToken}` }
+  }), productionEnv);
+  assert.equal(otherResponse.status, 404);
+});
+
+test("emergency-hidden and withdrawn derived media remain owner-only", async () => {
+  const { env, core, obs } = createEnv();
+  const productionEnv = { ...env, ENVIRONMENT: "production", IMAGES: undefined };
+  const ownerId = "derived-access-gated-owner";
+  const otherId = "derived-access-gated-other";
+  const ownerToken = "derived-access-gated-owner-token";
+  const otherToken = "derived-access-gated-other-token";
+  seedReplacementMediaSession(core, ownerToken, ownerId);
+  seedReplacementMediaSession(core, otherToken, otherId);
+  const hiddenKey = seedDerivedAccessAsset(obs, {
+    assetId: "derived-access-emergency-hidden",
+    ownerUserId: ownerId,
+    metadata: derivedAccessReadyMetadata,
+    emergencyHidden: 1
+  });
+  const withdrawnKey = seedDerivedAccessAsset(obs, {
+    assetId: "derived-access-withdrawn",
+    ownerUserId: ownerId,
+    metadata: derivedAccessReadyMetadata,
+    withdrawalStatus: "withdrawn"
+  });
+  await env.ASSET_BUCKET.put(hiddenKey, "hidden-bytes", { httpMetadata: { contentType: "image/webp" } });
+  await env.ASSET_BUCKET.put(withdrawnKey, "withdrawn-bytes", { httpMetadata: { contentType: "image/webp" } });
+
+  for (const key of [hiddenKey, withdrawnKey]) {
+    const ownerResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+      headers: { cookie: `ikimon_v2_session=${ownerToken}` }
+    }), productionEnv);
+    assert.equal(ownerResponse.status, 200, key);
+    const anonymousResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`), productionEnv);
+    assert.equal(anonymousResponse.status, 404, key);
+    const otherResponse = await worker.fetch(new Request(`https://ikimon.life/${key}`, {
+      headers: { cookie: `ikimon_v2_session=${otherToken}` }
+    }), productionEnv);
+    assert.equal(otherResponse.status, 404, key);
+  }
+});
+
 test("production public derived image transform route is bounded and copy-free", async () => {
   const { env, core } = createEnv();
   const productionEnv = {
