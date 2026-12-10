@@ -505,7 +505,7 @@ export function renderPlaceRegisterPage(session: SessionSnapshot, recent: Recent
 <style>${ZUKAN_SUBPAGE_CSS}${PAGE_CSS}</style>
 <h1 class="zt-sp-title">場所を登録</h1>
 <form id="pr-form" class="pr-form" novalidate>
-<label class="zt-sp-field"><span>名前</span><input id="pr-name" class="zt-sp-input" type="text" name="name" maxlength="80" required autocomplete="off" autofocus enterkeyhint="done"></label>
+<label class="zt-sp-field"><span>名前</span><input id="pr-name" class="zt-sp-input" type="text" name="name" maxlength="80" required autocomplete="off" enterkeyhint="done"></label>
 <button type="submit" id="pr-submit" class="zt-sp-primary" style="min-height:52px">ここを登録</button>
 <p id="pr-loc" class="pr-loc" role="status" aria-live="polite">現在地を取得中…</p>
 <p id="pr-msg" class="pr-msg" role="status" aria-live="polite"></p>
