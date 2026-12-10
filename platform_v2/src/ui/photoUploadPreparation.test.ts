@@ -16,6 +16,7 @@ type Options = {
   transparent?: boolean;
   encodedBytes?: number;
   faceDetector?: () => Promise<FaceResult>;
+  bitmapRejectsWithOptions?: boolean;
 };
 
 function fixture(options: Options = {}) {
@@ -50,10 +51,28 @@ function fixture(options: Options = {}) {
   let created = 0;
   const scratchSizes: number[][] = [];
   const faceDetector = options.faceDetector;
+  const bitmapCalls: { hasOptions: boolean }[] = [];
+  let elementLoads = 0;
+  class ElementImage {
+    naturalWidth = options.width ?? 4000;
+    naturalHeight = options.height ?? 3000;
+    width = this.naturalWidth;
+    height = this.naturalHeight;
+    onload?: () => void;
+    onerror?: () => void;
+    set src(_: string) { elementLoads++; this.onload?.(); }
+  }
   const context = vm.createContext({
     FileReader: Reader,
+    URL: { createObjectURL: () => "blob:photo-upload", revokeObjectURL: () => undefined },
+    Image: ElementImage,
     window: {
-      createImageBitmap: async () => { decoded++; return { width: options.width ?? 4000, height: options.height ?? 3000, close: () => { closed++; } }; },
+      createImageBitmap: async (...args: unknown[]) => {
+        bitmapCalls.push({ hasOptions: args.length > 1 && args[1] !== undefined });
+        if (options.bitmapRejectsWithOptions && args[1] !== undefined) throw new Error("bitmap_orientation_unsupported");
+        decoded++;
+        return { width: options.width ?? 4000, height: options.height ?? 3000, close: () => { closed++; } };
+      },
       ...(faceDetector ? {
         ikimonFacePrivacy: {
           redactCanvasFaces: async (scratch: { width: number; height: number }) => { scratchSizes.push([scratch.width, scratch.height]); return faceDetector(); },
@@ -72,7 +91,7 @@ function fixture(options: Options = {}) {
     input: file,
   });
   new vm.Script(PHOTO_UPLOAD_PREPARATION_SCRIPT + "\nresult = preparePhotoUpload(input);\nstatus = result.then((upload) => photoFacePrivacyStatus(upload));").runInContext(context);
-  return { result: context.result as Promise<{ filename: string; mimeType: string; base64Data: string; facePrivacy?: { status: string; error: string | null; faceCount?: number; detector?: string } }>, status: context.status as Promise<string>, facts: () => ({ closed, decoded, drawn, encodings, canvas, scratchSizes }) };
+  return { result: context.result as Promise<{ filename: string; mimeType: string; base64Data: string; facePrivacy?: { status: string; error: string | null; faceCount?: number; detector?: string } }>, status: context.status as Promise<string>, facts: () => ({ closed, decoded, drawn, encodings, canvas, scratchSizes, bitmapCalls, elementLoads: () => elementLoads }) };
 }
 
 async function waitForFace<T extends { facePrivacy?: unknown }>(result: T): Promise<T> {
@@ -132,6 +151,19 @@ test("GIF bypass and preparation failures retain the original with privacy state
     assert.equal(result.facePrivacy?.error, "photo_canvas_fallback");
     assert.equal(f.facts().closed, 1);
   }
+});
+
+test("a failed EXIF-aware decode falls back to the element loader, never to unoriented bitmap decoding", async () => {
+  const f = fixture({ bitmapRejectsWithOptions: true, width: 3000, height: 4000 });
+  const result = await f.result;
+  assert.equal(result.filename, "field.photo.webp");
+  assert.equal(result.mimeType, "image/webp");
+  assert.match(result.base64Data, /^data:image\/webp;base64,/);
+  assert.deepEqual(f.facts().drawn, [1920, 2560]);
+  assert.equal(f.facts().decoded, 0);
+  assert.equal(f.facts().elementLoads(), 1);
+  assert.deepEqual(f.facts().bitmapCalls, [{ hasOptions: true }]);
+  assert.ok(f.facts().bitmapCalls.every((call) => call.hasOptions));
 });
 
 test("already smaller originals can be reused without dropping privacy metadata", async () => {

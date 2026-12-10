@@ -46,8 +46,8 @@ test("English invasive guide list and every detail page have no Japanese UI text
 test("Japanese invasive guide output is byte-identical to the pre-change render", () => {
   const items = new Map(listInvasiveSpecies().map((i) => [i.slug, i]));
   const ja = (slug: string): string => renderInvasiveDetailDocument({ basePath: "", lang: "ja", item: items.get(slug)!, currentPath: `/learn/invasive-species/${slug}?lang=ja` });
-  assert.equal(sha(renderInvasiveListDocument({ basePath: "", lang: "ja", currentPath: "/learn/invasive-species?lang=ja" })), "019610f3da6926bf4476a25b50168d3adb88ad4bb51b826d7e96b11206d110c4");
-  assert.equal(sha(ja("bombus-terrestris")), "18b8d22f4e7f4c30e15382f1ace1788ee22b2173e84ee408d9f998e98bd50e28");
-  assert.equal(sha(ja("myocastor-coypus")), "db745a787bc76251cd54a62dd5d746da6834253f11b1245a8bc491b07f2b5bd2");
-  assert.equal(sha(renderInvasiveNotFoundDocument({ basePath: "", lang: "ja", currentPath: "/learn/invasive-species/nope?lang=ja" })), "4d99c1aaa37f59c1069f01ac8570a46d63700b5e6e532b0fe6d0db09a064c89f");
+  assert.equal(sha(renderInvasiveListDocument({ basePath: "", lang: "ja", currentPath: "/learn/invasive-species?lang=ja" })), "732662b239275ba45f4d1f3cbc3bfd68ea1f2063ba851ae008220fad5e15aa78");
+  assert.equal(sha(ja("bombus-terrestris")), "3fadbd4a02dfc8b9a03002efe75ab0f7c67b4ba936672b31376c70b42acb6f20");
+  assert.equal(sha(ja("myocastor-coypus")), "a6287809412c80f10cd84803b963bbb42a49aad00840e1d3d90dbd9dadeb252c");
+  assert.equal(sha(renderInvasiveNotFoundDocument({ basePath: "", lang: "ja", currentPath: "/learn/invasive-species/nope?lang=ja" })), "4c17e1055ce3f5344ef7b616d9e8a1ca8cbca9cb4eda1e6a00beca4639f403df");
 });

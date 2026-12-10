@@ -70,11 +70,7 @@ export const PHOTO_UPLOAD_PREPARATION_SCRIPT = String.raw`
       ? window.createImageBitmap.bind(window)
       : (typeof createImageBitmap === 'function' ? createImageBitmap : null);
     if (createBitmap) {
-      try { return await createBitmap(file, { imageOrientation: 'from-image' }); }
-      catch (_) {
-        try { return await createBitmap(file); }
-        catch (_) { /* Fall back to HTMLImageElement decoding below. */ }
-      }
+      try { return await createBitmap(file, { imageOrientation: 'from-image' }); } catch (_) {}
     }
     return await loadImageElementForUpload(file);
   };
