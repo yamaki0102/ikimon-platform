@@ -425,9 +425,11 @@ export async function extractShizuokaPhoKokoroFixedTermJobs(
   return facts;
 }
 
-export const PHO_NURSING_MONTHLY_URL = "https://www.shizuoka-pho.jp/nursing/exam-info/r8/";
+export const PHO_NURSING_EXAM_INDEX_URL = "https://www.shizuoka-pho.jp/nursing/exam-info/";
+const PHO_NURSING_ORIGIN = "https://www.shizuoka-pho.jp";
 const PHO_TARGET_HOSPITALS = [SOGO_VENUE, KODOMO_VENUE, KOKORO_VENUE];
 const NURSING_MONTHLY_TITLE = "看護師（経験者・月次募集）";
+const PHO_NURSING_CLOSED_STATUSES = ["受付終了", "募集中止"];
 
 const phoTargetHospitals = (text: string): string[] => {
   const found: string[] = [];
@@ -440,6 +442,25 @@ const phoTargetHospitals = (text: string): string[] => {
   return found;
 };
 
+const phoNursingYearUrl = (html: string): string | null => {
+  let bestNumber = -1;
+  let bestUrl: string | null = null;
+  const anchorRe = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+  for (let match = anchorRe.exec(html); match; match = anchorRe.exec(html)) {
+    try {
+      const url = new URL(match[1]!, PHO_NURSING_EXAM_INDEX_URL);
+      if (url.origin !== PHO_NURSING_ORIGIN) continue;
+      const year = /^\/nursing\/exam-info\/r(\d+)\//u.exec(url.pathname);
+      if (!year) continue;
+      const number = Number(year[1]);
+      if (number <= bestNumber) continue;
+      bestNumber = number;
+      bestUrl = `${url.origin}${year[0]}`;
+    } catch {}
+  }
+  return bestUrl;
+};
+
 const phoReiwaDate = (text: string): string | null => {
   const normalized = toAsciiDigits(text);
   const match = /令和\s*(\d{1,2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(normalized);
@@ -447,18 +468,45 @@ const phoReiwaDate = (text: string): string | null => {
   return isoDate(2018 + Number(match[1]!), match[2]!, match[3]!);
 };
 
+const phoNursingPeriodEnd = (text: string): string | null => {
+  const normalized = toAsciiDigits(text);
+  const start = phoReiwaDate(normalized);
+  if (!start) return null;
+  const separator = Math.max(
+    normalized.lastIndexOf("～"),
+    normalized.lastIndexOf("〜"),
+    normalized.lastIndexOf("~"),
+    normalized.lastIndexOf("から"),
+  );
+  const tail = separator >= 0 ? normalized.slice(separator + 1) : normalized;
+  const fromTail = phoReiwaDate(tail);
+  if (fromTail) return fromTail;
+  const monthDay = /(\d{1,2})\s*月\s*(\d{1,2})\s*日/u.exec(tail);
+  if (!monthDay) return start;
+  const startMonth = Number(start.slice(5, 7));
+  const month = Number(monthDay[1]);
+  const year = Number(start.slice(0, 4)) + (month < startMonth ? 1 : 0);
+  return isoDate(year, monthDay[1]!, monthDay[2]!);
+};
+
 const phoNursingDeadlines = (html: string): string[] => {
   const out: string[] = [];
   const tableRe = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
   for (let tableMatch = tableRe.exec(html); tableMatch; tableMatch = tableRe.exec(html)) {
-    const table = tableMatch[0]!;
-    const header = textOf(table, /<tr\b[^>]*>([\s\S]*?)<\/tr>/i);
-    if (!header || header.indexOf("募集締切") < 0) continue;
-    const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-    for (let rowMatch = rowRe.exec(table); rowMatch; rowMatch = rowRe.exec(table)) {
-      const cells = [...rowMatch[1]!.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell => stripTags(cell[1]!));
-      if (cells.length < 2) continue;
-      const deadline = phoReiwaDate(cells[1]!);
+    const rows = [...tableMatch[0]!.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+    if (rows.length < 2) continue;
+    const headers = [...rows[0]![1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+    const statusColumn = headers.findIndex(header => header.indexOf("受付状況") >= 0);
+    const deadlineColumn = headers.findIndex(header => header.indexOf("募集締切") >= 0 || header.indexOf("受付期間") >= 0);
+    if (deadlineColumn < 0) continue;
+    for (const row of rows.slice(1)) {
+      const cells = [...row[1]!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(cell => stripTags(cell[1]!));
+      if (cells.length <= deadlineColumn) continue;
+      if (statusColumn >= 0 && cells.length > statusColumn) {
+        const status = cells[statusColumn]!.replace(/\s+/gu, "");
+        if (PHO_NURSING_CLOSED_STATUSES.some(closed => status.indexOf(closed) >= 0)) continue;
+      }
+      const deadline = phoNursingPeriodEnd(cells[deadlineColumn]!);
       if (deadline) out.push(deadline);
     }
   }
@@ -469,17 +517,22 @@ export async function extractShizuokaPhoNursingMonthlyJobs(
   html: string,
   sourceId: string,
   fetchedAt: string,
+  fetchImpl?: FetchImpl,
 ): Promise<ExtractedFact[]> {
-  const targets = phoTargetHospitals(stripTags(html));
+  const yearUrl = phoNursingYearUrl(html);
+  if (!yearUrl) return [];
+  const yearHtml = await fetchPage(yearUrl, fetchImpl);
+  if (!yearHtml) return [];
+  const targets = phoTargetHospitals(stripTags(yearHtml));
   const venue = targets.length === 1 ? targets[0]! : null;
   if (!venue) return [];
   const today = jstToday(fetchedAt);
-  const deadline = phoNursingDeadlines(html).filter(date => date >= today).sort()[0];
+  const deadline = phoNursingDeadlines(yearHtml).filter(date => date >= today).sort()[0];
   if (!deadline) return [];
   return [{
     kind: "job", source_id: sourceId,
-    external_ref: refOf(PHO_NURSING_MONTHLY_URL, PHO_NURSING_MONTHLY_URL),
-    url: PHO_NURSING_MONTHLY_URL, title: NURSING_MONTHLY_TITLE,
+    external_ref: refOf(yearUrl, yearUrl),
+    url: yearUrl, title: NURSING_MONTHLY_TITLE,
     starts_at: today, ends_at: null, all_day: true,
     venue_name: venue, venue_address: PHO_ADDRESS, lat: null, lng: null,
     organizer_name: PHO_OPERATOR, category: null, employment_type: "正規職員",
@@ -901,7 +954,7 @@ export const PHO_SOURCE_ADAPTERS: Record<string, SourceAdapter> = {
   "J12-04": { url: PHO_SOGO_FIXED_TERM_URL, extract: extractShizuokaPhoSogoFixedTermJobs },
   "J12-05": { url: PHO_KODOMO_FIXED_TERM_URL, extract: extractShizuokaPhoKodomoFixedTermJobs },
   "J12-06": { url: PHO_KOKORO_FIXED_TERM_URL, extract: extractShizuokaPhoKokoroFixedTermJobs },
-  "J12-07": { url: PHO_NURSING_MONTHLY_URL, extract: extractShizuokaPhoNursingMonthlyJobs },
+  "J12-07": { url: PHO_NURSING_EXAM_INDEX_URL, extract: extractShizuokaPhoNursingMonthlyJobs },
   "J12-08": { url: PHO_CO_MEDICAL_URL, extract: extractShizuokaPhoCoMedicalJobs },
   "J12-09": { url: PHO_SOGO_FELLOW_RECRUIT_URL, extract: extractShizuokaPhoSogoFellowJobs },
 };

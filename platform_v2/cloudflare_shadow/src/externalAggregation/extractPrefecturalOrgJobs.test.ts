@@ -20,7 +20,7 @@ import {
   PHO_KODOMO_FIXED_TERM_URL,
   PHO_KODOMO_NURSING_FIXED_TERM_URL,
   PHO_KOKORO_FIXED_TERM_URL,
-  PHO_NURSING_MONTHLY_URL,
+  PHO_NURSING_EXAM_INDEX_URL,
   PHO_SOGO_FELLOW_RECRUIT_URL,
   PHO_CO_MEDICAL_URL,
   PHO_SOGO_FELLOW_YOUKOU_PDF_URL,
@@ -39,6 +39,9 @@ const page = (inner: string): string => `<!DOCTYPE html><html lang="ja"><body>${
 
 const table = (rows: Array<[string, string]>): string =>
   `<div class="table-area"><table>${rows.map(([th, td]) => `<tr><th width="%">${th}</th><td width="%">${td}</td></tr>`).join("")}</table></div>`;
+
+const material = (name: string): string =>
+  readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const kodomoLeafUrl = (path: string): string => new URL(path, PHO_KODOMO_DOCTOR_URL).toString();
 
@@ -448,31 +451,53 @@ test("J12-06 extracts the two Kokoro fixed-term postings with their hourly wage"
   }
 });
 
-const NURSING_SCHEDULE: Array<[string, string, string, string]> = [
-  ["5月採用試験", "令和8年3月13日（金曜日）", "令和8年4月2日（木曜日）、3日（金曜日）", "5月1日"],
-  ["6月採用試験", "令和8年4月10日（金曜日）", "令和8年5月7日（木曜日）、8日（金曜日）", "6月1日"],
-  ["7月採用試験", "令和8年5月15日（金曜日）", "令和8年6月4日（木曜日）、5日（金曜日）", "7月1日"],
-  ["8月採用試験", "令和8年6月12日（金曜日）", "令和8年7月2日（木曜日）、3日（金曜日）", "8月1日"],
-  ["9月採用試験", "令和8年7月17日（金曜日）", "令和8年8月6日（木曜日）、7日（金曜日）", "9月1日"],
-  ["10月採用試験", "令和8年8月14日（金曜日）", "令和8年9月3日（木曜日）、4日（金曜日）", "10月1日"],
-  ["11月採用試験", "令和8年9月18日（金曜日）", "令和8年10月6日（火曜日）、7日（水曜日）", "11月1日"],
-  ["12月採用試験", "令和8年10月16日（金曜日）", "令和8年11月5日（木曜日）、6日（金曜日）", "12月1日"],
-  ["1月採用試験", "令和8年11月13日（金曜日）", "令和8年12月3日（木曜日）、4日（金曜日）", "1月1日"],
-  ["2月採用試験", "令和8年12月14日（月曜日）", "令和9年1月7日（木曜日）、8日（金曜日）", "2月1日"],
-  ["3月採用試験", "令和9年1月15日（金曜日）", "令和9年2月4日（木曜日）、5日（金曜日）", "3月1日"],
-  ["4月採用試験", "令和9年2月12日（金曜日）", "令和9年3月4日（木曜日）、5日（金曜日）", "4月1日"],
-];
+const NURSING_INDEX_HTML = material("pho-nursing-exam-index.html");
+const NURSING_R9_HTML = material("pho-nursing-r9.html");
+const NURSING_R9_OPEN_HTML = material("pho-nursing-r9-open.html");
+const NURSING_R9_URL = "https://www.shizuoka-pho.jp/nursing/exam-info/r9/";
+const NURSING_R8_URL = "https://www.shizuoka-pho.jp/nursing/exam-info/r8/";
+const NURSING_OPEN_NOW = "2026-02-01T00:00:00.000Z";
 
-const NURSING_HEADER = ["試験区分", "募集締切（必着）", "試験日（いずれか1日）", "採用予定日"];
+const nursingFetch = (pages: Record<string, string>, requested?: string[]): FetchImpl => async (input) => {
+  requested?.push(input);
+  const body = pages[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
 
-const NURSING_R8_HTML = page(
-  `<div class="txt-area-in">令和8年度の看護経験者月次採用試験は、年12回実施します！<br />\n静岡県立総合病院を対象に募集をしています。</div>` +
-  `<div class="txt-area-in"><strong>※採用予定人員に達した場合は、受付期間の途中でも募集は打ち切りとなります。<br />\n※県立こころの医療センターと県立こども病院については、募集を行っておりません。</strong></div>` +
-  `<div class="table-area"><table><tr>${NURSING_HEADER.map(label => `<th>${label}</th>`).join("")}</tr>${NURSING_SCHEDULE.map(cells => `<tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</table></div>`,
-);
+test("J12-07 discovers the highest-numbered year page and fetches it", async () => {
+  const requested: string[] = [];
+  const index = page(
+    `<a href="${NURSING_R8_URL}index.html">令和8年度</a>` +
+    `<a href="${NURSING_R9_URL}index.html">令和9年度</a>`,
+  );
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(index, "J12-07", T0, nursingFetch({
+    [NURSING_R8_URL]: NURSING_R9_HTML,
+    [NURSING_R9_URL]: NURSING_R9_HTML,
+  }, requested));
+  assert.deepEqual(requested, [NURSING_R9_URL]);
+  assert.equal(facts.length, 0);
+});
 
-test("J12-07 extracts the monthly experienced-nurse posting for the targeted Sogo hospital", async () => {
-  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_R8_HTML, "J12-07", T0);
+test("J12-07 does not treat the r801goukaku result page as a year page", async () => {
+  const requested: string[] = [];
+  const index = page(`<a href="https://www.shizuoka-pho.jp/nursing/exam-info/r801goukaku/index.html">合格発表</a>`);
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(index, "J12-07", T0, nursingFetch({}, requested));
+  assert.equal(facts.length, 0);
+  assert.deepEqual(requested, []);
+});
+
+test("J12-07 yields no facts on the current r9 page because every period is closed", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", T0, nursingFetch({
+    [NURSING_R9_URL]: NURSING_R9_HTML,
+  }));
+  assert.equal(facts.length, 0);
+});
+
+test("J12-07 extracts the monthly experienced-nurse posting while the r9 period is open", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", NURSING_OPEN_NOW, nursingFetch({
+    [NURSING_R9_URL]: NURSING_R9_OPEN_HTML,
+  }));
   assert.equal(facts.length, 1);
   const fact = facts[0]!;
   assert.equal(fact.kind, "job");
@@ -482,24 +507,44 @@ test("J12-07 extracts the monthly experienced-nurse posting for the targeted Sog
   assert.equal(fact.venue_name, "静岡県立総合病院");
   assert.equal(fact.venue_address, ADDRESS);
   assert.equal(fact.employment_type, "正規職員");
-  assert.equal(fact.apply_deadline, "2026-12-14");
+  assert.equal(fact.apply_deadline, "2026-04-15");
   assert.equal(fact.pay_text, null);
-  assert.equal(fact.url, PHO_NURSING_MONTHLY_URL);
-  assert.equal(fact.starts_at, "2026-12-06");
+  assert.equal(fact.url, NURSING_R9_URL);
+  assert.equal(fact.external_ref, "/nursing/exam-info/r9/");
+  assert.equal(fact.starts_at, "2026-02-01");
   assert.equal(fact.ends_at, null);
   assert.equal(fact.all_day, true);
   assert.equal(fact.apply_required, true);
-  assert.equal(fact.fetched_at, T0);
+  assert.equal(fact.fetched_at, NURSING_OPEN_NOW);
 });
 
-test("J12-07 emits nothing after the last deadline", async () => {
-  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_R8_HTML, "J12-07", "2027-02-13T00:00:00.000Z");
+test("J12-07 suppresses periods whose 受付状況 is 受付終了 or 募集中止", async () => {
+  for (const status of ["受付終了", "募集中止"]) {
+    const closed = NURSING_R9_OPEN_HTML.replace(">募集中<", `>${status}<`);
+    const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", NURSING_OPEN_NOW, nursingFetch({
+      [NURSING_R9_URL]: closed,
+    }));
+    assert.equal(facts.length, 0, status);
+  }
+});
+
+test("J12-07 emits nothing after the open period deadline", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", "2026-05-01T00:00:00.000Z", nursingFetch({
+    [NURSING_R9_URL]: NURSING_R9_OPEN_HTML,
+  }));
   assert.equal(facts.length, 0);
 });
 
 test("J12-07 emits nothing when the targeting statement is removed", async () => {
-  const withoutTarget = NURSING_R8_HTML.replace("静岡県立総合病院を対象に募集をしています。", "");
-  const facts = await extractShizuokaPhoNursingMonthlyJobs(withoutTarget, "J12-07", T0);
+  const withoutTarget = NURSING_R9_OPEN_HTML.replace("静岡県立総合病院を対象に募集をしています。", "");
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", NURSING_OPEN_NOW, nursingFetch({
+    [NURSING_R9_URL]: withoutTarget,
+  }));
+  assert.equal(facts.length, 0);
+});
+
+test("J12-07 emits nothing when the year page fetch fails", async () => {
+  const facts = await extractShizuokaPhoNursingMonthlyJobs(NURSING_INDEX_HTML, "J12-07", NURSING_OPEN_NOW, nursingFetch({}));
   assert.equal(facts.length, 0);
 });
 
@@ -604,7 +649,7 @@ test("registers the J12 adapters", () => {
     ["J12-04", PHO_SOGO_FIXED_TERM_URL],
     ["J12-05", PHO_KODOMO_FIXED_TERM_URL],
     ["J12-06", PHO_KOKORO_FIXED_TERM_URL],
-    ["J12-07", PHO_NURSING_MONTHLY_URL],
+    ["J12-07", PHO_NURSING_EXAM_INDEX_URL],
     ["J12-09", PHO_SOGO_FELLOW_RECRUIT_URL],
   ];
   for (const [id, url] of expected) {
@@ -623,9 +668,6 @@ test("registers the J12 adapters", () => {
   assert.equal(SOURCE_ADAPTERS["J12-09"]!.extract, extractShizuokaPhoSogoFellowJobs);
 });
 
-
-const material = (name: string): string =>
-  readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 
 const CO_MEDICAL_INDEX_HTML = material("cm-top.html");
 const CE_PROFESSION_URL = "https://www.shizuoka-pho.jp/co-medical/ce/";
