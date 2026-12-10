@@ -28682,6 +28682,7 @@ function placeFixedPointDeps(env: Env): FixedPointDeps {
   return {
     records: (id) => loadFixedPointRecords(env.OBS_DB as never, id),
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    nowMs: () => Date.now(),
   };
 }
 
@@ -28691,6 +28692,7 @@ function placeChronicleDeps(env: Env): ChronicleDeps {
     confirmed: (id) => loadChronicleConfirmed(env.OBS_DB, id),
     names: (items) => resolveTaxonNamesForObservations(env.OBS_DB as never, items),
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    nowMs: () => Date.now(),
     recordTitles: async (id) => {
       const [customTitleObj, signboardTitle] = await Promise.all([
         env.ASSET_BUCKET?.get(`record-title/${id}.json`).catch(() => null) ?? Promise.resolve(null),
