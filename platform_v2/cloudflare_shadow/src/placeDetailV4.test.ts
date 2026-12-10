@@ -381,6 +381,11 @@ test("v4 fixed point: series renders chips newest first with the approximation n
   ] } }));
   assert.match(html, /data-pv4-section="fixedpoint"/);
   assert.match(html, /pv4-fp-chip on" data-fp-src="https:\/\/example\.jp\/dec\.jpg" data-fp-cap="12月9日の記録"/);
+  const shuffled = renderPlaceV4(baseInput({ fixedPoint: { frames: [
+    { observedAt: "2026-03-04T00:00:00+09:00", imageUrl: "https://example.jp/mar.jpg", href: "/ja/observations/f3" },
+    { observedAt: "2026-12-09T00:00:00+09:00", imageUrl: "https://example.jp/dec.jpg", href: "/ja/observations/f1" },
+  ] } }));
+  assert.match(shuffled, /pv4-fp-chip on" data-fp-src="https:\/\/example\.jp\/dec\.jpg"/);
   assert.match(html, />7\/19<\/button>/);
   assert.match(html, />3\/4<\/button>/);
   assert.match(html, /座標をもとに集めています/);

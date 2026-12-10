@@ -193,7 +193,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
 
   const fixedPoint = input.fixedPoint && input.fixedPoint.frames.length >= 2
     ? section("fixedpoint", "定点の記録", (() => {
-        const frames = input.fixedPoint!.frames;
+        const frames = [...input.fixedPoint!.frames].sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : 0));
         const label = (v: string) => { const d = /\d{4}-(\d{2})-(\d{2})/.exec(v); return d ? `${Number(d[1])}月${Number(d[2])}日` : v; };
         const short = (v: string) => { const d = /\d{4}-(\d{2})-(\d{2})/.exec(v); return d ? `${Number(d[1])}/${Number(d[2])}` : v; };
         const first = frames[0]!;
