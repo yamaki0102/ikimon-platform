@@ -25,6 +25,16 @@ export type FixedPointSeries = {
 };
 export type PlaceFixedPoints = { placeId: string; approximate: true; series: FixedPointSeries[] };
 
+export function toFixedPointView(result: PlaceFixedPoints): { frames: Array<{ observedAt: string; imageUrl: string; href: string }> } | null {
+  for (const series of result.series) {
+    const frames = series.frames
+      .filter((frame): frame is FixedPointFrame & { thumbnailUrl: string } => frame.thumbnailUrl !== null)
+      .map((frame) => ({ observedAt: frame.observedAt, imageUrl: frame.thumbnailUrl, href: frame.href }));
+    if (frames.length >= 2) return { frames };
+  }
+  return null;
+}
+
 export const FIXED_POINT_CLUSTER_THRESHOLD_M = 15;
 export const FIXED_POINT_SERIES_LIMIT = 5;
 export const FIXED_POINT_MIN_RECORDS = 3;

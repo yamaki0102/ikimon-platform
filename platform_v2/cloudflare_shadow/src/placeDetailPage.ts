@@ -6,7 +6,7 @@ import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
 import type { SavedItem } from "./savedItems";
 import { buildPlaceInvasive } from "./placeInvasive";
 import { PLACE_E_STYLES, renderPlaceE, type PlaceEEvent, type PlaceEInput } from "./placeDetailE";
-import { PLACE_V4_STYLES, renderPlaceV4, type PlaceV4ChronicleItem } from "./placeDetailV4";
+import { PLACE_V4_STYLES, renderPlaceV4, type PlaceV4ChronicleItem, type PlaceV4FixedPointFrame } from "./placeDetailV4";
 import type { PlaceV4Data } from "./placeDetailV4Data";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { renderPlaceBoundarySection, type PlaceBoundaryGeometry, type PlaceBoundarySource } from "./placeBoundary";
@@ -172,6 +172,7 @@ export function renderGlobalPlaceDetailPage(input: {
     events: PlaceEEvent[];
     proposalEntry?: { isManager: boolean; pendingCount: number; ownProposalCount: number } | null;
     chronicle?: PlaceV4ChronicleItem[] | null;
+    fixedPoint?: { frames: PlaceV4FixedPointFrame[] } | null;
   };
   ownerRecords?: { count: number; latestObservationId: string | null } | null;
   nocosilEventLink?: boolean;
@@ -379,6 +380,7 @@ export function renderGlobalPlaceDetailPage(input: {
     }),
     data: input.v4.data,
     chronicle: input.v4.chronicle ?? null,
+    fixedPoint: input.v4.fixedPoint ?? null,
     recordHref,
     allRecordsHref,
     backHref: prefix + "/map?tab=places",
