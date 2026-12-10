@@ -26844,8 +26844,9 @@ async function publicDerivedMediaAccess(
   }
   if (row.visibility === "public" && row.emergency_hidden === 0
     && (row.withdrawal_status === null || row.withdrawal_status === "active")
-    && Number(row.public_asset_count ?? 0) >= 0) {
-    return publicDerivedLedgerAssetIsPublic(row) ? "public-current" : "denied";
+    && Number(row.public_asset_count ?? 0) >= 0
+    && publicDerivedLedgerAssetIsPublic(row)) {
+    return "public-current";
   }
   const session = await readCompatibleSession(request, env).catch(() => null);
   const ownerUserId = row.observation_owner_user_id ?? row.asset_owner_user_id;
