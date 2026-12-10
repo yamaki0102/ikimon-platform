@@ -17,8 +17,6 @@ export type FixedPointDeps = {
 };
 export type FixedPointFrame = { recordId: string; observedAt: string; dayKey: string; thumbnailUrl: string | null; href: string };
 export type FixedPointSeries = {
-  centerLat: number;
-  centerLng: number;
   recordCount: number;
   dayCount: number;
   frames: FixedPointFrame[];
@@ -48,7 +46,6 @@ const dayKeyOf = (observedAt: string): string => observedAt.slice(0, 10);
 const orderRecords = (a: FixedPointRecord, b: FixedPointRecord): number =>
   a.observedAt.localeCompare(b.observedAt) || a.recordId.localeCompare(b.recordId);
 
-const round6 = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
 
 const hasFiniteCoordinates = (record: FixedPointRecord): boolean =>
   typeof record.lat === "number" && Number.isFinite(record.lat) && typeof record.lng === "number" && Number.isFinite(record.lng);
@@ -105,11 +102,7 @@ export async function readPlaceFixedPoints(deps: FixedPointDeps, placeId: string
     }
     if (framesByDay.size < FIXED_POINT_MIN_DAYS) continue;
     const frames = [...framesByDay.values()].sort((a, b) => a.dayKey.localeCompare(b.dayKey));
-    const latSum = cluster.reduce((sum, record) => sum + record.lat, 0);
-    const lngSum = cluster.reduce((sum, record) => sum + record.lng, 0);
     series.push({
-      centerLat: round6(latSum / cluster.length),
-      centerLng: round6(lngSum / cluster.length),
       recordCount: cluster.length,
       dayCount: frames.length,
       frames,

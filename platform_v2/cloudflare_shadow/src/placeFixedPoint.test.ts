@@ -118,17 +118,6 @@ test("orders series by day count, record count, then earliest frame and caps the
   assert.equal(result.series.length, 5);
   assert.deepEqual(result.series.map((series) => series.recordCount), [4, 5, 3, 3, 3]);
   assert.deepEqual(result.series.map((series) => series.frames[0]!.recordId), ["a0", "b0", "c0", "d0", "e0"]);
-  assert.equal(result.series[2]!.centerLat, 35.000001);
   assert.equal(result.series[0]!.frames.length, 4);
 });
 
-test("rounds the center to six decimals from the cluster mean", async () => {
-  const records = [
-    at("m1", "2026-03-01T09:00:00+09:00", 35.1234561, 139.9876541),
-    at("m2", "2026-03-02T09:00:00+09:00", 35.1234562, 139.9876542),
-    at("m3", "2026-03-03T09:00:00+09:00", 35.1234564, 139.9876544),
-  ];
-  const result = await readPlaceFixedPoints(depsFor(records), "place-1");
-  assert.equal(result.series[0]!.centerLat, 35.123456);
-  assert.equal(result.series[0]!.centerLng, 139.987654);
-});
