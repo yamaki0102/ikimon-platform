@@ -363,7 +363,7 @@ import { renderQuietHome, renderSavedPage, renderSavedControl, renderSavedItemsS
 import { loadPlaceLinkedEvents } from "./placeInvasive";
 import { eventTiming } from "./zukanEventUi";
 import { buildPlaceEDiscovery } from "./placeDetailE";
-import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage } from "./placeDetailPage";
+import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -2893,7 +2893,7 @@ async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promis
   const items = chronicle ? toChronicleViewItems(chronicle.items) : [];
   const nonce = createHtmlCspNonce();
   const body = renderPlaceChroniclePage({
-    placeName: String(profile.name ?? ""),
+    placeName: selectedLanguageName(profile as PlaceProfileWithGlobalNames, "ja"),
     placeHref: `/ja/places/${encodeURIComponent(canonicalPlaceId)}`,
     items,
   });

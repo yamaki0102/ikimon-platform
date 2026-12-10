@@ -27,7 +27,7 @@ export function isPublicGlobalPlaceDetailProfile(
   );
 }
 
-type PlaceProfileWithGlobalNames = PlaceAtlasProfile & {
+export type PlaceProfileWithGlobalNames = PlaceAtlasProfile & {
   place: PlaceAtlasProfile["place"] & {
     canonicalPlaceId?: string | null;
     aliases?: string[];
@@ -107,7 +107,7 @@ function localName(profile: PlaceProfileWithGlobalNames): string {
   return clean(profile.place.name);
 }
 
-function selectedLanguageName(profile: PlaceProfileWithGlobalNames, lang: GlobalPlaceDetailLang): string {
+export function selectedLanguageName(profile: PlaceProfileWithGlobalNames, lang: GlobalPlaceDetailLang): string {
   const names = profile.place.multilingualNames ?? {};
   const candidates = lang === "pt-br" ? ["pt-BR", "pt-br", "pt"] : [lang];
   for (const key of candidates) {
