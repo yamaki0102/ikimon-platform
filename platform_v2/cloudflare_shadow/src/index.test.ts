@@ -8552,7 +8552,7 @@ class FakeStatement {
     }
 
     if (
-      normalized.includes("SELECT public_derivative_metadata_json")
+      normalized.includes("SELECT asset_id, public_derivative_metadata_json")
       && normalized.includes("FROM asset_ledger")
       && normalized.includes("processing_state = 'uploaded'")
     ) {
@@ -8564,12 +8564,8 @@ class FakeStatement {
           && asset.public_derivative_metadata_json !== null
         )
         .map((asset) => ({
-          public_derivative_metadata_json: asset.public_derivative_metadata_json,
           asset_id: asset.asset_id,
-          public_derivative_key: asset.public_derivative_key,
-          public_derivative_verified_at: asset.public_derivative_verified_at,
-          exif_scrub_state: asset.exif_scrub_state,
-          public_ready_at: asset.public_ready_at,
+          public_derivative_metadata_json: asset.public_derivative_metadata_json,
         }));
       return { results: rows as T[] };
     }
@@ -16236,11 +16232,11 @@ test("face_privacy completion covers a blocked non-representative duplicate phot
   assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
   assert.deepEqual(ownerDetail?.facePrivacyBlockedPhotos, [{
     assetId: duplicateId,
-    url: `/${duplicate.public_derivative_key}`,
+    url: `/api/v1/records/${recordId}/face-privacy-media/${duplicateId}`,
   }]);
   const pageHtml = renderOwnerFacePrivacyPage(recordId, ownerDetail?.facePrivacyBlockedPhotos ?? []);
   assert.ok(pageHtml.includes(`"assetId":"${duplicateId}"`));
-  assert.ok(pageHtml.includes(`"url":"/${duplicate.public_derivative_key}"`));
+  assert.ok(pageHtml.includes(`"url":"/api/v1/records/${recordId}/face-privacy-media/${duplicateId}"`));
   assert.equal(ownerDetail?.photoAssets.some((asset) => asset.assetId === duplicateId), false);
 
   const { response } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId: duplicateId, status: "no_faces" }], "face-privacy-op-dup-1"));
@@ -16249,6 +16245,52 @@ test("face_privacy completion covers a blocked non-representative duplicate phot
   assert.equal(body.ok, true);
   assert.equal(body.updated, 1);
   assert.equal(body.skipped, 0);
+  assert.equal(obs.readmodel.has(recordId), true);
+});
+
+test("face_privacy completion releases a blocked asset with a fully ready derivative through the owner-only route", async () => {
+  const { env: baseEnv, obs } = createEnv();
+  const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
+  const recordId = "face-privacy-record-ready-1";
+  const ownerId = "face-privacy-owner-ready-1";
+  const assetId = "face-privacy-asset-ready-1";
+  seedFacePrivacyRecord(obs, recordId, ownerId);
+  const blockedAsset = facePrivacyAsset(assetId, recordId, ownerId, "pending");
+  blockedAsset.public_derivative_key = `derived/${assetId}.webp`;
+  blockedAsset.public_derivative_verified_at = "2026-12-01T01:00:00.000Z";
+  blockedAsset.exif_scrub_state = "scrubbed";
+  blockedAsset.public_ready_at = "2026-12-01T01:00:00.000Z";
+  obs.assets.set(assetId, blockedAsset);
+  obs.readmodel.delete(recordId);
+  await env.ASSET_BUCKET.put(blockedAsset.object_key, Buffer.from("original-image-bytes"), { httpMetadata: { contentType: "image/jpeg" } });
+  const cookie = await issueFacePrivacySession(env, ownerId, "face-privacy-token-ready-1");
+
+  assert.equal(obs.readmodel.has(recordId), false);
+
+  const ownerDetail = await buildObservationDetail(recordId, env, ownerId);
+  assert.equal(ownerDetail?.ownerFacePrivacyPending, true);
+  assert.deepEqual(ownerDetail?.facePrivacyBlockedPhotos, [{
+    assetId,
+    url: `/api/v1/records/${recordId}/face-privacy-media/${assetId}`,
+  }]);
+  const pageHtml = renderOwnerFacePrivacyPage(recordId, ownerDetail?.facePrivacyBlockedPhotos ?? []);
+  assert.ok(pageHtml.includes(`"assetId":"${assetId}"`));
+  assert.ok(pageHtml.includes(`"url":"/api/v1/records/${recordId}/face-privacy-media/${assetId}"`));
+  assert.equal(pageHtml.includes(`"url":"/${blockedAsset.public_derivative_key}"`), false);
+
+  const mediaResponse = await worker.fetch(new Request(`https://shadow.test/api/v1/records/${recordId}/face-privacy-media/${assetId}`, {
+    headers: { cookie }
+  }), env);
+  assert.equal(mediaResponse.status, 200);
+  assert.equal(mediaResponse.headers.get("cache-control"), "private, no-store");
+
+  const { response, logs } = await runWithFacePrivacyLogs(() => postFacePrivacyCompletion(env, recordId, cookie, [{ assetId, status: "no_faces" }], "face-privacy-op-ready-1"));
+  const body = await response.json() as { ok: boolean; updated: number; skipped: number };
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.updated, 1);
+  assert.equal(body.skipped, 0);
+  assert.equal(facePrivacyRejections(logs).length, 0);
   assert.equal(obs.readmodel.has(recordId), true);
 });
 

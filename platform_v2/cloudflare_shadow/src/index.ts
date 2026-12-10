@@ -29618,8 +29618,7 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
   const facePrivacyBlockedPhotos: Array<{ assetId: string; url: string }> = [];
   if (ownerUserId) {
     const facePrivacyAssets = (await env.OBS_DB.prepare(
-      `SELECT public_derivative_metadata_json, asset_id, public_derivative_key,
-              public_derivative_verified_at, exif_scrub_state, public_ready_at
+      `SELECT asset_id, public_derivative_metadata_json
          FROM asset_ledger
         WHERE observation_id = ?
           AND processing_state = 'uploaded'
@@ -29627,10 +29626,6 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
           AND public_derivative_metadata_json IS NOT NULL`
     ).bind(visitId).all<{
       asset_id: string;
-      public_derivative_key: string | null;
-      public_derivative_verified_at: string | null;
-      exif_scrub_state: string | null;
-      public_ready_at: string | null;
       public_derivative_metadata_json: string | null;
     }>()).results;
     for (const asset of facePrivacyAssets) {
@@ -29644,17 +29639,9 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
         status = null;
       }
       if (status !== "pending" && status !== "unavailable") continue;
-      const derivativeReady = Boolean(
-        asset.public_derivative_key
-        && asset.public_derivative_verified_at
-        && asset.exif_scrub_state === "scrubbed"
-        && asset.public_ready_at
-      );
       facePrivacyBlockedPhotos.push({
         assetId: asset.asset_id,
-        url: derivativeReady
-          ? publicMediaUrl(asset.public_derivative_key)
-          : `/api/v1/records/${encodeURIComponent(visitId)}/face-privacy-media/${encodeURIComponent(asset.asset_id)}`,
+        url: `/api/v1/records/${encodeURIComponent(visitId)}/face-privacy-media/${encodeURIComponent(asset.asset_id)}`,
       });
     }
   }
