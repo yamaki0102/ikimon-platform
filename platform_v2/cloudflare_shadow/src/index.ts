@@ -679,6 +679,7 @@ import type { AlertDeliveryJob, D1Database, D1PreparedStatement, D1Value, Env, E
 import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, assertSameOriginRequest, base64ToArrayBuffer, base64UrlEncodeText, base64UrlToArrayBuffer, clampInteger, concatBytes, constantTimeStringEqual, escapeHtml, finiteNumberOrNull, formatPublicObservationDate, hmacSha256Hex, html, integerOrNull, integerOrZero, json, newId, normalizeOptionalId, normalizeOptionalText, numberOrNull, numberOrNullFromUnknown, parseCookies, randomToken, readJson, redirect303, sanitizeFileName, sanitizeIdPart, secureCookieAttribute, sha256Hex, stableJson, stringFromUnknown, stringOrNullFromUnknown, stringValue, textToArrayBuffer, uniqueNonEmpty } from "./core/http";
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
+import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, type ChronicleDeps } from "./placeChronicle";
 import {
   COMPATIBLE_ENVIRONMENT_RECORD_FIELD_LABELS,
   COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS,
@@ -4674,6 +4675,12 @@ export const worker = {
           ? (list) => html(renderPlaceSeasonListHtml(list), 200, { ...browserSecurityHeaders(createHtmlCspNonce(), env.ENVIRONMENT === "production"), "cache-control": "private, no-store" })
           : undefined);
         if (bandResponse) return bandResponse;
+      }
+
+      const placeChronicleMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/chronicle$/);
+      if (request.method === "GET" && placeChronicleMatch?.[1]) {
+        const chronicle = await readPlaceChronicle(placeChronicleDeps(env), decodeURIComponent(placeChronicleMatch[1]));
+        return json({ ok: true, placeId: chronicle.placeId, count: chronicle.count, items: chronicle.items }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
       }
 
       const facePrivacyMediaMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/face-privacy-media\/([^/]+)$/);
@@ -28654,6 +28661,27 @@ function recordCountBandDeps(env: Env): BandDeps {
       const titles = new Map<string, { customTitle?: string | null; signboardTitle?: string | null }>();
       for (const [id, entry] of rows) if (entry) titles.set(id, entry);
       return titles;
+    },
+  };
+}
+
+function placeChronicleDeps(env: Env): ChronicleDeps {
+  return {
+    candidates: (id) => loadChronicleCandidates(env.OBS_DB, id),
+    confirmed: (id) => loadChronicleConfirmed(env.OBS_DB, id),
+    names: (items) => resolveTaxonNamesForObservations(env.OBS_DB as never, items),
+    photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    recordTitles: async (id) => {
+      const [customTitleObj, signboardTitle] = await Promise.all([
+        env.ASSET_BUCKET?.get(`record-title/${id}.json`).catch(() => null) ?? Promise.resolve(null),
+        resolveLiveSignboardTitle(id, null, env),
+      ]);
+      const parsed = customTitleObj
+        ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+        : null;
+      const customTitle = typeof parsed?.title === "string" ? parsed.title.trim() || null : null;
+      const signboard = typeof signboardTitle === "string" ? signboardTitle.trim() || null : null;
+      return { customTitle, signboardTitle: signboard };
     },
   };
 }

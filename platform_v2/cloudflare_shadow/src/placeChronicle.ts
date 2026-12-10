@@ -1,0 +1,165 @@
+import type { Env } from "./core/env";
+import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver";
+import { MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT } from "./zukanMapPlaceSummary";
+import {
+  BUFFER_BBOX_LAT_DEG,
+  BUFFER_BBOX_LNG_DEG,
+  PLACE_ATLAS_GEOMETRY_BUFFER_M,
+  parsePlaceAtlasGeometry,
+  placeAtlasGeometryWithinRuntimeBudget,
+  pointNearPlaceAtlasGeometry,
+} from "./placeAtlasProfileNative";
+
+export type ChronicleDeps = {
+  candidates: (placeId: string) => Promise<Array<{ id: string; observedAt: string }>>;
+  confirmed: (placeId: string) => Promise<Array<{ id: string; observedAt: string }>>;
+  names: (items: Array<{ observationId: string }>) => Promise<Map<string, { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean }>>;
+  photoUrls: (ids: string[]) => Promise<Map<string, string | null>>;
+  recordTitles: (recordId: string) => Promise<{ customTitle: string | null; signboardTitle: string | null }>;
+};
+
+export type ChronicleItem = {
+  recordId: string;
+  observedAt: string;
+  dayKey: string;
+  title: string;
+  kind: "organism" | "unidentified" | "record";
+  thumbnailUrl: string | null;
+  href: string;
+  firstDiscovery: boolean;
+};
+
+export const PLACE_CHRONICLE_DEFAULT_LIMIT = 100;
+
+const orderNewestFirst = (a: { id: string; observedAt: string }, b: { id: string; observedAt: string }): number =>
+  b.observedAt.localeCompare(a.observedAt) || a.id.localeCompare(b.id);
+
+const orderOldestFirst = (a: { id: string; observedAt: string }, b: { id: string; observedAt: string }): number =>
+  a.observedAt.localeCompare(b.observedAt) || a.id.localeCompare(b.id);
+
+const normalizeDisplayName = (value: string | null | undefined): string | null => {
+  const trimmed = (value ?? "").trim();
+  return !trimmed || trimmed === NEUTRAL_TAXON_FALLBACK_JA ? null : trimmed;
+};
+
+const dateFormTitle = (observedAt: string): string => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(observedAt);
+  return match ? `${Number(match[2])}月${Number(match[3])}日の記録` : "記録";
+};
+
+export async function readPlaceChronicle(
+  deps: ChronicleDeps,
+  placeId: string,
+  limit: number = PLACE_CHRONICLE_DEFAULT_LIMIT,
+): Promise<{ placeId: string; count: number; items: ChronicleItem[] }> {
+  const [candidates, confirmed] = await Promise.all([deps.candidates(placeId), deps.confirmed(placeId)]);
+  const byId = new Map<string, { id: string; observedAt: string }>();
+  for (const row of [...candidates, ...confirmed]) if (!byId.has(row.id)) byId.set(row.id, row);
+  const sorted = [...byId.values()].sort(orderNewestFirst);
+  const count = sorted.length;
+  const earliest = [...byId.values()].sort(orderOldestFirst)[0];
+  const page = sorted.slice(0, limit);
+  const ids = page.map((row) => row.id);
+  const [nameMap, photoMap, titlePairs] = await Promise.all([
+    deps.names(page.map((row) => ({ observationId: row.id }))),
+    deps.photoUrls(ids),
+    Promise.all(page.map(async (row) => [row.id, await deps.recordTitles(row.id)] as const)),
+  ]);
+  const titleMap = new Map(titlePairs);
+  const items = page.map((row): ChronicleItem => {
+    const name = nameMap.get(row.id);
+    const titles = titleMap.get(row.id);
+    const customTitle = (titles?.customTitle ?? "").trim() || null;
+    const effectiveTaxonLabel = name?.effectiveTaxonLabel ?? null;
+    const signboardTitle = (titles?.signboardTitle ?? "").trim() || null;
+    const displayName = normalizeDisplayName(name?.displayName);
+    const title = customTitle ?? effectiveTaxonLabel ?? signboardTitle ?? displayName ?? dateFormTitle(row.observedAt);
+    const kind = effectiveTaxonLabel !== null ? "organism" : name?.isAwaitingId ? "unidentified" : "record";
+    return {
+      recordId: row.id,
+      observedAt: row.observedAt,
+      dayKey: row.observedAt.slice(0, 10),
+      title,
+      kind,
+      thumbnailUrl: photoMap.get(row.id) ?? null,
+      href: `/ja/observations/${row.id}`,
+      firstDiscovery: earliest !== undefined && row.id === earliest.id,
+    };
+  });
+  return { placeId, count, items };
+}
+
+export async function loadChronicleCandidates(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string }>> {
+  try {
+    const pairs =
+      (
+        await db
+          .prepare(
+            `SELECT o.observation_id AS record_id, o.exact_lat AS lat, o.exact_lng AS lng,
+                    o.observed_at AS observed_at, b.boundary_geojson AS geojson
+               FROM place_boundaries b
+               JOIN observations o
+                 ON o.exact_lat BETWEEN b.bbox_south - ? AND b.bbox_north + ?
+                AND o.exact_lng BETWEEN b.bbox_west - ? AND b.bbox_east + ?
+              WHERE b.place_id = ?
+                AND b.is_primary = 1
+                AND b.valid_to IS NULL
+                AND b.superseded_by_boundary_id IS NULL
+                AND ${publicReadmodelGateSql("o")}
+                AND COALESCE(o.emergency_hidden, 0) = 0
+                AND EXISTS (
+                  SELECT 1 FROM observation_data_rights rights
+                   WHERE rights.visit_id = o.observation_id
+                     AND rights.withdrawal_status = 'active'
+                     AND rights.record_consent IN ('public_summary', 'external_export')
+                )
+              ORDER BY o.observed_at DESC
+              LIMIT ${MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT}`,
+          )
+          .bind(BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LNG_DEG, BUFFER_BBOX_LNG_DEG, placeId)
+          .all<{ record_id: string; lat: number; lng: number; observed_at: string; geojson: string | null }>()
+      ).results ?? [];
+    let geometry: ReturnType<typeof parsePlaceAtlasGeometry> | undefined;
+    const seen = new Set<string>();
+    const out: Array<{ id: string; observedAt: string }> = [];
+    for (const p of pairs) {
+      if (seen.has(p.record_id)) continue;
+      if (geometry === undefined) {
+        geometry = parsePlaceAtlasGeometry(p.geojson);
+        if (geometry && !placeAtlasGeometryWithinRuntimeBudget(geometry)) geometry = null;
+      }
+      if (geometry && !pointNearPlaceAtlasGeometry(Number(p.lng), Number(p.lat), geometry, PLACE_ATLAS_GEOMETRY_BUFFER_M)) continue;
+      seen.add(p.record_id);
+      out.push({ id: p.record_id, observedAt: String(p.observed_at ?? "") });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function loadChronicleConfirmed(db: Env["OBS_DB"], placeId: string): Promise<Array<{ id: string; observedAt: string }>> {
+  try {
+    const rows =
+      (
+        await db
+          .prepare(
+            `SELECT m.record_id AS id, o.observed_at AS observed_at
+               FROM record_place_memberships m
+               JOIN observations o ON o.observation_id = m.record_id
+              WHERE m.place_id = ?
+                AND m.membership_state = 'confirmed'
+                AND m.removed_at IS NULL
+                AND ${publicReadmodelGateSql("o")}
+                AND COALESCE(o.emergency_hidden, 0) = 0
+              ORDER BY o.observed_at DESC`,
+          )
+          .bind(placeId)
+          .all<{ id: string; observed_at: string }>()
+      ).results ?? [];
+    return rows.map((row) => ({ id: String(row.id), observedAt: String(row.observed_at ?? "") }));
+  } catch {
+    return [];
+  }
+}
