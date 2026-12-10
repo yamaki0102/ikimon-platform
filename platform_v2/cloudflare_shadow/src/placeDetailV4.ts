@@ -43,6 +43,7 @@ export type PlaceV4Input = {
   chronicle?: PlaceV4ChronicleItem[] | null;
   fixedPoint?: { frames: PlaceV4FixedPointFrame[] } | null;
   estimateMap?: PlaceV4EstimateMap | null;
+  chronicleAllHref?: string | null;
   data: PlaceV4Data;
   recordHref: string;
   allRecordsHref: string;
@@ -107,6 +108,16 @@ function parkingSummary(data: PlaceV4Data): string {
   const caps = lots.map((p) => p.capacity);
   const total = caps.every((c): c is number => c !== null) ? (caps as number[]).reduce((a, b) => a + b, 0) : null;
   return `<span class="blk"><span class="nb">${lots.length}か所</span>あります</span>${total !== null ? `<span class="blk">あわせて<span class="nb">${total}台</span>です</span>` : ""}`;
+}
+
+export function renderPlaceChronicleRows(items: PlaceV4ChronicleItem[]): string {
+  return items.map((item) => {
+    const d = /\d{4}-(\d{2})-(\d{2})/.exec(item.observedAt);
+    const dateLabel = d ? `${Number(d[1])}/${Number(d[2])}` : "";
+    const kindChip = item.kind === "organism" ? `<span class="pv4-kind">生き物</span>` : item.kind === "unidentified" ? `<span class="pv4-kind">未同定</span>` : "";
+    const labels = kindChip || item.tags.length > 0 ? `<span class="pv4-labels">${kindChip}${item.tags.map((t) => `<span class="pv4-tag">${e(t)}</span>`).join("")}</span>` : "";
+    return `<a class="pv4-crow" href="${e(item.href)}"><span class="pv4-cdate">${e(dateLabel)}</span><span class="pv4-cbody"><span class="pv4-ctitle">${e(item.title)}</span>${labels}</span>${item.thumbUrl ? `<img class="pv4-cthumb" src="${e(item.thumbUrl)}" alt="" loading="lazy">` : ""}</a>`;
+  }).join("");
 }
 
 export function renderPlaceV4(input: PlaceV4Input): string {
@@ -225,13 +236,14 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     : "";
 
   const chronicle = input.chronicle && input.chronicle.length > 0
-    ? section("chronicle", "年代記", `<div class="pv4-panel pv4-chron">${input.chronicle.map((item) => {
-        const d = /\d{4}-(\d{2})-(\d{2})/.exec(item.observedAt);
-        const dateLabel = d ? `${Number(d[1])}/${Number(d[2])}` : "";
-        const kindChip = item.kind === "organism" ? `<span class="pv4-kind">生き物</span>` : item.kind === "unidentified" ? `<span class="pv4-kind">未同定</span>` : "";
-        const labels = kindChip || item.tags.length > 0 ? `<span class="pv4-labels">${kindChip}${item.tags.map((t) => `<span class="pv4-tag">${e(t)}</span>`).join("")}</span>` : "";
-        return `<a class="pv4-crow" href="${e(item.href)}"><span class="pv4-cdate">${e(dateLabel)}</span><span class="pv4-cbody"><span class="pv4-ctitle">${e(item.title)}</span>${labels}</span>${item.thumbUrl ? `<img class="pv4-cthumb" src="${e(item.thumbUrl)}" alt="" loading="lazy">` : ""}</a>`;
-      }).join("")}</div>`)
+    ? section("chronicle", "年代記", (() => {
+        const items = input.chronicle!;
+        const capped = items.length > 10 && input.chronicleAllHref;
+        const head = capped ? items.slice(0, 9) : items;
+        const tail = capped && items[items.length - 1] && !head.includes(items[items.length - 1]!) ? items[items.length - 1]! : null;
+        const more = capped ? `<a class="pv4-cmore" href="${e(input.chronicleAllHref!)}">年代記をすべて見る（${items.length}件）</a>` : "";
+        return `<div class="pv4-panel pv4-chron">${renderPlaceChronicleRows(head)}${more}${tail ? renderPlaceChronicleRows([tail]) : ""}</div>`;
+      })())
     : "";
   const seasons = counts && counts.seasons.length > 0
     ? section("seasons", "季節で見る", `<div class="pv4-seasons">${counts.seasons.map((s) => `<div class="pv4-season" data-pv4-season="${s.key}"><div class="sn">${s.count}<small>件</small></div><div class="sk">${e(s.label)}に観察された公開記録があります</div></div>`).join("")}</div>`)
@@ -324,6 +336,7 @@ export const PLACE_V4_STYLES = `
 .pv4-est-sum{font-size:14px;line-height:1.65;margin:12px 0 0}
 .pv4-est-cap{font-size:12.5px;color:#55615A;line-height:1.6;margin:6px 0 0}
 .pv4-chron{padding:6px 18px}
+.pv4-cmore{display:flex;align-items:center;justify-content:center;min-height:48px;margin:8px 0 10px;border:1px solid #DDE2DC;border-radius:12px;color:#143F2E;font-weight:700;font-size:14.5px;text-decoration:none}
 .pv4-crow{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid #DDE2DC;color:#17211B;text-decoration:none}
 .pv4-crow:first-child{border-top:none}
 .pv4-crow:visited{color:#17211B}

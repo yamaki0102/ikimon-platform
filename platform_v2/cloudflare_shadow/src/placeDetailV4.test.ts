@@ -419,3 +419,24 @@ test("v4 estimate map: veg cells shade by confidence and fade, ground cells stay
   const empty = renderPlaceV4(baseInput({ estimateMap: { cells: [], summary: { cellCount: 0, vegetationFraction: 0, groundCellCount: 0 } } }));
   assert.doesNotMatch(empty, /data-pv4-section="estimate"/);
 });
+
+test("v4 chronicle cap: over 10 rows shows newest 9, the all-link, and the first-discovery closing row", () => {
+  const items = Array.from({ length: 47 }, (_, i) => ({
+    observedAt: `2026-${String(12 - Math.floor(i / 4)).padStart(2, "0")}-${String(28 - (i % 4) * 5).padStart(2, "0")}T00:00:00+09:00`,
+    title: i === 46 ? "ノゲシ属" : `記録${i + 1}`,
+    href: `/ja/observations/c${i}`,
+    thumbUrl: null,
+    kind: "organism" as const,
+    tags: i === 46 ? ["第一発見"] : [],
+  }));
+  const html = renderPlaceV4(baseInput({ chronicle: items, chronicleAllHref: "/ja/places/plc_x/chronicle" }));
+  assert.match(html, /年代記をすべて見る（47件）/);
+  assert.equal((html.match(/<a class="pv4-crow"/g) ?? []).length, 10);
+  assert.ok(html.indexOf("年代記をすべて見る") < html.indexOf("ノゲシ属"));
+  const ten = renderPlaceV4(baseInput({ chronicle: items.slice(0, 10), chronicleAllHref: "/ja/places/plc_x/chronicle" }));
+  assert.doesNotMatch(ten, /年代記をすべて見る/);
+  assert.equal((ten.match(/<a class="pv4-crow"/g) ?? []).length, 10);
+  const noHref = renderPlaceV4(baseInput({ chronicle: items }));
+  assert.doesNotMatch(noHref, /年代記をすべて見る/);
+  assert.equal((noHref.match(/<a class="pv4-crow"/g) ?? []).length, 47);
+});

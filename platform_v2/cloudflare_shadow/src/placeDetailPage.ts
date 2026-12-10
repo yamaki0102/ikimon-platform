@@ -172,6 +172,7 @@ export function renderGlobalPlaceDetailPage(input: {
     events: PlaceEEvent[];
     proposalEntry?: { isManager: boolean; pendingCount: number; ownProposalCount: number } | null;
     chronicle?: PlaceV4ChronicleItem[] | null;
+    chronicleAllHref?: string | null;
     fixedPoint?: { frames: PlaceV4FixedPointFrame[] } | null;
     estimateMap?: PlaceV4EstimateMap | null;
   };
@@ -381,6 +382,7 @@ export function renderGlobalPlaceDetailPage(input: {
     }),
     data: input.v4.data,
     chronicle: input.v4.chronicle ?? null,
+    chronicleAllHref: input.v4.chronicleAllHref ?? null,
     fixedPoint: input.v4.fixedPoint ?? null,
     estimateMap: input.v4.estimateMap ?? null,
     recordHref,
