@@ -15,6 +15,11 @@ export type PlaceV4FixedPointFrame = {
   href: string;
 };
 
+export type PlaceV4EstimateMap = {
+  cells: Array<{ row: number; col: number; veg: boolean; confidence: number; fade: number }>;
+  summary: { cellCount: number; vegetationFraction: number; groundCellCount: number };
+};
+
 export type PlaceV4ChronicleItem = {
   observedAt: string;
   title: string;
@@ -37,6 +42,7 @@ export type PlaceV4Input = {
   recordCards: PlaceV4RecordCard[];
   chronicle?: PlaceV4ChronicleItem[] | null;
   fixedPoint?: { frames: PlaceV4FixedPointFrame[] } | null;
+  estimateMap?: PlaceV4EstimateMap | null;
   data: PlaceV4Data;
   recordHref: string;
   allRecordsHref: string;
@@ -202,6 +208,22 @@ export function renderPlaceV4(input: PlaceV4Input): string {
       })())
     : "";
 
+  const estimate = input.estimateMap && input.estimateMap.cells.length > 0
+    ? section("estimate", "緑の推計マップ", (() => {
+        const cells = input.estimateMap!.cells;
+        const cols = Math.max(...cells.map((c) => c.col)) + 1;
+        const rows = Math.max(...cells.map((c) => c.row)) + 1;
+        const rects = cells.map((c) => {
+          if (!c.veg) return `<rect x="${c.col + 0.04}" y="${c.row + 0.04}" width="0.92" height="0.92" rx="0.1" fill="#DDE2DC" fill-opacity="0.55"/>`;
+          const strength = Math.max(0.08, Math.min(1, c.confidence * (1 - 0.75 * c.fade)));
+          return `<rect x="${c.col + 0.04}" y="${c.row + 0.04}" width="0.92" height="0.92" rx="0.1" fill="#143F2E" fill-opacity="${strength.toFixed(2)}"/>`;
+        }).join("");
+        const vegCount = cells.filter((c) => c.veg).length;
+        const ground = input.estimateMap!.summary.groundCellCount;
+        return `<div class="pv4-panel"><svg class="pv4-est-svg" viewBox="0 0 ${cols} ${rows}" role="img" aria-label="緑の推計マップ">${rects}</svg><p class="pv4-est-sum">全${cells.length}マスのうち、緑があると推定されるのは${vegCount}マス${ground > 0 ? `。うち${ground}マスは現地の記録で確かめられています` : ""}。</p><p class="pv4-est-cap">色の濃さは推計の確かさ。色が褪せた区画は、記録が古くなった場所です。現地で撮ると色が戻ります。</p></div>`;
+      })())
+    : "";
+
   const chronicle = input.chronicle && input.chronicle.length > 0
     ? section("chronicle", "年代記", `<div class="pv4-panel pv4-chron">${input.chronicle.map((item) => {
         const d = /\d{4}-(\d{2})-(\d{2})/.exec(item.observedAt);
@@ -242,7 +264,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     : "";
   const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}${myProposalsButton}${reviewButton}${membershipReviewButton}`);
 
-  const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${fixedPoint}${chronicle}${seasons}`;
+  const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${fixedPoint}${chronicle}${estimate}${seasons}`;
   const rail = `${mapSection}${eventSection}${rules}`;
   return `<div class="pv4" data-place-v4>${band}<div class="pv4-wrap">${head}<div class="pv4-cols"><div class="pv4-main">${mainCol}</div><div class="pv4-rail">${rail}</div></div></div></div>`;
 }
@@ -297,6 +319,9 @@ export const PLACE_V4_STYLES = `
 .pv4-fp-chip.on{background:#143F2E;border-color:#143F2E;color:#fff}
 .pv4-fp-cap{font-size:13px;color:#55615A;margin:0}
 .pv4-fp-note{font-size:12.5px;color:#55615A;margin:6px 0 0;line-height:1.6}
+.pv4-est-svg{width:100%;height:auto;display:block}
+.pv4-est-sum{font-size:14px;line-height:1.65;margin:12px 0 0}
+.pv4-est-cap{font-size:12.5px;color:#55615A;line-height:1.6;margin:6px 0 0}
 .pv4-chron{padding:6px 18px}
 .pv4-crow{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid #DDE2DC;color:#17211B;text-decoration:none}
 .pv4-crow:first-child{border-top:none}
