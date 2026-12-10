@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
-import { disclosePublicLocation } from "./recordPublicLocation";
+import { cellGridDeg, disclosePublicLocation } from "./recordPublicLocation";
 import { MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT } from "./zukanMapPlaceSummary";
 import {
   BUFFER_BBOX_LAT_DEG,
@@ -11,7 +11,7 @@ import {
   pointNearPlaceAtlasGeometry,
 } from "./placeAtlasProfileNative";
 
-export type FixedPointRecord = { recordId: string; observedAt: string; lat: number; lng: number; publicCell: string | null };
+export type FixedPointRecord = { recordId: string; observedAt: string; lat: number; lng: number; publicCell: string | null; confirmed: boolean };
 export type FixedPointDeps = {
   records: (placeId: string) => Promise<FixedPointRecord[]>;
   photoUrls: (observationIds: string[]) => Promise<Map<string, string | null>>;
@@ -66,6 +66,7 @@ export async function readPlaceFixedPoints(deps: FixedPointDeps, placeId: string
   const nowMs = deps.nowMs();
   const records = (await deps.records(placeId))
     .filter((record) => disclosePublicLocation({ publicCell: record.publicCell, observedAt: record.observedAt, nowMs }).status !== "withheld")
+    .filter((record) => record.confirmed || cellGridDeg(record.publicCell ?? "") === 0.01)
     .filter(hasFiniteCoordinates)
     .sort(orderRecords);
   const parent = records.map((_, index) => index);
@@ -192,6 +193,7 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
         lat,
         lng,
         publicCell: p.public_cell === null || p.public_cell === undefined ? null : String(p.public_cell),
+        confirmed: false,
       });
     }
     const confirmedRows =
@@ -230,15 +232,19 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
       const lng = row.lng === null || row.lng === undefined ? Number.NaN : Number(row.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
       const recordId = String(row.id);
-      if (!byId.has(recordId)) {
-        byId.set(recordId, {
-          recordId,
-          observedAt: String(row.observed_at ?? ""),
-          lat,
-          lng,
-          publicCell: row.public_cell === null || row.public_cell === undefined ? null : String(row.public_cell),
-        });
+      const existing = byId.get(recordId);
+      if (existing) {
+        existing.confirmed = true;
+        continue;
       }
+      byId.set(recordId, {
+        recordId,
+        observedAt: String(row.observed_at ?? ""),
+        lat,
+        lng,
+        publicCell: row.public_cell === null || row.public_cell === undefined ? null : String(row.public_cell),
+        confirmed: true,
+      });
     }
     return [...byId.values()];
   } catch {
