@@ -372,3 +372,20 @@ test("v4 chronicle: rows carry date, title, kind chip and tags; absent without d
   const bare = renderPlaceV4(baseInput());
   assert.doesNotMatch(bare, /data-pv4-section="chronicle"/);
 });
+
+test("v4 fixed point: series renders chips newest first with the approximation note; needs two frames", () => {
+  const html = renderPlaceV4(baseInput({ fixedPoint: { frames: [
+    { observedAt: "2026-12-09T00:00:00+09:00", imageUrl: "https://example.jp/dec.jpg", href: "/ja/observations/f1" },
+    { observedAt: "2026-07-19T00:00:00+09:00", imageUrl: "https://example.jp/jul.jpg", href: "/ja/observations/f2" },
+    { observedAt: "2026-03-04T00:00:00+09:00", imageUrl: "https://example.jp/mar.jpg", href: "/ja/observations/f3" },
+  ] } }));
+  assert.match(html, /data-pv4-section="fixedpoint"/);
+  assert.match(html, /pv4-fp-chip on" data-fp-src="https:\/\/example\.jp\/dec\.jpg" data-fp-cap="12月9日の記録"/);
+  assert.match(html, />7\/19<\/button>/);
+  assert.match(html, />3\/4<\/button>/);
+  assert.match(html, /座標をもとに集めています/);
+  const single = renderPlaceV4(baseInput({ fixedPoint: { frames: [{ observedAt: "2026-12-09T00:00:00+09:00", imageUrl: "https://example.jp/dec.jpg", href: "/ja/observations/f1" }] } }));
+  assert.doesNotMatch(single, /data-pv4-section="fixedpoint"/);
+  const bare = renderPlaceV4(baseInput());
+  assert.doesNotMatch(bare, /data-pv4-section="fixedpoint"/);
+});

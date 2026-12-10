@@ -9,6 +9,12 @@ import { placeV4MyProposalsPath, placeV4ProposePath, placeV4ReviewPath } from ".
 export type PlaceV4Photo = { href: string; url: string; alt: string; dateLabel: string | null };
 export type PlaceV4RecordCard = { href: string; mediaUrl: string | null; title: string; meta: string };
 
+export type PlaceV4FixedPointFrame = {
+  observedAt: string;
+  imageUrl: string;
+  href: string;
+};
+
 export type PlaceV4ChronicleItem = {
   observedAt: string;
   title: string;
@@ -30,6 +36,7 @@ export type PlaceV4Input = {
   photos: PlaceV4Photo[];
   recordCards: PlaceV4RecordCard[];
   chronicle?: PlaceV4ChronicleItem[] | null;
+  fixedPoint?: { frames: PlaceV4FixedPointFrame[] } | null;
   data: PlaceV4Data;
   recordHref: string;
   allRecordsHref: string;
@@ -184,6 +191,17 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     ? section("recent", "最近の記録", `<div class="pv4-cards">${input.recordCards.map((c) => `<a class="pv4-rcard" href="${e(c.href)}">${c.mediaUrl ? `<span class="rp"><img ${sizedImgAttrs(c.mediaUrl, 680, [360, 680, 1020], "(max-width: 959px) 100vw, 360px", e)} alt="" decoding="async"></span>` : ""}<span class="rb"><span class="rt">${e(c.title)}</span><span class="rm">${e(c.meta)}</span></span></a>`).join("")}</div>`, `<a class="more" href="${e(input.allRecordsHref)}">すべて見る${CHEV}</a>`)
     : "";
 
+  const fixedPoint = input.fixedPoint && input.fixedPoint.frames.length >= 2
+    ? section("fixedpoint", "定点の記録", (() => {
+        const frames = input.fixedPoint!.frames;
+        const label = (v: string) => { const d = /\d{4}-(\d{2})-(\d{2})/.exec(v); return d ? `${Number(d[1])}月${Number(d[2])}日` : v; };
+        const short = (v: string) => { const d = /\d{4}-(\d{2})-(\d{2})/.exec(v); return d ? `${Number(d[1])}/${Number(d[2])}` : v; };
+        const first = frames[0]!;
+        const chips = frames.map((f, i) => `<button type="button" class="pv4-fp-chip${i === 0 ? " on" : ""}" data-fp-src="${e(f.imageUrl)}" data-fp-cap="${e(label(f.observedAt))}の記録" data-fp-href="${e(f.href)}">${e(short(f.observedAt))}</button>`).join("");
+        return `<div class="pv4-panel"><a class="pv4-fp-link" data-fp-link href="${e(first.href)}"><img class="pv4-fp-img" data-fp-img src="${e(first.imageUrl)}" alt=""></a><div class="pv4-fp-chips">${chips}</div><p class="pv4-fp-cap" data-fp-cap-text>${e(label(first.observedAt))}の記録</p><p class="pv4-fp-note">同じ場所で撮られた記録を、座標をもとに集めています。向きは記録ごとに異なります。</p></div><script>(function(){var root=document.querySelector('[data-pv4-section="fixedpoint"]');if(!root)return;var img=root.querySelector('[data-fp-img]'),cap=root.querySelector('[data-fp-cap-text]'),link=root.querySelector('[data-fp-link]');root.querySelectorAll('[data-fp-src]').forEach(function(b){b.addEventListener('click',function(){root.querySelectorAll('[data-fp-src]').forEach(function(x){x.classList.remove('on')});b.classList.add('on');if(img)img.src=b.getAttribute('data-fp-src');if(cap)cap.textContent=b.getAttribute('data-fp-cap');if(link)link.href=b.getAttribute('data-fp-href');});});})();</script>`;
+      })())
+    : "";
+
   const chronicle = input.chronicle && input.chronicle.length > 0
     ? section("chronicle", "年代記", `<div class="pv4-panel pv4-chron">${input.chronicle.map((item) => {
         const d = /\d{4}-(\d{2})-(\d{2})/.exec(item.observedAt);
@@ -224,7 +242,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     : "";
   const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}${myProposalsButton}${reviewButton}${membershipReviewButton}`);
 
-  const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${chronicle}${seasons}`;
+  const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${fixedPoint}${chronicle}${seasons}`;
   const rail = `${mapSection}${eventSection}${rules}`;
   return `<div class="pv4" data-place-v4>${band}<div class="pv4-wrap">${head}<div class="pv4-cols"><div class="pv4-main">${mainCol}</div><div class="pv4-rail">${rail}</div></div></div></div>`;
 }
@@ -273,6 +291,12 @@ export const PLACE_V4_STYLES = `
 .pv4-strip .n small{font-size:14px;font-weight:700}
 .pv4-strip .k{font-size:13px;color:#55615A;font-weight:600;margin-top:5px;line-height:1.5}
 .pv4-panel{background:#F7F7F3;border-radius:16px;padding:18px}
+.pv4-fp-img{width:100%;height:250px;object-fit:cover;border-radius:12px}
+.pv4-fp-chips{display:flex;gap:8px;margin:12px 0 10px;flex-wrap:wrap}
+.pv4-fp-chip{font-size:13.5px;font-weight:600;color:#55615A;background:#fff;border:1px solid #DDE2DC;border-radius:999px;padding:6px 14px;min-height:44px;cursor:pointer}
+.pv4-fp-chip.on{background:#143F2E;border-color:#143F2E;color:#fff}
+.pv4-fp-cap{font-size:13px;color:#55615A;margin:0}
+.pv4-fp-note{font-size:12.5px;color:#55615A;margin:6px 0 0;line-height:1.6}
 .pv4-chron{padding:6px 18px}
 .pv4-crow{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid #DDE2DC;color:#17211B;text-decoration:none}
 .pv4-crow:first-child{border-top:none}
