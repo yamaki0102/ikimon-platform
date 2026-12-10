@@ -1,5 +1,6 @@
 import type { Env } from "./core/env";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { disclosePublicLocation } from "./recordPublicLocation";
 import { MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT } from "./zukanMapPlaceSummary";
 import {
   BUFFER_BBOX_LAT_DEG,
@@ -10,10 +11,11 @@ import {
   pointNearPlaceAtlasGeometry,
 } from "./placeAtlasProfileNative";
 
-export type FixedPointRecord = { recordId: string; observedAt: string; lat: number; lng: number };
+export type FixedPointRecord = { recordId: string; observedAt: string; lat: number; lng: number; publicCell: string | null };
 export type FixedPointDeps = {
   records: (placeId: string) => Promise<FixedPointRecord[]>;
   photoUrls: (observationIds: string[]) => Promise<Map<string, string | null>>;
+  nowMs: () => number;
 };
 export type FixedPointFrame = { recordId: string; observedAt: string; dayKey: string; thumbnailUrl: string | null; href: string };
 export type FixedPointSeries = {
@@ -51,7 +53,11 @@ const hasFiniteCoordinates = (record: FixedPointRecord): boolean =>
   typeof record.lat === "number" && Number.isFinite(record.lat) && typeof record.lng === "number" && Number.isFinite(record.lng);
 
 export async function readPlaceFixedPoints(deps: FixedPointDeps, placeId: string): Promise<PlaceFixedPoints> {
-  const records = (await deps.records(placeId)).filter(hasFiniteCoordinates).sort(orderRecords);
+  const nowMs = deps.nowMs();
+  const records = (await deps.records(placeId))
+    .filter((record) => disclosePublicLocation({ publicCell: record.publicCell, observedAt: record.observedAt, nowMs }).status !== "withheld")
+    .filter(hasFiniteCoordinates)
+    .sort(orderRecords);
   const parent = records.map((_, index) => index);
   const find = (index: number): number => {
     let root = index;
@@ -131,7 +137,7 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
         await db
           .prepare(
             `SELECT o.observation_id AS record_id, o.exact_lat AS lat, o.exact_lng AS lng,
-                    o.observed_at AS observed_at, b.boundary_geojson AS geojson
+                    o.observed_at AS observed_at, rm.public_cell AS public_cell, b.boundary_geojson AS geojson
                FROM place_boundaries b
                JOIN places p
                  ON p.place_id = b.place_id
@@ -139,6 +145,8 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
                JOIN observations o
                  ON o.exact_lat BETWEEN b.bbox_south - ? AND b.bbox_north + ?
                 AND o.exact_lng BETWEEN b.bbox_west - ? AND b.bbox_east + ?
+               JOIN readmodel_public_observations rm
+                 ON rm.observation_id = o.observation_id
               WHERE b.place_id = ?
                 AND b.is_primary = 1
                 AND b.valid_to IS NULL
@@ -155,7 +163,7 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
               LIMIT ${MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT}`,
           )
           .bind(BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LAT_DEG, BUFFER_BBOX_LNG_DEG, BUFFER_BBOX_LNG_DEG, placeId)
-          .all<{ record_id: string; lat: number | null; lng: number | null; observed_at: string; geojson: string | null }>()
+          .all<{ record_id: string; lat: number | null; lng: number | null; observed_at: string; public_cell: string | null; geojson: string | null }>()
       ).results ?? [];
     let geometry: ReturnType<typeof parsePlaceAtlasGeometry> | undefined;
     const out: FixedPointRecord[] = [];
@@ -168,18 +176,26 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
         if (geometry && !placeAtlasGeometryWithinRuntimeBudget(geometry)) geometry = null;
       }
       if (geometry && !pointNearPlaceAtlasGeometry(lng, lat, geometry, PLACE_ATLAS_GEOMETRY_BUFFER_M)) continue;
-      out.push({ recordId: String(p.record_id), observedAt: String(p.observed_at ?? ""), lat, lng });
+      out.push({
+        recordId: String(p.record_id),
+        observedAt: String(p.observed_at ?? ""),
+        lat,
+        lng,
+        publicCell: p.public_cell === null || p.public_cell === undefined ? null : String(p.public_cell),
+      });
     }
     const confirmedRows =
       (
         await db
           .prepare(
-            `SELECT m.record_id AS id, o.observed_at AS observed_at, o.exact_lat AS lat, o.exact_lng AS lng
+            `SELECT m.record_id AS id, o.observed_at AS observed_at, o.exact_lat AS lat, o.exact_lng AS lng,
+                    rm.public_cell AS public_cell
                FROM record_place_memberships m
                JOIN places p
                  ON p.place_id = m.place_id
                 AND p.public_profile_status = 'published'
                JOIN observations o ON o.observation_id = m.record_id
+               JOIN readmodel_public_observations rm ON rm.observation_id = m.record_id
               WHERE m.place_id = ?
                 AND m.membership_state = 'confirmed'
                 AND m.removed_at IS NULL
@@ -195,7 +211,7 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
               ORDER BY o.observed_at DESC`,
           )
           .bind(placeId)
-          .all<{ id: string; observed_at: string; lat: number | null; lng: number | null }>()
+          .all<{ id: string; observed_at: string; lat: number | null; lng: number | null; public_cell: string | null }>()
       ).results ?? [];
     const byId = new Map<string, FixedPointRecord>();
     for (const record of out) if (!byId.has(record.recordId)) byId.set(record.recordId, record);
@@ -204,7 +220,15 @@ export async function loadFixedPointRecords(db: Env["OBS_DB"], placeId: string):
       const lng = row.lng === null || row.lng === undefined ? Number.NaN : Number(row.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
       const recordId = String(row.id);
-      if (!byId.has(recordId)) byId.set(recordId, { recordId, observedAt: String(row.observed_at ?? ""), lat, lng });
+      if (!byId.has(recordId)) {
+        byId.set(recordId, {
+          recordId,
+          observedAt: String(row.observed_at ?? ""),
+          lat,
+          lng,
+          publicCell: row.public_cell === null || row.public_cell === undefined ? null : String(row.public_cell),
+        });
+      }
     }
     return [...byId.values()];
   } catch {
