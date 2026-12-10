@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
-import { disclosePublicLocation } from "./recordPublicLocation";
+import { cellGridDeg, disclosePublicLocation } from "./recordPublicLocation";
 import { NEUTRAL_TAXON_FALLBACK_JA } from "./taxonNameResolver";
 import { MAP_PLACE_SUMMARY_NEW_PAIR_LIMIT } from "./zukanMapPlaceSummary";
 import {
@@ -107,11 +107,18 @@ export async function readPlaceChronicle(
 ): Promise<{ placeId: string; count: number; items: ChronicleItem[] }> {
   const [candidates, confirmed] = await Promise.all([deps.candidates(placeId), deps.confirmed(placeId)]);
   const nowMs = deps.nowMs();
-  const eligible = [...candidates, ...confirmed].filter(
-    (row) => disclosePublicLocation({ publicCell: row.publicCell, observedAt: row.observedAt, nowMs }).status !== "withheld",
-  );
+  const confirmedIds = new Set(confirmed.map((row) => row.id));
+  const eligible = [...candidates, ...confirmed]
+    .map((row) => ({ ...row, confirmedPath: confirmedIds.has(row.id) }))
+    .filter(
+      (row) =>
+        disclosePublicLocation({ publicCell: row.publicCell, observedAt: row.observedAt, nowMs }).status !== "withheld" &&
+        (row.confirmedPath || cellGridDeg(row.publicCell ?? "") === 0.01),
+    );
   const byId = new Map<string, { id: string; observedAt: string; publicCell: string | null }>();
-  for (const row of eligible) if (!byId.has(row.id)) byId.set(row.id, row);
+  for (const row of eligible) {
+    if (!byId.has(row.id)) byId.set(row.id, { id: row.id, observedAt: row.observedAt, publicCell: row.publicCell });
+  }
   const sorted = [...byId.values()].sort(orderNewestFirst);
   const count = sorted.length;
   const earliest = [...byId.values()].sort(orderOldestFirst)[0];
