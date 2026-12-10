@@ -331,7 +331,8 @@ export const PLACE_V4_STYLES = `
 .pv4-fp-chip.on{background:#143F2E;border-color:#143F2E;color:#fff}
 .pv4-fp-cap{font-size:13px;color:#55615A;margin:0}
 .pv4-fp-note{font-size:12.5px;color:#55615A;margin:6px 0 0;line-height:1.6}
-.pv4-est-svg{width:100%;height:auto;display:block}
+.pv4 svg.pv4-est-svg{width:100%;height:auto;display:block}
+.pv4 svg.pv4-est-svg rect{stroke:none}
 .pv4-est-sum{font-size:14px;line-height:1.65;margin:12px 0 0}
 .pv4-est-cap{font-size:12.5px;color:#55615A;line-height:1.6;margin:6px 0 0}
 .pv4-chron{padding:6px 18px}

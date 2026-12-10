@@ -271,6 +271,11 @@ test("v4 output has no inline event handlers and no javascript urls", () => {
   assert.doesNotMatch(PLACE_V4_STYLES, /\bstyle=/);
 });
 
+test("v4 estimate svg: scoped above the page shell icon rule (.gpd svg 22px)", () => {
+  assert.match(PLACE_V4_STYLES, /\.pv4 svg\.pv4-est-svg\{width:100%;height:auto/);
+  assert.match(PLACE_V4_STYLES, /\.pv4 svg\.pv4-est-svg rect\{stroke:none\}/);
+});
+
 test("v4 styles: only the canonical palette, 44px touch targets", () => {
   const allowed = new Set(["#143F2E", "#17211B", "#55615A", "#0055AD", "#DDE2DC", "#F7F7F3", "#68746C", "#FFF", "#FFFFFF"]);
   const used = [...PLACE_V4_STYLES.matchAll(/#[0-9A-Fa-f]{3,8}\b/g)].map((m) => m[0].toUpperCase());
