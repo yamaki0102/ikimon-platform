@@ -1755,6 +1755,426 @@ export async function extractHamamatsuUniversityHospitalJobs(body: string, sourc
   return facts;
 }
 
+const J13_PAY_LABELED = /(初任給|基本給|月給|日給|時給|時間給)\s*[：:]?\s*([0-9][0-9,]*)\s*円\s*([～〜~])?\s*(?:([0-9][0-9,]*)\s*円)?/u;
+const J13_PAY_ANNUAL = /(年俸|年収)\s*[：:]?\s*([0-9][0-9,]*)\s*万円\s*([～〜~])?\s*(?:([0-9][0-9,]*)\s*万円)?/u;
+const J13_PAY_MAN = /給与\s*[：:]\s*([0-9][0-9,]*)\s*万円/u;
+const J13_EMPLOYMENT_LABEL = /(?:身分|雇用形態|勤務形態)\s*[：:]?\s*([^\s、。]{2,24})/u;
+
+const j13PayText = (text: string): string | null => {
+  const ascii = toAsciiDigits(text);
+  const candidates: Array<{ index: number; value: string }> = [];
+  const labeled = J13_PAY_LABELED.exec(ascii);
+  if (labeled?.[1] && labeled[2]) {
+    const range = labeled[4] ? `${labeled[3] ?? "～"}${labeled[4]}円` : (labeled[3] ?? "");
+    candidates.push({ index: labeled.index, value: `${labeled[1]}${labeled[2]}円${range}` });
+  }
+  const annual = J13_PAY_ANNUAL.exec(ascii);
+  if (annual?.[1] && annual[2]) {
+    const range = annual[4] ? `${annual[3] ?? "～"}${annual[4]}万円` : (annual[3] ?? "");
+    candidates.push({ index: annual.index, value: `${annual[1]}${annual[2]}万円${range}` });
+  }
+  const man = J13_PAY_MAN.exec(ascii);
+  if (man?.[1]) candidates.push({ index: man.index, value: `給与${man[1]}万円` });
+  return candidates.sort((left, right) => left.index - right.index)[0]?.value ?? null;
+};
+
+const j13Employment = (text: string): string | null => {
+  const ascii = toAsciiDigits(text).replace(/[（(]正社員のみ[）)]/gu, "");
+  const label = J13_EMPLOYMENT_LABEL.exec(ascii)?.[1];
+  return (label ? employmentFrom(label) : null) ?? employmentFrom(ascii);
+};
+
+const j13IsoDate = (era: string, year: string, month: string, day: string): string => {
+  const base = era === "令和" ? 2018 : era === "平成" ? 1988 : 0;
+  const value = base > 0 ? base + Number(year) : Number(year);
+  return `${value}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+};
+
+const j13Deadline = (text: string, fetchedAt: string): string | null => {
+  const ascii = toAsciiDigits(text);
+  const marker = /(?:受付期間|申込期間|応募期間)/u.exec(ascii);
+  if (!marker) return null;
+  const span = ascii.slice(marker.index, marker.index + 80);
+  const dates: string[] = [];
+  const eraRe = /(令和|平成)\s*([0-9]+)\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日/gu;
+  for (let match = eraRe.exec(span); match; match = eraRe.exec(span)) {
+    dates.push(j13IsoDate(match[1]!, match[2]!, match[3]!, match[4]!));
+  }
+  if (dates.length === 0) {
+    const westRe = /([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日/gu;
+    for (let match = westRe.exec(span); match; match = westRe.exec(span)) {
+      dates.push(`${match[1]}-${match[2]!.padStart(2, "0")}-${match[3]!.padStart(2, "0")}`);
+    }
+  }
+  const today = jstToday(fetchedAt);
+  return dates.filter(date => date >= today).sort()[0] ?? null;
+};
+
+interface J13Section { title: string; html: string }
+
+const j13H2Sections = (html: string): J13Section[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const headingRe = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
+  for (let match = headingRe.exec(html); match; match = headingRe.exec(html)) {
+    positions.push({ start: match.index!, title: stripTags(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: html.slice(position.start, positions[index + 1]?.start ?? html.length),
+  }));
+};
+
+const j13MainHtml = (pageHtml: string): string => {
+  const start = pageHtml.indexOf("<main");
+  if (start < 0) return pageHtml;
+  const end = pageHtml.indexOf("</main>", start);
+  return pageHtml.slice(start, end > start ? end + "</main>".length : undefined);
+};
+
+const j13MarkerCount = (text: string, markers: readonly string[]): number => {
+  let count = 0;
+  for (const marker of markers) {
+    if (text.indexOf(marker) >= 0) count++;
+  }
+  return count;
+};
+
+const J13_POSTING_MARKERS = ["職種", "採用予定人員", "募集人数", "採用人員", "受験資格", "申込期間", "試験日", "給与", "勤務形態"];
+const J13_LEAF_MARKERS = ["募集", "採用", "応募", "勤務", "給与"];
+
+const SHIZUOKA_CITY_HUB_URL = "https://www.shizuokahospital.jp/recruit/";
+const SHIZUOKA_CITY_ORGANIZER = "地方独立行政法人 静岡市立静岡病院";
+const SHIZUOKA_CITY_VENUE = "静岡市立静岡病院";
+const SHIZUOKA_CITY_ADDRESS = "静岡県静岡市葵区追手町10番93号";
+
+interface ShizuokaCityCategory { url: string; root: string; doctorTitles: boolean; leafNeedsRecruit: boolean }
+
+const SHIZUOKA_CITY_CATEGORIES: ShizuokaCityCategory[] = [
+  { url: "https://www.shizuokahospital.jp/recruit/doctor/index.html", root: "/recruit/doctor/", doctorTitles: true, leafNeedsRecruit: false },
+  { url: "https://www.shizuokahospital.jp/recruit/pharmacist/index.html", root: "/recruit/pharmacist/", doctorTitles: false, leafNeedsRecruit: false },
+  { url: "https://www.shizuokahospital.jp/recruit/co-medical/", root: "/recruit/co-medical/", doctorTitles: false, leafNeedsRecruit: false },
+  { url: "https://www.shizuokahospital.jp/recruit/officework/", root: "/recruit/officework/", doctorTitles: false, leafNeedsRecruit: false },
+  { url: "https://www.shizuokahospital.jp/nurse/recruit/", root: "/nurse/recruit/", doctorTitles: false, leafNeedsRecruit: true },
+];
+
+const shizuokaCityMainHtml = (pageHtml: string): string => {
+  const start = pageHtml.indexOf('id="main"');
+  if (start < 0) return pageHtml;
+  const end = pageHtml.indexOf("Main Contents End", start);
+  return pageHtml.slice(start, end > start ? end : undefined);
+};
+
+const shizuokaCityCategoriesFromHub = (hubHtml: string): ShizuokaCityCategory[] => {
+  const found = new Set<string>();
+  const origin = new URL(SHIZUOKA_CITY_HUB_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(hubHtml); match; match = linkRe.exec(hubHtml)) {
+    const url = absoluteUrl(decodeEntities(match[1]!), SHIZUOKA_CITY_HUB_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    for (const category of SHIZUOKA_CITY_CATEGORIES) {
+      if (parsed.pathname === category.root || parsed.pathname === `${category.root}index.html`) found.add(category.root);
+    }
+  }
+  return SHIZUOKA_CITY_CATEGORIES.filter(category => found.has(category.root));
+};
+
+interface J13LeafLink { url: string; title: string }
+
+const shizuokaCityLeafLinks = (mainHtml: string, category: ShizuokaCityCategory): J13LeafLink[] => {
+  const out: J13LeafLink[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(SHIZUOKA_CITY_HUB_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (let match = linkRe.exec(mainHtml); match; match = linkRe.exec(mainHtml)) {
+    const href = decodeEntities(match[1]!);
+    if (href.indexOf("#") === 0) continue;
+    const url = absoluteUrl(href, category.url);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    if (parsed.pathname.indexOf(category.root) !== 0) continue;
+    if (parsed.pathname === category.root || parsed.pathname === `${category.root}index.html`) continue;
+    const title = stripTags(match[2]!);
+    if (!title) continue;
+    if (category.leafNeedsRecruit && title.indexOf("募集") < 0) continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    out.push({ url, title });
+  }
+  return out;
+};
+
+export async function extractShizuokaCityHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const push = (url: string, title: string, externalRef: string, employment: string | null, pay: string | null, deadline: string | null): void => {
+    if (!title || seen.has(externalRef)) return;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: SHIZUOKA_CITY_VENUE, venue_address: SHIZUOKA_CITY_ADDRESS, lat: null, lng: null,
+      organizer_name: SHIZUOKA_CITY_ORGANIZER, category: null,
+      employment_type: employment, apply_deadline: deadline, pay_text: pay,
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  };
+  for (const category of shizuokaCityCategoriesFromHub(html)) {
+    const categoryHtml = await fetchProfessionPage(category.url, fetchImpl);
+    if (!categoryHtml) continue;
+    const mainHtml = shizuokaCityMainHtml(categoryHtml);
+    const baseRef = refOf(category.url, SHIZUOKA_CITY_HUB_URL);
+    for (const section of j13H2Sections(mainHtml)) {
+      const text = stripTags(section.html);
+      if (!section.title || j13MarkerCount(text, J13_POSTING_MARKERS) < 2) continue;
+      const title = category.doctorTitles && section.title.indexOf("医師") < 0 ? `${section.title}医師` : section.title;
+      push(category.url, title, `${baseRef}#${title}`, j13Employment(text) ?? employmentFrom(title), j13PayText(text), j13Deadline(text, fetchedAt));
+    }
+    for (const leaf of shizuokaCityLeafLinks(mainHtml, category)) {
+      const leafHtml = await fetchProfessionPage(leaf.url, fetchImpl);
+      if (!leafHtml) continue;
+      const leafText = stripTags(shizuokaCityMainHtml(leafHtml));
+      if (j13MarkerCount(leafText, J13_LEAF_MARKERS) === 0) continue;
+      push(leaf.url, leaf.title, refOf(leaf.url, SHIZUOKA_CITY_HUB_URL), j13Employment(leafText) ?? employmentFrom(leaf.title), j13PayText(leafText), j13Deadline(leafText, fetchedAt));
+    }
+  }
+  return facts;
+}
+
+const SHIZUOKA_RED_CROSS_HUB_URL = "https://www.shizuoka-med.jrc.or.jp/recruitment/";
+const SHIZUOKA_RED_CROSS_ORGANIZER = "日本赤十字社";
+const SHIZUOKA_RED_CROSS_VENUE = "静岡赤十字病院";
+const SHIZUOKA_RED_CROSS_ADDRESS = "静岡県静岡市葵区追手町8番2号";
+
+interface ShizuokaRedCrossCategory { url: string; root: string }
+
+const SHIZUOKA_RED_CROSS_CATEGORIES: ShizuokaRedCrossCategory[] = [
+  { url: "https://www.shizuoka-med.jrc.or.jp/recruitment/doctor/", root: "/recruitment/doctor/" },
+  { url: "https://www.shizuoka-med.jrc.or.jp/recruitment/nursing/", root: "/recruitment/nursing/" },
+  { url: "https://www.shizuoka-med.jrc.or.jp/recruitment/co-medical/", root: "/recruitment/co-medical/" },
+];
+
+const SHIZUOKA_RED_CROSS_LEAF_MARKERS = ["募集要項", "募集職種", "応募資格", "給与"];
+
+const shizuokaRedCrossCategoriesFromHub = (hubHtml: string): ShizuokaRedCrossCategory[] => {
+  const found = new Set<string>();
+  const origin = new URL(SHIZUOKA_RED_CROSS_HUB_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(hubHtml); match; match = linkRe.exec(hubHtml)) {
+    const url = absoluteUrl(decodeEntities(match[1]!), SHIZUOKA_RED_CROSS_HUB_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    for (const category of SHIZUOKA_RED_CROSS_CATEGORIES) {
+      if (parsed.pathname === category.root) found.add(category.root);
+    }
+  }
+  return SHIZUOKA_RED_CROSS_CATEGORIES.filter(category => found.has(category.root));
+};
+
+const shizuokaRedCrossCategoryLeafLinks = (categoryHtml: string, category: ShizuokaRedCrossCategory): J13LeafLink[] => {
+  const out: J13LeafLink[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(SHIZUOKA_RED_CROSS_HUB_URL).origin;
+  const blockRe = /<div\b[^>]*class=["'][^"']*\bcontents-navi\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+  for (let block = blockRe.exec(categoryHtml); block; block = blockRe.exec(categoryHtml)) {
+    const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    for (let match = linkRe.exec(block[1]!); match; match = linkRe.exec(block[1]!)) {
+      const href = decodeEntities(match[1]!);
+      if (href.indexOf("#") === 0) continue;
+      const url = absoluteUrl(href, category.url);
+      let parsed: URL;
+      try { parsed = new URL(url); } catch { continue; }
+      if (parsed.origin !== origin) continue;
+      if (parsed.pathname.indexOf(category.root) !== 0) continue;
+      if (parsed.pathname === category.root || parsed.pathname === `${category.root}index.html` || parsed.pathname === `${category.root}requirements/`) continue;
+      const title = stripTags(match[2]!);
+      if (!title || seen.has(url)) continue;
+      seen.add(url);
+      out.push({ url, title });
+    }
+  }
+  return out;
+};
+
+export async function extractShizuokaRedCrossHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const category of shizuokaRedCrossCategoriesFromHub(html)) {
+    const categoryHtml = await fetchProfessionPage(category.url, fetchImpl);
+    if (!categoryHtml) continue;
+    for (const leaf of shizuokaRedCrossCategoryLeafLinks(categoryHtml, category)) {
+      const leafHtml = await fetchProfessionPage(leaf.url, fetchImpl);
+      if (!leafHtml) continue;
+      const leafText = stripTags(j13MainHtml(leafHtml));
+      if (j13MarkerCount(leafText, SHIZUOKA_RED_CROSS_LEAF_MARKERS) === 0) continue;
+      const externalRef = refOf(leaf.url, SHIZUOKA_RED_CROSS_HUB_URL);
+      if (seen.has(externalRef)) continue;
+      seen.add(externalRef);
+      facts.push({
+        kind: "job", source_id: sourceId, external_ref: externalRef, url: leaf.url, title: leaf.title,
+        starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+        venue_name: SHIZUOKA_RED_CROSS_VENUE, venue_address: SHIZUOKA_RED_CROSS_ADDRESS, lat: null, lng: null,
+        organizer_name: SHIZUOKA_RED_CROSS_ORGANIZER, category: null,
+        employment_type: j13Employment(leafText) ?? employmentFrom(leaf.title),
+        apply_deadline: j13Deadline(leafText, fetchedAt),
+        pay_text: j13PayText(leafText),
+        apply_required: true, fetched_at: fetchedAt,
+      });
+    }
+  }
+  return facts;
+}
+
+const HATTORI_HUB_URL = "https://www.shinseikai-shizuoka.com/recruit/";
+const HATTORI_ORGANIZER = "医療法人社団 進正会";
+const HATTORI_VENUE = "服部病院";
+const HATTORI_ADDRESS = "静岡県磐田市西貝塚3781-2";
+
+const hattoriLeafUrls = (hubHtml: string): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const origin = new URL(HATTORI_HUB_URL).origin;
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["']/gi;
+  for (let match = linkRe.exec(hubHtml); match; match = linkRe.exec(hubHtml)) {
+    const url = absoluteUrl(decodeEntities(match[1]!), HATTORI_HUB_URL);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.origin !== origin) continue;
+    if (parsed.pathname.indexOf("/recruit/") !== 0) continue;
+    const segments = parsed.pathname.slice("/recruit/".length).split("/").filter(Boolean);
+    if (segments.length !== 1) continue;
+    const leafUrl = `${origin}/recruit/${segments[0]}/`;
+    if (seen.has(leafUrl)) continue;
+    seen.add(leafUrl);
+    out.push(leafUrl);
+  }
+  return out;
+};
+
+const hattoriTitle = (pageHtml: string, contentHtml: string): string | null => {
+  const heading = headingsOf(contentHtml, "h2").find(item => item.text && item.text !== "エントリーフォーム");
+  if (heading) return heading.text;
+  const title = textOf(pageHtml, /<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  if (!title) return null;
+  const first = title.split("｜")[0]?.trim();
+  return first || null;
+};
+
+export async function extractShinseikaiHattoriHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  for (const leafUrl of hattoriLeafUrls(html)) {
+    const leafHtml = await fetchProfessionPage(leafUrl, fetchImpl);
+    if (!leafHtml) continue;
+    const pageHtml = stripHtmlComments(leafHtml);
+    const mainHtml = j13MainHtml(pageHtml);
+    const formAt = mainHtml.indexOf("recruit-entry");
+    const sectionStart = formAt > 0 ? mainHtml.lastIndexOf("<section", formAt) : -1;
+    const contentHtml = sectionStart > 0 ? mainHtml.slice(0, sectionStart) : mainHtml;
+    const title = hattoriTitle(pageHtml, contentHtml);
+    if (!title) continue;
+    const externalRef = refOf(leafUrl, HATTORI_HUB_URL);
+    if (seen.has(externalRef)) continue;
+    seen.add(externalRef);
+    const text = stripTags(contentHtml);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: leafUrl, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: HATTORI_VENUE, venue_address: HATTORI_ADDRESS, lat: null, lng: null,
+      organizer_name: HATTORI_ORGANIZER, category: null,
+      employment_type: j13Employment(text) ?? employmentFrom(title),
+      apply_deadline: j13Deadline(text, fetchedAt),
+      pay_text: j13PayText(text),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  }
+  return facts;
+}
+
+const SHINTOSHI_HUB_URL = "https://www.shintoshi-hosp.com/recruit/";
+const SHINTOSHI_ORGANIZER = "新都市病院";
+const SHINTOSHI_VENUE = "新都市病院";
+const SHINTOSHI_ADDRESS = "静岡県磐田市中泉御殿703番地";
+
+interface ShintoshiPage { url: string; doctor: boolean }
+
+const SHINTOSHI_PAGES: ShintoshiPage[] = [
+  { url: "https://www.shintoshi-hosp.com/recruit/doctor/", doctor: true },
+  { url: "https://www.shintoshi-hosp.com/recruit/nurs/", doctor: false },
+  { url: "https://www.shintoshi-hosp.com/recruit/other/", doctor: false },
+];
+
+const shintoshiMainHtml = (pageHtml: string): string => {
+  const start = pageHtml.indexOf("<h1");
+  if (start < 0) return pageHtml;
+  const end = pageHtml.indexOf("</main>", start);
+  return pageHtml.slice(start, end > start ? end : undefined);
+};
+
+const shintoshiDoctorTitle = (value: string): string => {
+  const label = stripTags(value).replace(/^[■□・\s]+/u, "").replace(/医師募集中/gu, "").replace(/\s+/gu, " ").trim();
+  const paren = label.search(/[（(]/u);
+  const base = paren > 0 ? label.slice(0, paren).trim() : label;
+  const suffix = paren > 0 ? label.slice(paren).trim().replace(/^\(/u, "（").replace(/\)$/u, "）") : "";
+  return `${base}医師${suffix}`.trim();
+};
+
+const shintoshiHeadingTitle = (value: string): string =>
+  stripTags(value).replace(/\s*[0-9０-９]+歳[^\s]*$/u, "").trim();
+
+const shintoshiDoctorItems = (mainHtml: string): J13Section[] => {
+  const positions: Array<{ start: number; title: string }> = [];
+  const itemRe = /<dt\b[^>]*>([\s\S]*?)<\/dt>/gi;
+  for (let match = itemRe.exec(mainHtml); match; match = itemRe.exec(mainHtml)) {
+    if (match[1]!.indexOf("医師募集中") < 0) continue;
+    positions.push({ start: match.index!, title: shintoshiDoctorTitle(match[1]!) });
+  }
+  return positions.map((position, index) => ({
+    title: position.title,
+    html: mainHtml.slice(position.start, positions[index + 1]?.start ?? mainHtml.length),
+  }));
+};
+
+export async function extractShintoshiHospitalJobs(html: string, sourceId: string, fetchedAt: string, fetchImpl?: FetchImpl): Promise<ExtractedFact[]> {
+  void html;
+  const facts: ExtractedFact[] = [];
+  const seen = new Set<string>();
+  const push = (pageUrl: string, title: string, text: string): void => {
+    if (!title) return;
+    const externalRef = `${refOf(pageUrl, SHINTOSHI_HUB_URL)}#${title}`;
+    if (seen.has(externalRef)) return;
+    seen.add(externalRef);
+    facts.push({
+      kind: "job", source_id: sourceId, external_ref: externalRef, url: pageUrl, title,
+      starts_at: jstToday(fetchedAt), ends_at: null, all_day: true,
+      venue_name: SHINTOSHI_VENUE, venue_address: SHINTOSHI_ADDRESS, lat: null, lng: null,
+      organizer_name: SHINTOSHI_ORGANIZER, category: null,
+      employment_type: j13Employment(text) ?? employmentFrom(title),
+      apply_deadline: j13Deadline(text, fetchedAt),
+      pay_text: j13PayText(text),
+      apply_required: true, fetched_at: fetchedAt,
+    });
+  };
+  for (const page of SHINTOSHI_PAGES) {
+    const pageHtml = await fetchProfessionPage(page.url, fetchImpl);
+    if (!pageHtml) continue;
+    const mainHtml = shintoshiMainHtml(stripHtmlComments(pageHtml));
+    if (page.doctor) {
+      for (const item of shintoshiDoctorItems(mainHtml)) push(page.url, item.title, stripTags(item.html));
+      continue;
+    }
+    for (const section of j13H2Sections(mainHtml)) {
+      const title = shintoshiHeadingTitle(section.title);
+      if (!title) continue;
+      push(page.url, title, `${title} ${stripTags(section.html)}`);
+    }
+  }
+  return facts;
+}
+
 const IWATA_RECRUIT_URL = "https://www.hospital.iwata.shizuoka.jp/recruit/";
 const IWATA_VENUE = "磐田市立総合病院";
 const IWATA_ORGANIZER = "磐田市立総合病院";
@@ -2026,6 +2446,10 @@ export const FACILITY_HOSPITAL_SOURCE_ADAPTERS: Record<string, SourceAdapter> = 
   "J11-14": { url: HM_RECRUIT_URL, extract: extractAzumaKaiHeianNoMoriHospitalJobs },
   "J11-15": { url: SAKUMA_RECRUIT_URL, extract: extractSakumaHospitalJobs },
   "J11-16": { url: HAMA_MED_HUB_URL, extract: extractHamamatsuUniversityHospitalJobs },
+  "J13-01": { url: SHIZUOKA_CITY_HUB_URL, extract: extractShizuokaCityHospitalJobs },
+  "J13-02": { url: SHIZUOKA_RED_CROSS_HUB_URL, extract: extractShizuokaRedCrossHospitalJobs },
+  "J13-03": { url: HATTORI_HUB_URL, extract: extractShinseikaiHattoriHospitalJobs },
+  "J13-04": { url: SHINTOSHI_HUB_URL, extract: extractShintoshiHospitalJobs },
   "J13-05": { url: IWATA_RECRUIT_URL, extract: extractIwataMunicipalHospitalJobs },
   "J13-06": { url: SHIZUOKAMIND_NEWS_URL, extract: extractShizuokamindEpilepsyCenterJobs },
   "J13-07": { url: KENSEIKAI_RECRUIT_URL, extract: extractKenseikaiShizuokaAoiHospitalJobs },

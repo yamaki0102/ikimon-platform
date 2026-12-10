@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, extractSakumaHospitalJobs, extractHamamatsuUniversityHospitalJobs, extractIwataMunicipalHospitalJobs, extractShizuokamindEpilepsyCenterJobs, extractKenseikaiShizuokaAoiHospitalJobs, extractTsubasaShizuokaJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS } from "./extractFacilityHospitalJobs";
+import { extractHamamatsuRohsaiJobs, extractMatsudaHospitalJobs, extractSeireiHamamatsuHospitalJobs, extractSeireiHamamatsuRecruitSiteJobs, extractSeireiMikataharaHospitalJobs, extractHamamatsuRedCrossHospitalJobs, extractJuzenMemorialHospitalJobs, extractNishiyamaHospitalJobs, extractHamamatsuRehabHospitalJobs, extractTokohaRehabilitationHospitalJobs, extractAsayamaHospitalJobs, extractShinhamaHospitalJobs, extractTenryuHospitalJobs, extractAzumaKaiHeianNoMoriHospitalJobs, extractSakumaHospitalJobs, extractHamamatsuUniversityHospitalJobs, extractIwataMunicipalHospitalJobs, extractShizuokamindEpilepsyCenterJobs, extractKenseikaiShizuokaAoiHospitalJobs, extractTsubasaShizuokaJobs, FACILITY_HOSPITAL_SOURCE_ADAPTERS, extractShizuokaCityHospitalJobs, extractShizuokaRedCrossHospitalJobs, extractShinseikaiHattoriHospitalJobs, extractShintoshiHospitalJobs } from "./extractFacilityHospitalJobs";
 import type { FetchImpl } from "./fetchSource";
 import { SOURCE_ADAPTERS } from "./sourceAdapters";
 
@@ -2393,4 +2393,454 @@ test("registers the J13-08 adapter", () => {
   assert.ok(SOURCE_ADAPTERS["J13-08"]);
   assert.equal(SOURCE_ADAPTERS["J13-08"]!.url, TSUBASA);
   assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J13-08"]!.extract, extractTsubasaShizuokaJobs);
+});
+
+const j13aFixture = (name: string): string =>
+  readFileSync(new URL(`./fixtures/j13a-${name}.html`, import.meta.url), "utf8");
+
+const j13aFetch = (pages: Record<string, string>): FetchImpl => async (input) => {
+  const body = pages[input];
+  if (!body) return new Response("not found", { status: 404 });
+  return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=UTF-8" } });
+};
+
+const SZ = "https://www.shizuokahospital.jp/recruit/";
+const SZ_DOCTOR = `${SZ}doctor/index.html`;
+const SZ_PHARMACIST = `${SZ}pharmacist/index.html`;
+const SZ_COMEDICAL = `${SZ}co-medical/`;
+const SZ_OFFICE = `${SZ}officework/`;
+const SZ_NURSE = "https://www.shizuokahospital.jp/nurse/recruit/";
+const SZ_SHORT_TIME = `${SZ}doctor/short-time/index.html`;
+const SZ_OFFICE_PART = `${SZ}officework/officework-33733/index.html`;
+const SZ_NURSE_REGULAR = `${SZ_NURSE}regular-staff-2026/index.html`;
+const SZ_NURSE_PART = `${SZ_NURSE}part-timer-67995/index.html`;
+const SZ_NURSE_STUDENT = `${SZ_NURSE}part-timer-67995-74108/index.html`;
+
+const SZ_PAGES: Record<string, string> = {
+  [SZ_DOCTOR]: j13aFixture("sz-doctor"),
+  [SZ_PHARMACIST]: j13aFixture("sz-pharmacist"),
+  [SZ_COMEDICAL]: j13aFixture("sz-comedical"),
+  [SZ_OFFICE]: j13aFixture("sz-officework"),
+  [SZ_NURSE]: j13aFixture("sz-nurse"),
+  [SZ_SHORT_TIME]: j13aFixture("sz-doctor-short-time"),
+  [SZ_OFFICE_PART]: j13aFixture("sz-officework-parttime"),
+  [SZ_NURSE_REGULAR]: j13aFixture("sz-nurse-regular"),
+  [SZ_NURSE_PART]: j13aFixture("sz-nurse-parttime"),
+  [SZ_NURSE_STUDENT]: j13aFixture("sz-nurse-student"),
+};
+
+test("extracts exactly the nineteen Shizuoka City Hospital postings from the hub categories", async () => {
+  const facts = await extractShizuokaCityHospitalJobs(j13aFixture("sz-hub"), "J13-01", T0, j13aFetch(SZ_PAGES));
+  assert.equal(facts.length, 19);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 19);
+
+  const expectedTitles = [
+    "循環器内科医師",
+    "心臓血管外科医師",
+    "外科・消化器外科医師",
+    "脳神経内科医師",
+    "精神科医師",
+    "リハビリテーション科医師",
+    "救急科医師",
+    "病理診断科医師",
+    "短時間勤務職員の募集",
+    "令和8年度実施 薬剤師（正規職員）募集",
+    "令和９年４月採用 診療放射線技師（正規職員）募集",
+    "令和９年４月採用 臨床検査技師（正規職員）募集",
+    "令和９年４月採用 管理栄養士（正規職員）募集",
+    "令和９年４月採用 歯科衛生士（正規職員）募集",
+    "令和8年度実施 総合事務 （正規職員）募集",
+    "事務職員（パートタイマー）",
+    "令和8年度実施 看護師・助産師（正規職員） 募集",
+    "ナーシングアシスタント（パートタイマー）募集",
+    "学生アルバイト募集",
+  ].sort();
+  assert.deepEqual(facts.map(fact => fact.title).sort(), expectedTitles);
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J13-01");
+    assert.equal(fact.organizer_name, "地方独立行政法人 静岡市立静岡病院");
+    assert.equal(fact.venue_name, "静岡市立静岡病院");
+    assert.equal(fact.venue_address, "静岡県静岡市葵区追手町10番93号");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.lat, null);
+    assert.equal(fact.lng, null);
+    assert.equal(fact.url.indexOf("https://www.shizuokahospital.jp/"), 0);
+    assert.notEqual(fact.url, SZ);
+  }
+
+  const doctorFacts = facts.filter(fact => fact.url === SZ_DOCTOR);
+  assert.equal(doctorFacts.length, 8);
+  for (const fact of doctorFacts) {
+    assert.equal(fact.employment_type, "常勤");
+    assert.equal(fact.title.slice(-2), "医師");
+    assert.equal(fact.pay_text, null);
+  }
+
+  const pharmacist = facts.find(fact => fact.url === SZ_PHARMACIST);
+  assert.ok(pharmacist);
+  assert.equal(pharmacist.employment_type, "正規職員");
+  assert.equal(pharmacist.apply_deadline, null);
+  assert.equal(pharmacist.pay_text, null);
+
+  const coMedical = facts.filter(fact => fact.url === SZ_COMEDICAL);
+  assert.equal(coMedical.length, 4);
+  for (const fact of coMedical) assert.equal(fact.employment_type, "正規職員");
+
+  const officeRegular = facts.find(fact => fact.url === SZ_OFFICE);
+  assert.ok(officeRegular);
+  assert.equal(officeRegular.employment_type, "正規職員");
+
+  const officePart = facts.find(fact => fact.url === SZ_OFFICE_PART);
+  assert.ok(officePart);
+  assert.equal(officePart.employment_type, "パート");
+
+  const shortTime = facts.find(fact => fact.url === SZ_SHORT_TIME);
+  assert.ok(shortTime);
+  assert.equal(shortTime.employment_type, "正規職員");
+
+  const nurseRegular = facts.find(fact => fact.url === SZ_NURSE_REGULAR);
+  assert.ok(nurseRegular);
+  assert.equal(nurseRegular.employment_type, "正規職員");
+  assert.equal(nurseRegular.apply_deadline, null);
+
+  const nursePart = facts.find(fact => fact.url === SZ_NURSE_PART);
+  assert.ok(nursePart);
+  assert.equal(nursePart.employment_type, "パート");
+  assert.equal(nursePart.pay_text, "時間給1,181円～1,323円");
+
+  const nurseStudent = facts.find(fact => fact.url === SZ_NURSE_STUDENT);
+  assert.ok(nurseStudent);
+  assert.equal(nurseStudent.employment_type, "アルバイト");
+  assert.equal(nurseStudent.pay_text, "時間給1,181円～");
+});
+
+test("skips a Shizuoka City Hospital category that fails to fetch", async () => {
+  const baseFetch = j13aFetch(SZ_PAGES);
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === SZ_DOCTOR) return new Response("not found", { status: 404 });
+    return baseFetch(input);
+  };
+  const facts = await extractShizuokaCityHospitalJobs(j13aFixture("sz-hub"), "J13-01", T0, partialFetch);
+  assert.equal(facts.length, 10);
+  assert.ok(!facts.some(fact => fact.url === SZ_DOCTOR));
+  assert.ok(!facts.some(fact => fact.url === SZ_SHORT_TIME));
+});
+
+test("registers the J13-01 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J13-01"]);
+  assert.equal(SOURCE_ADAPTERS["J13-01"]!.url, SZ);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J13-01"]!.extract, extractShizuokaCityHospitalJobs);
+});
+
+const JRC = "https://www.shizuoka-med.jrc.or.jp/recruitment/";
+const JRC_DOCTOR = `${JRC}doctor/`;
+const JRC_NURSING = `${JRC}nursing/`;
+const JRC_COMEDICAL = `${JRC}co-medical/`;
+const JRC_REQ04PED = `${JRC_DOCTOR}requirements04_pediatrics/`;
+const JRC_REQ02 = `${JRC_DOCTOR}requirements02/`;
+const JRC_REQ14 = `${JRC_DOCTOR}requirements14/`;
+const JRC_REQ04 = `${JRC_DOCTOR}requirements04/`;
+const JRC_REQ05 = `${JRC_DOCTOR}requirements05/`;
+const JRC_REQ06K = `${JRC_DOCTOR}requirements06_kenshin/`;
+const JRC_REQ06 = `${JRC_DOCTOR}requirements06/`;
+const JRC_REQ07 = `${JRC_DOCTOR}requirements07/`;
+const JRC_REQ08 = `${JRC_DOCTOR}requirements08/`;
+const JRC_REQ09 = `${JRC_DOCTOR}requirements09/`;
+const JRC_REQ11 = `${JRC_DOCTOR}requirements11/`;
+const JRC_REQ12 = `${JRC_DOCTOR}requirements12/`;
+const JRC_REQ13 = `${JRC_DOCTOR}requirements13/`;
+const JRC_REQ15 = `${JRC_DOCTOR}requirements15/`;
+const JRC_REQ16 = `${JRC_DOCTOR}requirements16/`;
+const JRC_NURSE_NEW = `${JRC_NURSING}requirements/new_graduate_Ns09/`;
+const JRC_NURSE_CAREER = `${JRC_NURSING}requirements/career/`;
+
+const JRC_PAGES: Record<string, string> = {
+  [JRC_DOCTOR]: j13aFixture("jrc-doctor"),
+  [JRC_NURSING]: j13aFixture("jrc-nursing"),
+  [JRC_COMEDICAL]: j13aFixture("jrc-comedical"),
+  [JRC_REQ04PED]: j13aFixture("jrc-doctor-req04ped"),
+  [JRC_REQ02]: j13aFixture("jrc-doctor-req02"),
+  [JRC_REQ14]: j13aFixture("jrc-doctor-req14"),
+  [JRC_NURSE_NEW]: j13aFixture("jrc-nurse-newgrad"),
+  [JRC_NURSE_CAREER]: j13aFixture("jrc-nurse-career"),
+};
+for (const url of [JRC_REQ04, JRC_REQ05, JRC_REQ06K, JRC_REQ06, JRC_REQ07, JRC_REQ08, JRC_REQ09, JRC_REQ11, JRC_REQ12, JRC_REQ13, JRC_REQ15, JRC_REQ16]) {
+  JRC_PAGES[url] = j13aFixture("jrc-doctor-req02");
+}
+
+test("extracts exactly the seventeen Shizuoka Red Cross postings from the hub categories", async () => {
+  const requested: string[] = [];
+  const baseFetch = j13aFetch(JRC_PAGES);
+  const facts = await extractShizuokaRedCrossHospitalJobs(j13aFixture("jrc-hub"), "J13-02", T0, async (input) => {
+    requested.push(input);
+    return baseFetch(input);
+  });
+  assert.equal(facts.length, 17);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 17);
+  assert.equal(requested.filter(url => url === JRC_REQ04PED).length, 1);
+
+  const expectedTitles = [
+    "小児科医師",
+    "消化器内科医師",
+    "総合内科医師",
+    "産婦人科医師",
+    "健診センター医師募集（常勤医師・非常勤医師）",
+    "健診センター医師（人間ドック認定医等の資格取得者）",
+    "救命救急センター医師",
+    "脳神経内科医師",
+    "脳神経外科医師/血管内治療専門医",
+    "外科医師",
+    "耳鼻咽喉科医師",
+    "病理診断科医師",
+    "麻酔科医師（正職員）",
+    "麻酔科医師・嘱託職員（常勤・週5日勤務）",
+    "麻酔科医師・嘱託職員（非常勤・週4日勤務）",
+    "令和9年度新規採用 看護師",
+    "キャリア看護師",
+  ].sort();
+  assert.deepEqual(facts.map(fact => fact.title).sort(), expectedTitles);
+  assert.ok(!facts.some(fact => fact.url === JRC_COMEDICAL));
+  assert.ok(!facts.some(fact => fact.title === "小児科医師 （短時間勤務・パートタイマー勤務も可）"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J13-02");
+    assert.equal(fact.organizer_name, "日本赤十字社");
+    assert.equal(fact.venue_name, "静岡赤十字病院");
+    assert.equal(fact.venue_address, "静岡県静岡市葵区追手町8番2号");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(JRC), 0);
+    assert.notEqual(fact.url, JRC);
+  }
+
+  const doctorFacts = facts.filter(fact => fact.url.indexOf(JRC_DOCTOR) === 0);
+  assert.equal(doctorFacts.length, 15);
+  const nursingFacts = facts.filter(fact => fact.url.indexOf(JRC_NURSING) === 0);
+  assert.equal(nursingFacts.length, 2);
+
+  const gastroenterology = facts.find(fact => fact.url === JRC_REQ02);
+  assert.ok(gastroenterology);
+  assert.equal(gastroenterology.employment_type, "正職員");
+  assert.equal(gastroenterology.pay_text, null);
+
+  const anesthesia = facts.find(fact => fact.url === JRC_REQ14);
+  assert.ok(anesthesia);
+  assert.equal(anesthesia.employment_type, "正職員");
+
+  const career = facts.find(fact => fact.url === JRC_NURSE_CAREER);
+  assert.ok(career);
+  assert.equal(career.pay_text, "基本給272,526円");
+  assert.equal(career.apply_deadline, "2027-01-25");
+
+  const newGraduate = facts.find(fact => fact.url === JRC_NURSE_NEW);
+  assert.ok(newGraduate);
+  assert.equal(newGraduate.pay_text, "基本給272,526円");
+  assert.equal(newGraduate.apply_deadline, null);
+});
+
+test("skips a Shizuoka Red Cross requirement page that fails to fetch", async () => {
+  const baseFetch = j13aFetch(JRC_PAGES);
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === JRC_REQ02) return new Response("not found", { status: 404 });
+    return baseFetch(input);
+  };
+  const facts = await extractShizuokaRedCrossHospitalJobs(j13aFixture("jrc-hub"), "J13-02", T0, partialFetch);
+  assert.equal(facts.length, 16);
+  assert.ok(!facts.some(fact => fact.url === JRC_REQ02));
+});
+
+test("registers the J13-02 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J13-02"]);
+  assert.equal(SOURCE_ADAPTERS["J13-02"]!.url, JRC);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J13-02"]!.extract, extractShizuokaRedCrossHospitalJobs);
+});
+
+const HATTORI = "https://www.shinseikai-shizuoka.com/recruit/";
+const HATTORI_SLUGS = [
+  "registered_nurse",
+  "practical_nurse",
+  "auxiliary_nurse",
+  "pharmacist",
+  "occupational-therapist",
+  "service-manager-group-home",
+  "fulltime-group-home-staff",
+  "parttime-group-home-staff",
+  "temporary-group-home-staff",
+  "parttime-mt",
+];
+const hattoriUrl = (slug: string): string => `${HATTORI}${slug}/`;
+const HATTORI_PAGES: Record<string, string> = {};
+for (const slug of HATTORI_SLUGS) HATTORI_PAGES[hattoriUrl(slug)] = j13aFixture(`hattori-${slug}`);
+
+test("extracts every Hattori Hospital leaf linked from the recruit hub", async () => {
+  const facts = await extractShinseikaiHattoriHospitalJobs(j13aFixture("hattori-hub"), "J13-03", T0, j13aFetch(HATTORI_PAGES));
+  assert.equal(facts.length, 10);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 10);
+  assert.equal(new Set(facts.map(fact => fact.url)).size, 10);
+
+  const expectedTitles = [
+    "正看護師",
+    "准看護師",
+    "補助看護師",
+    "薬剤師",
+    "作業療法士",
+    "サービス管理責任者常勤（夜勤なし・オンコールあり）",
+    "グループホーム世話人（常勤）",
+    "グループホーム世話人（非常勤）",
+    "グループホーム世話人（期間限定・半年間）",
+    "臨床検査技師（アルバイト）",
+  ].sort();
+  assert.deepEqual(facts.map(fact => fact.title).sort(), expectedTitles);
+  assert.ok(!facts.some(fact => fact.url === HATTORI));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J13-03");
+    assert.equal(fact.organizer_name, "医療法人社団 進正会");
+    assert.equal(fact.venue_name, "服部病院");
+    assert.equal(fact.venue_address, "静岡県磐田市西貝塚3781-2");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(HATTORI), 0);
+  }
+
+  const registered = facts.find(fact => fact.url === hattoriUrl("registered_nurse"));
+  assert.ok(registered);
+  assert.equal(registered.title, "正看護師");
+  assert.equal(registered.employment_type, "常勤");
+
+  const auxiliary = facts.find(fact => fact.url === hattoriUrl("auxiliary_nurse"));
+  assert.ok(auxiliary);
+  assert.equal(auxiliary.pay_text, "基本給170,000円");
+
+  const pharmacist = facts.find(fact => fact.url === hattoriUrl("pharmacist"));
+  assert.ok(pharmacist);
+  assert.equal(pharmacist.pay_text, "給与50万円");
+
+  const fulltime = facts.find(fact => fact.url === hattoriUrl("fulltime-group-home-staff"));
+  assert.ok(fulltime);
+  assert.equal(fulltime.title, "グループホーム世話人（常勤）");
+  assert.equal(fulltime.pay_text, "基本給175,725円");
+
+  const parttime = facts.find(fact => fact.url === hattoriUrl("parttime-group-home-staff"));
+  assert.ok(parttime);
+  assert.equal(parttime.employment_type, "非常勤");
+
+  const parttimeMt = facts.find(fact => fact.url === hattoriUrl("parttime-mt"));
+  assert.ok(parttimeMt);
+  assert.equal(parttimeMt.employment_type, "アルバイト");
+});
+
+test("skips a Hattori Hospital leaf that fails to fetch", async () => {
+  const baseFetch = j13aFetch(HATTORI_PAGES);
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === hattoriUrl("registered_nurse")) return new Response("not found", { status: 404 });
+    return baseFetch(input);
+  };
+  const facts = await extractShinseikaiHattoriHospitalJobs(j13aFixture("hattori-hub"), "J13-03", T0, partialFetch);
+  assert.equal(facts.length, 9);
+  assert.ok(!facts.some(fact => fact.url === hattoriUrl("registered_nurse")));
+});
+
+test("registers the J13-03 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J13-03"]);
+  assert.equal(SOURCE_ADAPTERS["J13-03"]!.url, HATTORI);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J13-03"]!.extract, extractShinseikaiHattoriHospitalJobs);
+});
+
+const SHINTOSHI = "https://www.shintoshi-hosp.com/recruit/";
+const SHINTOSHI_DOCTOR = `${SHINTOSHI}doctor/`;
+const SHINTOSHI_NURS = `${SHINTOSHI}nurs/`;
+const SHINTOSHI_OTHER = `${SHINTOSHI}other/`;
+
+const SHINTOSHI_PAGES: Record<string, string> = {
+  [SHINTOSHI_DOCTOR]: j13aFixture("shintoshi-doctor"),
+  [SHINTOSHI_NURS]: j13aFixture("shintoshi-nurs"),
+  [SHINTOSHI_OTHER]: j13aFixture("shintoshi-other"),
+};
+
+test("extracts exactly the seven Shintoshi Hospital postings from the three leaf pages", async () => {
+  const facts = await extractShintoshiHospitalJobs(SHINTOSHI, "J13-04", T0, j13aFetch(SHINTOSHI_PAGES));
+  assert.equal(facts.length, 7);
+  assert.equal(new Set(facts.map(fact => fact.external_ref)).size, 7);
+
+  const expectedTitles = [
+    "婦人科医師",
+    "内科医師（消化器・循環器・呼吸器）",
+    "健診医師",
+    "看護師（正・准）（正・パ）",
+    "放射線部 診療放射線技師 マンモグラフィ認定技師優遇",
+    "事務職 健診センター",
+    "事務職 医事課（パート）",
+  ].sort();
+  assert.deepEqual(facts.map(fact => fact.title).sort(), expectedTitles);
+  assert.ok(!facts.some(fact => fact.title === "泌尿器科医師"));
+
+  for (const fact of facts) {
+    assert.equal(fact.kind, "job");
+    assert.equal(fact.source_id, "J13-04");
+    assert.equal(fact.organizer_name, "新都市病院");
+    assert.equal(fact.venue_name, "新都市病院");
+    assert.equal(fact.venue_address, "静岡県磐田市中泉御殿703番地");
+    assert.equal(fact.starts_at, "2026-12-06");
+    assert.equal(fact.ends_at, null);
+    assert.equal(fact.all_day, true);
+    assert.equal(fact.apply_required, true);
+    assert.equal(fact.fetched_at, T0);
+    assert.equal(fact.url.indexOf(SHINTOSHI), 0);
+  }
+
+  const doctorFacts = facts.filter(fact => fact.url === SHINTOSHI_DOCTOR);
+  assert.equal(doctorFacts.length, 3);
+  assert.equal(new Set(doctorFacts.map(fact => fact.external_ref)).size, 3);
+
+  const nurse = facts.find(fact => fact.url === SHINTOSHI_NURS);
+  assert.ok(nurse);
+  assert.equal(nurse.employment_type, "正社員");
+  assert.equal(nurse.pay_text, "年俸385万円");
+
+  const radiology = facts.find(fact => fact.title.indexOf("放射線部") === 0);
+  assert.ok(radiology);
+  assert.equal(radiology.employment_type, null);
+  assert.equal(radiology.pay_text, "時給1,400円～");
+
+  const healthCheck = facts.find(fact => fact.title === "事務職 健診センター");
+  assert.ok(healthCheck);
+  assert.equal(healthCheck.employment_type, null);
+  assert.equal(healthCheck.pay_text, null);
+
+  const medicalClerk = facts.find(fact => fact.title.indexOf("事務職 医事課") === 0);
+  assert.ok(medicalClerk);
+  assert.equal(medicalClerk.employment_type, "パート");
+  assert.equal(medicalClerk.pay_text, "時給985円");
+});
+
+test("skips a Shintoshi Hospital leaf that fails to fetch", async () => {
+  const baseFetch = j13aFetch(SHINTOSHI_PAGES);
+  const partialFetch: FetchImpl = async (input) => {
+    if (input === SHINTOSHI_OTHER) return new Response("not found", { status: 404 });
+    return baseFetch(input);
+  };
+  const facts = await extractShintoshiHospitalJobs(SHINTOSHI, "J13-04", T0, partialFetch);
+  assert.equal(facts.length, 4);
+  assert.ok(!facts.some(fact => fact.url === SHINTOSHI_OTHER));
+});
+
+test("registers the J13-04 adapter", () => {
+  assert.ok(SOURCE_ADAPTERS["J13-04"]);
+  assert.equal(SOURCE_ADAPTERS["J13-04"]!.url, SHINTOSHI);
+  assert.equal(FACILITY_HOSPITAL_SOURCE_ADAPTERS["J13-04"]!.extract, extractShintoshiHospitalJobs);
 });
