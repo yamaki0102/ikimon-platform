@@ -39,8 +39,8 @@ test("unions candidates and confirmed, dedupes by id, orders newest first, and c
   const limited = await readPlaceChronicle(deps, "place-1", 2);
   assert.equal(limited.placeId, "place-1");
   assert.equal(limited.count, 3);
-  assert.deepEqual(limited.items.map((item) => item.recordId), ["r2", "r3"]);
-  assert.deepEqual(namesCalls, [["r2", "r3"]]);
+  assert.deepEqual(limited.items.map((item) => item.recordId), ["r2", "r3", "r1"]);
+  assert.deepEqual(namesCalls, [["r2", "r3", "r1"]]);
   assert.equal(limited.items[0]!.thumbnailUrl, "https://cdn.example/r2.jpg");
   assert.equal(limited.items[1]!.thumbnailUrl, null);
 
@@ -137,8 +137,50 @@ test("flags only the earliest record of the full set as first discovery", async 
   );
   const page = await readPlaceChronicle(deps, "place-1", 2);
   assert.equal(page.count, 3);
-  assert.deepEqual(page.items.map((item) => item.recordId), ["r3", "r2"]);
-  assert.ok(page.items.every((item) => !item.firstDiscovery));
+  assert.equal(page.items.length, 3);
+  assert.deepEqual(
+    page.items.map((item) => [item.recordId, item.firstDiscovery]),
+    [
+      ["r3", false],
+      ["r2", false],
+      ["r1", true],
+    ],
+  );
+});
+
+test("appends the first-discovery record at the end when the page cuts it", async () => {
+  const deps = makeDeps(
+    [
+      { id: "r1", observedAt: "2026-03-01T09:00:00+09:00" },
+      { id: "r2", observedAt: "2026-03-02T09:00:00+09:00" },
+      { id: "r3", observedAt: "2026-03-03T09:00:00+09:00" },
+      { id: "r4", observedAt: "2026-03-04T09:00:00+09:00" },
+    ],
+    [],
+    {
+      names: async () =>
+        new Map<string, Name>([
+          ["r1", { effectiveTaxonLabel: "アオサギ", displayName: "アオサギ", isAwaitingId: false }],
+        ]),
+      photoUrls: async () => new Map([["r1", "https://cdn.example/r1.jpg"]]),
+    },
+  );
+  const page = await readPlaceChronicle(deps, "place-1", 2);
+  assert.equal(page.count, 4);
+  assert.equal(page.items.length, 3);
+  assert.deepEqual(page.items.map((item) => item.recordId), ["r4", "r3", "r1"]);
+  const appended = page.items.at(-1)!;
+  assert.equal(appended.firstDiscovery, true);
+  assert.equal(appended.title, "アオサギ");
+  assert.equal(appended.href, "/ja/observations/r1");
+  assert.equal(appended.thumbnailUrl, "https://cdn.example/r1.jpg");
+  assert.equal(page.items[0]!.firstDiscovery, false);
+  assert.equal(page.items[1]!.firstDiscovery, false);
+
+  const covered = await readPlaceChronicle(deps, "place-1", 10);
+  assert.equal(covered.items.length, 4);
+  assert.deepEqual(covered.items.map((item) => item.recordId), ["r4", "r3", "r2", "r1"]);
+  assert.deepEqual(covered.items.map((item) => item.firstDiscovery), [false, false, false, true]);
 });
 
 test("breaks the earliest tie by smallest record id", async () => {
@@ -219,4 +261,55 @@ test("renames thumbnailUrl to thumbUrl and passes the remaining fields through",
 
 test("maps an empty chronicle to an empty view list", () => {
   assert.deepEqual(toChronicleViewItems([]), []);
+});
+
+test("collapses same-day unidentified records into one row at the latest member's position", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({ recordId: "org1", observedAt: "2026-03-02T11:00:00+09:00", dayKey: "2026-03-02", kind: "organism", title: "アオサギ" }),
+    makeChronicleItem({ recordId: "u3", observedAt: "2026-03-02T10:00:00+09:00", dayKey: "2026-03-02", kind: "unidentified", href: "/ja/observations/u3", thumbnailUrl: "https://cdn.example/u3.jpg" }),
+    makeChronicleItem({ recordId: "u2", observedAt: "2026-03-02T09:00:00+09:00", dayKey: "2026-03-02", kind: "unidentified", href: "/ja/observations/u2", thumbnailUrl: "https://cdn.example/u2.jpg" }),
+    makeChronicleItem({ recordId: "u1", observedAt: "2026-03-02T08:00:00+09:00", dayKey: "2026-03-02", kind: "unidentified", href: "/ja/observations/u1", thumbnailUrl: "https://cdn.example/u1.jpg" }),
+    makeChronicleItem({ recordId: "u4", observedAt: "2026-03-01T10:00:00+09:00", dayKey: "2026-03-01", kind: "unidentified", title: "未同定", href: "/ja/observations/u4", thumbnailUrl: "https://cdn.example/u4.jpg", firstDiscovery: true }),
+  ]);
+  assert.equal(view.length, 3);
+  assert.equal(view[0]!.kind, "organism");
+  assert.equal(view[0]!.title, "アオサギ");
+  assert.deepEqual(view[1], {
+    observedAt: "2026-03-02T10:00:00+09:00",
+    title: "未同定の記録（この日3件）",
+    href: "/ja/observations/u3",
+    thumbUrl: "https://cdn.example/u3.jpg",
+    kind: "unidentified",
+    tags: [],
+  });
+  assert.ok(!view.some((item) => item.href === "/ja/observations/u2" || item.href === "/ja/observations/u1"));
+  assert.equal(view[2]!.kind, "unidentified");
+  assert.equal(view[2]!.title, "未同定");
+  assert.equal(view[2]!.href, "/ja/observations/u4");
+  assert.deepEqual(view[2]!.tags, ["第一発見"]);
+});
+
+test("groups same-day unidentified records even when an organism sits between them", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({ recordId: "u1", observedAt: "2026-05-02T10:00:00+09:00", dayKey: "2026-05-02", kind: "unidentified", href: "/ja/observations/u1", thumbnailUrl: "https://cdn.example/u1.jpg" }),
+    makeChronicleItem({ recordId: "org", observedAt: "2026-05-02T09:00:00+09:00", dayKey: "2026-05-02", kind: "organism", title: "アオサギ" }),
+    makeChronicleItem({ recordId: "u2", observedAt: "2026-05-02T08:00:00+09:00", dayKey: "2026-05-02", kind: "unidentified", href: "/ja/observations/u2" }),
+  ]);
+  assert.equal(view.length, 2);
+  assert.equal(view[0]!.title, "未同定の記録（この日2件）");
+  assert.equal(view[0]!.href, "/ja/observations/u1");
+  assert.equal(view[0]!.thumbUrl, "https://cdn.example/u1.jpg");
+  assert.equal(view[1]!.kind, "organism");
+  assert.equal(view[1]!.title, "アオサギ");
+});
+
+test("never groups organism or kindless records sharing a day", () => {
+  const view = toChronicleViewItems([
+    makeChronicleItem({ recordId: "o1", observedAt: "2026-06-02T10:00:00+09:00", dayKey: "2026-06-02", kind: "organism", title: "アオサギ" }),
+    makeChronicleItem({ recordId: "o2", observedAt: "2026-06-02T09:00:00+09:00", dayKey: "2026-06-02", kind: "organism", title: "ヒヨドリ" }),
+    makeChronicleItem({ recordId: "r1", observedAt: "2026-06-02T08:00:00+09:00", dayKey: "2026-06-02", kind: "record", title: "6月2日の記録" }),
+    makeChronicleItem({ recordId: "r2", observedAt: "2026-06-02T07:00:00+09:00", dayKey: "2026-06-02", kind: "record", title: "6月2日の記録" }),
+  ]);
+  assert.deepEqual(view.map((item) => item.kind), ["organism", "organism", null, null]);
+  assert.deepEqual(view.map((item) => item.title), ["アオサギ", "ヒヨドリ", "6月2日の記録", "6月2日の記録"]);
 });
