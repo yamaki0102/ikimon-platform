@@ -3402,7 +3402,7 @@ export const worker = {
         return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
       }
 
-      const placeChroniclePageMatch = nativePathname.match(/^\/ja\/places\/([^/]+)\/chronicle$/);
+      const placeChroniclePageMatch = nativePathname.match(/^\/places\/([^/]+)\/chronicle$/);
       if (request.method === "GET" && placeChroniclePageMatch?.[1]) {
         return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
       }
