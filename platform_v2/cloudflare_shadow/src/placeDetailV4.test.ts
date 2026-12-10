@@ -353,3 +353,22 @@ test("v4 map labels sit below markers inside the viewBox; record cards without p
   assert.ok(vb && rect);
   assert.ok(Number(rect![1]) + Number(rect![2]) <= Number(vb![1]));
 });
+
+test("v4 chronicle: rows carry date, title, kind chip and tags; absent without data", () => {
+  const html = renderPlaceV4(baseInput({ chronicle: [
+    { observedAt: "2026-03-27T00:00:00+09:00", title: "未同定の記録（この日3件）", href: "/ja/observations/r1", thumbUrl: null, kind: "unidentified", tags: [] },
+    { observedAt: "2026-03-04T00:00:00+09:00", title: "ノゲシ属の記録", href: "/ja/observations/r2", thumbUrl: "https://example.jp/t.jpg", kind: "organism", tags: ["第一発見"] },
+    { observedAt: "2026-03-01T00:00:00+09:00", title: "記録", href: "/ja/observations/r3", thumbUrl: null, kind: null, tags: [] },
+  ] }));
+  assert.match(html, /data-pv4-section="chronicle"/);
+  assert.match(html, /pv4-cdate">3\/27</);
+  assert.match(html, /pv4-cdate">3\/4</);
+  assert.match(html, /未同定の記録（この日3件）/);
+  assert.match(html, /pv4-kind">未同定</);
+  assert.match(html, /pv4-kind">生き物</);
+  assert.match(html, /pv4-tag">第一発見</);
+  assert.equal((html.match(/pv4-crow"/g) ?? []).length, 3);
+  assert.equal((html.match(/pv4-kind">/g) ?? []).length, 2);
+  const bare = renderPlaceV4(baseInput());
+  assert.doesNotMatch(bare, /data-pv4-section="chronicle"/);
+});
