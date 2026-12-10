@@ -683,6 +683,16 @@ import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCoun
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import {
+  loadPlaceUsageRows,
+  loadPublicEligibleRecordIds,
+  loadRecordEstimateUses,
+  loadRecordGbifEditions,
+  readPlaceUsage,
+  readRecordUsage,
+  type PlaceUsageDeps,
+  type RecordUsageDeps,
+} from "./recordUsage";
+import {
   COMPATIBLE_ENVIRONMENT_RECORD_FIELD_LABELS,
   COMPATIBLE_ENVIRONMENT_RECORD_OPTIONS,
   mergeCompatibleUserEnvironmentRecordValues,
@@ -4695,6 +4705,18 @@ export const worker = {
       if (request.method === "GET" && placeFixedPointsMatch?.[1]) {
         const fixedPoints = await readPlaceFixedPoints(placeFixedPointDeps(env), decodeURIComponent(placeFixedPointsMatch[1]));
         return json({ ok: true, ...fixedPoints }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
+      }
+
+      const recordUsageMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/usage$/);
+      if (request.method === "GET" && recordUsageMatch?.[1]) {
+        const usage = await readRecordUsage(recordUsageDeps(env), decodeURIComponent(recordUsageMatch[1]));
+        return json({ ok: true, ...usage }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
+      }
+
+      const placeUsageMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/usage$/);
+      if (request.method === "GET" && placeUsageMatch?.[1]) {
+        const usage = await readPlaceUsage(placeUsageDeps(env), decodeURIComponent(placeUsageMatch[1]));
+        return json({ ok: true, ...usage }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
       }
 
       const facePrivacyMediaMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/face-privacy-media\/([^/]+)$/);
@@ -28707,6 +28729,25 @@ function placeChronicleDeps(env: Env): ChronicleDeps {
       const signboard = typeof signboardTitle === "string" ? signboardTitle.trim() || null : null;
       return { customTitle, signboardTitle: signboard };
     },
+  };
+}
+
+function recordUsageDeps(env: Env): RecordUsageDeps {
+  return {
+    eligible: (ids) => loadPublicEligibleRecordIds(env.OBS_DB, ids),
+    estimateUses: (id) => loadRecordEstimateUses(env.OBS_DB, id),
+    gbifEditions: (id) => loadRecordGbifEditions(env.OBS_DB, id),
+  };
+}
+
+function placeUsageDeps(env: Env): PlaceUsageDeps {
+  const chronicle = placeChronicleDeps(env);
+  return {
+    eligible: (ids) => loadPublicEligibleRecordIds(env.OBS_DB, ids),
+    rows: (id) => loadPlaceUsageRows(env.OBS_DB, id),
+    names: (items) => resolveTaxonNamesForObservations(env.OBS_DB as never, items),
+    photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    recordTitles: chronicle.recordTitles,
   };
 }
 
