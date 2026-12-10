@@ -30,6 +30,26 @@ export type ChronicleItem = {
   firstDiscovery: boolean;
 };
 
+export type ChronicleViewItem = {
+  observedAt: string;
+  title: string;
+  href: string;
+  thumbUrl: string | null;
+  kind: "organism" | "unidentified" | null;
+  tags: string[];
+};
+
+export function toChronicleViewItems(items: ChronicleItem[]): ChronicleViewItem[] {
+  return items.map((item) => ({
+    observedAt: item.observedAt,
+    title: item.title,
+    href: item.href,
+    thumbUrl: item.thumbnailUrl,
+    kind: item.kind === "record" ? null : item.kind,
+    tags: item.firstDiscovery ? ["第一発見"] : [],
+  }));
+}
+
 export const PLACE_CHRONICLE_DEFAULT_LIMIT = 100;
 
 const orderNewestFirst = (a: { id: string; observedAt: string }, b: { id: string; observedAt: string }): number =>

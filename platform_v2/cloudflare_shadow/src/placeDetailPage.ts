@@ -6,7 +6,7 @@ import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
 import type { SavedItem } from "./savedItems";
 import { buildPlaceInvasive } from "./placeInvasive";
 import { PLACE_E_STYLES, renderPlaceE, type PlaceEEvent, type PlaceEInput } from "./placeDetailE";
-import { PLACE_V4_STYLES, renderPlaceV4 } from "./placeDetailV4";
+import { PLACE_V4_STYLES, renderPlaceV4, type PlaceV4ChronicleItem } from "./placeDetailV4";
 import type { PlaceV4Data } from "./placeDetailV4Data";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { renderPlaceBoundarySection, type PlaceBoundaryGeometry, type PlaceBoundarySource } from "./placeBoundary";
@@ -171,6 +171,7 @@ export function renderGlobalPlaceDetailPage(input: {
     data: PlaceV4Data;
     events: PlaceEEvent[];
     proposalEntry?: { isManager: boolean; pendingCount: number; ownProposalCount: number } | null;
+    chronicle?: PlaceV4ChronicleItem[] | null;
   };
   ownerRecords?: { count: number; latestObservationId: string | null } | null;
   nocosilEventLink?: boolean;
@@ -377,6 +378,7 @@ export function renderGlobalPlaceDetailPage(input: {
       return { href: recordHrefOf(record), mediaUrl: record.mediaUrl && record.mediaKind !== "audio" ? record.mediaUrl : null, title: named || (day ? `${day}の記録` : "記録"), meta: named ? (record.identificationStatus === "confirmed" ? "確認済み" : "") : "名前はまだ決まっていません" };
     }),
     data: input.v4.data,
+    chronicle: input.v4.chronicle ?? null,
     recordHref,
     allRecordsHref,
     backHref: prefix + "/map?tab=places",
