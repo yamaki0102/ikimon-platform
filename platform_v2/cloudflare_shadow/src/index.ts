@@ -684,6 +684,7 @@ import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, a
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
+import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
 import {
@@ -2881,6 +2882,27 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
   return profile;
 }
 
+async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promise<Response> {
+  const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
+  if (loadedPlace instanceof Response) return loadedPlace;
+  const profile = loadedPlace;
+  if (profile.publication?.status === "suppressed") {
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
+  }
+  const chronicle = await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId).catch(() => null);
+  const items = chronicle ? toChronicleViewItems(chronicle.items) : [];
+  const nonce = createHtmlCspNonce();
+  const body = renderPlaceChroniclePage({
+    placeName: String(profile.name ?? ""),
+    placeHref: `/ja/places/${encodeURIComponent(canonicalPlaceId)}`,
+    items,
+  });
+  return html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+  });
+}
+
 async function getGlobalPlaceDetailPage(
   request: Request,
   url: URL,
@@ -2974,7 +2996,7 @@ async function getGlobalPlaceDetailPage(
     ...(shopPhotoPerkHtml ? { shopPhotoPerkHtml } : {}),
     ...(speciesReaderLayersHtml ? { speciesReaderLayersHtml } : {}),
     ...(placePageV3On(env, session) && !v4On ? { v3: true } : {}),
-    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle } : {}), ...(v4FixedPoint ? { fixedPoint: v4FixedPoint } : {}), ...(v4EstimateMap ? { estimateMap: v4EstimateMap } : {}) } } : {}),
+    ...(v4Data ? { v4: { data: v4Data, events: e2Events, ...(v4ProposalEntry ? { proposalEntry: v4ProposalEntry } : {}), ...(v4Chronicle && v4Chronicle.length > 0 ? { chronicle: v4Chronicle, chronicleAllHref: `/ja/places/${encodeURIComponent(canonicalPlaceId)}/chronicle` } : {}), ...(v4FixedPoint ? { fixedPoint: v4FixedPoint } : {}), ...(v4EstimateMap ? { estimateMap: v4EstimateMap } : {}) } } : {}),
     ...(regionArea ? { regionLink: { href: regionPath(lang, regionArea), label: lang === "ja" ? `${regionArea}の地域ページ` : `Region: ${regionArea}` } } : {}),
     ...(e2On ? { e2: true, e2Events, e2Discovery } : {}),
     ...(e2On && nocosilEventLinkOn(env, session) ? { nocosilEventLink: true } : {}),
@@ -3378,6 +3400,11 @@ export const worker = {
       const globalPlaceDetailMatch = nativePathname.match(/^\/places\/(plc_[A-Za-z0-9_-]{1,156})$/u);
       if ((request.method === "GET" || request.method === "HEAD") && globalPlaceDetailMatch?.[1]) {
         return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
+      }
+
+      const placeChroniclePageMatch = nativePathname.match(/^\/ja\/places\/([^/]+)\/chronicle$/);
+      if (request.method === "GET" && placeChroniclePageMatch?.[1]) {
+        return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
       }
 
       const placeMembershipReviewPageMatch = url.pathname.match(/^\/(ja|en)\/places\/([^/]+)\/candidates$/u);
