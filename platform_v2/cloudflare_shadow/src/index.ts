@@ -685,6 +685,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
+import { loadEstimateMapCells, readPlaceEstimateMap, type EstimateMapDeps } from "./placeEstimateMap";
 import {
   loadPlaceUsageRows,
   loadPublicEligibleRecordIds,
@@ -4708,6 +4709,13 @@ export const worker = {
       if (request.method === "GET" && placeFixedPointsMatch?.[1]) {
         const fixedPoints = await readPlaceFixedPoints(placeFixedPointDeps(env), decodeURIComponent(placeFixedPointsMatch[1]));
         return json({ ok: true, ...fixedPoints }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
+      }
+
+      const placeEstimateMapMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/estimate-map$/);
+      if (request.method === "GET" && placeEstimateMapMatch?.[1]) {
+        const estimateMap = await readPlaceEstimateMap(placeEstimateMapDeps(env), decodeURIComponent(placeEstimateMapMatch[1]));
+        if (estimateMap === null) return json({ ok: false }, 404);
+        return json({ ok: true, ...estimateMap }, 200, { "cache-control": "public, max-age=60, stale-while-revalidate=300" });
       }
 
       const recordUsageMatch = nativePathname.match(/^\/api\/v1\/records\/([^/]+)\/usage$/);
@@ -28710,6 +28718,13 @@ function placeFixedPointDeps(env: Env): FixedPointDeps {
   return {
     records: (id) => loadFixedPointRecords(env.OBS_DB as never, id),
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
+    nowMs: () => Date.now(),
+  };
+}
+
+function placeEstimateMapDeps(env: Env): EstimateMapDeps {
+  return {
+    cells: (id) => loadEstimateMapCells(env.OBS_DB, id),
     nowMs: () => Date.now(),
   };
 }
