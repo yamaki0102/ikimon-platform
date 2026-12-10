@@ -53,7 +53,7 @@ export function toEstimateMapView(map: PlaceEstimateMap): PlaceEstimateMapView {
     summary: {
       cellCount: map.summary.cellCount,
       vegetationFraction: map.summary.vegetationFraction ?? 0,
-      groundCellCount: map.summary.groundCellCount,
+      groundCellCount: map.summary.groundVegetationCellCount,
     },
   };
 }
@@ -62,7 +62,12 @@ export type PlaceEstimateMap = {
   placeId: string;
   grid: { originLat: number; originLng: number; latStep: number; lngStep: number };
   cells: PlaceEstimateMapCell[];
-  summary: { cellCount: number; vegetationFraction: number | null; groundCellCount: number };
+  summary: {
+    cellCount: number;
+    vegetationFraction: number | null;
+    groundCellCount: number;
+    groundVegetationCellCount: number;
+  };
 };
 
 const LAT_STEP = 0.00027;
@@ -112,6 +117,12 @@ export async function readPlaceEstimateMap(
       ? null
       : round3(vegValues.reduce((sum, value) => sum + value, 0) / vegValues.length);
   const groundCellCount = loaded.cells.filter((row) => row.groundRecordCount > 0).length;
+  const groundVegetationCellCount = loaded.cells.filter(
+    (row) =>
+      row.veg !== null &&
+      row.veg >= ESTIMATE_MAP_VEG_THRESHOLD &&
+      row.groundRecordCount > 0,
+  ).length;
   const centerLat = (loaded.bbox.south + loaded.bbox.north) / 2;
   const cosCenterLat = Math.cos((centerLat * Math.PI) / 180);
   const lngStep = LAT_STEP / cosCenterLat;
@@ -124,7 +135,12 @@ export async function readPlaceEstimateMap(
       lngStep,
     },
     cells,
-    summary: { cellCount: cells.length, vegetationFraction, groundCellCount },
+    summary: {
+      cellCount: cells.length,
+      vegetationFraction,
+      groundCellCount,
+      groundVegetationCellCount,
+    },
   };
 }
 

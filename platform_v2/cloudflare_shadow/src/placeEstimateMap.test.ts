@@ -206,7 +206,12 @@ test("readPlaceEstimateMap builds the grid and summary from stored cells", async
     { row: 1, col: 1, vegFraction: 0.8, confidence: 0.7, fadeAlpha: 0.5 },
     { row: 1, col: 2, vegFraction: 0.4, confidence: 0.9, fadeAlpha: 0.3 },
   ]);
-  assert.deepEqual(map.summary, { cellCount: 3, vegetationFraction: 0.6, groundCellCount: 2 });
+  assert.deepEqual(map.summary, {
+    cellCount: 3,
+    vegetationFraction: 0.6,
+    groundCellCount: 2,
+    groundVegetationCellCount: 1,
+  });
   assert.equal(map.cells.some((cell) => "recordId" in cell || "lat" in cell || "lng" in cell), false);
 });
 
@@ -221,7 +226,12 @@ test("readPlaceEstimateMap reports a null vegetation mean when every veg value i
     "plc_dry",
   );
   assert.ok(map);
-  assert.deepEqual(map.summary, { cellCount: 1, vegetationFraction: null, groundCellCount: 0 });
+  assert.deepEqual(map.summary, {
+    cellCount: 1,
+    vegetationFraction: null,
+    groundCellCount: 0,
+    groundVegetationCellCount: 0,
+  });
 });
 
 test("loadEstimateMapCells returns the bbox and cells for a published place", async () => {
@@ -286,6 +296,7 @@ test("toEstimateMapView converts fractions and alpha into the screen contract", 
         { row: 0, col: 0, veg: 0.3, confidence: 0.8, groundRecordCount: 1, groundLastRecordAt: new Date(NOW_MS).toISOString() },
         { row: 0, col: 1, veg: 0.29, confidence: null, groundRecordCount: 0, groundLastRecordAt: null },
         { row: 0, col: 2, veg: null, confidence: 0.4, groundRecordCount: 0, groundLastRecordAt: null },
+        { row: 0, col: 3, veg: 0.1, confidence: 0.4, groundRecordCount: 2, groundLastRecordAt: new Date(NOW_MS).toISOString() },
       ],
     }),
     "plc_view",
@@ -296,8 +307,11 @@ test("toEstimateMapView converts fractions and alpha into the screen contract", 
     { row: 0, col: 0, veg: true, confidence: 0.8, fade: 0 },
     { row: 0, col: 1, veg: false, confidence: 0, fade: 0.7 },
     { row: 0, col: 2, veg: false, confidence: 0.4, fade: 0.7 },
+    { row: 0, col: 3, veg: false, confidence: 0.4, fade: 0 },
   ]);
-  assert.equal(view.summary.cellCount, 3);
+  assert.equal(map.summary.groundCellCount, 2);
+  assert.equal(map.summary.groundVegetationCellCount, 1);
+  assert.equal(view.summary.cellCount, 4);
   assert.equal(view.summary.groundCellCount, 1);
   assert.equal(typeof view.summary.vegetationFraction, "number");
 });
