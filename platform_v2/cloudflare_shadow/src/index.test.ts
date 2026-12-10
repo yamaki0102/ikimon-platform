@@ -27138,7 +27138,7 @@ test("public derived image transform reads R2 through Images binding and preserv
     }), productionEnv);
     assert.equal(ownerResponse.status, 200);
     assert.equal(await ownerResponse.text(), "transformed-avif");
-    assert.equal(ownerResponse.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(ownerResponse.headers.get("cache-control"), "private, max-age=300");
     assert.equal(imageCalls.at(-2)?.options.width, 360);
     assert.deepEqual(imageCalls.at(-1), {
       kind: "output",
@@ -27161,7 +27161,7 @@ test("public derived image transform reads R2 through Images binding and preserv
       headers: { accept: "image/webp,image/jpeg", cookie: `ikimon_v2_session=${hiddenRawToken}` }
     }), productionEnv);
     assert.equal(hiddenOwnerResponse.status, 200, "owner access to an emergency-hidden record remains available");
-    assert.equal(hiddenOwnerResponse.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(hiddenOwnerResponse.headers.get("cache-control"), "private, max-age=300");
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -26586,7 +26586,7 @@ function localizedMaterializedPath(pathname: string, langSegment: string): strin
 
 const PUBLIC_DERIVED_MEDIA_CACHE_CONTROL = "public, max-age=3600";
 const DERIVED_TRANSFORM_PUBLIC_CACHE_CONTROL = "public, max-age=3600";
-const DERIVED_TRANSFORM_OWNER_CACHE_CONTROL = "private, max-age=86400";
+const DERIVED_TRANSFORM_OWNER_CACHE_CONTROL = "private, max-age=300";
 const DERIVED_TRANSFORM_R2_CACHE_PREFIX = "transform-cache";
 function derivedTransformQuality(width: number): number {
   return width <= 200 ? 60 : width <= 360 ? 70 : 78;
