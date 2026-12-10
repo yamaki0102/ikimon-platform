@@ -62,6 +62,7 @@ export type PublicSafetyGateInput = {
   context: PublicSafetyContextRow | null;
   speciesTier: PublicSafetySpeciesTier;
   hasPendingFacePrivacy: boolean;
+  hasUnavailableFacePrivacy?: boolean;
   publicCell?: string | null;
   collectionRisk?: boolean;
   overrideWithhold?: boolean;
@@ -235,6 +236,16 @@ export function evaluatePublicSafetyGate(input: PublicSafetyGateInput): PublicSa
     };
   }
 
+  if (input.hasUnavailableFacePrivacy) {
+    return {
+      action: "hold",
+      coarsen,
+      generalization,
+      reason: "face_privacy:unavailable",
+      mediaWithheld: false,
+    };
+  }
+
   return {
     action: "publish",
     coarsen,
@@ -258,7 +269,10 @@ async function loadCivicContext(db: PublicSafetyGateDb, observationId: string): 
   }
 }
 
-async function hasPendingFacePrivacyPhoto(db: PublicSafetyGateDb, observationId: string): Promise<boolean> {
+async function facePrivacyBlockForObservation(
+  db: PublicSafetyGateDb,
+  observationId: string
+): Promise<"pending" | "unavailable" | null> {
   try {
     const rows = await db.prepare(
       `SELECT public_derivative_metadata_json
@@ -268,22 +282,23 @@ async function hasPendingFacePrivacyPhoto(db: PublicSafetyGateDb, observationId:
          AND processing_state = 'uploaded'
          AND public_derivative_metadata_json IS NOT NULL`
     ).bind(observationId).all<{ public_derivative_metadata_json: string | null }>();
+    let unavailable = false;
     for (const row of rows.results) {
       if (!row.public_derivative_metadata_json) continue;
       try {
         const parsed: unknown = JSON.parse(row.public_derivative_metadata_json);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          if (facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "pending") {
-            return true;
-          }
+          const status = facePrivacyStatusFromMetadata(parsed as Record<string, unknown>);
+          if (status === "pending") return "pending";
+          if (status === "unavailable") unavailable = true;
         }
       } catch {
         // Ignore unparseable metadata JSON here; handled by asset verification.
       }
     }
-    return false;
+    return unavailable ? "unavailable" : null;
   } catch (error) {
-    if (isMissingSchemaError(error)) return false;
+    if (isMissingSchemaError(error)) return null;
     throw error;
   }
 }
@@ -518,9 +533,9 @@ export async function resolvePublicSafetyGateForObservation(
     sensitiveLookup?: PublicSafetySensitiveLookup | null;
   } = {}
 ): Promise<PublicSafetyGateDecision> {
-  const [context, hasPendingFace, nameKeys, placeIds] = await Promise.all([
+  const [context, facePrivacyBlock, nameKeys, placeIds] = await Promise.all([
     loadCivicContext(db, observationId),
-    hasPendingFacePrivacyPhoto(db, observationId),
+    facePrivacyBlockForObservation(db, observationId),
     collectObservationNameKeys(db, observationId, options.taxonLabel, options.additionalNames),
     loadObservationPlaceIds(db, observationId),
   ]);
@@ -531,7 +546,8 @@ export async function resolvePublicSafetyGateForObservation(
   return evaluatePublicSafetyGate({
     context,
     speciesTier: species.tier,
-    hasPendingFacePrivacy: hasPendingFace,
+    hasPendingFacePrivacy: facePrivacyBlock === "pending",
+    hasUnavailableFacePrivacy: facePrivacyBlock === "unavailable",
     publicCell: options.publicCell,
     collectionRisk: species.collectionRisk,
     overrideWithhold,

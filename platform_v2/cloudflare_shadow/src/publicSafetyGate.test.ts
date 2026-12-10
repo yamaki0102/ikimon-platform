@@ -267,6 +267,52 @@ test("face pending holds public row, then publishes once resolved", async () => 
   assert.equal(row.public_cell, "35.68,139.77");
 });
 
+test("face unavailable holds public row, then publishes once resolved", async () => {
+  const { sqlite, env } = createTestEnv();
+  const db = (env as unknown as { OBS_DB: PublicSafetyGateDb }).OBS_DB;
+  seedObservation(sqlite, { id: "obs-face-unavailable", taxonLabel: "スズメ", facePrivacy: "unavailable" });
+
+  await refreshPublicReadmodel("obs-face-unavailable", env);
+  assert.equal(
+    sqlite.prepare("SELECT * FROM readmodel_public_observations WHERE observation_id = ?").get("obs-face-unavailable"),
+    undefined
+  );
+
+  const held = await resolvePublicSafetyGateForObservation(db, "obs-face-unavailable");
+  assert.equal(held.action, "hold");
+  assert.equal(held.reason, "face_privacy:unavailable");
+
+  sqlite.prepare(
+    "UPDATE asset_ledger SET public_derivative_metadata_json = ? WHERE observation_id = ?"
+  ).run(JSON.stringify({ facePrivacy: "no_faces" }), "obs-face-unavailable");
+
+  await refreshPublicReadmodel("obs-face-unavailable", env);
+  const row = sqlite.prepare("SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?").get("obs-face-unavailable") as {
+    observation_id: string;
+  } | undefined;
+  assert.ok(row);
+});
+
+test("face unavailable holds with its own reason and pending wins when both are present", () => {
+  const held = evaluatePublicSafetyGate({
+    context: null,
+    speciesTier: "none",
+    hasPendingFacePrivacy: false,
+    hasUnavailableFacePrivacy: true,
+  });
+  assert.equal(held.action, "hold");
+  assert.equal(held.reason, "face_privacy:unavailable");
+
+  const pendingWins = evaluatePublicSafetyGate({
+    context: null,
+    speciesTier: "none",
+    hasPendingFacePrivacy: true,
+    hasUnavailableFacePrivacy: true,
+  });
+  assert.equal(pendingWins.action, "hold");
+  assert.equal(pendingWins.reason, "face_privacy:pending");
+});
+
 test("taxon set later from unknown to withheld species removes public row", async () => {
   const { sqlite, env } = createTestEnv();
   seedObservation(sqlite, { id: "obs-later", taxonLabel: null });
