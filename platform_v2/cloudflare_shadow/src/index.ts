@@ -29227,7 +29227,7 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
         continue;
       }
       const currentFacePrivacy = facePrivacyStatusFromMetadata(metadata);
-      if (currentFacePrivacy !== "pending") {
+      if (currentFacePrivacy !== "pending" && currentFacePrivacy !== "unavailable") {
         console.error(JSON.stringify({ message: "record_face_privacy_rejected", recordId, reason: "asset_not_pending", assetId: result.assetId, status: currentFacePrivacy }));
         skipped += 1;
         continue;
@@ -29545,7 +29545,8 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
     try {
       const parsed: unknown = JSON.parse(asset.public_derivative_metadata_json ?? "");
       return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed))
-        && facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "pending";
+        && (facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "pending"
+          || facePrivacyStatusFromMetadata(parsed as Record<string, unknown>) === "unavailable");
     } catch {
       return false;
     }
