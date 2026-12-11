@@ -1,7 +1,8 @@
 import { publicLangFromPath } from "./core/shared";
 import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { MONITORING_SITE_CSS } from "./monitoringSitePage";
-import { MONITORING_SITES, monitoringAccess, type MonitoringSite } from "./monitoringSites";
+import { monitoringFlagAllows, type MonitoringSite } from "./monitoringSites";
+import { listMonitoringSites } from "./monitoringSiteStore";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -69,9 +70,10 @@ export async function applyAudioDecision(db: WalkDb, userId: string, segmentId: 
   return true;
 }
 
-export const walkAccess = (env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, now?: Date): MonitoringSite | null => {
-  for (const s of MONITORING_SITES) { const ok = monitoringAccess(env, session, s.siteId, now); if (ok) return ok; }
-  return null;
+export const walkAccessFromStore = async (db: WalkDb | null | undefined, env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, now?: Date): Promise<MonitoringSite | null> => {
+  if (!monitoringFlagAllows(env, session, now)) return null;
+  const sites = await listMonitoringSites(db);
+  return sites[0] ?? null;
 };
 
 const CSS = `${MONITORING_SITE_CSS}
@@ -161,7 +163,7 @@ export async function handleWalkRoute(request: Request, pathname: string, deps: 
   const dm = DECISION_PATH.exec(pathname);
   if (!cm && !dm) return null;
   const session = await deps.readSession().catch(() => null);
-  const site = session && !session.banned && session.userId ? walkAccess(deps.env, session, deps.now) : null;
+  const site = session && !session.banned && session.userId ? await walkAccessFromStore(deps.obsDb, deps.env, session, deps.now) : null;
   if (!site || !session?.userId) return jsonRes(404, { error: "not_found" });
   if (dm?.[1]) {
     if (request.method !== "POST" || !deps.obsDb) return jsonRes(404, { error: "not_found" });

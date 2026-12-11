@@ -1,12 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { handleMonitoringRoute } from "./monitoringRoutes";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId, type MonitoringSiteDb } from "./monitoringSiteStore";
 import { chooseReference, pickCompare, remainingTypes, renderPointPage, loadPointPageData, resolveBaselineFromShots } from "./monitoringPointPage";
 import { SHOOT_CLIENT, buildMonitoringUpsert, renderShootPage } from "./monitoringShootPage";
 import { buildStampRows, seasonCycle, seasonOf, seasonOfIso, type MonitoringDb, type MonitoringShot } from "./monitoringStamps";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
+const MAEHARA_PLACE = "plc_edcb66566db21c35";
+const point = (point_id: string, label: string, lat: number | null = null, lng: number | null = null) => ({ point_id, label, lat, lng, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" });
+
+const storeRows = (sql: string, binds: unknown[]): unknown[] | null => {
+  const id = binds[0];
+  if (sql.includes("FROM place_monitoring_settings s")) {
+    if (id === PLACE) return [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }];
+    if (id === MAEHARA_PLACE) return [{ place_id: MAEHARA_PLACE, canonical_name: "前原", allow_baseline_from_first_shot: 1 }];
+    return [];
+  }
+  if (sql.includes("FROM place_monitoring_settings")) return [PLACE, MAEHARA_PLACE].filter((place) => binds.length === 0 || place === id).map((place_id) => ({ place_id }));
+  if (sql.includes("FROM place_areas")) return id === PLACE ? [{ area_id: "pla_r" }] : id === MAEHARA_PLACE ? [{ area_id: "pla_m" }] : [];
+  if (sql.includes("FROM monitoring_points")) {
+    if (id === "pla_r") return [point("p1", "連理の木", 34.81435, 137.7327), point("p2", "畑の縁")];
+    if (id === "pla_m") return [point("p1", "入口"), point("p2", "林の中央"), point("p3", "林縁"), point("p4", "奥")];
+    return [];
+  }
+  return null;
+};
+
+const storeDb: MonitoringSiteDb = {
+  prepare(sql: string) {
+    return { bind(...binds: unknown[]) { return { async all<T>() { return { results: (storeRows(sql, binds) ?? []) as T[] }; } }; } };
+  },
+};
+
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb, PLACE))!;
+const MAEHARA = (await loadMonitoringSiteByPlaceId(storeDb, MAEHARA_PLACE))!;
 const P1 = SITE.points[0]!;
 const P2 = SITE.points[1]!;
 const OWNER = "user_69bc926c2eca4";
@@ -96,7 +124,7 @@ test("撮影ページ: 3つの見せ方・濃さ・再送で同じ送信ID・\\'
 
 type Row = Record<string, unknown>;
 const fakeDb = (handlers: { match: RegExp; rows: Row[] }[], log: { sql: string; binds: unknown[] }[] = []) => ({
-  prepare: (sql: string) => ({ bind: (...binds: unknown[]) => ({ all: async () => { log.push({ sql, binds }); return { results: handlers.find((h) => h.match.test(sql))?.rows ?? [] }; } }) }),
+  prepare: (sql: string) => ({ bind: (...binds: unknown[]) => ({ all: async () => { log.push({ sql, binds }); return { results: storeRows(sql, binds) ?? handlers.find((h) => h.match.test(sql))?.rows ?? [] }; } }) }),
 }) as unknown as MonitoringDb;
 
 test("定点ページ: 本人の記録だけ読み、見本と前回/今回は別の写真", async () => {
@@ -142,9 +170,9 @@ test("ルート: 定点・撮影・スタンプ帳。許可外は404、座標な
 });
 
 test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /points /shoot が200、初回撮影が基準になる", async () => {
-  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林");
-  assert.ok(maehara, "前原の雑木林が登録されていること");
-  assert.match(maehara.siteId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  const maehara = MAEHARA;
+  assert.ok(maehara, "前原が登録されていること");
+  assert.match(maehara.siteId, /^plc_/);
   assert.deepEqual(maehara.points.map((p) => p.label), ["入口", "林の中央", "林縁", "奥"]);
   assert.equal(maehara.points.every((p) => p.lat === null && p.lng === null), true);
 
@@ -163,7 +191,7 @@ test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /
   const siteRes = await run(base, OWNER);
   assert.equal(siteRes?.status, 200);
   const siteHtml = await siteRes!.text();
-  for (const label of ["前原の雑木林", "入口", "林の中央", "林縁", "奥"]) assert.match(siteHtml, new RegExp(label));
+  for (const label of ["前原", "入口", "林の中央", "林縁", "奥"]) assert.match(siteHtml, new RegExp(label));
 
   for (const pt of maehara.points) {
     const ptRes = await run(`${base}/points/${pt.id}`, OWNER);
@@ -212,7 +240,7 @@ test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /
 });
 
 test("resolveBaselineFromShots: 初回位置・向き・見本写真を基準化し、向きの欠損は最古の有効値で補う。連理の木は変えない", () => {
-  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林")!;
+  const maehara = MAEHARA;
   const p1 = maehara.points[0]!;
   const shots: MonitoringShot[] = [
     { observationId: "m2", pointId: "p1", shotType: "overview", observedAt: "2026-11-28T01:00:00Z", overlap: "matched", lat: 34.8159, lng: 137.7349, headingDeg: 210 },
@@ -236,7 +264,7 @@ test("resolveBaselineFromShots: 初回位置・向き・見本写真を基準化
 });
 
 test("前原の雑木林: 17件以上の再訪があっても初回撮影の写真が見本として読み込まれ、ミニ地図に基準点が描かれる", async () => {
-  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林")!;
+  const maehara = MAEHARA;
   const rows = Array.from({ length: 20 }, (_, i) => {
     const n = 20 - i;
     const day = String(n).padStart(2, "0");

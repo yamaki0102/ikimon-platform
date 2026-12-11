@@ -2,12 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadSiteData, type MonitoringDb } from "./monitoringSiteData";
 import { renderMonitoringSitePage } from "./monitoringSitePage";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId, type MonitoringSiteDb } from "./monitoringSiteStore";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
+const MAEHARA_PLACE = "plc_edcb66566db21c35";
 const NOW = new Date("2026-11-30T00:00:00Z");
 const geometry = { type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] };
 const rec = (id: string, lng: number, lat: number, label = "x") => ({ observation_id: id, observed_at: `2026-0${id.length}-05T00:00:00Z`, taxon_label: label, exact_lat: lat, exact_lng: lng });
+const point = (point_id: string, label: string, lat: number | null, lng: number | null) => ({ point_id, label, lat, lng, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" });
+
+const storeDb: MonitoringSiteDb = {
+  prepare(sql: string) {
+    return {
+      bind(...binds: unknown[]) {
+        return {
+          async all<T>() {
+            const id = binds[0];
+            let results: unknown[] = [];
+            if (sql.includes("FROM place_monitoring_settings s")) {
+              if (id === PLACE) results = [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }];
+              else if (id === MAEHARA_PLACE) results = [{ place_id: MAEHARA_PLACE, canonical_name: "前原", allow_baseline_from_first_shot: 1 }];
+            } else if (sql.includes("FROM place_monitoring_settings")) {
+              results = [PLACE, MAEHARA_PLACE].filter((place) => binds.length === 0 || place === id).map((place_id) => ({ place_id }));
+            } else if (sql.includes("FROM place_areas")) {
+              results = id === PLACE ? [{ area_id: "pla_r" }] : id === MAEHARA_PLACE ? [{ area_id: "pla_m" }] : [];
+            } else if (sql.includes("FROM monitoring_points")) {
+              if (id === "pla_r") results = [point("p1", "連理の木", 34.81435, 137.7327), point("p2", "畑の縁", null, null)];
+              else if (id === "pla_m") results = [point("p1", "入口", null, null), point("p2", "林の中央", null, null), point("p3", "林縁", null, null), point("p4", "奥", null, null)];
+            }
+            return { results: results as T[] };
+          },
+        };
+      },
+    };
+  },
+};
+
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb, PLACE))!;
+const MAEHARA = (await loadMonitoringSiteByPlaceId(storeDb, MAEHARA_PLACE))!;
 
 function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disputes?: string[]; sensitive?: string[]; shots?: unknown[] }) {
   const sqls: string[] = [];
@@ -20,7 +52,7 @@ function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disp
             async all<T>() {
               let results: unknown[] = [];
               if (sql.includes("FROM place_boundaries")) results = [];
-              else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }];
+              else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: binds[0], entity_key: null, geometry_json: JSON.stringify(geometry) }];
               else if (sql.includes("plot_id")) results = opts.shots ?? [];
               else if (sql.includes("readmodel_public_observations")) results = opts.records;
               else if (sql.includes("FROM observation_identifications")) results = Object.entries(opts.votes ?? {}).filter(([id]) => binds.includes(id)).flatMap(([id, names]) => names.map((n, i) => ({ occurrence_id: id, actor_user_id: `u${i}`, proposed_name: n })));
@@ -109,8 +141,8 @@ test("no records: empty sections, no invented numbers, points without position a
 });
 
 test("前原の雑木林の初回公開撮影でサイト点の位置が有効になり、連理の木の未設定点は変わらない", async () => {
-  const maehara = MONITORING_SITES.find((s) => s.label === "前原の雑木林");
-  assert.ok(maehara);
+  const maehara = MAEHARA;
+  assert.ok(maehara.label);
   const shots = [
     { plot_id: "p1", observation_id: "m2", observed_at: "2026-11-29T00:00:00Z", overlap: null, lat: 34.816, lng: 137.735, derivative_key: "derived/m2.jpg" },
     { plot_id: "p1", observation_id: "m1", observed_at: "2026-11-25T00:00:00Z", overlap: null, lat: 34.815, lng: 137.734, derivative_key: "derived/m1.jpg" },

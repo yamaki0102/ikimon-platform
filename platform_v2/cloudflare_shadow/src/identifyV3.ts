@@ -1,7 +1,8 @@
 import type { Env } from "./core/env";
 import { isReadOnlyPrincipal } from "./journeyAuth";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
-import { MONITORING_FLAG, MONITORING_SITES } from "./monitoringSites";
+import { MONITORING_FLAG } from "./monitoringSites";
+import { listMonitoringSites } from "./monitoringSiteStore";
 import { boundaryBbox } from "./monitoringSiteData";
 import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
 import { loadPlaceBoundaries } from "./placeBoundary";
@@ -85,10 +86,12 @@ type SiteScope = { siteId: string; label: string; ids: string[] };
 
 async function loadSiteScopes(env: Env, userId: string): Promise<SiteScope[]> {
   if (!prototypeEnabledForViewer(env, MONITORING_FLAG, userId, null)) return [];
+  const sites = await listMonitoringSites(env.OBS_DB);
+  if (sites.length === 0) return [];
   let boundaries: Awaited<ReturnType<typeof loadPlaceBoundaries>>;
-  try { boundaries = await loadPlaceBoundaries(env.OBS_DB, MONITORING_SITES.map((s) => s.siteId)); } catch { return []; }
+  try { boundaries = await loadPlaceBoundaries(env.OBS_DB, sites.map((s) => s.siteId)); } catch { return []; }
   const out: SiteScope[] = [];
-  for (const site of MONITORING_SITES) {
+  for (const site of sites) {
     const geometry = boundaries.get(site.siteId);
     const box = geometry ? boundaryBbox(geometry) : null;
     if (!geometry || !box) continue;

@@ -23,7 +23,7 @@ const SQUARE = JSON.stringify({ type: "Polygon", coordinates: [[[137.73, 34.81],
 function makeDb() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE place_memory_entries (entry_id TEXT PRIMARY KEY, cell_id TEXT, updated_at TEXT)");
-  for (const name of ["0009_production_canonical_import", "0030_observation_data_rights", "0068_universal_place_atlas", "0093_place_categories"]) sqlite.exec(migration(name));
+  for (const name of ["0009_production_canonical_import", "0030_observation_data_rights", "0068_universal_place_atlas", "0093_place_categories", "0133_place_areas"]) sqlite.exec(migration(name));
   const db = {
     prepare(sql: string) {
       let values: unknown[] = [];
@@ -175,11 +175,14 @@ test("v4 children: sub places appear, work and farm rules hide, stored category 
 test("v4 fixed points: only for viewers rolled in to monitoring, and only points with coordinates", async () => {
   const { sqlite, db } = makeDb();
   addPlace(sqlite, RENRI, "連理の木の下で");
+  sqlite.prepare("INSERT INTO place_monitoring_settings (place_id, allow_baseline_from_first_shot, created_at, updated_at) VALUES (?, ?, ?, ?)").run(RENRI, 0, "2026-11-01", "2026-11-01");
+  sqlite.prepare("INSERT INTO place_areas (area_id, place_id, name, kind, seq, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)").run("pla_1", RENRI, "連理", "whole_place", 1, "2026-11-01", "2026-11-01");
+  sqlite.prepare("INSERT INTO monitoring_points (point_id, area_id, seq, label, lat, lng, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)").run("mpt_1", "pla_1", 1, "連理の木", 34.815, 137.735, "2026-11-01", "2026-11-01");
   const rollouts = { MONITORING_V1_ENABLED: { state: "allowlist", allowlist: ["user_69bc926c2eca4"], expiresOn: "2099-12-31", removeBy: "2099-12-31" } };
   const owner = await loadPlaceV4Data({ ...baseLoad, env: env(db, rollouts), session: { userId: "user_69bc926c2eca4" } });
   assert.equal(owner.fixedPoints.length, 1);
   assert.equal(owner.fixedPoints[0]!.seq, 1);
-  assert.equal(owner.siteHref, "/ja/sites/7cb246a5-388b-4acb-b701-2bfd698fac13");
+  assert.equal(owner.siteHref, "/ja/sites/plc_98aaae2aa4bd02fa");
   const other = await loadPlaceV4Data({ ...baseLoad, env: env(db, rollouts), session: { userId: "someone" } });
   assert.deepEqual([other.fixedPoints, other.siteHref], [[], null]);
 });

@@ -2,11 +2,32 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReportDraft, loadReportDraftPage, renderReportDraftPage } from "./monitoringReportDraft";
 import type { MonitoringDb } from "./monitoringSiteData";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId, type MonitoringSiteDb } from "./monitoringSiteStore";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
 const NOW = new Date("2026-11-30T00:00:00Z");
 const geometry = { type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] };
+const storeDb: MonitoringSiteDb = {
+  prepare(sql: string) {
+    return {
+      bind(...binds: unknown[]) {
+        return {
+          async all<T>() {
+            let results: unknown[] = [];
+            if (sql.includes("FROM place_monitoring_settings s")) results = binds[0] === PLACE ? [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }] : [];
+            else if (sql.includes("FROM place_areas")) results = [{ area_id: "pla_1" }];
+            else if (sql.includes("FROM monitoring_points")) results = [
+              { point_id: "p1", label: "連理の木", lat: 34.81435, lng: 137.7327, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+              { point_id: "p2", label: "畑の縁", lat: null, lng: null, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+            ];
+            return { results: results as T[] };
+          },
+        };
+      },
+    };
+  },
+};
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb, PLACE))!;
 
 function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; shots?: unknown[]; walks?: unknown[] }): MonitoringDb {
   return {

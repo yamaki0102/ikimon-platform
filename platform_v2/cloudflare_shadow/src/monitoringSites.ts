@@ -49,9 +49,13 @@ export const monitoringSite = (siteId: string): MonitoringSite | null => MONITOR
 export const pointHasPosition = (p: MonitoringPoint): boolean => p.lat !== null && p.lng !== null && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 export const siteCanShootPoint = (site: MonitoringSite, p: MonitoringPoint): boolean => pointHasPosition(p) || Boolean(site.allowBaselineFromFirstShot);
 
+export function monitoringFlagAllows(env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, now: Date = new Date()): boolean {
+  const v = viewerFromSession(session);
+  return prototypeEnabledForViewer(env, MONITORING_FLAG, v.principalId, v.role, now);
+}
+
 export function monitoringAccess(env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, siteId: string, now: Date = new Date()): MonitoringSite | null {
   const site = monitoringSite(siteId);
   if (!site) return null;
-  const v = viewerFromSession(session);
-  return prototypeEnabledForViewer(env, MONITORING_FLAG, v.principalId, v.role, now) ? site : null;
+  return monitoringFlagAllows(env, session, now) ? site : null;
 }

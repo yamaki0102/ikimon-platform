@@ -2,11 +2,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { applyAudioDecision, buildWalkCandidates, handleWalkRoute, loadWalkCandidates, renderCandidatesPage, WALK_AUDIO_SQL, WALK_PHOTO_SQL } from "./monitoringCandidatesPage";
 import { handleMonitoringRoute } from "./monitoringRoutes";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId, type MonitoringSiteDb } from "./monitoringSiteStore";
 import { WALK_CLIENT_LIB, WALK_CLIENT_SCRIPT, renderWalkPage } from "./monitoringWalkPage";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
 const OWNER = "user_69bc926c2eca4";
+
+const storeRows = (sql: string, binds: unknown[]): unknown[] | null => {
+  if (sql.includes("FROM place_monitoring_settings s")) return binds[0] === PLACE ? [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }] : [];
+  if (sql.includes("FROM place_monitoring_settings")) return binds.length === 0 || binds[0] === PLACE ? [{ place_id: PLACE }] : [];
+  if (sql.includes("FROM place_areas")) return [{ area_id: "pla_1" }];
+  if (sql.includes("FROM monitoring_points")) return [
+    { point_id: "p1", label: "連理の木", lat: 34.81435, lng: 137.7327, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+    { point_id: "p2", label: "畑の縁", lat: null, lng: null, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+  ];
+  return null;
+};
+
+const storeDb: MonitoringSiteDb = {
+  prepare(sql: string) {
+    return { bind(...binds: unknown[]) { return { async all<T>() { return { results: (storeRows(sql, binds) ?? []) as T[] }; } }; } };
+  },
+};
+
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb, PLACE))!;
 const rollout = (allow: string[]) => ({ ZUKAN_FEATURE_ROLLOUTS: JSON.stringify({ MONITORING_V1_ENABLED: { state: "allowlist", allowlist: allow, expiresOn: "2026-12-31", removeBy: "2027-01-07" } }) });
 const NOW = new Date("2026-11-30T00:00:00Z");
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -72,7 +91,7 @@ test("walk page: switches, underwater intervals, 404 for non-allowlisted", async
   assert.match(html, /data-zw-go="1"/);
   assert.doesNotMatch(html, /ZUKANの|ズカン/);
   const path = `/sites/${SITE.siteId}/walk`;
-  const run = (userId: string | null, allow: string[]) => handleMonitoringRoute(new Request(`https://example.invalid${path}`), path, { env: rollout(allow), readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: NOW });
+  const run = (userId: string | null, allow: string[]) => handleMonitoringRoute(new Request(`https://example.invalid${path}`), path, { env: rollout(allow), readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: NOW, obsDb: storeDb as never });
   assert.equal((await run(OWNER, [OWNER]))?.status, 200);
   assert.equal((await run("user_other", [OWNER]))?.status, 404);
   assert.equal((await run(null, [OWNER]))?.status, 404);
@@ -101,8 +120,9 @@ type Call = { sql: string; binds: unknown[] };
 const fakeDb = (rows: { audio?: unknown[]; photo?: unknown[] }, calls: Call[]) => ({
   prepare: (sql: string) => ({
     bind: (...binds: unknown[]) => {
-      calls.push({ sql, binds });
-      return { all: async () => ({ results: (sql === WALK_AUDIO_SQL ? rows.audio : sql === WALK_PHOTO_SQL ? rows.photo : []) ?? [] }), run: async () => ({}) };
+      const store = storeRows(sql, binds);
+      if (store === null) calls.push({ sql, binds });
+      return { all: async () => ({ results: (store ?? (sql === WALK_AUDIO_SQL ? rows.audio : sql === WALK_PHOTO_SQL ? rows.photo : [])) ?? [] }), run: async () => ({}) };
     },
   }),
 });

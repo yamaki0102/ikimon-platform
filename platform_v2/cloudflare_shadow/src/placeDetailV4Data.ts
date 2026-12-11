@@ -3,7 +3,8 @@ import { PLACE_ATLAS_DEFAULT_MIN_PUBLIC_RECORDS } from "../../src/services/place
 import { HIDDEN_CATEGORY, classifyPlace, isPlaceCategoryId, placeCategoryDef, type PlaceCategoryId } from "./placeCategories";
 import { parsePlaceBoundaryGeometry, placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
 import { listD1PublicPlaceChildren } from "./placeRegistryD1";
-import { monitoringAccess, monitoringSiteIdForPlace, pointHasPosition } from "./monitoringSites";
+import { monitoringFlagAllows, pointHasPosition } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId } from "./monitoringSiteStore";
 import type { ViewerIdentity } from "./prototype-flags";
 import { loadNewCandidates } from "./zukanMapPlaceSummary";
 
@@ -319,8 +320,9 @@ export async function loadPlaceV4Data(input: {
   const externalMap = input.exposeLocation
     ? externalMapLinks(center ? { lat: center.lat, lng: center.lng } : { name: input.name, address: input.locality })
     : null;
-  const siteId = monitoringSiteIdForPlace(input.placeId);
-  const site = siteId && input.exposeLocation ? monitoringAccess(input.env, input.session, siteId) : null;
+  const site = input.exposeLocation && monitoringFlagAllows(input.env, input.session)
+    ? await loadMonitoringSiteByPlaceId(db, input.placeId)
+    : null;
   const fixedPoints = site
     ? site.points.filter(pointHasPosition).map((p) => ({ seq: p.seq, label: p.label, lat: p.lat as number, lng: p.lng as number }))
     : [];
