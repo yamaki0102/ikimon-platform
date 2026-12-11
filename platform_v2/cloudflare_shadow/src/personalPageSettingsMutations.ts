@@ -45,15 +45,32 @@ export function applyDisplayName(
 ): PersonalPageData {
   const next = clone(d);
   const prev = next.displayName;
+  const prevDn = prev && typeof prev === "object" ? prev : undefined;
   const dn: NonNullable<PersonalPageData["displayName"]> =
-    prev && typeof prev === "object"
-      ? { kind: prev.kind, ...(prev.fieldName ? { fieldName: prev.fieldName } : {}), ...(prev.fieldReading ? { fieldReading: prev.fieldReading } : {}), ...(prev.handleName ? { handleName: prev.handleName } : {}), ...(prev.handleReading ? { handleReading: prev.handleReading } : {}) }
+    prevDn
+      ? { kind: prevDn.kind, ...(prevDn.fieldName ? { fieldName: prevDn.fieldName } : {}), ...(prevDn.fieldReading ? { fieldReading: prevDn.fieldReading } : {}), ...(prevDn.handleName ? { handleName: prevDn.handleName } : {}), ...(prevDn.handleReading ? { handleReading: prevDn.handleReading } : {}) }
       : { kind: "real" as const };
   dn.kind = input.kind;
   if (input.handleName !== undefined) dn.handleName = input.handleName || undefined;
   if (input.handleReading !== undefined) dn.handleReading = input.handleReading || undefined;
   if (input.fieldName !== undefined) dn.fieldName = input.fieldName || undefined;
   if (input.fieldReading !== undefined) dn.fieldReading = input.fieldReading || undefined;
+  const restoreName = (nameKey: "handleName" | "fieldName", readingKey: "handleReading" | "fieldReading"): void => {
+    if (dn[nameKey]) return;
+    if (prevDn?.[nameKey]) {
+      dn[nameKey] = prevDn[nameKey];
+      dn[readingKey] = prevDn[readingKey];
+      return;
+    }
+    const prevKind = prevDn?.kind;
+    const prevKindUsable =
+      prevKind === "real" ||
+      (prevKind === "handle" && Boolean(prevDn?.handleName)) ||
+      (prevKind === "field" && Boolean(prevDn?.fieldName));
+    dn.kind = prevKindUsable ? prevKind! : "real";
+  };
+  if (dn.kind === "handle") restoreName("handleName", "handleReading");
+  else if (dn.kind === "field") restoreName("fieldName", "fieldReading");
   next.displayName = dn;
   return next;
 }

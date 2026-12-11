@@ -143,3 +143,12 @@ test("rename back to an own redirect slug explains the reclaim path", async () =
   assert.equal(res?.status, 200);
   assert.match(res?.html ?? "", /転送に使われています/);
 });
+
+test("name post with kind handle and an empty handle field keeps the saved handle", async () => {
+  const saved = { ...yamaki, displayName: { kind: "handle" as const, handleName: "まっきー", handleReading: "まっきー" } };
+  const deps = { readSession: async () => ({ userId: "user_1" }), store: fakeStore(saved) };
+  const res = await handlePersonalSettingsRequest("/people/yamaki/settings/name", req("/people/yamaki/settings/name", "POST", { kind: "handle", handleName: "", handleReading: "" }), deps);
+  assert.equal(res?.status, 303);
+  assert.equal(deps.store.doc().displayName?.kind, "handle");
+  assert.equal(deps.store.doc().displayName?.handleName, "まっきー");
+});

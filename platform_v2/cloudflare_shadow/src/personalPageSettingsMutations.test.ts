@@ -48,3 +48,26 @@ test("applyDisplayName on a string-form displayName produces a clean name object
   const out = applyDisplayName(withString, { kind: "field", fieldName: "フィールド" });
   assert.deepEqual(out.displayName, { kind: "field", fieldName: "フィールド" });
 });
+
+const withHandle: PersonalPageData = {
+  ...yamaki,
+  displayName: { kind: "handle", handleName: "まっきー", handleReading: "まっきー" },
+};
+
+test("display name: an empty handle input keeps the saved handle and kind", () => {
+  const out = applyDisplayName(withHandle, { kind: "handle", handleName: "", handleReading: "" });
+  assert.equal(out.displayName?.kind, "handle");
+  assert.equal(out.displayName?.handleName, "まっきー");
+  assert.equal(out.displayName?.handleReading, "まっきー");
+});
+
+test("display name: an explicit switch to real still works", () => {
+  const out = applyDisplayName(withHandle, { kind: "real" });
+  assert.equal(out.displayName?.kind, "real");
+});
+
+test("display name: an empty handle input without a saved handle never lands on kind handle without a handleName", () => {
+  const out = applyDisplayName(yamaki, { kind: "handle", handleName: "", handleReading: "" });
+  assert.ok(!(out.displayName?.kind === "handle" && !out.displayName?.handleName));
+  assert.equal(out.displayName?.kind, "real");
+});
