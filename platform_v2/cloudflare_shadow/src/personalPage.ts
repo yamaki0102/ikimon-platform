@@ -1,4 +1,4 @@
-import type { PersonalPageData } from "./personalPageData";
+import { personalDisplayName, type PersonalPageData } from "./personalPageData";
 
 const e = (v: string): string => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -88,16 +88,20 @@ function affiliationRow(a: PersonalPageData["affiliations"][number]): string {
 }
 
 export function renderPersonalPage(d: PersonalPageData): string {
-  const title = `${d.name} | ZUKAN`;
+  const shown = personalDisplayName(d);
+  const title = `${shown.name} | ZUKAN`;
+  const hs = new Set(d.hiddenSections ?? []);
+  const mailShown = d.mailHref && !hs.has("mail");
   const contacts = [
-    d.mailHref ? `<a class="pp-btn-primary" href="${e(d.mailHref)}">${ICON.mail}メールを送る</a>` : "",
-    d.phoneHref ? `<a class="pp-btn-line" href="${e(d.phoneHref)}">${ICON.phone}電話する</a>` : "",
+    mailShown ? `<a class="pp-btn-primary" href="${e(d.mailHref!)}">${ICON.mail}メールを送る</a>` : "",
+    d.phoneHref && !hs.has("phone") ? `<a class="pp-btn-line" href="${e(d.phoneHref)}">${ICON.phone}電話する</a>` : "",
   ].join("");
-  const affiliations = d.affiliations.length
-    ? `<div><h2 class="pp-h">所属と役割</h2><div class="pp-card">${d.affiliations.map(affiliationRow).join("")}</div></div>`
+  const affiliations = !hs.has("affiliations") && d.affiliations.some((a) => !a.hidden)
+    ? `<div><h2 class="pp-h">所属と役割</h2><div class="pp-card">${d.affiliations.filter((a) => !a.hidden).map(affiliationRow).join("")}</div></div>`
     : "";
-  const profile = d.profile.length
-    ? `<div><h2 class="pp-h">プロフィール</h2><div class="pp-card">${d.profile
+  const profileItems = hs.has("profile") ? [] : d.profile.filter((p) => !p.hidden);
+  const profile = profileItems.length
+    ? `<div><h2 class="pp-h">プロフィール</h2><div class="pp-card">${profileItems
         .map((p) => {
           if (p.stack) {
             const lines = p.lineParts ? p.lineParts.map((parts) => `<span class="pp-line">${nb(parts)}</span>`).join("") : (p.lines ?? []).map((l) => `<span class="pp-line">${e(l)}</span>`).join("");
@@ -107,15 +111,18 @@ export function renderPersonalPage(d: PersonalPageData): string {
         })
         .join("")}</div></div>`
     : "";
-  const family = d.family.length
+  const familyItems = hs.has("family") ? [] : d.family.filter((f) => !f.hidden);
+  const family = familyItems.length
     ? `<h2 class="pp-h">家族</h2>` +
-      d.family
+      familyItems
         .map(
           (f) => `<div class="pp-card pad">${f.photos.length ? `<div class="pp-petphotos">${f.photos.map((p) => `<img src="${e(p)}" alt="${e(f.name)}の写真">`).join("")}</div>` : ""}<div class="pp-petname">${e(f.name)}</div><div class="pp-petsub">${e(f.kind)}</div></div>`,
         )
         .join("")
     : "";
   const shelves = d.shelves
+    .filter((s) => !s.hidden)
+    .map((s) => ({ ...s, items: s.items.filter((it) => !it.hidden) }))
     .filter((s) => s.items.length > 0)
     .map((s) => {
       const items = s.items
@@ -128,16 +135,16 @@ export function renderPersonalPage(d: PersonalPageData): string {
       return `<h2 class="pp-h">${e(s.name)}</h2><div class="pp-shelf">${items}</div>${ad}`;
     })
     .join("");
-  const seeking = d.seeking
+  const seeking = d.seeking && !hs.has("seeking")
     ? `<div><h2 class="pp-h">探していること</h2><div class="pp-panel"><div class="ph">${e(d.seeking.title)}</div><p class="pb">${text(d.seeking.body, d.seeking.bodyParts)}</p></div></div>`
     : "";
-  const talk = d.talk
-    ? `<div><h2 class="pp-h">お話したい</h2><div class="pp-panel"><div class="ph">${e(d.talk.title)}</div><p class="pb">${text(d.talk.body, d.talk.bodyParts)}</p><div class="pp-kv" style="margin-top:6px"><div class="k">${e(d.talk.peopleLabel)}</div><div class="v">${text(d.talk.people, d.talk.peopleParts)}</div></div>${d.mailHref ? `<a class="pp-btn-primary" style="margin-top:16px" href="${e(d.mailHref)}">${ICON.mail}メールを送る</a>` : ""}</div></div>`
+  const talk = d.talk && !hs.has("talk")
+    ? `<div><h2 class="pp-h">お話したい</h2><div class="pp-panel"><div class="ph">${e(d.talk.title)}</div><p class="pb">${text(d.talk.body, d.talk.bodyParts)}</p><div class="pp-kv" style="margin-top:6px"><div class="k">${e(d.talk.peopleLabel)}</div><div class="v">${text(d.talk.people, d.talk.peopleParts)}</div></div>${mailShown ? `<a class="pp-btn-primary" style="margin-top:16px" href="${e(d.mailHref!)}">${ICON.mail}メールを送る</a>` : ""}</div></div>`
     : "";
-  const words = d.words
+  const words = d.words && !hs.has("words")
     ? `<h2 class="pp-h">考えていること</h2><div class="pp-panel"><p class="pb" style="margin-top:0">${text(d.words.quote, d.words.quoteParts)}</p><p class="pp-note" style="margin-top:10px">${e(d.words.sourceLabel)}</p><a class="pp-words-link" href="${e(d.words.href)}">${e(d.words.linkLabel)} ›</a></div>`
     : "";
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)}</title><meta name="description" content="${e(d.catchphrase)}"><style>${PAGE_STYLES}</style></head><body><div class="pp-page"><div class="pp-topbar"><a class="pp-iconbtn" href="/" aria-label="ZUKANのトップへ">${ICON.back}</a><span class="sp"></span><button class="pp-iconbtn" type="button" data-pp-share aria-label="このページを共有する">${ICON.share}</button></div><div class="pp-hero"><div class="pp-face"><img src="${e(d.faceUrl)}" alt="${e(d.name)}さんの写真"></div><h1 class="pp-name">${e(d.name)}</h1>${d.reading ? `<div class="pp-read">${e(d.reading)}</div>` : ""}<p class="pp-catch">${text(d.catchphrase, d.catchParts)}</p>${contacts ? `<div class="pp-btnrow">${contacts}</div>` : ""}</div><div class="pp-duo">${affiliations}${profile}</div>${family}${shelves}<div class="pp-duo">${seeking}${talk}</div>${words}<p class="pp-foot"><span>このページは、ノコシルの個人アカウントから公開しています。</span><span>出ている情報は、本人が選んだものだけです。</span></p></div><script>document.querySelector("[data-pp-share]").addEventListener("click",function(){var u=location.href;if(navigator.share){navigator.share({url:u}).catch(function(){})}else if(navigator.clipboard){navigator.clipboard.writeText(u)}})</script></body></html>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)}</title><meta name="description" content="${e(d.catchphrase)}"><style>${PAGE_STYLES}</style></head><body><div class="pp-page"><div class="pp-topbar"><a class="pp-iconbtn" href="/" aria-label="ZUKANのトップへ">${ICON.back}</a><span class="sp"></span><button class="pp-iconbtn" type="button" data-pp-share aria-label="このページを共有する">${ICON.share}</button></div><div class="pp-hero"><div class="pp-face"><img src="${e(d.faceUrl)}" alt="${e(shown.name)}さんの写真"></div><h1 class="pp-name">${e(shown.name)}</h1>${shown.reading ? `<div class="pp-read">${e(shown.reading)}</div>` : ""}<p class="pp-catch">${text(d.catchphrase, d.catchParts)}</p>${contacts ? `<div class="pp-btnrow">${contacts}</div>` : ""}</div><div class="pp-duo">${affiliations}${profile}</div>${family}${shelves}<div class="pp-duo">${seeking}${talk}</div>${words}<p class="pp-foot"><span>このページは、ノコシルの個人アカウントから公開しています。</span><span>出ている情報は、本人が選んだものだけです。</span></p></div><script>document.querySelector("[data-pp-share]").addEventListener("click",function(){var u=location.href;if(navigator.share){navigator.share({url:u}).catch(function(){})}else if(navigator.clipboard){navigator.clipboard.writeText(u)}})</script></body></html>`;
 }
 
 const QR_STYLES = `
@@ -166,7 +173,8 @@ body{font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",-app
 @media print{.pp-topbar,.pp-btnrow{display:none}}`;
 
 export function renderPersonalQrPage(d: PersonalPageData): string {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>QRコード | ${e(d.name)} | ZUKAN</title><style>${QR_STYLES}</style></head><body><div class="pp-topbar"><a class="pp-iconbtn" href="/people/${e(d.slug)}" aria-label="${e(d.name)}さんのページへもどる">${ICON.back}</a></div><div class="pp-wrap"><h1 class="pp-h1">QRコード</h1><p class="pp-lead">相手のスマホで読み取ってもらうと、あなたの個人ページが開きます。</p><div class="pp-who"><img src="${e(d.faceUrl)}" alt="${e(d.name)}さんの写真"><div><div class="wn">${e(d.name)}</div>${d.reading ? `<div class="wr">${e(d.reading)}</div>` : ""}</div></div><div class="pp-qrpanel"><img src="${e(d.qrImageUrl)}" alt="個人ページへのQRコード"><div class="pp-qraddr">${e(d.addressLabel)}</div><p class="pp-qrcap">読み取ると、このアドレスのページが開きます</p></div><div class="pp-btnrow"><a class="pp-btn-primary" href="${e(d.qrImageUrl)}" download>${ICON.download}画像で保存</a><button class="pp-btn-line" type="button" data-pp-print>${ICON.print}印刷する</button></div><p class="pp-note"><span>名刺やチラシに印刷できます。印刷したQRコードは、あとから差し替えできません。</span><span>公開をやめると、読み取ってもページは出なくなります。</span></p></div><script>document.querySelector("[data-pp-print]").addEventListener("click",function(){window.print()})</script></body></html>`;
+  const shown = personalDisplayName(d);
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>QRコード | ${e(shown.name)} | ZUKAN</title><style>${QR_STYLES}</style></head><body><div class="pp-topbar"><a class="pp-iconbtn" href="/people/${e(d.slug)}" aria-label="${e(shown.name)}さんのページへもどる">${ICON.back}</a></div><div class="pp-wrap"><h1 class="pp-h1">QRコード</h1><p class="pp-lead">相手のスマホで読み取ってもらうと、あなたの個人ページが開きます。</p><div class="pp-who"><img src="${e(d.faceUrl)}" alt="${e(shown.name)}さんの写真"><div><div class="wn">${e(shown.name)}</div>${shown.reading ? `<div class="wr">${e(shown.reading)}</div>` : ""}</div></div><div class="pp-qrpanel"><img src="${e(d.qrImageUrl)}" alt="個人ページへのQRコード"><div class="pp-qraddr">${e(d.addressLabel)}</div><p class="pp-qrcap">読み取ると、このアドレスのページが開きます</p></div><div class="pp-btnrow"><a class="pp-btn-primary" href="${e(d.qrImageUrl)}" download>${ICON.download}画像で保存</a><button class="pp-btn-line" type="button" data-pp-print>${ICON.print}印刷する</button></div><p class="pp-note"><span>名刺やチラシに印刷できます。印刷したQRコードは、あとから差し替えできません。</span><span>公開をやめると、読み取ってもページは出なくなります。</span></p></div><script>document.querySelector("[data-pp-print]").addEventListener("click",function(){window.print()})</script></body></html>`;
 }
 
 export function renderPersonalNotPublicPage(): string {
