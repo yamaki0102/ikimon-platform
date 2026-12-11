@@ -4,24 +4,45 @@ import { MONITORING_GUIDE_CLIENT_JS } from "../../src/monitoringGuideClient";
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { handleMonitoringMapApi, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
 import type { MonitoringDb } from "./monitoringSiteData";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId } from "./monitoringSiteStore";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
 const OWNER = "user_69bc926c2eca4";
 const NOW = new Date("2026-11-30T00:00:00Z");
 const geometry = { type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] };
 const rollout = (state: string, allow: string[]) => JSON.stringify({ MONITORING_V1_ENABLED: { state, allowlist: allow, expiresOn: "2026-12-31", removeBy: "2027-01-07" } });
 const rec = (lng: number, lat: number, label: string | null) => ({ taxon_label: label, exact_lat: lat, exact_lng: lng });
 
+const storeRows = (sql: string, binds: unknown[]): unknown[] | null => {
+  if (sql.includes("FROM place_monitoring_settings s")) return binds[0] === PLACE ? [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }] : [];
+  if (sql.includes("FROM place_monitoring_settings")) return binds.length === 0 || binds[0] === PLACE ? [{ place_id: PLACE }] : [];
+  if (sql.includes("FROM place_areas")) return [{ area_id: "pla_1" }];
+  if (sql.includes("FROM monitoring_points")) return [
+    { point_id: "p1", label: "連理の木", lat: 34.81435, lng: 137.7327, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+    { point_id: "p2", label: "畑の縁", lat: null, lng: null, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+  ];
+  return null;
+};
+
+const storeDb = (): MonitoringDb => ({
+  prepare(sql: string) {
+    return { bind(...binds: unknown[]) { return { async all<T>() { return { results: (storeRows(sql, binds) ?? []) as T[] }; } }; } };
+  },
+}) as unknown as MonitoringDb;
+
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb(), PLACE))!;
+
 function fake(records: unknown[], sensitive: string[] = [], withBoundary = true): MonitoringDb {
   return {
     prepare(sql: string) {
       return {
-        bind() {
+        bind(...binds: unknown[]) {
           return {
             async all<T>() {
               let results: unknown[] = [];
-              if (sql.includes("production_import_area_polygon_readmodel")) results = withBoundary ? [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }] : [];
+              const store = storeRows(sql, binds);
+              if (store) results = store;
+              else if (sql.includes("production_import_area_polygon_readmodel")) results = withBoundary ? [{ field_id: PLACE, entity_key: null, geometry_json: JSON.stringify(geometry) }] : [];
               else if (sql.includes("readmodel_public_observations")) results = records;
               else if (sql.includes("gbif_sensitive_taxa")) results = sensitive.map((name_key) => ({ name_key }));
               return { results: results as T[] };
@@ -72,12 +93,13 @@ test("api: owner gets boundary, only positioned points, in-range record count on
   assert.ok(!text.includes("34.8125678") && !text.includes("137.7311"));
 });
 
-test("api: missing db and boundary still yield point-only site, no throw", async () => {
-  const res = await call(OWNER, "allowlist", null);
+test("api: missing boundary still yields a point-only site, and no db yields 404", async () => {
+  const res = await call(OWNER, "allowlist", fake([], [], false));
   const body = (await res!.json()) as { sites: { boundary: unknown; points: unknown[]; recordCount: number }[] };
   assert.equal(body.sites[0]!.boundary, null);
   assert.equal(body.sites[0]!.points.length, 1);
   assert.equal(body.sites[0]!.recordCount, 0);
+  assert.equal((await call(OWNER, "allowlist", null))?.status, 404);
 });
 
 const guide = new Function(`${MONITORING_GUIDE_CLIENT_JS}; return MZG;`)() as {

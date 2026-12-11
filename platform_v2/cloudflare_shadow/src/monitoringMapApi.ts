@@ -2,8 +2,9 @@ import { pointInPlaceAtlasGeometry } from "./placeAtlasProfileNative";
 import { loadPlaceBoundaries, type PlaceBoundaryGeometry } from "./placeBoundary";
 import { SAFE_PUBLIC_FROM } from "./regionSeason";
 import { boundaryBbox, loadSensitiveNames, type MonitoringDb } from "./monitoringSiteData";
-import { MONITORING_FLAG, MONITORING_SITES, monitoringAccess, pointHasPosition, type MonitoringSite } from "./monitoringSites";
-import { prototypeEnabledForViewer, viewerFromSession, type FeatureRolloutEnvironment, type ViewerIdentity } from "./prototype-flags";
+import { monitoringFlagAllows, pointHasPosition, type MonitoringSite } from "./monitoringSites";
+import { listMonitoringSites } from "./monitoringSiteStore";
+import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
 
 export const MONITORING_MAP_API_PATH = "/api/v1/monitoring/map-sites";
 const RECORD_LIMIT = 600;
@@ -18,8 +19,7 @@ export type MonitoringMapSite = {
 };
 
 export function monitoringMapEnabled(env: FeatureRolloutEnvironment, session: ViewerIdentity | null | undefined, now: Date = new Date()): boolean {
-  const v = viewerFromSession(session);
-  return prototypeEnabledForViewer(env, MONITORING_FLAG, v.principalId, v.role, now);
+  return monitoringFlagAllows(env, session, now);
 }
 
 async function countMapRecords(db: MonitoringDb, boundary: PlaceBoundaryGeometry): Promise<{ count: number; capped: boolean }> {
@@ -62,7 +62,8 @@ export async function handleMonitoringMapApi(
   const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization" };
   const session = await deps.readSession().catch(() => null);
   if (!session || session.banned) return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers });
-  const sites = MONITORING_SITES.filter((s) => monitoringAccess(deps.env, session, s.siteId, deps.now));
+  if (!monitoringFlagAllows(deps.env, session, deps.now)) return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers });
+  const sites = await listMonitoringSites(deps.obsDb);
   if (sites.length === 0) return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers });
   const loaded = (await Promise.all(sites.map((s) => loadMonitoringMapSite(deps.obsDb, s)))).filter((s) => s.boundary || s.points.length > 0);
   return new Response(request.method === "HEAD" ? null : JSON.stringify({ sites: loaded }), { status: 200, headers });

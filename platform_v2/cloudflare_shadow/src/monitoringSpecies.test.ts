@@ -3,12 +3,31 @@ import test from "node:test";
 import { type MonitoringDb } from "./monitoringSiteData";
 import { loadSpeciesPage, renderSpeciesPage } from "./monitoringSpeciesPage";
 import { handleMonitoringRoute } from "./monitoringRoutes";
-import { MONITORING_SITES } from "./monitoringSites";
+import { loadMonitoringSiteByPlaceId, type MonitoringSiteDb } from "./monitoringSiteStore";
 
-const SITE = MONITORING_SITES[0]!;
+const PLACE = "plc_98aaae2aa4bd02fa";
 const NOW = new Date("2026-11-30T00:00:00Z");
 const geometry = { type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] };
 const rec = (id: string, at: string, lng: number, lat: number, label: string, key: string | null = null) => ({ observation_id: id, observed_at: at, taxon_label: label, exact_lat: lat, exact_lng: lng, public_area_label: "林の入り口", derivative_key: key });
+
+const storeRows = (sql: string, binds: unknown[]): unknown[] | null => {
+  if (sql.includes("FROM place_monitoring_settings s")) return binds[0] === PLACE ? [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }] : [];
+  if (sql.includes("FROM place_monitoring_settings")) return binds.length === 0 || binds[0] === PLACE ? [{ place_id: PLACE }] : [];
+  if (sql.includes("FROM place_areas")) return [{ area_id: "pla_1" }];
+  if (sql.includes("FROM monitoring_points")) return [
+    { point_id: "p1", label: "連理の木", lat: 34.81435, lng: 137.7327, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+    { point_id: "p2", label: "畑の縁", lat: null, lng: null, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+  ];
+  return null;
+};
+
+const storeDb: MonitoringSiteDb = {
+  prepare(sql: string) {
+    return { bind(...binds: unknown[]) { return { async all<T>() { return { results: (storeRows(sql, binds) ?? []) as T[] }; } }; } };
+  },
+};
+
+const SITE = (await loadMonitoringSiteByPlaceId(storeDb, PLACE))!;
 
 function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disputes?: string[]; sensitive?: string[] }) {
   const sqls: string[] = [];
@@ -20,7 +39,9 @@ function fake(opts: { records: unknown[]; votes?: Record<string, string[]>; disp
           return {
             async all<T>() {
               let results: unknown[] = [];
-              if (sql.includes("FROM place_boundaries")) results = [];
+              const store = storeRows(sql, binds);
+              if (store) results = store;
+              else if (sql.includes("FROM place_boundaries")) results = [];
               else if (sql.includes("production_import_area_polygon_readmodel")) results = [{ field_id: SITE.siteId, entity_key: null, geometry_json: JSON.stringify(geometry) }];
               else if (sql.includes("readmodel_public_observations")) results = opts.records;
               else if (sql.includes("FROM observation_identifications")) results = Object.entries(opts.votes ?? {}).filter(([id]) => binds.includes(id)).flatMap(([id, names]) => names.map((n, i) => ({ occurrence_id: id, actor_user_id: `u${i}`, proposed_name: n })));

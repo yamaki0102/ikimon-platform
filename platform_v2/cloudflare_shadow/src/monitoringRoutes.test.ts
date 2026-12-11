@@ -1,13 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { handleMonitoringRoute } from "./monitoringRoutes";
-import { MONITORING_SITES } from "./monitoringSites";
+import type { MonitoringDb } from "./monitoringSiteData";
 
-const SITE = MONITORING_SITES[0]!.siteId;
+const PLACE = "plc_98aaae2aa4bd02fa";
 const OWNER = "user_69bc926c2eca4";
 const rollout = (state: string, allow: string[]) => JSON.stringify({ MONITORING_V1_ENABLED: { state, allowlist: allow, expiresOn: "2026-12-31", removeBy: "2027-01-07" } });
-const run = (env: { ZUKAN_FEATURE_ROLLOUTS?: string }, userId: string | null, path = `/sites/${SITE}`) =>
-  handleMonitoringRoute(new Request(`https://example.invalid${path}`), path, { env, readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: new Date("2026-11-30T00:00:00Z") });
+
+const storeDb = (): MonitoringDb => ({
+  prepare(sql: string) {
+    return {
+      bind(...binds: unknown[]) {
+        return {
+          async all<T>() {
+            let results: unknown[] = [];
+            if (sql.includes("FROM place_monitoring_settings s")) results = binds[0] === PLACE ? [{ place_id: PLACE, canonical_name: "連理", allow_baseline_from_first_shot: 0 }] : [];
+            else if (sql.includes("FROM place_monitoring_settings")) results = binds[0] === PLACE ? [{ place_id: PLACE }] : [];
+            else if (sql.includes("FROM place_areas")) results = [{ area_id: "pla_1" }];
+            else if (sql.includes("FROM monitoring_points")) results = [
+              { point_id: "p1", label: "連理の木", lat: 34.81435, lng: 137.7327, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+              { point_id: "p2", label: "畑の縁", lat: null, lng: null, heading_deg: null, shot_types_json: '["overview"]', reference_observation_ids_json: "{}" },
+            ];
+            return { results: results as T[] };
+          },
+        };
+      },
+    };
+  },
+}) as unknown as MonitoringDb;
+
+const run = (env: { ZUKAN_FEATURE_ROLLOUTS?: string }, userId: string | null, path = `/sites/${PLACE}`) =>
+  handleMonitoringRoute(new Request(`https://example.invalid${path}`), path, { env, readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: new Date("2026-11-30T00:00:00Z"), obsDb: storeDb() });
 
 test("switch off -> 404", async () => {
   assert.equal((await run({ ZUKAN_FEATURE_ROLLOUTS: rollout("off", []) }, OWNER))?.status, 404);
@@ -30,8 +53,10 @@ test("owner -> 200, unset points listed without position", async () => {
   assert.match(html, /位置未設定/);
   assert.match(html, /data-ms-empty="species"/);
 });
-test("unknown site -> 404, other path -> null", async () => {
+test("unknown site -> 404, other path -> null, missing db -> 404", async () => {
   const env = { ZUKAN_FEATURE_ROLLOUTS: rollout("allowlist", [OWNER]) };
   assert.equal((await run(env, OWNER, "/sites/unknown"))?.status, 404);
   assert.equal(await run(env, OWNER, "/places/x"), null);
+  const noDb = await handleMonitoringRoute(new Request(`https://example.invalid/sites/${PLACE}`), `/sites/${PLACE}`, { env, readSession: async () => ({ userId: OWNER }), headers: () => ({}), now: new Date("2026-11-30T00:00:00Z") });
+  assert.equal(noDb?.status, 404);
 });

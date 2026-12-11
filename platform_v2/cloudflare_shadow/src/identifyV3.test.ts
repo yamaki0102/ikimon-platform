@@ -899,8 +899,7 @@ test("saved view: quiet count lead, folded filter, settled section, no confirm p
 
 test("site filter: only in-polygon records (bbox corner outside the polygon is dropped), protected and confirmed excluded, chips only for allowlisted viewers", async () => {
   const { loadIdentifyV3WorkspaceData } = await import("./identifyV3");
-  const { MONITORING_SITES } = await import("./monitoringSites");
-  const siteId = MONITORING_SITES[0]!.siteId;
+  const siteId = "plc_98aaae2aa4bd02fa";
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL, taxon_label TEXT, exact_lat REAL, exact_lng REAL, location_accuracy_m REAL, public_cell TEXT, public_area_label TEXT, visibility TEXT NOT NULL DEFAULT 'public', emergency_hidden INTEGER NOT NULL DEFAULT 0);
@@ -915,8 +914,17 @@ test("site filter: only in-polygon records (bbox corner outside the polygon is d
     CREATE TABLE production_import_area_polygon_readmodel (field_id TEXT, entity_key TEXT, geometry_json TEXT);
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT);
     CREATE TABLE civic_observation_contexts (visit_id TEXT, risk_lane TEXT, audience_scope TEXT, public_precision TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL);
+    CREATE TABLE place_monitoring_settings (place_id TEXT PRIMARY KEY, allow_baseline_from_first_shot INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE place_areas (area_id TEXT PRIMARY KEY, place_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', seq INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE monitoring_points (point_id TEXT PRIMARY KEY, area_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', seq INTEGER NOT NULL DEFAULT 0, label TEXT NOT NULL, lat REAL, lng REAL, heading_deg REAL, shot_types_json TEXT NOT NULL DEFAULT '["overview"]', reference_observation_ids_json TEXT NOT NULL DEFAULT '{}');
+    CREATE TABLE monitoring_legacy_site_map (legacy_site_id TEXT PRIMARY KEY, place_id TEXT NOT NULL, created_at TEXT NOT NULL);
   `);
   sqlite.prepare("INSERT INTO production_import_area_polygon_readmodel VALUES (?,?,?)").run(siteId, null, JSON.stringify({ type: "Polygon", coordinates: [[[137.730, 34.812], [137.735, 34.812], [137.730, 34.816], [137.730, 34.812]]] }));
+  sqlite.prepare("INSERT INTO places VALUES (?,?)").run(siteId, "連理");
+  sqlite.prepare("INSERT INTO place_monitoring_settings VALUES (?,?)").run(siteId, 0);
+  sqlite.prepare("INSERT INTO place_areas VALUES (?,?,?,?)").run("pla_1", siteId, "active", 1);
+  sqlite.prepare("INSERT INTO monitoring_points VALUES (?,?,?,?,?,?,?,?,?,?)").run("mpt_1", "pla_1", "active", 1, "連理の木", 34.81435, 137.7327, null, '["overview"]', "{}");
   const addObs = (id: string, lng: number, lat: number) => sqlite.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "u-owner", "2026-11-20T00:00:00Z", "文鳥", lat, lng, 50, "cell", "林の入り口", "public", 0);
   addObs("in1", 137.731, 34.8125);
   addObs("corner1", 137.7345, 34.8155);
@@ -942,7 +950,7 @@ test("site filter: only in-polygon records (bbox corner outside the polygon is d
   const ids = (ws: { feedItems: Array<{ observation: { observationId: string } }> }) => ws.feedItems.map((i) => i.observation.observationId).sort();
 
   const all = await loadIdentifyV3WorkspaceData(env, "user_69bc926c2eca4", { view: "feed", lang: "ja" });
-  assert.deepEqual(all.siteChips, [{ siteId, label: "連理の木の下で", count: 1 }]);
+  assert.deepEqual(all.siteChips, [{ siteId, label: "連理", count: 1 }]);
   assert.equal(all.activeSiteId, null);
   assert.ok(ids(all).includes("far1") && ids(all).includes("corner1"));
 
@@ -952,8 +960,8 @@ test("site filter: only in-polygon records (bbox corner outside the polygon is d
   const html = renderIdentifyV3Page(scoped);
   assert.match(html, /data-id3-site="all"/);
   assert.match(html, new RegExp(`data-id3-site="${siteId}"`));
-  assert.match(html, /連理の木の下で <b>1件<\/b>/);
-  assert.match(html, /site=7cb246a5/);
+  assert.match(html, /連理 <b>1件<\/b>/);
+  assert.match(html, new RegExp(`site=${siteId}`));
 
   const outsider = await loadIdentifyV3WorkspaceData(env, "other-user", { view: "feed", lang: "ja", site: siteId });
   assert.equal(outsider.siteChips, undefined);

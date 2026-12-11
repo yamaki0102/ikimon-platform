@@ -685,6 +685,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
+import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
 import {
@@ -2903,6 +2904,30 @@ async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promis
   });
 }
 
+async function getPlaceAreasApi(env: Env, canonicalPlaceId: string): Promise<Response> {
+  const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
+  if (loadedPlace instanceof Response) return loadedPlace;
+  const profile = loadedPlace;
+  if (profile.publication?.status === "suppressed") return notFound();
+  const read = await readPlaceAreas({ db: env.OBS_DB }, canonicalPlaceId);
+  if (!read) return notFound();
+  const body = JSON.stringify({
+    placeId: canonicalPlaceId,
+    placeName: selectedLanguageName(profile as PlaceProfileWithGlobalNames, "ja"),
+    areas: read.areas,
+  });
+  const nonce = createHtmlCspNonce();
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+      "cache-control": "public, max-age=60, stale-while-revalidate=300",
+    },
+  });
+}
+
 async function getGlobalPlaceDetailPage(
   request: Request,
   url: URL,
@@ -3405,6 +3430,11 @@ export const worker = {
       const placeChroniclePageMatch = nativePathname.match(/^\/places\/([^/]+)\/chronicle$/);
       if (request.method === "GET" && placeChroniclePageMatch?.[1]) {
         return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
+      }
+
+      const placeAreasApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/areas$/);
+      if (request.method === "GET" && placeAreasApiMatch?.[1]) {
+        return getPlaceAreasApi(env, decodeURIComponent(placeAreasApiMatch[1]));
       }
 
       const placeMembershipReviewPageMatch = url.pathname.match(/^\/(ja|en)\/places\/([^/]+)\/candidates$/u);
