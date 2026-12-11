@@ -685,6 +685,8 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
+import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
+import { findPersonalPage } from "./personalPageData";
 import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
@@ -2904,6 +2906,22 @@ async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promis
   });
 }
 
+function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Response {
+  const page = findPersonalPage(slug);
+  const nonce = createHtmlCspNonce();
+  if (!page) {
+    return html(renderPersonalNotPublicPage(), 404, {
+      ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+      "cache-control": "no-store",
+    });
+  }
+  const body = qr ? renderPersonalQrPage(page) : renderPersonalPage(page);
+  return html(applyCspNonceToHtmlScripts(body, nonce), 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+  });
+}
+
 async function getPlaceAreasApi(env: Env, canonicalPlaceId: string): Promise<Response> {
   const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
@@ -3430,6 +3448,16 @@ export const worker = {
       const placeChroniclePageMatch = nativePathname.match(/^\/places\/([^/]+)\/chronicle$/);
       if (request.method === "GET" && placeChroniclePageMatch?.[1]) {
         return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
+      }
+
+      const personalQrPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)\/qr$/);
+      if (request.method === "GET" && personalQrPageMatch?.[1]) {
+        return getPersonalPageResponse(env, personalQrPageMatch[1], true);
+      }
+
+      const personalPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)$/);
+      if (request.method === "GET" && personalPageMatch?.[1]) {
+        return getPersonalPageResponse(env, personalPageMatch[1], false);
       }
 
       const placeAreasApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/areas$/);
@@ -24114,6 +24142,7 @@ function isOriginalUiStaticAssetPath(pathname: string): boolean {
   if (pathname === "/favicon.ico" || pathname === "/manifest.webmanifest") return true;
   if (pathname === "/assets/biosecurity/photo-watch.webp") return true;
   if (/^\/assets\/brand\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
+  if (/^\/assets\/people\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/img\/invasive\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/img\/landing\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/event-discovery\/ryuyo-(?:hero|discovery|memories)\.webp$/.test(pathname)) return true;
