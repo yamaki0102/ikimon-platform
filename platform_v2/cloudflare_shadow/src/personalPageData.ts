@@ -20,6 +20,10 @@ export type PersonalShelfItem = {
   title: string;
   titleParts?: Seg[];
   coverUrl?: string;
+  asin?: string;
+  isbn?: string;
+  category?: string;
+  href?: string;
 };
 
 export type PersonalPageData = {
@@ -74,16 +78,16 @@ const YAMAKI: PersonalPageData = {
     {
       name: "ボードゲーム棚",
       items: [
-        { title: "バトルライン", titleParts: [{ t: "バトルライン", nb: true }] },
-        { title: "バトルライン 中世版", titleParts: [{ t: "バトルライン", nb: true }, { t: "中世版", nb: true }] },
-        { title: "ウイングスパン", titleParts: [{ t: "ウイングスパン", nb: true }] },
-        { title: "カタン", titleParts: [{ t: "カタン", nb: true }] },
-        { title: "パンデミック", titleParts: [{ t: "パンデミック", nb: true }] },
+        { title: "バトルライン", titleParts: [{ t: "バトルライン", nb: true }], asin: "B0CJHY9LPP", category: "boardgame" },
+        { title: "バトルライン 中世版", titleParts: [{ t: "バトルライン", nb: true }, { t: "中世版", nb: true }], asin: "B082XMD15S", category: "boardgame" },
+        { title: "ウイングスパン", titleParts: [{ t: "ウイングスパン", nb: true }], asin: "B0BYMTNTK2", category: "boardgame" },
+        { title: "カタン", titleParts: [{ t: "カタン", nb: true }], asin: "B017SB7QLO", category: "boardgame" },
+        { title: "パンデミック", titleParts: [{ t: "パンデミック", nb: true }], asin: "B00DKSX2TK", category: "boardgame" },
       ],
     },
     {
       name: "アニメの棚",
-      items: [{ title: "プラネテス", titleParts: [{ t: "プラネテス", nb: true }] }, { title: "葬送のフリーレン", titleParts: [{ t: "葬送の", nb: true }, { t: "フリーレン", nb: true }] }],
+      items: [{ title: "プラネテス", titleParts: [{ t: "プラネテス", nb: true }], asin: "B0021ZMHTE", category: "anime" }, { title: "葬送のフリーレン", titleParts: [{ t: "葬送の", nb: true }, { t: "フリーレン", nb: true }], asin: "B0CK8BJP9Z", category: "anime" }],
     },
   ],
   seeking: {

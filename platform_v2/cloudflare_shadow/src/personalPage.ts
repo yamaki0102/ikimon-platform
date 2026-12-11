@@ -116,11 +116,16 @@ export function renderPersonalPage(d: PersonalPageData): string {
     : "";
   const shelves = d.shelves
     .filter((s) => s.items.length > 0)
-    .map(
-      (s) => `<h2 class="pp-h">${e(s.name)}</h2><div class="pp-shelf">${s.items
-        .map((it) => `<div class="pp-cover"><div class="art">${it.coverUrl ? `<img src="${e(it.coverUrl)}" alt="${e(it.title)}の表紙">` : `<div class="ct">${text(it.title, it.titleParts)}</div>`}</div></div>`)
-        .join("")}</div>`,
-    )
+    .map((s) => {
+      const items = s.items
+        .map((it) => {
+          const art = `<div class="art">${it.coverUrl ? `<img src="${e(it.coverUrl)}" alt="${e(it.title)}の表紙">` : `<div class="ct">${text(it.title, it.titleParts)}</div>`}</div>`;
+          return `<div class="pp-cover">${it.href ? `<a class="pp-shelf-link" href="${e(it.href)}" target="_blank" rel="sponsored nofollow noopener">${art}</a>` : art}</div>`;
+        })
+        .join("");
+      const ad = s.items.some((it) => it.href) ? `<p class="pp-shelf-ad">広告：Amazonアソシエイトリンクを含みます</p>` : "";
+      return `<h2 class="pp-h">${e(s.name)}</h2><div class="pp-shelf">${items}</div>${ad}`;
+    })
     .join("");
   const seeking = d.seeking
     ? `<div><h2 class="pp-h">探していること</h2><div class="pp-panel"><div class="ph">${e(d.seeking.title)}</div><p class="pb">${text(d.seeking.body, d.seeking.bodyParts)}</p></div></div>`
