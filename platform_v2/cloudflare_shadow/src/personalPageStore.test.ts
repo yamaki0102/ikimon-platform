@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import {
   getPersonalPageByOwner,
   getPersonalPageBySlug,
+  hasPersonalPageRow,
   isValidPersonalPageSlug,
   listPersonalPageRedirects,
   renamePersonalPage,
@@ -13,6 +14,7 @@ import {
   savePersonalPage,
   validatePersonalPageDocument,
 } from "./personalPageStore";
+import { worker } from "./index";
 
 type Db = Parameters<typeof getPersonalPageBySlug>[0];
 
@@ -49,6 +51,34 @@ function wrapDb(sqlite: DatabaseSync): Db {
       return statement;
     },
   } as unknown as Db;
+}
+
+function faultingDb(db: Db, shouldFail: (sql: string) => boolean): Db {
+  return {
+    prepare(sql: string) {
+      if (!shouldFail(sql)) return db.prepare(sql);
+      const failing = {
+        bind() {
+          return failing;
+        },
+        async first() {
+          throw new Error("d1 read failed");
+        },
+        async all() {
+          throw new Error("d1 read failed");
+        },
+        async run() {
+          throw new Error("d1 read failed");
+        },
+      };
+      return failing;
+    },
+  } as unknown as Db;
+}
+
+function fetchPersonalPage(db: Db, slug: string, qr = false): Promise<Response> {
+  const path = `/people/${slug}${qr ? "/qr" : ""}`;
+  return worker.fetch(new Request(`https://zukan.test${path}`), { ENVIRONMENT: "test", CORE_DB: db } as never);
 }
 
 function fixture(t: TestContext): { sqlite: DatabaseSync; db: Db } {
@@ -278,4 +308,100 @@ test("validatePersonalPageDocument accepts the display name object form", () => 
   assert.equal(validatePersonalPageDocument(badKind).ok, false);
   const badField = { ...base, displayName: { kind: "field", fieldName: 42 } };
   assert.equal(validatePersonalPageDocument(badField).ok, false);
+});
+
+test("hasPersonalPageRow confirms page and redirect rows and surfaces unconfirmed reads", async (t) => {
+  const { db, sqlite } = fixture(t);
+  assert.equal(await hasPersonalPageRow(db, "missing"), false);
+
+  seed(sqlite, { slug: "db-page", document: documentFor("db-page") });
+  assert.equal(await hasPersonalPageRow(db, "db-page"), true);
+
+  sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("old-name", "db-page", NOW);
+  assert.equal(await hasPersonalPageRow(db, "old-name"), true);
+
+  const pageReadFails = faultingDb(db, (sql) => sql.includes("FROM personal_pages"));
+  assert.equal(await hasPersonalPageRow(pageReadFails, "old-name"), true);
+  await assert.rejects(hasPersonalPageRow(pageReadFails, "missing"), /d1 read failed/);
+});
+
+test("public read exception: an existing row returns 404 no-store without the bundled page", async (t) => {
+  const { db, sqlite } = fixture(t);
+  seed(sqlite, { slug: "yamaki", document: documentFor("yamaki") });
+  const readFails = faultingDb(db, (sql) => sql.includes("SELECT slug, owner_user_id, document_json"));
+
+  const response = await fetchPersonalPage(readFails, "yamaki");
+
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const body = await response.text();
+  assert.match(body, /このページは、いま公開されていません/);
+  assert.doesNotMatch(body, /八巻 毅/);
+});
+
+test("public read exception: a confirmed missing row falls back to the bundled page", async (t) => {
+  const { db } = fixture(t);
+  const redirectReadFails = faultingDb(db, (sql) => sql.includes("SELECT new_slug FROM personal_page_redirects"));
+
+  const response = await fetchPersonalPage(redirectReadFails, "yamaki");
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control") ?? "", /^public/);
+  assert.match(await response.text(), /八巻 毅/);
+});
+
+test("public read exception: an unconfirmed existence check returns 503 no-store without the bundled page", async (t) => {
+  const { db } = fixture(t);
+  const readFails = faultingDb(db, (sql) => sql.includes("FROM personal_pages"));
+
+  const response = await fetchPersonalPage(readFails, "yamaki");
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.doesNotMatch(await response.text(), /八巻 毅/);
+});
+
+test("redirect resolution exception: a known old slug returns 404 instead of the bundled page", async (t) => {
+  const { db, sqlite } = fixture(t);
+  seed(sqlite, { slug: "new-name", document: documentFor("new-name") });
+  sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("yamaki", "new-name", NOW);
+  const redirectReadFails = faultingDb(db, (sql) => sql.includes("SELECT new_slug FROM personal_page_redirects"));
+
+  const response = await fetchPersonalPage(redirectReadFails, "yamaki");
+
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.doesNotMatch(await response.text(), /八巻 毅/);
+});
+
+test("public read normal path: DB pages render, unpublished pages 404, redirects 301, and the module stays compatible", async (t) => {
+  const { db, sqlite } = fixture(t);
+  seed(sqlite, { slug: "db-page", document: { ...documentFor("db-page"), name: "DB 太郎", displayName: "DB 太郎" } });
+  seed(sqlite, { slug: "hidden-page", document: documentFor("hidden-page"), published: 0 });
+  seed(sqlite, { slug: "new-name", document: documentFor("new-name") });
+  sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("old-name", "new-name", NOW);
+
+  const dbPage = await fetchPersonalPage(db, "db-page");
+  assert.equal(dbPage.status, 200);
+  assert.equal(dbPage.headers.get("cache-control"), "public, max-age=60, stale-while-revalidate=300");
+  const dbBody = await dbPage.text();
+  assert.match(dbBody, /DB 太郎/);
+  assert.doesNotMatch(dbBody, /八巻 毅/);
+
+  const hidden = await fetchPersonalPage(db, "hidden-page");
+  assert.equal(hidden.status, 404);
+  assert.equal(hidden.headers.get("cache-control"), "no-store");
+
+  const redirected = await fetchPersonalPage(db, "old-name");
+  assert.equal(redirected.status, 301);
+  assert.equal(redirected.headers.get("location"), "/people/new-name");
+  assert.equal(redirected.headers.get("cache-control"), "no-store");
+
+  const bundled = await fetchPersonalPage(db, "yamaki");
+  assert.equal(bundled.status, 200);
+  assert.match(await bundled.text(), /八巻 毅/);
+
+  const unknown = await fetchPersonalPage(db, "nobody");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.headers.get("cache-control"), "no-store");
 });

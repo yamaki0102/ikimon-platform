@@ -688,7 +688,7 @@ import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
-import { getPersonalPageByOwner, getPersonalPageBySlug, isValidPersonalPageSlug, listPersonalPageRedirects, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, stopPersonalPageRedirect, validatePersonalPageDocument } from "./personalPageStore";
+import { getPersonalPageByOwner, getPersonalPageBySlug, hasPersonalPageRow, isValidPersonalPageSlug, listPersonalPageRedirects, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, stopPersonalPageRedirect, validatePersonalPageDocument } from "./personalPageStore";
 import { handlePersonalSettingsRequest } from "./personalPageSettings";
 import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
@@ -2995,6 +2995,14 @@ async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Pro
     ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
     "cache-control": "no-store",
   });
+  const unavailable = (): Response => html(
+    bareStatusPage("Page information is unavailable", "This information is temporarily unavailable. Please try again in a little while.", "/", "Back to ZUKAN home"),
+    503,
+    {
+      ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+      "cache-control": "no-store",
+    },
+  );
   try {
     const resolvedSlug = await resolvePersonalPageSlug(env.CORE_DB, slug);
     if (resolvedSlug && resolvedSlug !== slug) {
@@ -3020,7 +3028,15 @@ async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Pro
         });
       }
     }
-  } catch {}
+  } catch {
+    let knownRow: boolean;
+    try {
+      knownRow = await hasPersonalPageRow(env.CORE_DB, slug);
+    } catch {
+      return unavailable();
+    }
+    if (knownRow) return notPublic();
+  }
   const page = findPersonalPage(slug);
   if (!page) return notPublic();
   const resolvedPage = qr ? page : await resolvePersonalShelves(env, page);
