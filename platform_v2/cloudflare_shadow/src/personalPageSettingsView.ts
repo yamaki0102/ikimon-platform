@@ -129,7 +129,7 @@ export function renderPersonalSettingsAddress(d: PersonalPageData, redirects: Pe
     ? redirects.map((r) => `<div class="ps-trow"><div class="tt">zukan.earth/people/${e(r.slug)}<span class="ts">${r.active ? "転送中です" : "転送をやめています"}</span></div>${r.active ? `<form method="post" action="${base}/address"><input type="hidden" name="stopRedirect" value="${e(r.slug)}"><button class="ps-toggle" type="submit">転送をやめる</button></form>` : ""}</div>`).join("")
     : `<p class="ps-note">前のアドレスは、まだありません。</p>`;
   const body = `<h1 class="ps-h1">ページのアドレス</h1>${opts.saved ? `<p class="ps-saved">保存しました。</p>` : ""}${opts.notice ? `<p class="ps-saved">${e(opts.notice)}</p>` : ""}
-<div class="ps-sect">いまのアドレス</div><p class="ps-addr">${e(d.addressLabel)}</p>
+<div class="ps-sect">いまのアドレス</div><p class="ps-addr">zukan.earth/people/${e(d.slug)}</p>
 <div class="ps-sect">アドレスを変える</div>
 <form method="post" action="${base}/address"><p class="ps-note" style="margin-top:0">新しいアドレス（zukan.earth/people/ のあとの文字列）</p><input type="text" name="newSlug" value="" style="font-size:16px;padding:12px;border:1px solid #DDE2DC;border-radius:10px;width:100%;margin-top:8px"><div class="ps-btnrow"><button class="ps-btn-line" type="submit" style="background:#143F2E;color:#fff">アドレスを変える</button></div></form>
 <p class="ps-note">変えると、QRコードも新しいアドレスで作り直されます。前のアドレスからは、新しいページへ自動で届きます。</p>
