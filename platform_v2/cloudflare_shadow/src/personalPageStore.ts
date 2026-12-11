@@ -224,6 +224,12 @@ export function validatePersonalPageDocument(value: unknown): { ok: true } | { o
           return { ok: false, error: `displayName_${field}_must_be_string` };
         }
       }
+      if (displayName.kind === "handle" && (typeof displayName.handleName !== "string" || displayName.handleName.trim() === "")) {
+        return { ok: false, error: "displayName_handle_name_required" };
+      }
+      if (displayName.kind === "field" && (typeof displayName.fieldName !== "string" || displayName.fieldName.trim() === "")) {
+        return { ok: false, error: "displayName_field_name_required" };
+      }
     }
   }
   if ("published" in value && typeof value.published !== "boolean") {

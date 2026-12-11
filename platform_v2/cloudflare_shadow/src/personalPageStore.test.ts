@@ -350,6 +350,16 @@ test("validatePersonalPageDocument accepts the display name object form", () => 
   assert.equal(validatePersonalPageDocument(badField).ok, false);
 });
 
+test("validatePersonalPageDocument requires a name for handle and field display names", () => {
+  const base = documentFor("yamaki");
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "handle" } }).ok, false);
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "handle", handleName: "   " } }).ok, false);
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "handle", handleName: "makki" } }).ok, true);
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "field" } }).ok, false);
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "field", fieldName: "まっきー" } }).ok, true);
+  assert.equal(validatePersonalPageDocument({ ...base, displayName: { kind: "real" } }).ok, true);
+});
+
 test("validate rejects a present displayName with an invalid type", () => {
   const base = documentFor("yamaki");
   for (const displayName of [42, null, true, []]) {
