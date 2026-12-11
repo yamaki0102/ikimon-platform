@@ -44,7 +44,11 @@ export function applyDisplayName(
   input: { kind: "real" | "field" | "handle"; handleName?: string; handleReading?: string; fieldName?: string; fieldReading?: string },
 ): PersonalPageData {
   const next = clone(d);
-  const dn = { ...(next.displayName ?? { kind: "real" as const }) };
+  const prev = next.displayName;
+  const dn: NonNullable<PersonalPageData["displayName"]> =
+    prev && typeof prev === "object"
+      ? { kind: prev.kind, ...(prev.fieldName ? { fieldName: prev.fieldName } : {}), ...(prev.fieldReading ? { fieldReading: prev.fieldReading } : {}), ...(prev.handleName ? { handleName: prev.handleName } : {}), ...(prev.handleReading ? { handleReading: prev.handleReading } : {}) }
+      : { kind: "real" as const };
   dn.kind = input.kind;
   if (input.handleName !== undefined) dn.handleName = input.handleName || undefined;
   if (input.handleReading !== undefined) dn.handleReading = input.handleReading || undefined;
