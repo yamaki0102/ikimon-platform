@@ -137,7 +137,8 @@ export async function handlePersonalSettingsRequest(
     const renamed = await deps.store.rename(slug, newSlug);
     if (renamed === "taken") {
       const redirects = await deps.store.listRedirects(slug);
-      return { status: 200, html: renderPersonalSettingsAddress(doc, redirects, { notice: "そのアドレスは、すでに使われています。" }) };
+      const ownRedirect = redirects.some((r) => r.slug === newSlug);
+      return { status: 200, html: renderPersonalSettingsAddress(doc, redirects, { notice: ownRedirect ? "そのアドレスは、いま転送に使われています。先に下の「転送をやめる」を押すと、使えるようになります。" : "そのアドレスは、すでに使われています。" }) };
     }
     return { status: 303, location: `/people/${renamed.slug}/settings?saved=1` };
   }

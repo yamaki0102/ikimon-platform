@@ -135,3 +135,11 @@ test("name post with kind field and no field name anywhere is refused with a not
   assert.match(res?.html ?? "", /フィールドネームがまだ登録されていません/);
   assert.equal(deps.store.doc().displayName, undefined);
 });
+
+test("rename back to an own redirect slug explains the reclaim path", async () => {
+  const deps = { readSession: async () => ({ userId: "user_1" }), store: fakeStore(yamaki) };
+  deps.store.rename = async () => "taken" as const;
+  const res = await handlePersonalSettingsRequest("/people/yamaki/settings/address", req("/people/yamaki/settings/address", "POST", { newSlug: "old-yamaki" }), deps);
+  assert.equal(res?.status, 200);
+  assert.match(res?.html ?? "", /転送に使われています/);
+});
