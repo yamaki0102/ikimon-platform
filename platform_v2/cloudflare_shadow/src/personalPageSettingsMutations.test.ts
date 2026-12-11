@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyDisplayName, applyPublish, applyShelfProduct, applyVisibilityToggle } from "./personalPageSettingsMutations";
-import { findPersonalPage } from "./personalPageData";
+import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 
 const yamaki = findPersonalPage("yamaki")!;
 
@@ -40,4 +40,11 @@ test("shelf product: asin is set and cleared on the target item only", () => {
   assert.equal((b.shelves[1]!.items[0] as { asin?: string }).asin, undefined);
   const c = applyShelfProduct(yamaki, 99, 0, "B0123");
   assert.equal(c, yamaki);
+});
+
+test("applyDisplayName on a string-form displayName produces a clean name object", () => {
+  const base = findPersonalPage("yamaki")!;
+  const withString = { ...base, displayName: "検証用ページ" as unknown as PersonalPageData["displayName"] };
+  const out = applyDisplayName(withString, { kind: "field", fieldName: "フィールド" });
+  assert.deepEqual(out.displayName, { kind: "field", fieldName: "フィールド" });
 });
