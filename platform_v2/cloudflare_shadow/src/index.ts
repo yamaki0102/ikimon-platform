@@ -687,6 +687,7 @@ import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, to
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage } from "./personalPageData";
+import { resolvePersonalShelves } from "./personalShelfResolve";
 import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
@@ -2906,7 +2907,7 @@ async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promis
   });
 }
 
-function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Response {
+async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Promise<Response> {
   const page = findPersonalPage(slug);
   const nonce = createHtmlCspNonce();
   if (!page) {
@@ -2915,7 +2916,8 @@ function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Response 
       "cache-control": "no-store",
     });
   }
-  const body = qr ? renderPersonalQrPage(page) : renderPersonalPage(page);
+  const resolvedPage = qr ? page : await resolvePersonalShelves(env, page);
+  const body = qr ? renderPersonalQrPage(page) : renderPersonalPage(resolvedPage);
   return html(applyCspNonceToHtmlScripts(body, nonce), 200, {
     ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
     "cache-control": "public, max-age=60, stale-while-revalidate=300",
@@ -3452,12 +3454,12 @@ export const worker = {
 
       const personalQrPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)\/qr$/);
       if (request.method === "GET" && personalQrPageMatch?.[1]) {
-        return getPersonalPageResponse(env, personalQrPageMatch[1], true);
+        return await getPersonalPageResponse(env, personalQrPageMatch[1], true);
       }
 
       const personalPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)$/);
       if (request.method === "GET" && personalPageMatch?.[1]) {
-        return getPersonalPageResponse(env, personalPageMatch[1], false);
+        return await getPersonalPageResponse(env, personalPageMatch[1], false);
       }
 
       const placeAreasApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/areas$/);
