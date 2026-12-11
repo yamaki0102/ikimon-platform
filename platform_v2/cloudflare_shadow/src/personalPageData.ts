@@ -81,7 +81,7 @@ const YAMAKI: PersonalPageData = {
   mailHref: "mailto:takeshi.yamaki@ikimon.co.jp",
   phoneHref: "tel:+819089060904",
   affiliations: [
-    { name: "IKIMON株式会社", role: "代表取締役。NOCOSILとZUKANを作っています", roleParts: [{ t: "代表取締役。NOCOSILとZUKANを" }, { t: "作っています", nb: true }] },
+    { name: "IKIMON株式会社", role: "代表取締役社長。NOCOSILとZUKANを作っています", roleParts: [{ t: "代表取締役社長。NOCOSILとZUKANを" }, { t: "作っています", nb: true }] },
     { name: "愛管株式会社", role: "ネイチャーポジティブ室 室長" },
     { name: "はままつネイチャークラブ" },
     { name: "浜松クリケットクラブ", role: "日本人コーチ" },
