@@ -8,8 +8,16 @@ const yamaki = findPersonalPage("yamaki")!;
 function fakeStore(initial: PersonalPageData) {
   let doc = initial;
   let version = 3;
-  const store: PersonalPageStore & { doc: () => PersonalPageData } = {
+  const redirects = [
+    { slug: "old-yamaki", active: true },
+    { slug: "old-other", active: true },
+  ];
+  const redirectOwners: Record<string, string> = { "old-yamaki": "user_1", "old-other": "user_2" };
+  const tombstones: string[] = [];
+  const store: PersonalPageStore & { doc: () => PersonalPageData; redirects: () => typeof redirects; tombstones: () => string[] } = {
     doc: () => doc,
+    redirects: () => redirects.map((r) => ({ ...r })),
+    tombstones: () => [...tombstones],
     readBySlug: async (slug) => (slug === doc.slug ? { document: doc, version, ownerUserId: "user_1" } : null),
     write: async (_slug, next, v) => {
       if (v !== version) return "conflict";
@@ -22,8 +30,15 @@ function fakeStore(initial: PersonalPageData) {
       doc = { ...doc, slug: newSlug, addressLabel: `zukan.earth/people/${newSlug}` };
       return { slug: newSlug };
     },
-    listRedirects: async () => [{ slug: "old-yamaki", active: true }],
-    stopRedirect: async () => {},
+    listRedirects: async () => redirects.map((r) => ({ ...r })),
+    stopRedirect: async (_slug, fromSlug, userId) => {
+      if (redirectOwners[fromSlug] !== userId) return false;
+      const index = redirects.findIndex((r) => r.slug === fromSlug);
+      if (index < 0) return false;
+      redirects.splice(index, 1);
+      tombstones.push(fromSlug);
+      return true;
+    },
   };
   return store;
 }
@@ -68,6 +83,30 @@ test("rename: taken slug re-renders with a notice, good slug moves the settings 
   assert.match(taken?.html ?? "", /すでに使われています/);
   const good = await handlePersonalSettingsRequest("/people/yamaki/settings/address", req("/people/yamaki/settings/address", "POST", { newSlug: "takeshi" }), deps);
   assert.equal(good?.location, "/people/takeshi/settings?saved=1");
+});
+
+test("stopping another owner's redirect is refused with 403 and leaves the rows untouched", async () => {
+  const deps = { readSession: async () => ({ userId: "user_1" }), store: fakeStore(yamaki) };
+  const before = deps.store.redirects();
+  const res = await handlePersonalSettingsRequest("/people/yamaki/settings/address", req("/people/yamaki/settings/address", "POST", { stopRedirect: "old-other" }), deps);
+  assert.equal(res?.status, 403);
+  assert.deepEqual(deps.store.redirects(), before);
+  assert.deepEqual(deps.store.tombstones(), []);
+});
+
+test("stopping an owned redirect passes the session user, returns 303, and leaves a tombstone", async () => {
+  const deps = { readSession: async () => ({ userId: "user_1" }), store: fakeStore(yamaki) };
+  let seen: { fromSlug: string; userId: string } | null = null;
+  const stopRedirect = deps.store.stopRedirect;
+  deps.store.stopRedirect = async (slug, fromSlug, userId) => {
+    seen = { fromSlug, userId };
+    return stopRedirect(slug, fromSlug, userId);
+  };
+  const res = await handlePersonalSettingsRequest("/people/yamaki/settings/address", req("/people/yamaki/settings/address", "POST", { stopRedirect: "old-yamaki" }), deps);
+  assert.equal(res?.status, 303);
+  assert.equal(res?.location, "/people/yamaki/settings/address?saved=1");
+  assert.deepEqual(seen, { fromSlug: "old-yamaki", userId: "user_1" });
+  assert.deepEqual(deps.store.tombstones(), ["old-yamaki"]);
 });
 
 test("non-settings paths are not handled", async () => {

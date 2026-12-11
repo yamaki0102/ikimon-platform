@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
@@ -20,6 +21,7 @@ type Db = Parameters<typeof getPersonalPageBySlug>[0];
 
 const MIGRATION = readFileSync(new URL("../migrations/core/0034_personal_pages.sql", import.meta.url), "utf8");
 const TOMBSTONE_MIGRATION = readFileSync(new URL("../migrations/core/0035_personal_page_tombstones.sql", import.meta.url), "utf8");
+const AUTH_MIGRATION = readFileSync(new URL("../migrations/core/0002_auth_session_contract.sql", import.meta.url), "utf8");
 const NOW = "2026-02-01T00:00:00.000Z";
 
 type Stmt = {
@@ -86,8 +88,28 @@ function fixture(t: TestContext): { sqlite: DatabaseSync; db: Db } {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(MIGRATION);
   sqlite.exec(TOMBSTONE_MIGRATION);
+  sqlite.exec(AUTH_MIGRATION);
   t.after(() => sqlite.close());
   return { sqlite, db: wrapDb(sqlite) };
+}
+
+function sessionCookie(sqlite: DatabaseSync, userId: string): string {
+  const token = createHash("sha256").update(userId).digest("hex");
+  sqlite
+    .prepare("INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, banned, expires_at) VALUES (?,?,?,?,0,?)")
+    .run(createHash("sha256").update(token).digest("hex"), userId, "Tester", "Observer", "2999-01-01T00:00:00.000Z");
+  return `ikimon_v2_session=${token}`;
+}
+
+function postStopRedirect(db: Db, slug: string, fromSlug: string, cookie: string): Promise<Response> {
+  return worker.fetch(
+    new Request(`https://zukan.test/people/${slug}/settings/address`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ stopRedirect: fromSlug }).toString(),
+    }),
+    { ENVIRONMENT: "test", CORE_DB: db } as never,
+  );
 }
 
 type SeedInput = {
@@ -440,6 +462,29 @@ test("public read: a slug never managed in the DB still falls back to the bundle
   assert.equal(response.status, 200);
   assert.match(response.headers.get("cache-control") ?? "", /^public/);
   assert.match(await response.text(), /八巻 毅/);
+});
+
+test("settings stop through the worker: a stranger gets 403 and the redirect and tombstones stay untouched", async (t) => {
+  const { sqlite, db } = fixture(t);
+  seed(sqlite, { slug: "attacker", ownerUserId: "user-1", document: documentFor("attacker") });
+  seed(sqlite, { slug: "victim", ownerUserId: "user-2", document: documentFor("victim") });
+  sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("old-attacker", "attacker", NOW);
+  sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("old-victim", "victim", NOW);
+  const cookie = sessionCookie(sqlite, "user-1");
+  const tombstones = () => (sqlite.prepare("SELECT slug FROM personal_page_tombstones").all() as Array<Record<string, unknown>>).map((row) => row.slug);
+
+  const refused = await postStopRedirect(db, "attacker", "old-victim", cookie);
+
+  assert.equal(refused.status, 403);
+  assert.deepEqual((await listPersonalPageRedirects(db, "victim")).map((r) => r.oldSlug), ["old-victim"]);
+  assert.deepEqual(tombstones(), []);
+
+  const stopped = await postStopRedirect(db, "attacker", "old-attacker", cookie);
+
+  assert.equal(stopped.status, 303);
+  assert.equal(stopped.headers.get("location"), "/people/attacker/settings/address?saved=1");
+  assert.deepEqual(await listPersonalPageRedirects(db, "attacker"), []);
+  assert.deepEqual(tombstones(), ["old-attacker"]);
 });
 
 test("public read normal path: DB pages render, unpublished pages 404, redirects 301, and the module stays compatible", async (t) => {
