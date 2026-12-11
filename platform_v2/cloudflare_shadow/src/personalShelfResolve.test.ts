@@ -155,6 +155,6 @@ test("personal page renderer: linked shelf art is sponsored and carries the ad n
   assert.match(linked, /<p class="pp-shelf-ad">広告：Amazonアソシエイトリンクを含みます<\/p>/);
 
   const plain = renderPersonalPage(pageWith([{ title: "山の本", coverUrl: "https://img.example/cover.jpg" }]));
-  assert.doesNotMatch(plain, /pp-shelf-ad/);
+  assert.doesNotMatch(plain, /<p class="pp-shelf-ad">/);
   assert.doesNotMatch(plain, /pp-shelf-link/);
 });

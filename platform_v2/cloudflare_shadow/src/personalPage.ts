@@ -55,9 +55,10 @@ a{color:#143F2E}
 .pp-panel .pb{font-size:15.5px;line-height:1.8;margin-top:9px}
 .pp-note{font-size:13.5px;color:#55615A;line-height:1.75;margin-top:14px}
 .pp-shelf{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 10px}
+.pp-shelf-ad{font-size:12px;color:#55615A;margin:2px 2px 10px}
 .pp-cover{width:118px;flex:none}
 .pp-cover .art{width:118px;height:156px;border-radius:12px;padding:13px 12px;display:flex;flex-direction:column;background:#fff;border:1.5px solid #DDE2DC;color:#17211B;box-shadow:0 2px 8px rgba(20,63,46,.10);overflow:hidden}
-.pp-cover .art img{width:100%;height:100%;object-fit:cover;border-radius:6px}
+.pp-cover .art img{width:100%;height:100%;object-fit:contain;border-radius:6px}
 .pp-cover .ct{font-size:16px;font-weight:800;line-height:1.55}
 .pp-petphotos{display:flex;gap:12px;margin-bottom:14px}
 .pp-petphotos img{flex:1;min-width:0;aspect-ratio:4/3;object-fit:cover;border-radius:14px}
