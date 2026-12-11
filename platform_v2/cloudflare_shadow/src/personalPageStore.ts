@@ -84,13 +84,14 @@ export async function getPersonalPageBySlug(db: D1Database, slug: string): Promi
 }
 
 /**
- * Light existence check used when the full read fails. Redirects count because an old slug
- * must not fall back to the bundled page either. If neither row can be confirmed, rethrow so
+ * Light existence check used when the full read fails. Redirects and tombstones count because an
+ * old slug must not fall back to the bundled page either. If no row can be confirmed, rethrow so
  * callers can fail closed instead of treating an unconfirmed read as "no row".
  */
 export async function hasPersonalPageRow(db: D1Database, slug: string): Promise<boolean> {
   let pageError: unknown = null;
   let redirectError: unknown = null;
+  let tombstoneError: unknown = null;
   try {
     const page = await db.prepare("SELECT 1 AS found FROM personal_pages WHERE slug = ?1 LIMIT 1").bind(slug).first<{ found: number }>();
     if (page) return true;
@@ -103,8 +104,15 @@ export async function hasPersonalPageRow(db: D1Database, slug: string): Promise<
   } catch (error) {
     redirectError = error;
   }
+  try {
+    const tombstone = await db.prepare("SELECT 1 AS found FROM personal_page_tombstones WHERE slug = ?1 LIMIT 1").bind(slug).first<{ found: number }>();
+    if (tombstone) return true;
+  } catch (error) {
+    tombstoneError = error;
+  }
   if (pageError) throw pageError;
   if (redirectError) throw redirectError;
+  if (tombstoneError) throw tombstoneError;
   return false;
 }
 
@@ -267,5 +275,9 @@ export async function stopPersonalPageRedirect(
   const target = await getPersonalPageBySlug(db, redirect.new_slug);
   if (!target || target.ownerUserId !== input.ownerUserId) return { ok: false, reason: "not_found" };
   await db.prepare("DELETE FROM personal_page_redirects WHERE old_slug = ?1").bind(input.oldSlug).run();
+  await db
+    .prepare("INSERT INTO personal_page_tombstones (slug, created_at) VALUES (?1, ?2) ON CONFLICT(slug) DO NOTHING")
+    .bind(input.oldSlug, new Date().toISOString())
+    .run();
   return { ok: true };
 }
