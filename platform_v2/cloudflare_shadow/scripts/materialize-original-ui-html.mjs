@@ -420,6 +420,7 @@ function staticContentType(pathname) {
   if (pathname.endsWith(".xml")) return "application/xml";
   if (pathname.endsWith(".webmanifest")) return "application/manifest+json";
   if (pathname.endsWith(".ico")) return "image/x-icon";
+  if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "image/jpeg";
   if (pathname.endsWith(".png")) return "image/png";
   if (pathname.endsWith(".webp")) return "image/webp";
   if (pathname.endsWith(".svg")) return "image/svg+xml";
