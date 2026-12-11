@@ -2913,14 +2913,15 @@ const PERSONAL_PAGE_SETTINGS_PATH = "/api/v1/me/personal-page";
 const PERSONAL_PAGE_RENAME_PATH = `${PERSONAL_PAGE_SETTINGS_PATH}/rename`;
 const PERSONAL_PAGE_SETTINGS_PATHS: ReadonlySet<string> = new Set([PERSONAL_PAGE_SETTINGS_PATH, PERSONAL_PAGE_RENAME_PATH]);
 
-async function isPersonalPageAssetBlocked(env: Env, pathname: string): Promise<boolean> {
+/** true blocks, false allows, and null means the lookup failed so the caller must fail closed. */
+async function isPersonalPageAssetBlocked(env: Env, pathname: string): Promise<boolean | null> {
   try {
     const row = await env.CORE_DB.prepare("SELECT 1 AS found FROM personal_pages WHERE published = 0 AND document_json LIKE ?1 LIMIT 1")
       .bind(`%${pathname}%`)
       .first<{ found: number }>();
     return Boolean(row);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -4084,7 +4085,11 @@ export const worker = {
       if (referenceLibraryResponse) return referenceLibraryResponse;
 
       if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/assets/people/")) {
-        if (await isPersonalPageAssetBlocked(env, url.pathname)) {
+        const blocked = await isPersonalPageAssetBlocked(env, url.pathname);
+        if (blocked === null) {
+          return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+        }
+        if (blocked) {
           return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
         }
       }
