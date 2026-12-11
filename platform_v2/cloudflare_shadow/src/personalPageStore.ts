@@ -181,7 +181,13 @@ export async function renamePersonalPage(
     .first<{ found: number }>();
   if (redirectTaken) return { ok: false, reason: "taken" };
   const current = await getPersonalPageBySlug(db, input.oldSlug);
-  const document = isPlainObject(current?.document) ? { ...current.document, slug: input.newSlug } : current?.document;
+  const document = isPlainObject(current?.document)
+    ? {
+        ...current.document,
+        slug: input.newSlug,
+        ...("addressLabel" in current.document ? { addressLabel: `zukan.earth/people/${input.newSlug}` } : {}),
+      }
+    : current?.document;
   const renamed = await db
     .prepare("UPDATE personal_pages SET slug = ?1, document_json = ?2, updated_at = ?3 WHERE slug = ?4 AND owner_user_id = ?5")
     .bind(input.newSlug, JSON.stringify(document ?? null), input.now, input.oldSlug, input.ownerUserId)
@@ -199,14 +205,16 @@ export function validatePersonalPageDocument(value: unknown): { ok: true } | { o
   for (const field of REQUIRED_STRING_FIELDS) {
     if (typeof value[field] !== "string") return { ok: false, error: `${field}_must_be_string` };
   }
-  const displayName = value.displayName;
-  if (typeof displayName !== "string") {
-    if (!isPlainObject(displayName) || typeof displayName.kind !== "string" || !DISPLAY_NAME_KINDS.has(displayName.kind)) {
-      return { ok: false, error: "displayName_must_be_string_or_name_object" };
-    }
-    for (const field of DISPLAY_NAME_TEXT_FIELDS) {
-      if (field in displayName && typeof displayName[field] !== "string") {
-        return { ok: false, error: `displayName_${field}_must_be_string` };
+  if ("displayName" in value) {
+    const displayName = value.displayName;
+    if (typeof displayName !== "string") {
+      if (!isPlainObject(displayName) || typeof displayName.kind !== "string" || !DISPLAY_NAME_KINDS.has(displayName.kind)) {
+        return { ok: false, error: "displayName_must_be_string_or_name_object" };
+      }
+      for (const field of DISPLAY_NAME_TEXT_FIELDS) {
+        if (field in displayName && typeof displayName[field] !== "string") {
+          return { ok: false, error: `displayName_${field}_must_be_string` };
+        }
       }
     }
   }

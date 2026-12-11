@@ -256,9 +256,12 @@ test("validate accepts the required shape, hidden sections, and unknown extra fi
   assert.deepEqual(validatePersonalPageDocument({ ...document, published: false }), { ok: true });
 });
 
-test("validate rejects missing or mistyped required fields", () => {
+test("validate accepts a document without displayName", () => {
   const { displayName: _displayName, ...withoutDisplayName } = documentFor("yamaki-2");
-  assert.equal(validatePersonalPageDocument(withoutDisplayName).ok, false);
+  assert.deepEqual(validatePersonalPageDocument(withoutDisplayName), { ok: true });
+});
+
+test("validate rejects missing or mistyped required fields", () => {
   assert.equal(validatePersonalPageDocument({ ...documentFor("yamaki-2"), published: "true" }).ok, false);
   assert.equal(validatePersonalPageDocument({ ...documentFor("yamaki-2"), affiliations: {} }).ok, false);
   assert.equal(validatePersonalPageDocument({ ...documentFor("yamaki-2"), seeking: [] }).ok, false);
@@ -283,6 +286,7 @@ test("rename rewrites the document slug and redirects can be listed and stopped 
   assert.equal(renamed.ok, true);
   const page = await getPersonalPageBySlug(db, "new-name");
   assert.equal((page?.document as { slug?: string } | null)?.slug, "new-name");
+  assert.equal((page?.document as { addressLabel?: string } | null)?.addressLabel, "zukan.earth/people/new-name");
   const redirects = await listPersonalPageRedirects(db, "new-name");
   assert.equal(redirects.length, 1);
   assert.equal(redirects[0]?.oldSlug, "old-name");
@@ -293,6 +297,16 @@ test("rename rewrites the document slug and redirects can be listed and stopped 
   assert.equal(stopped.ok, true);
   assert.equal((await listPersonalPageRedirects(db, "new-name")).length, 0);
   assert.equal(await resolvePersonalPageSlug(db, "old-name"), null);
+});
+
+test("rename leaves documents without addressLabel untouched", async (t) => {
+  const { sqlite, db } = fixture(t);
+  const { addressLabel: _addressLabel, ...withoutAddressLabel } = documentFor("old-name");
+  seed(sqlite, { slug: "old-name", document: withoutAddressLabel });
+  assert.equal((await renamePersonalPage(db, { oldSlug: "old-name", newSlug: "new-name", ownerUserId: "owner-1", now: NOW })).ok, true);
+  const document = (await getPersonalPageBySlug(db, "new-name"))?.document as Record<string, unknown> | null;
+  assert.equal(document?.slug, "new-name");
+  assert.equal("addressLabel" in (document ?? {}), false);
 });
 
 test("validatePersonalPageDocument accepts the display name object form", () => {
@@ -308,6 +322,13 @@ test("validatePersonalPageDocument accepts the display name object form", () => 
   assert.equal(validatePersonalPageDocument(badKind).ok, false);
   const badField = { ...base, displayName: { kind: "field", fieldName: 42 } };
   assert.equal(validatePersonalPageDocument(badField).ok, false);
+});
+
+test("validate rejects a present displayName with an invalid type", () => {
+  const base = documentFor("yamaki");
+  for (const displayName of [42, null, true, []]) {
+    assert.equal(validatePersonalPageDocument({ ...base, displayName }).ok, false, String(displayName));
+  }
 });
 
 test("hasPersonalPageRow confirms page and redirect rows and surfaces unconfirmed reads", async (t) => {
