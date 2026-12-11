@@ -87,3 +87,15 @@ test("personal page data: yamaki is published, unknown slugs are not found", () 
   assert.equal(yamaki.name, "八巻 毅");
   assert.equal(findPersonalPage("nobody"), null);
 });
+
+test("personal and qr pages render the handle name, not the real name, for a handle display name", () => {
+  const doc: PersonalPageData = { ...base, displayName: { kind: "handle", handleName: "まっきー", handleReading: "まっきー" } };
+  const page = renderPersonalPage(doc);
+  assert.match(page, /まっきー/);
+  assert.doesNotMatch(page, /山田 花/);
+  assert.doesNotMatch(page, /やまだ はな/);
+  const qr = renderPersonalQrPage(doc);
+  assert.match(qr, /まっきー/);
+  assert.doesNotMatch(qr, /山田 花/);
+  assert.doesNotMatch(qr, /やまだ はな/);
+});

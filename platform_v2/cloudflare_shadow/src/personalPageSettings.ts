@@ -114,8 +114,8 @@ export async function handlePersonalSettingsRequest(
     return save(
       applyDisplayName(doc, {
         kind,
-        handleName: field("handleName"),
-        handleReading: field("handleReading"),
+        handleName: field("handleName") || undefined,
+        handleReading: field("handleReading") || undefined,
         fieldName: fieldProfile?.fieldName,
         fieldReading: fieldProfile?.fieldReading,
       }),
