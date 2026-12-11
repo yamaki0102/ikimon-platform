@@ -83,6 +83,31 @@ export async function getPersonalPageBySlug(db: D1Database, slug: string): Promi
   return row ? toRecord(row) : null;
 }
 
+/**
+ * Light existence check used when the full read fails. Redirects count because an old slug
+ * must not fall back to the bundled page either. If neither row can be confirmed, rethrow so
+ * callers can fail closed instead of treating an unconfirmed read as "no row".
+ */
+export async function hasPersonalPageRow(db: D1Database, slug: string): Promise<boolean> {
+  let pageError: unknown = null;
+  let redirectError: unknown = null;
+  try {
+    const page = await db.prepare("SELECT 1 AS found FROM personal_pages WHERE slug = ?1 LIMIT 1").bind(slug).first<{ found: number }>();
+    if (page) return true;
+  } catch (error) {
+    pageError = error;
+  }
+  try {
+    const redirect = await db.prepare("SELECT 1 AS found FROM personal_page_redirects WHERE old_slug = ?1 LIMIT 1").bind(slug).first<{ found: number }>();
+    if (redirect) return true;
+  } catch (error) {
+    redirectError = error;
+  }
+  if (pageError) throw pageError;
+  if (redirectError) throw redirectError;
+  return false;
+}
+
 export async function getPersonalPageByOwner(db: D1Database, ownerUserId: string): Promise<PersonalPageRecord | null> {
   const row = await findPageRow(
     db,
