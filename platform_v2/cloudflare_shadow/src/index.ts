@@ -688,6 +688,7 @@ import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
+import { getPersonalPageByOwner, getPersonalPageBySlug, isValidPersonalPageSlug, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, validatePersonalPageDocument } from "./personalPageStore";
 import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
@@ -2907,21 +2908,106 @@ async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promis
   });
 }
 
+const PERSONAL_PAGE_SETTINGS_PATH = "/api/v1/me/personal-page";
+const PERSONAL_PAGE_RENAME_PATH = `${PERSONAL_PAGE_SETTINGS_PATH}/rename`;
+const PERSONAL_PAGE_SETTINGS_PATHS: ReadonlySet<string> = new Set([PERSONAL_PAGE_SETTINGS_PATH, PERSONAL_PAGE_RENAME_PATH]);
+
 async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Promise<Response> {
-  const page = findPersonalPage(slug);
   const nonce = createHtmlCspNonce();
-  if (!page) {
-    return html(renderPersonalNotPublicPage(), 404, {
-      ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
-      "cache-control": "no-store",
-    });
-  }
+  const notPublic = (): Response => html(renderPersonalNotPublicPage(), 404, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "no-store",
+  });
+  try {
+    const resolvedSlug = await resolvePersonalPageSlug(env.CORE_DB, slug);
+    if (resolvedSlug && resolvedSlug !== slug) {
+      return new Response(null, {
+        status: 301,
+        headers: {
+          location: qr ? `/people/${resolvedSlug}/qr` : `/people/${resolvedSlug}`,
+          ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+          "cache-control": "no-store",
+        },
+      });
+    }
+    if (resolvedSlug) {
+      const stored = await getPersonalPageBySlug(env.CORE_DB, resolvedSlug);
+      if (stored) {
+        if (!stored.published || stored.document === null) return notPublic();
+        const document = stored.document as Parameters<typeof renderPersonalPage>[0];
+        const resolvedDocument = qr ? document : await resolvePersonalShelves(env, document);
+        const body = qr ? renderPersonalQrPage(document) : renderPersonalPage(resolvedDocument);
+        return html(applyCspNonceToHtmlScripts(body, nonce), 200, {
+          ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+          "cache-control": "public, max-age=60, stale-while-revalidate=300",
+        });
+      }
+    }
+  } catch {}
+  const page = findPersonalPage(slug);
+  if (!page) return notPublic();
   const resolvedPage = qr ? page : await resolvePersonalShelves(env, page);
   const body = qr ? renderPersonalQrPage(page) : renderPersonalPage(resolvedPage);
   return html(applyCspNonceToHtmlScripts(body, nonce), 200, {
     ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
     "cache-control": "public, max-age=60, stale-while-revalidate=300",
   });
+}
+
+async function handlePersonalPageSettings(request: Request, url: URL, env: Env): Promise<Response | null> {
+  if (!PERSONAL_PAGE_SETTINGS_PATHS.has(url.pathname)) return null;
+  const noStore = { "cache-control": "no-store" };
+  const session = await readCompatibleSession(request, env).catch(() => null);
+  if (!session) return json({ ok: false, error: "auth_required" }, 401, noStore);
+  if (session.banned) return json({ ok: false, error: "account_unavailable" }, 403, noStore);
+  const method = request.method;
+  if (url.pathname === PERSONAL_PAGE_SETTINGS_PATH) {
+    if (method === "GET") {
+      const page = await getPersonalPageByOwner(env.CORE_DB, session.userId);
+      if (!page) return json({ ok: false, error: "not_found" }, 404, noStore);
+      return json({ ok: true, slug: page.slug, version: page.version, published: page.published, document: page.document }, 200, noStore);
+    }
+    if (method === "PUT") {
+      const body = await readJson<{ version?: unknown; document?: unknown }>(request);
+      const validation = validatePersonalPageDocument(body.document);
+      if (!validation.ok) return json({ ok: false, error: validation.error }, 400, noStore);
+      if (typeof body.version !== "number" || !Number.isInteger(body.version) || body.version < 1) {
+        return json({ ok: false, error: "invalid_version" }, 400, noStore);
+      }
+      const page = await getPersonalPageByOwner(env.CORE_DB, session.userId);
+      if (!page) return json({ ok: false, error: "not_found" }, 404, noStore);
+      const document = body.document as Record<string, unknown>;
+      if (document.slug !== page.slug) return json({ ok: false, error: "slug_mismatch" }, 400, noStore);
+      if (Object.prototype.hasOwnProperty.call(document, "ownerUserId")) document.ownerUserId = session.userId;
+      const published = typeof document.published === "boolean" ? document.published : page.published;
+      const saved = await savePersonalPage(env.CORE_DB, {
+        slug: page.slug,
+        ownerUserId: session.userId,
+        document,
+        published,
+        expectedVersion: body.version,
+        now: new Date().toISOString(),
+      });
+      if (!saved.ok) return json({ ok: false, error: saved.reason }, saved.reason === "conflict" ? 409 : 404, noStore);
+      return json({ ok: true, slug: page.slug, version: saved.version }, 200, noStore);
+    }
+    return json({ ok: false, error: "method_not_allowed" }, 405, noStore);
+  }
+  if (method === "POST") {
+    const body = await readJson<{ newSlug?: unknown }>(request);
+    if (!isValidPersonalPageSlug(body.newSlug)) return json({ ok: false, error: "invalid_slug" }, 400, noStore);
+    const page = await getPersonalPageByOwner(env.CORE_DB, session.userId);
+    if (!page) return json({ ok: false, error: "not_found" }, 404, noStore);
+    const renamed = await renamePersonalPage(env.CORE_DB, {
+      oldSlug: page.slug,
+      newSlug: body.newSlug,
+      ownerUserId: session.userId,
+      now: new Date().toISOString(),
+    });
+    if (!renamed.ok) return json({ ok: false, error: renamed.reason }, renamed.reason === "taken" ? 409 : 404, noStore);
+    return json({ ok: true, slug: body.newSlug }, 200, noStore);
+  }
+  return json({ ok: false, error: "method_not_allowed" }, 405, noStore);
 }
 
 async function getPlaceAreasApi(env: Env, canonicalPlaceId: string): Promise<Response> {
@@ -5856,6 +5942,11 @@ export const worker = {
       const fieldscanAudioResponse = await handleFieldscanAudioRuntime(request, url, env);
       if (fieldscanAudioResponse) {
         return fieldscanAudioResponse;
+      }
+
+      const personalPageSettingsResponse = await handlePersonalPageSettings(request, url, env);
+      if (personalPageSettingsResponse) {
+        return personalPageSettingsResponse;
       }
 
       const personalRuntimeBoundary = await handleOriginalPersonalRuntimeBoundary(request, url, env);
