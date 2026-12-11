@@ -3038,6 +3038,11 @@ async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Pro
     }
     if (knownRow) return notPublic();
   }
+  try {
+    if (await hasPersonalPageRow(env.CORE_DB, slug)) return notPublic();
+  } catch {
+    return unavailable();
+  }
   const page = findPersonalPage(slug);
   if (!page) return notPublic();
   const resolvedPage = qr ? page : await resolvePersonalShelves(env, page);

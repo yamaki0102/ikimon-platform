@@ -19,6 +19,7 @@ import { worker } from "./index";
 type Db = Parameters<typeof getPersonalPageBySlug>[0];
 
 const MIGRATION = readFileSync(new URL("../migrations/core/0034_personal_pages.sql", import.meta.url), "utf8");
+const TOMBSTONE_MIGRATION = readFileSync(new URL("../migrations/core/0035_personal_page_tombstones.sql", import.meta.url), "utf8");
 const NOW = "2026-02-01T00:00:00.000Z";
 
 type Stmt = {
@@ -84,6 +85,7 @@ function fetchPersonalPage(db: Db, slug: string, qr = false): Promise<Response> 
 function fixture(t: TestContext): { sqlite: DatabaseSync; db: Db } {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(MIGRATION);
+  sqlite.exec(TOMBSTONE_MIGRATION);
   t.after(() => sqlite.close());
   return { sqlite, db: wrapDb(sqlite) };
 }
@@ -297,6 +299,8 @@ test("rename rewrites the document slug and redirects can be listed and stopped 
   assert.equal(stopped.ok, true);
   assert.equal((await listPersonalPageRedirects(db, "new-name")).length, 0);
   assert.equal(await resolvePersonalPageSlug(db, "old-name"), null);
+  const tombstones = sqlite.prepare("SELECT slug FROM personal_page_tombstones").all() as Array<Record<string, unknown>>;
+  assert.deepEqual(tombstones.map((row) => row.slug), ["old-name"]);
 });
 
 test("rename leaves documents without addressLabel untouched", async (t) => {
@@ -341,9 +345,15 @@ test("hasPersonalPageRow confirms page and redirect rows and surfaces unconfirme
   sqlite.prepare("INSERT INTO personal_page_redirects (old_slug, new_slug, created_at) VALUES (?,?,?)").run("old-name", "db-page", NOW);
   assert.equal(await hasPersonalPageRow(db, "old-name"), true);
 
+  sqlite.prepare("INSERT INTO personal_page_tombstones (slug, created_at) VALUES (?,?)").run("stopped-name", NOW);
+  assert.equal(await hasPersonalPageRow(db, "stopped-name"), true);
+
   const pageReadFails = faultingDb(db, (sql) => sql.includes("FROM personal_pages"));
   assert.equal(await hasPersonalPageRow(pageReadFails, "old-name"), true);
   await assert.rejects(hasPersonalPageRow(pageReadFails, "missing"), /d1 read failed/);
+
+  const tombstoneReadFails = faultingDb(db, (sql) => sql.includes("FROM personal_page_tombstones"));
+  await assert.rejects(hasPersonalPageRow(tombstoneReadFails, "missing"), /d1 read failed/);
 });
 
 test("public read exception: an existing row returns 404 no-store without the bundled page", async (t) => {
@@ -393,6 +403,43 @@ test("redirect resolution exception: a known old slug returns 404 instead of the
   assert.equal(response.status, 404);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.doesNotMatch(await response.text(), /八巻 毅/);
+});
+
+test("public read after stopping a redirect: the tombstone keeps the old slug from falling back to the bundled page", async (t) => {
+  const { db, sqlite } = fixture(t);
+  seed(sqlite, { slug: "yamaki", document: documentFor("yamaki") });
+  assert.equal((await renamePersonalPage(db, { oldSlug: "yamaki", newSlug: "new-name", ownerUserId: "owner-1", now: NOW })).ok, true);
+  assert.equal((await stopPersonalPageRedirect(db, { oldSlug: "yamaki", ownerUserId: "owner-1" })).ok, true);
+
+  const tombstones = sqlite.prepare("SELECT slug FROM personal_page_tombstones").all() as Array<Record<string, unknown>>;
+  assert.deepEqual(tombstones.map((row) => row.slug), ["yamaki"]);
+
+  const response = await fetchPersonalPage(db, "yamaki");
+
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.doesNotMatch(await response.text(), /八巻 毅/);
+});
+
+test("public read: an unconfirmed tombstone check returns 503 no-store without the bundled page", async (t) => {
+  const { db } = fixture(t);
+  const tombstoneReadFails = faultingDb(db, (sql) => sql.includes("FROM personal_page_tombstones"));
+
+  const response = await fetchPersonalPage(tombstoneReadFails, "yamaki");
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.doesNotMatch(await response.text(), /八巻 毅/);
+});
+
+test("public read: a slug never managed in the DB still falls back to the bundled page", async (t) => {
+  const { db } = fixture(t);
+
+  const response = await fetchPersonalPage(db, "yamaki");
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control") ?? "", /^public/);
+  assert.match(await response.text(), /八巻 毅/);
 });
 
 test("public read normal path: DB pages render, unpublished pages 404, redirects 301, and the module stays compatible", async (t) => {
