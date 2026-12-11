@@ -2973,11 +2973,9 @@ async function getPersonalSettingsResponse(request: Request, nativePathname: str
         const rows = await listPersonalPageRedirects(env.CORE_DB, slug);
         return rows.map((r) => ({ slug: r.oldSlug, active: true }));
       },
-      stopRedirect: async (_slug, fromSlug) => {
-        const target = await resolvePersonalPageSlug(env.CORE_DB, fromSlug);
-        const row = target ? await getPersonalPageBySlug(env.CORE_DB, target) : null;
-        if (!row) return;
-        await stopPersonalPageRedirect(env.CORE_DB, { oldSlug: fromSlug, ownerUserId: row.ownerUserId });
+      stopRedirect: async (_slug, fromSlug, userId) => {
+        const stopped = await stopPersonalPageRedirect(env.CORE_DB, { oldSlug: fromSlug, ownerUserId: userId });
+        return stopped.ok;
       },
     },
   });

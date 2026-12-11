@@ -18,7 +18,7 @@ export type PersonalPageStore = {
   write(slug: string, document: PersonalPageData, version: number): Promise<{ version: number } | "conflict">;
   rename(slug: string, newSlug: string): Promise<{ slug: string } | "taken">;
   listRedirects(slug: string): Promise<PersonalRedirectView[]>;
-  stopRedirect(slug: string, fromSlug: string): Promise<void>;
+  stopRedirect(slug: string, fromSlug: string, userId: string): Promise<boolean>;
 };
 
 export type PersonalPageSettingsDeps = {
@@ -125,7 +125,8 @@ export async function handlePersonalSettingsRequest(
   if (sub === "address") {
     const stop = field("stopRedirect");
     if (stop) {
-      await deps.store.stopRedirect(slug, stop);
+      const stopped = await deps.store.stopRedirect(slug, stop, session.userId);
+      if (!stopped) return { status: 403 };
       return { status: 303, location: `${base}/address?saved=1` };
     }
     const newSlug = field("newSlug").trim().toLowerCase();
