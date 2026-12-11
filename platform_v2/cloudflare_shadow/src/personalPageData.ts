@@ -1,6 +1,7 @@
 export type Seg = { t: string; nb?: boolean };
 
 export type PersonalAffiliation = {
+  hidden?: boolean;
   name: string;
   role?: string;
   roleParts?: Seg[];
@@ -8,6 +9,7 @@ export type PersonalAffiliation = {
 };
 
 export type PersonalProfileItem = {
+  hidden?: boolean;
   label: string;
   value?: string;
   valueParts?: Seg[];
@@ -17,6 +19,7 @@ export type PersonalProfileItem = {
 };
 
 export type PersonalShelfItem = {
+  hidden?: boolean;
   title: string;
   titleParts?: Seg[];
   coverUrl?: string;
@@ -26,9 +29,22 @@ export type PersonalShelfItem = {
   href?: string;
 };
 
+export type PersonalPageSection = "seeking" | "talk" | "words" | "affiliations" | "profile" | "family" | "mail" | "phone";
+
+export type PersonalDisplayName = {
+  kind: "real" | "field" | "handle";
+  fieldName?: string;
+  fieldReading?: string;
+  handleName?: string;
+  handleReading?: string;
+};
+
 export type PersonalPageData = {
   slug: string;
   published: boolean;
+  ownerUserId?: string;
+  displayName?: PersonalDisplayName;
+  hiddenSections?: PersonalPageSection[];
   name: string;
   reading?: string;
   catchphrase: string;
@@ -38,14 +54,21 @@ export type PersonalPageData = {
   phoneHref?: string;
   affiliations: PersonalAffiliation[];
   profile: PersonalProfileItem[];
-  family: { name: string; kind: string; photos: string[] }[];
-  shelves: { name: string; items: PersonalShelfItem[] }[];
+  family: { hidden?: boolean; name: string; kind: string; photos: string[] }[];
+  shelves: { hidden?: boolean; name: string; items: PersonalShelfItem[] }[];
   seeking?: { title: string; body: string; bodyParts?: Seg[] };
   talk?: { title: string; body: string; bodyParts?: Seg[]; peopleLabel: string; people: string; peopleParts?: Seg[] };
   words?: { quote: string; quoteParts?: Seg[]; sourceLabel: string; href: string; linkLabel: string };
   qrImageUrl: string;
   addressLabel: string;
 };
+
+export function personalDisplayName(d: PersonalPageData): { name: string; reading?: string } {
+  const dn = d.displayName;
+  if (dn?.kind === "field" && dn.fieldName) return { name: dn.fieldName, reading: dn.fieldReading };
+  if (dn?.kind === "handle" && dn.handleName) return { name: dn.handleName, reading: dn.handleReading };
+  return { name: d.name, reading: d.reading };
+}
 
 const YAMAKI: PersonalPageData = {
   slug: "yamaki",

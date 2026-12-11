@@ -686,9 +686,10 @@ import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCoun
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
-import { findPersonalPage } from "./personalPageData";
+import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
-import { getPersonalPageByOwner, getPersonalPageBySlug, isValidPersonalPageSlug, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, validatePersonalPageDocument } from "./personalPageStore";
+import { getPersonalPageByOwner, getPersonalPageBySlug, isValidPersonalPageSlug, listPersonalPageRedirects, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, stopPersonalPageRedirect, validatePersonalPageDocument } from "./personalPageStore";
+import { handlePersonalSettingsRequest } from "./personalPageSettings";
 import { readPlaceAreas } from "./placeAreas";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
@@ -2912,6 +2913,82 @@ const PERSONAL_PAGE_SETTINGS_PATH = "/api/v1/me/personal-page";
 const PERSONAL_PAGE_RENAME_PATH = `${PERSONAL_PAGE_SETTINGS_PATH}/rename`;
 const PERSONAL_PAGE_SETTINGS_PATHS: ReadonlySet<string> = new Set([PERSONAL_PAGE_SETTINGS_PATH, PERSONAL_PAGE_RENAME_PATH]);
 
+async function isPersonalPageAssetBlocked(env: Env, pathname: string): Promise<boolean> {
+  try {
+    const row = await env.CORE_DB.prepare("SELECT 1 AS found FROM personal_pages WHERE published = 0 AND document_json LIKE ?1 LIMIT 1")
+      .bind(`%${pathname}%`)
+      .first<{ found: number }>();
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+async function getPersonalSettingsResponse(request: Request, nativePathname: string, env: Env): Promise<Response | null> {
+  const sessionBox: { snapshot: SessionSnapshot | null } = { snapshot: null };
+  const result = await handlePersonalSettingsRequest(nativePathname, request, {
+    readSession: async () => {
+      const session = await readCompatibleSession(request, env).catch(() => null);
+      if (!session || session.banned) return null;
+      sessionBox.snapshot = session;
+      return { userId: session.userId };
+    },
+    fieldNameFor: async () => {
+      const name = (sessionBox.snapshot?.displayName ?? "").trim();
+      return name ? { fieldName: name } : null;
+    },
+    store: {
+      readBySlug: async (slug) => {
+        const row = await getPersonalPageBySlug(env.CORE_DB, slug);
+        if (!row || row.document === null) return null;
+        return { document: row.document as PersonalPageData, version: row.version, ownerUserId: row.ownerUserId };
+      },
+      write: async (slug, document, version) => {
+        const row = await getPersonalPageBySlug(env.CORE_DB, slug);
+        if (!row) return "conflict";
+        const published = typeof document.published === "boolean" ? document.published : row.published;
+        const saved = await savePersonalPage(env.CORE_DB, {
+          slug,
+          ownerUserId: row.ownerUserId,
+          document,
+          published,
+          expectedVersion: version,
+          now: new Date().toISOString(),
+        });
+        return saved.ok ? { version: saved.version } : "conflict";
+      },
+      rename: async (slug, newSlug) => {
+        const row = await getPersonalPageBySlug(env.CORE_DB, slug);
+        if (!row) return "taken";
+        const renamed = await renamePersonalPage(env.CORE_DB, {
+          oldSlug: slug,
+          newSlug,
+          ownerUserId: row.ownerUserId,
+          now: new Date().toISOString(),
+        });
+        return renamed.ok ? { slug: newSlug } : "taken";
+      },
+      listRedirects: async (slug) => {
+        const rows = await listPersonalPageRedirects(env.CORE_DB, slug);
+        return rows.map((r) => ({ slug: r.oldSlug, active: true }));
+      },
+      stopRedirect: async (_slug, fromSlug) => {
+        const target = await resolvePersonalPageSlug(env.CORE_DB, fromSlug);
+        const row = target ? await getPersonalPageBySlug(env.CORE_DB, target) : null;
+        if (!row) return;
+        await stopPersonalPageRedirect(env.CORE_DB, { oldSlug: fromSlug, ownerUserId: row.ownerUserId });
+      },
+    },
+  });
+  if (!result) return null;
+  const nonce = createHtmlCspNonce();
+  const headers = { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "no-store" };
+  if (result.location) {
+    return new Response(null, { status: result.status, headers: { ...headers, location: result.location } });
+  }
+  return html(applyCspNonceToHtmlScripts(result.html ?? "", nonce), result.status, headers);
+}
+
 async function getPersonalPageResponse(env: Env, slug: string, qr: boolean): Promise<Response> {
   const nonce = createHtmlCspNonce();
   const notPublic = (): Response => html(renderPersonalNotPublicPage(), 404, {
@@ -3543,6 +3620,11 @@ export const worker = {
         return await getPersonalPageResponse(env, personalQrPageMatch[1], true);
       }
 
+      if (nativePathname.startsWith("/people/") && nativePathname.includes("/settings")) {
+        const personalSettingsResponse = await getPersonalSettingsResponse(request, nativePathname, env);
+        if (personalSettingsResponse) return personalSettingsResponse;
+      }
+
       const personalPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)$/);
       if (request.method === "GET" && personalPageMatch?.[1]) {
         return await getPersonalPageResponse(env, personalPageMatch[1], false);
@@ -3984,6 +4066,12 @@ export const worker = {
 
       const referenceLibraryResponse = await handleReferenceLibraryRuntime(request, url, env);
       if (referenceLibraryResponse) return referenceLibraryResponse;
+
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/assets/people/")) {
+        if (await isPersonalPageAssetBlocked(env, url.pathname)) {
+          return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+        }
+      }
 
       if ((request.method === "GET" || request.method === "HEAD") && isOriginalUiStaticAssetPath(url.pathname)) {
         return getOriginalUiStaticAsset(request, url, env);
