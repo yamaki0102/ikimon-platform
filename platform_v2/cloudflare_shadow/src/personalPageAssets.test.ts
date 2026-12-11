@@ -16,3 +16,12 @@ test("personal page static assets are committed and materialized with the same e
     assert.ok(existsSync(new URL(`upload_package/public_html${pathname}`, repoRoot)), `missing ${pathname}`);
   }
 });
+
+test("acceptance fixture assets for the seeded verification page are committed and materialized", () => {
+  const materializer = readFileSync(new URL("../scripts/materialize-original-ui-html.mjs", import.meta.url), "utf8");
+  const materialized = new Set([...materializer.matchAll(/"(\/assets\/[^"]+)"/g)].map((match) => match[1]));
+  for (const pathname of ["/assets/people/verify-u4-face-v1.jpg", "/assets/people/verify-u4-qr-v1.png"]) {
+    assert.ok(materialized.has(pathname), `not materialized ${pathname}`);
+    assert.ok(existsSync(new URL(`upload_package/public_html${pathname}`, repoRoot)), `missing ${pathname}`);
+  }
+});

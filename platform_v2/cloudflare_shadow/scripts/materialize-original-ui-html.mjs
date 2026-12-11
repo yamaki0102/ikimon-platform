@@ -277,6 +277,8 @@ const staticAssetPaths = [
   "/assets/biosecurity/photo-watch.webp",
   "/assets/people/yamaki-face-v1.jpg",
   "/assets/people/yamaki-qr-v1.png",
+  "/assets/people/verify-u4-face-v1.jpg",
+  "/assets/people/verify-u4-qr-v1.png",
   "/assets/img/landing/home-community-hero.webp",
   "/assets/img/landing/home-school-learning.webp",
   "/assets/img/landing/home-community-event.webp",
