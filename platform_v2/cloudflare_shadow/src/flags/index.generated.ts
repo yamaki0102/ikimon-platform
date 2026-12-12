@@ -33,13 +33,14 @@ import * as flag31 from "./PLACE_REGISTER_ENABLED";
 import * as flag32 from "./RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
 import * as flag33 from "./RECORD_PAGE_PER_MEDIA_PROTOTYPE_ENABLED";
 import * as flag34 from "./RECORD_READER_MODES_ENABLED";
-import * as flag35 from "./REGION_PAGE_V1_ENABLED";
-import * as flag36 from "./REGION_SEASON_ENABLED";
-import * as flag37 from "./REGION_SURFACE_V1_ENABLED";
-import * as flag38 from "./SEARCH_V2_ENABLED";
-import * as flag39 from "./SHOP_PHOTO_PERK_ENABLED";
-import * as flag40 from "./SPECIES_READER_LAYER_ENABLED";
-import * as flag41 from "./SPECIES_SURFACE_V1_ENABLED";
+import * as flag35 from "./REGION_EDITION_ENABLED";
+import * as flag36 from "./REGION_PAGE_V1_ENABLED";
+import * as flag37 from "./REGION_SEASON_ENABLED";
+import * as flag38 from "./REGION_SURFACE_V1_ENABLED";
+import * as flag39 from "./SEARCH_V2_ENABLED";
+import * as flag40 from "./SHOP_PHOTO_PERK_ENABLED";
+import * as flag41 from "./SPECIES_READER_LAYER_ENABLED";
+import * as flag42 from "./SPECIES_SURFACE_V1_ENABLED";
 
 export const FLAG_DEFINITIONS = [
   { ...flag0, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
@@ -84,6 +85,7 @@ export const FLAG_DEFINITIONS = [
   { ...flag39, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag40, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
   { ...flag41, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
+  { ...flag42, scopes: ["wrangler.jsonc:vars","wrangler.jsonc:env.shadow.vars","wrangler.jsonc:env.staging.vars","wrangler.jsonc:env.production.vars"] },
 ] as const;
 
 export const PROTOTYPE_FLAGS = [
@@ -129,4 +131,5 @@ export const PROTOTYPE_FLAGS = [
   { flag: flag39.flag, feature: flag39.feature, lane: flag39.lane, path: flag39.path },
   { flag: flag40.flag, feature: flag40.feature, lane: flag40.lane, path: flag40.path },
   { flag: flag41.flag, feature: flag41.feature, lane: flag41.lane, path: flag41.path },
+  { flag: flag42.flag, feature: flag42.feature, lane: flag42.lane, path: flag42.path },
 ] as const;
