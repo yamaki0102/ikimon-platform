@@ -201,6 +201,17 @@ function fakeDb(fixtures: {
   return { prepare } as never;
 }
 
+test("render: neighbor rows are titled with the neighbor area, never the page area", () => {
+  const data = surfaceData({ area: "引佐町", recordTotal: 0, placeTotal: 0, places: [] });
+  const neighbor = { ...rec("n1", 5), label: null, areaLabel: "浜松市" };
+  const composition = composeTownEdition({ recent: [], seasonalCandidates: [], neighborRecords: [neighbor], recordTotal: 0, placeTotal: 0, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data, edition: { area: "引佐町", prefecture: "静岡県", recent: [], seasonalCandidates: [], neighborAreas: ["浜松市"], neighborRecords: [neighbor] }, composition, lang: "ja", authenticated: false, now: NOW });
+  const start = html.indexOf("となり町から");
+  const section = html.slice(start, html.indexOf("</section>", start));
+  assert.match(section, /浜松市の記録/);
+  assert.doesNotMatch(section, /引佐町の記録/);
+});
+
 test("loader: recent and seasonal records come from the town itself, photos attached", async () => {
   const rows: Row[] = [
     { observation_id: "new1", taxon_label: "スズメ", observed_at: "2026-12-11T00:00:00Z" },

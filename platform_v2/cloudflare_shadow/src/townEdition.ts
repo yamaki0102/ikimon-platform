@@ -222,7 +222,7 @@ export function renderTownEditionPage(options: {
   const prefix = L === "ja" ? "/ja" : `/${L}`;
   const base = regionPath(L, data.area);
   const recordHref = (id: string) => `${prefix}/observations/${encodeURIComponent(id)}`;
-  const recordTitle = (r: TownEditionRecord) => r.label ?? tr(L, `${data.area}の記録`, `A record from ${data.area}`);
+  const recordTitle = (r: TownEditionRecord, areaName: string = data.area) => r.label ?? tr(L, `${areaName}の記録`, `A record from ${areaName}`);
 
   const heroHtml = composition.hero
     ? `<article class="te-hero">${composition.hero.photoUrl ? `<img src="${esc(composition.hero.photoUrl)}" alt="">` : ""}
@@ -274,7 +274,7 @@ export function renderTownEditionPage(options: {
   </ul></div></section>`;
 
   const neighborHtml = composition.showNeighbor
-    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`).join("")}</div></section>`
+    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r, r.areaLabel ?? data.area))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`).join("")}</div></section>`
     : "";
 
   const inviteHtml = composition.inviteFirst
