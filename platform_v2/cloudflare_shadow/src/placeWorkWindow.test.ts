@@ -18,6 +18,8 @@ type RecordOptions = {
   recordConsent?: string;
   withdrawalStatus?: string;
   omitRights?: boolean;
+  publicPrecision?: string;
+  omitReadmodel?: boolean;
 };
 
 function makeDb() {
@@ -39,12 +41,16 @@ function makeDb() {
       record_id TEXT NOT NULL,
       place_id TEXT NOT NULL,
       membership_state TEXT NOT NULL,
-      removed_at TEXT
+      removed_at TEXT,
+      public_precision TEXT NOT NULL DEFAULT 'place'
     );
     CREATE TABLE observation_data_rights (
       visit_id TEXT PRIMARY KEY,
       withdrawal_status TEXT NOT NULL,
       record_consent TEXT NOT NULL
+    );
+    CREATE TABLE readmodel_public_observations (
+      observation_id TEXT PRIMARY KEY
     );
   `);
   sqlite.prepare("INSERT INTO places (place_id, public_profile_status) VALUES (?, 'published')").run(PLACE_ID);
@@ -71,12 +77,22 @@ function addRecord(sqlite: DatabaseSync, id: string, observedAt: string, options
     "INSERT INTO observations (observation_id, observed_at, taxon_label, visibility, emergency_hidden) VALUES (?, ?, ?, ?, ?)",
   ).run(id, observedAt, options.taxonLabel === undefined ? null : options.taxonLabel, options.visibility ?? "public", options.emergencyHidden ?? 0);
   sqlite.prepare(
-    "INSERT INTO record_place_memberships (membership_id, record_id, place_id, membership_state, removed_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(`membership-${id}`, id, options.placeId ?? PLACE_ID, options.membershipState ?? "confirmed", options.removedAt ?? null);
+    "INSERT INTO record_place_memberships (membership_id, record_id, place_id, membership_state, removed_at, public_precision) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(
+    `membership-${id}`,
+    id,
+    options.placeId ?? PLACE_ID,
+    options.membershipState ?? "confirmed",
+    options.removedAt ?? null,
+    options.publicPrecision ?? "place",
+  );
   if (!options.omitRights) {
     sqlite.prepare(
       "INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, ?, ?)",
     ).run(id, options.withdrawalStatus ?? "active", options.recordConsent ?? "public_summary");
+  }
+  if (!options.omitReadmodel) {
+    sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id) VALUES (?)").run(id);
   }
 }
 
@@ -130,6 +146,60 @@ test("records without an active public rights row are excluded", async () => {
   assert.ok(read);
   assert.deepEqual(read.after, [
     { recordId: "qualifying", observedAt: "2026-05-20T01:00:00.000Z", taxonLabel: "アオサギ", membershipState: "confirmed" },
+  ]);
+});
+
+test("memberships without place public_precision are excluded", async () => {
+  const { sqlite, db } = makeDb();
+  addRecord(sqlite, "confirmed-place", "2026-05-20T01:00:00.000Z", { taxonLabel: "ツバメ" });
+  addRecord(sqlite, "candidate-place", "2026-05-20T02:00:00.000Z", { membershipState: "candidate", taxonLabel: "スズメ" });
+  addRecord(sqlite, "confirmed-municipality", "2026-05-20T03:00:00.000Z", { publicPrecision: "municipality" });
+  addRecord(sqlite, "candidate-municipality", "2026-05-20T04:00:00.000Z", {
+    membershipState: "candidate",
+    publicPrecision: "municipality",
+  });
+  addRecord(sqlite, "confirmed-coarse", "2026-05-20T05:00:00.000Z", { publicPrecision: "region" });
+
+  const read = await readPlaceWorkWindow({ db }, PLACE_ID, windowFor());
+  assert.ok(read);
+  assert.deepEqual(read.after, [
+    { recordId: "confirmed-place", observedAt: "2026-05-20T01:00:00.000Z", taxonLabel: "ツバメ", membershipState: "confirmed" },
+    { recordId: "candidate-place", observedAt: "2026-05-20T02:00:00.000Z", taxonLabel: "スズメ", membershipState: "candidate" },
+  ]);
+});
+
+test("records missing from the public readmodel are excluded", async () => {
+  const { sqlite, db } = makeDb();
+  addRecord(sqlite, "confirmed-readmodel", "2026-05-20T01:00:00.000Z", { taxonLabel: "カワセミ" });
+  addRecord(sqlite, "candidate-readmodel", "2026-05-20T02:00:00.000Z", { membershipState: "candidate" });
+  addRecord(sqlite, "confirmed-no-readmodel", "2026-05-20T03:00:00.000Z", { omitReadmodel: true });
+  addRecord(sqlite, "candidate-no-readmodel", "2026-05-20T04:00:00.000Z", {
+    membershipState: "candidate",
+    omitReadmodel: true,
+  });
+
+  const read = await readPlaceWorkWindow({ db }, PLACE_ID, windowFor());
+  assert.ok(read);
+  assert.deepEqual(read.after, [
+    { recordId: "confirmed-readmodel", observedAt: "2026-05-20T01:00:00.000Z", taxonLabel: "カワセミ", membershipState: "confirmed" },
+    { recordId: "candidate-readmodel", observedAt: "2026-05-20T02:00:00.000Z", taxonLabel: null, membershipState: "candidate" },
+  ]);
+});
+
+test("confirmed and candidate rows satisfying both guards keep their membershipState labels", async () => {
+  const { sqlite, db } = makeDb();
+  addRecord(sqlite, "confirmed-after", "2026-05-21T00:00:00.000Z", { taxonLabel: "アオサギ" });
+  addRecord(sqlite, "candidate-before", "2026-05-10T00:00:00.000Z", { membershipState: "candidate" });
+  addRecord(sqlite, "municipality-after", "2026-05-21T01:00:00.000Z", { publicPrecision: "municipality" });
+  addRecord(sqlite, "no-readmodel-after", "2026-05-21T02:00:00.000Z", { omitReadmodel: true });
+
+  const read = await readPlaceWorkWindow({ db }, PLACE_ID, windowFor());
+  assert.ok(read);
+  assert.deepEqual(read.after, [
+    { recordId: "confirmed-after", observedAt: "2026-05-21T00:00:00.000Z", taxonLabel: "アオサギ", membershipState: "confirmed" },
+  ]);
+  assert.deepEqual(read.before, [
+    { recordId: "candidate-before", observedAt: "2026-05-10T00:00:00.000Z", taxonLabel: null, membershipState: "candidate" },
   ]);
 });
 
