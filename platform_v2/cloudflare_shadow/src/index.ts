@@ -538,6 +538,7 @@ import {
   type RecordObservationReadSnapshot,
 } from "./cloudflareObservationReadModel";
 import { resolveRecordPosterName } from "./recordPosterName";
+import { loadRecordFourway } from "./recordFourway";
 import { extractSignboardQuote, isObservationDetectionEvidence, isSignboardRecord, renderObservationFirstRecordDetailHtml, resolveObservationFirstDetectionState } from "./observationFirstRecordDetailHtml";
 import {
   handleGetObservationCorrections,
@@ -28967,6 +28968,26 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const recordPlaceCount = recordPlaceLink
         ? await countPlacePublicRecordsAndPhotos(env.OBS_DB, recordPlaceLink.placeId).catch(() => null)
         : null;
+      const fourwayRaw = recordPlaceLink
+        ? await loadRecordFourway({
+            obsDb: env.OBS_DB,
+            coreDb: env.CORE_DB,
+            placeId: recordPlaceLink.placeId,
+            placeName: recordPlaceLink.name,
+            placeRecordCount: recordPlaceCount ? recordPlaceCount.records : null,
+            ownerUserId: observationFirst.ownerUserId,
+            currentRecordId: detail.visitId,
+            currentObservedAt: detail.observedAt,
+          }).catch(() => null)
+        : null;
+      const fourway = fourwayRaw
+        ? {
+            ...fourwayRaw,
+            anotherEra: fourwayRaw.anotherEra
+              ? { ...fourwayRaw.anotherEra, observedLabel: jaDateText(fourwayRaw.anotherEra.observedAt, false) }
+              : null,
+          }
+        : null;
       return html(applyCspNonceToHtmlScripts(appendSharedArrivalContextToLocalHrefs(renderObservationFirstRecordDetailHtml(observationFirst.detail, {
         lang: recordLang,
         recordsDiscoveryContext,
@@ -29025,6 +29046,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         canonicalUrl: new URL(canonicalObservationPath, url.origin).toString(),
         shareUrl: new URL(appendSharedArrivalContext(canonicalObservationPath, sharedArrivalContext), url.origin).toString(),
         actionNonce: crypto.randomUUID(),
+        fourway,
         posterName: recordLang === "ja"
           ? await resolveRecordPosterName({
               owner: observationFirst.detail.owner,

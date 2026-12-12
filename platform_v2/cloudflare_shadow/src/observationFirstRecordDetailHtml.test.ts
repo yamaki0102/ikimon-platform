@@ -2792,3 +2792,70 @@ test("replace_media moves the record link and media order to the new photo", asy
     .map((row) => ({ asset_id: row.asset_id, position: row.position }));
   assert.deepEqual(order, [{ asset_id: active[0]!.media_id, position: 0 }]);
 });
+
+test("fourway band and another-era block render from the fourway presentation", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    title: "庭の観察",
+    observedLabel: "2026年12月10日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-fourway",
+    fourway: {
+      place: { name: "連理の木の下で", href: "/ja/places/plc_98aaae2aa4bd02fa", count: 47 },
+      poster: { name: "YAMAKI", href: "/ja/u/user_69bc926c2eca4" },
+      season: { label: "冬", count: 12, href: "/ja/places/plc_98aaae2aa4bd02fa/seasons" },
+      anotherEra: {
+        recordId: "record-spring",
+        href: "/ja/observations/record-spring",
+        photoUrl: "https://example.com/spring.jpg",
+        heading: "同じ場所、春",
+        title: "春の記録",
+        observedAt: "2026-04-03T00:00:00.000Z",
+        observedLabel: "2026年4月3日（金）",
+      },
+    },
+  });
+  assert.match(rendered, /class="of-fourway"/);
+  assert.match(rendered, /data-of-fourway="where"[^>]*>[\s\S]*?連理の木の下で/);
+  assert.match(rendered, /この場所の記録 47件/);
+  assert.match(rendered, /data-of-fourway="who"[^>]*>[\s\S]*?YAMAKI/);
+  assert.match(rendered, /href="\/ja\/u\/user_69bc926c2eca4"/);
+  assert.match(rendered, /data-of-fourway="when"[^>]*>[\s\S]*?この場所の冬の記録 12件/);
+  assert.match(rendered, /class="of-another-era"/);
+  assert.match(rendered, /同じ場所、春/);
+  assert.match(rendered, /href="\/ja\/observations\/record-spring"/);
+  assert.doesNotMatch(rendered, /\/people\//);
+});
+
+test("fourway band shows an unidentified what-row as text and omits missing directions", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    title: "近くの記録",
+    titleIsFallback: true,
+    observedLabel: "2026年12月10日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-fourway-text",
+    fourway: {
+      place: { name: "連理の木の下で", href: "/ja/places/plc_98aaae2aa4bd02fa", count: null },
+      poster: null,
+      season: null,
+      anotherEra: null,
+    },
+  });
+  assert.match(rendered, /data-of-fourway="what"[^>]*>[\s\S]*?未同定/);
+  assert.doesNotMatch(rendered, /data-of-fourway="who"/);
+  assert.doesNotMatch(rendered, /data-of-fourway="when"/);
+  assert.doesNotMatch(rendered, /class="of-another-era"/);
+});
+
+test("fourway band is absent without fourway data", () => {
+  const rendered = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    title: "庭の観察",
+    observedLabel: "2026年12月10日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-fourway-none",
+  });
+  assert.doesNotMatch(rendered, /class="of-fourway"/);
+  assert.doesNotMatch(rendered, /class="of-another-era"/);
+});
