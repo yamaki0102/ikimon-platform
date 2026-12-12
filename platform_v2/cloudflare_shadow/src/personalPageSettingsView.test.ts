@@ -76,9 +76,10 @@ test("settings shelf item: product candidates render with the current selection 
 });
 
 test("public page: hidden flags remove items and sections without changing the rest", () => {
-  const before = renderPersonalPage(yamaki);
+  const withMail: PersonalPageData = { ...yamaki, mailHref: "mailto:assigned@example.jp", mailAssigned: true };
+  const before = renderPersonalPage(withMail);
   const d: PersonalPageData = {
-    ...yamaki,
+    ...withMail,
     hiddenSections: ["words", "phone"],
     profile: yamaki.profile.map((p) => (p.label === "受賞" ? { ...p, hidden: true } : p)),
     shelves: yamaki.shelves.map((s, i) => (i === 0 ? { ...s, hidden: true } : s)),

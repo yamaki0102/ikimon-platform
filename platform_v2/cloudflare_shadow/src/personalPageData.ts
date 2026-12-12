@@ -51,6 +51,7 @@ export type PersonalPageData = {
   catchParts?: Seg[];
   faceUrl: string;
   mailHref?: string;
+  mailAssigned?: boolean;
   phoneHref?: string;
   affiliations: PersonalAffiliation[];
   profile: PersonalProfileItem[];
@@ -78,7 +79,6 @@ const YAMAKI: PersonalPageData = {
   catchphrase: "ボタンインコとお酒とゲーム、元Vtuber",
   catchParts: [{ t: "ボタンインコとお酒とゲーム、" }, { t: "元Vtuber", nb: true }],
   faceUrl: "/assets/people/yamaki-face-v1.jpg",
-  mailHref: "mailto:takeshi.yamaki@ikimon.co.jp",
   affiliations: [
     { name: "IKIMON株式会社", role: "代表取締役社長。NOCOSILとZUKANを作っています", roleParts: [{ t: "代表取締役社長。NOCOSILとZUKANを" }, { t: "作っています", nb: true }] },
     { name: "愛管株式会社", role: "ネイチャーポジティブ室 室長" },
