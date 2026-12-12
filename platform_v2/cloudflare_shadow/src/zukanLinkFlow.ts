@@ -1,4 +1,3 @@
-import { BRAND_ASSETS } from "../../src/brandAssets";
 import type { Env } from "./core/env";
 import { assertSameOriginRequest, escapeHtml, html } from "./core/http";
 import { publicLangFromPath, readCompatibleSession } from "./core/shared";
@@ -159,8 +158,7 @@ export function renderLinkChooserSheet(options: {
   return pageDoc(
     "つなぐ先を選ぶ",
     options.lang,
-    `<a class="lk-logo" href="${prefix}/library"><img src="${BRAND_ASSETS.mark}" alt="ZUKAN" width="32" height="32"></a>
-<div class="lk-backdrop" aria-hidden="true"><h2>${escapeHtml(group.headerLabel)}</h2><div class="lk-grid">${backdrop}</div></div>
+    `<div class="lk-backdrop" aria-hidden="true"><h2>${escapeHtml(group.headerLabel)}</h2><div class="lk-grid">${backdrop}</div></div>
 <div class="lk-shade"></div>
 <form class="lk-sheet" method="get" action="${prefix}/library/link/confirm" data-zukan-link-sheet="j1" role="dialog" aria-labelledby="lk-title">
 <div class="lk-grab"></div>
