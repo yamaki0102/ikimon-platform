@@ -250,13 +250,13 @@ test("/api/v1/map/places?v2=1 computes the place-page count for places without m
   assert.equal(failBody.places.find((p) => p.placeId === "plc_adjacent")?.recordCount, 0);
 });
 
-test("map v2 header logo is the official lockup asset, not a redrawn mark", () => {
+test("map v2 header logo is the official mark asset, not a redrawn mark", () => {
   const html = renderMapExplorerV2Document({
     basePath: "",
     lang: "ja",
     authenticated: false,
   });
-  assert.match(html, /<a class="zv2-logo" href="\/ja\/"><img src="\/assets\/brand\/zukan-lockup\.svg" alt="ZUKAN" width="140" height="30"><\/a>/u);
+  assert.match(html, /<a class="zv2-logo" href="\/ja\/"><img src="\/assets\/brand\/zukan-symbol\.svg" alt="ZUKAN" width="30" height="30"><\/a>/u);
   assert.ok(!html.includes("<span>ZUKAN</span>"), "no text-drawn pseudo logo");
 });
 

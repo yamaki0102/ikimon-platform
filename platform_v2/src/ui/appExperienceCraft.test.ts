@@ -41,13 +41,13 @@ test("guest Home capture action uses the capture color while the secondary actio
 
 test("dark semantic roles are explicit opt-in and preserve readable focus treatment", () => {
   assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /:root\[data-zukan-theme="dark"\]\{[\s\S]*?--zukan-text-primary:#f2f8f3;[\s\S]*?--zukan-surface-base:#111a14;[\s\S]*?--zukan-status-error:#ff8b82;[\s\S]*?--zukan-focus-outline:#66e6f2/);
-  assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /\[data-zukan-theme="dark"\] :is\(\.zukan-app-brand img,\.brand-lockup-img\)\{content:url\("\/assets\/brand\/zukan-lockup-dark\.svg"\)\}/);
+  assert.doesNotMatch(ZUKAN_DESIGN_FOUNDATION_STYLES, /zukan-lockup-dark/, "the 2026 mark is used as-is on dark surfaces (DESIGN.md 5.5)");
   assert.match(ZUKAN_DESIGN_FOUNDATION_STYLES, /\[data-zukan-theme="dark"\] :is\(\.site-header,\.zukan-app-header\)\{background:var\(--zukan-surface-base\)!important\}/);
   assert.doesNotMatch(ZUKAN_DESIGN_FOUNDATION_STYLES, /prefers-color-scheme:\s*dark/);
 });
 
-test("app header uses the outlined brand lockup at its compact shell size", () => {
-  assert.match(renderAppExperienceHeader("ja", 0), /zukan-lockup\.svg" alt="" width="132" height="32"/);
+test("app header uses the official mark at its compact shell size", () => {
+  assert.match(renderAppExperienceHeader("ja", 0), /zukan-symbol\.svg" alt="" width="32" height="32"/);
 });
 
 test("member thumbnails and navigation breakpoint are not redesigned", () => {

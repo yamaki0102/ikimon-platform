@@ -41,7 +41,8 @@ export const BRAND_ASSETS = {
   appleTouchIcon: "/assets/brand/zukan-apple-touch-icon.png",
   favicon32: "/assets/brand/zukan-favicon-32.png",
   wordmarkBlack: "/assets/brand/zukan-wordmark.svg",
-  lockupBlack: "/assets/brand/zukan-lockup.svg",
+  mark: "/assets/brand/zukan-symbol.svg",
+  lockupEn: "/assets/brand/zukan-lockup-en.svg",
   get ogpDefault(): string {
     return zukanOgpDefaultAssetUrl();
   },

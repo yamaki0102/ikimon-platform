@@ -52,7 +52,7 @@ export function renderZukanStateBody(
   switch (kind) {
     case "loading":
       return `<main class="st-wrap" data-zukan-state="k1" aria-busy="true">
-<img class="st-logo" src="${BRAND_ASSETS.lockupBlack}" alt="ZUKAN" width="150" height="40">
+<img class="st-logo" src="${BRAND_ASSETS.mark}" alt="ZUKAN" width="40" height="40">
 <div class="st-spin" aria-hidden="true"></div>
 <h1>読み込んでいます</h1>
 <p>通信状態によっては、少し時間がかかります。</p>

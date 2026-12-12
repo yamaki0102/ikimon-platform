@@ -130,7 +130,7 @@ test("guest top v2 renders the reviewed structure with development frames, no pr
   const html = renderZukanTopPage(emptyEventsBaseData, v2Options);
   assert.match(html, /data-zk-guest-top="v2"/);
   assert.match(html, /<style nonce="n1">/);
-  assert.match(html, /<img src="\/assets\/brand\/zukan-lockup\.svg"/);
+  assert.match(html, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
   assert.match(html, /<h1 id="zg2-h1"><span>撮ると、<\/span><span>まちの今が<\/span><span>図鑑になる。<\/span><\/h1>/);
   assert.match(html, /href="\/ja\/register">登録する</);
   assert.equal((html.match(/写真はイメージです/g) ?? []).length, (html.match(/class="zg2-mock-photo"/g) ?? []).length);
