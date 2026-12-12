@@ -788,3 +788,21 @@ test("groupObservationsIntoVisitsV2 scopes visitKey by user and observationId wh
   assert.match(vA.visitKey, /^2026-11-25__u_[0-9a-f]{16}__o_obs-noplace-1$/);
   assert.match(vB.visitKey, /^2026-11-25__u_[0-9a-f]{16}__o_obs-noplace-2$/);
 });
+
+test("library v2 load failure is reported as an error state, never as an empty library", async () => {
+  const { loadUserLibraryV2Data } = await import("./zukanLibraryV2");
+  const db = {
+    prepare() { throw new Error("d1 unavailable"); },
+  } as unknown as Env["OBS_DB"];
+  const env = { OBS_DB: db, CORE_DB: db } as unknown as Env;
+  const failed = await loadUserLibraryV2Data(env, "u1");
+  assert.equal(failed.loadError, true);
+  assert.equal(failed.visits.length, 0);
+  const errHtml = renderLibraryV2Page({ visits: [], loadError: true, lang: "ja", authenticated: true, cspNonce: "n1" });
+  assert.match(errHtml, /data-library-error="1"/);
+  assert.match(errHtml, /記録を読み込めませんでした/);
+  assert.doesNotMatch(errHtml, /data-library-empty="1"/);
+  const emptyHtml = renderLibraryV2Page({ visits: [], loadError: false, lang: "ja", authenticated: true, cspNonce: "n1" });
+  assert.match(emptyHtml, /data-library-empty="1"/);
+  assert.doesNotMatch(emptyHtml, /data-library-error="1"/);
+});
