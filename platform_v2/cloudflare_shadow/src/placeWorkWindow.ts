@@ -70,6 +70,7 @@ const RECORDS_SQL = `SELECT m.record_id AS record_id,
  WHERE m.place_id = ?1
    AND m.removed_at IS NULL
    AND m.membership_state IN ('confirmed', 'candidate')
+   AND m.public_precision = 'place'
    AND o.visibility = 'public'
    AND o.emergency_hidden = 0
    AND o.observed_at >= ?2
@@ -79,6 +80,10 @@ const RECORDS_SQL = `SELECT m.record_id AS record_id,
       WHERE rights.visit_id = o.observation_id
         AND rights.withdrawal_status = 'active'
         AND rights.record_consent IN ('public_summary', 'external_export')
+   )
+   AND EXISTS (
+     SELECT 1 FROM readmodel_public_observations rm
+      WHERE rm.observation_id = m.record_id
    )
  ORDER BY o.observed_at ASC, m.record_id ASC
  LIMIT ${ROW_LIMIT}`;
