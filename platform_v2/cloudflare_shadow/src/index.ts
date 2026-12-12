@@ -685,7 +685,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
-import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
+import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
 import { getPersonalPageByOwner, getPersonalPageBySlug, hasPersonalPageRow, isValidPersonalPageSlug, listPersonalPageRedirects, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, stopPersonalPageRedirect, validatePersonalPageDocument } from "./personalPageStore";
@@ -3670,6 +3670,13 @@ export const worker = {
         const nonce = createHtmlCspNonce();
         const body = renderFoodDataPage("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, cspNonce: nonce });
         return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
+      }
+
+      if (request.method === "GET") {
+        const slashRedirect = personalTrailingSlashRedirect(nativePathname, url.search);
+        if (slashRedirect) {
+          return new Response(null, { status: 301, headers: { location: slashRedirect, "cache-control": "public, max-age=300" } });
+        }
       }
 
       const personalQrPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)\/qr$/);
