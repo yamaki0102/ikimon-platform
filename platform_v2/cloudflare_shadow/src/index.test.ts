@@ -1861,6 +1861,7 @@ class FakeD1 {
   parityMetrics: ParityMetricRow[] = [];
   operationAudit: OperationAuditRow[] = [];
   authSessions = new Map<string, AuthSessionRow>();
+  accountWaitlist = new Map<string, { user_id: string; email: string; display_name: string; created_at: string; released_at: string | null; released_by: string | null }>();
   contactSubmissions = new Map<string, ContactSubmissionRow>();
   contactProofNonces = new Map<string, ContactProofNonceRow>();
   userProfiles = new Map<string, UserProfileRow>();
@@ -2414,6 +2415,30 @@ class FakeStatement {
         last_login_at: null
       };
       this.db.authUsers.set(row.email, row);
+      return {};
+    }
+
+    if (normalized.startsWith("INSERT OR IGNORE INTO account_waitlist")) {
+      const user_id = string(v[0]);
+      if (!this.db.accountWaitlist.has(user_id)) {
+        this.db.accountWaitlist.set(user_id, {
+          user_id,
+          email: string(v[1]),
+          display_name: string(v[2]),
+          created_at: string(v[3]),
+          released_at: null,
+          released_by: null
+        });
+      }
+      return {};
+    }
+
+    if (normalized.startsWith("UPDATE account_waitlist SET released_at")) {
+      const row = this.db.accountWaitlist.get(string(v[2]));
+      if (row && !row.released_at) {
+        row.released_at = string(v[0]);
+        row.released_by = string(v[1]);
+      }
       return {};
     }
 
@@ -5325,6 +5350,16 @@ class FakeStatement {
       return ({ count: this.db.waitlist.size } as T);
     }
 
+    if (normalized.startsWith("SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist")) {
+      const row = this.db.accountWaitlist.get(string(this.values[0]));
+      return (row ?? null) as T | null;
+    }
+
+    if (normalized.startsWith("SELECT user_id FROM account_waitlist")) {
+      const row = this.db.accountWaitlist.get(string(this.values[0]));
+      return (row && !row.released_at ? { user_id: row.user_id } : null) as T | null;
+    }
+
     const v = this.values;
 
     if (normalized.startsWith("SELECT public_derivative_key FROM asset_ledger WHERE observation_id IN")) {
@@ -6906,6 +6941,13 @@ class FakeStatement {
   async all<T>(): Promise<{ results: T[] }> {
     const normalized = normalize(this.query);
     const v = this.values;
+
+    if (normalized.startsWith("SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist")) {
+      const rows = [...this.db.accountWaitlist.values()]
+        .filter((row) => !row.released_at)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      return { results: rows as T[] };
+    }
 
     if (normalized.startsWith("SELECT observation_id FROM observations WHERE visibility = 'public' AND emergency_hidden = 0 AND NOT EXISTS (SELECT 1 FROM readmodel_public_observations r WHERE r.observation_id = observations.observation_id)")) {
       const rows = [...this.db.observations.values()]
@@ -13954,7 +13996,7 @@ test("production place management policy API writes to D1 without origin fallbac
   assert.equal(stored?.policy_json, JSON.stringify({ source: "cloudflare_place_management_policy_runtime" }));
 });
 
-test("v1 auth register creates account, issues session, allows login, and enforces validation, conflicts, and rate limits", async () => {
+test("v1 auth register creates account into the waitlist, blocks login until release, then allows login, and enforces validation, conflicts, and rate limits", async () => {
   const { env, core } = createEnv();
   const registerResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
     method: "POST",
@@ -13974,18 +14016,46 @@ test("v1 auth register creates account, issues session, allows login, and enforc
   assert.equal(registerResponse.status, 200);
   const registerPayload = await registerResponse.json() as any;
   assert.equal(registerPayload.ok, true);
-  assert.equal(registerPayload.redirect, "/record?start=photo");
-  assert.equal(registerPayload.session.displayName, "Register User");
-  assert.equal(registerPayload.session.roleName, "Observer");
-  assert.match(registerResponse.headers.get("set-cookie") ?? "", /^ikimon_v2_session=/);
+  assert.equal(registerPayload.waiting, true);
+  assert.equal(registerPayload.redirect, "/ja/waitlist");
+  assert.equal(registerPayload.session, undefined);
+  assert.match(registerResponse.headers.get("set-cookie") ?? "", /^zk_waiting_email=/);
+  assert.doesNotMatch(registerResponse.headers.get("set-cookie") ?? "", /ikimon_v2_session=/);
   assert.equal(core.users.size, 1);
   assert.equal(core.authUsers.size, 1);
-  assert.equal(core.authSessions.size, 1);
+  assert.equal(core.authSessions.size, 0);
   const storedAuthUser = core.authUsers.get("newuser@example.test");
   assert.ok(storedAuthUser);
   assert.equal(storedAuthUser.role_name, "Observer");
   assert.equal(storedAuthUser.banned, 0);
   assert.match(storedAuthUser.password_hash ?? "", /^\$2[ab]\$12\$/);
+  const waitlistRow = core.accountWaitlist.get(storedAuthUser.user_id);
+  assert.ok(waitlistRow);
+  assert.equal(waitlistRow.email, "newuser@example.test");
+  assert.equal(waitlistRow.released_at, null);
+
+  const waitingLoginResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin"
+    },
+    body: JSON.stringify({
+      email: "newuser@example.test",
+      password: "register-password"
+    })
+  }), env);
+  assert.equal(waitingLoginResponse.status, 200);
+  const waitingLoginPayload = await waitingLoginResponse.json() as any;
+  assert.equal(waitingLoginPayload.ok, true);
+  assert.equal(waitingLoginPayload.waiting, true);
+  assert.equal(waitingLoginPayload.redirect, "/ja/waitlist");
+  assert.equal(waitingLoginPayload.session, undefined);
+  assert.equal(core.authSessions.size, 0);
+
+  waitlistRow.released_at = new Date().toISOString();
+  waitlistRow.released_by = "user_admin";
 
   const loginResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
     method: "POST",
@@ -14003,6 +14073,7 @@ test("v1 auth register creates account, issues session, allows login, and enforc
   const loginPayload = await loginResponse.json() as any;
   assert.equal(loginPayload.ok, true);
   assert.equal(loginPayload.session.userId, storedAuthUser.user_id);
+  assert.equal(core.authSessions.size, 1);
 
   const duplicateEmailResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
     method: "POST",
@@ -14140,7 +14211,7 @@ test("v1 auth register creates account, issues session, allows login, and enforc
   assert.deepEqual(await ipLimitedResponse.json(), { ok: false, error: "rate_limited" });
 });
 
-test("first-time OAuth login creates users, auth_users, oauth_accounts and session, and second login reuses the account", async () => {
+test("first-time OAuth login creates users, auth_users, oauth_accounts and a waitlist entry without a session, and after release the second login reuses the account", async () => {
   const { env, core } = createEnv();
   const firstCallback = await runOAuthCallback(env, {
     provider: "google",
@@ -14150,12 +14221,12 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and sessi
     verified: true
   });
   assert.equal(firstCallback.status, 303);
-  assert.equal(firstCallback.headers.get("location"), "/record");
-  assert.match(firstCallback.headers.get("set-cookie") ?? "", /ikimon_v2_session=[^;]/);
+  assert.equal(firstCallback.headers.get("location"), "/ja/waitlist?from=oauth");
+  assert.doesNotMatch(firstCallback.headers.get("set-cookie") ?? "", /ikimon_v2_session=[^;]/);
   assert.equal(core.users.size, 1);
   assert.equal(core.authUsers.size, 1);
   assert.equal(core.oauthAccounts.size, 1);
-  assert.equal(core.authSessions.size, 1);
+  assert.equal(core.authSessions.size, 0);
   const createdAuthUser = core.authUsers.get("brand-new-oauth@example.test");
   const createdOAuth = core.oauthAccounts.get("google:brand-new-oauth-user");
   assert.ok(createdAuthUser);
@@ -14166,6 +14237,23 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and sessi
   assert.equal(createdAuthUser.role_name, "Observer");
   assert.equal(createdAuthUser.banned, 0);
   assert.equal(createdAuthUser.password_hash, null);
+  const waitlistRow = core.accountWaitlist.get(createdAuthUser.user_id);
+  assert.ok(waitlistRow);
+  assert.equal(waitlistRow.released_at, null);
+
+  const waitingSecondCallback = await runOAuthCallback(env, {
+    provider: "google",
+    id: "brand-new-oauth-user",
+    email: "brand-new-oauth@example.test",
+    name: "Updated Profile Name",
+    verified: true
+  });
+  assert.equal(waitingSecondCallback.status, 303);
+  assert.equal(waitingSecondCallback.headers.get("location"), "/ja/waitlist?from=oauth");
+  assert.equal(core.authSessions.size, 0);
+
+  waitlistRow.released_at = new Date().toISOString();
+  waitlistRow.released_by = "user_admin";
 
   const secondCallback = await runOAuthCallback(env, {
     provider: "google",
@@ -14180,7 +14268,7 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and sessi
   assert.equal(core.users.size, 1);
   assert.equal(core.authUsers.size, 1);
   assert.equal(core.oauthAccounts.size, 1);
-  assert.equal(core.authSessions.size, 2);
+  assert.equal(core.authSessions.size, 1);
   assert.equal(core.oauthAccounts.get("google:brand-new-oauth-user")?.user_id, createdAuthUser.user_id);
 
   const collisionCallback = await runOAuthCallback(env, {
@@ -14191,11 +14279,11 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and sessi
     verified: true
   });
   assert.equal(collisionCallback.status, 303);
-  assert.equal(collisionCallback.headers.get("location"), "/record");
+  assert.equal(collisionCallback.headers.get("location"), "/ja/waitlist?from=oauth");
   assert.equal(core.authUsers.get("fallback-name@example.test")?.display_name, "fallback-name");
 });
 
-test("waitlist pages redirect to register, waitlist submit returns 410, and admin summary remains accessible", async () => {
+test("waitlist pages show the waiting screen, waitlist submit returns 410, and admin summary remains accessible", async () => {
   const { env, core } = createEnv();
   core.waitlist.set("existing@example.com", {
     id: "wl_existing",
@@ -14206,20 +14294,24 @@ test("waitlist pages redirect to register, waitlist submit returns 410, and admi
   });
 
   const jaWaitlistRes = await worker.fetch(new Request("https://shadow.test/ja/waitlist"), env);
-  assert.equal(jaWaitlistRes.status, 303);
-  assert.equal(jaWaitlistRes.headers.get("location"), "/ja/register");
+  assert.equal(jaWaitlistRes.status, 200);
+  assert.match(await jaWaitlistRes.text(), /ウェイティングリストに登録しました/);
+
+  const jaWaitlistEmailRes = await worker.fetch(new Request("https://shadow.test/ja/waitlist", {
+    headers: { cookie: "zk_waiting_email=person%40example.jp" }
+  }), env);
+  assert.equal(jaWaitlistEmailRes.status, 200);
+  assert.match(await jaWaitlistEmailRes.text(), /person@example\.jp/);
 
   const enWaitlistRes = await worker.fetch(new Request("https://shadow.test/en/waitlist"), env);
-  assert.equal(enWaitlistRes.status, 303);
-  assert.equal(enWaitlistRes.headers.get("location"), "/en/register");
+  assert.equal(enWaitlistRes.status, 200);
+  assert.match(await enWaitlistRes.text(), /You are on the waitlist/);
 
   const esWaitlistRes = await worker.fetch(new Request("https://shadow.test/es/waitlist"), env);
-  assert.equal(esWaitlistRes.status, 303);
-  assert.equal(esWaitlistRes.headers.get("location"), "/es/register");
+  assert.equal(esWaitlistRes.status, 200);
 
   const ptWaitlistRes = await worker.fetch(new Request("https://shadow.test/pt-br/waitlist"), env);
-  assert.equal(ptWaitlistRes.status, 303);
-  assert.equal(ptWaitlistRes.headers.get("location"), "/pt-br/register");
+  assert.equal(ptWaitlistRes.status, 200);
 
   const submitRes = await worker.fetch(new Request("https://shadow.test/api/v1/waitlist", {
     method: "POST",
@@ -14278,6 +14370,126 @@ test("waitlist pages redirect to register, waitlist submit returns 410, and admi
   }), env);
   assert.equal(adminSummary.status, 200);
   assert.deepEqual(await adminSummary.json(), { ok: true, count: 1 });
+});
+
+test("account waitlist: a waiting account cannot obtain a session by any route, and an operator release restores login", async () => {
+  const { env, core } = createEnv();
+  const registerResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      "cf-connecting-ip": "198.51.100.40"
+    },
+    body: JSON.stringify({
+      fieldName: "Waiting Person",
+      email: "waiting-person@example.test",
+      password: "waiting-password"
+    })
+  }), env);
+  assert.equal(registerResponse.status, 200);
+  const waitingUser = core.authUsers.get("waiting-person@example.test");
+  assert.ok(waitingUser);
+  assert.equal(core.authSessions.size, 0);
+
+  const directIssue = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      userId: waitingUser.user_id,
+      rawToken: "waiting-person-token",
+      displayName: "Waiting Person",
+      roleName: "Observer",
+      expiresAt: "2099-01-01T00:00:00.000Z"
+    })
+  }), env);
+  assert.equal(directIssue.status, 409);
+  assert.deepEqual(await directIssue.json(), { ok: false, error: "waitlist_pending" });
+  assert.equal(core.authSessions.size, 0);
+
+  const issueSession = async (userId: string, roleName: string) => {
+    const res = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        userId,
+        rawToken: `${userId}-token`,
+        displayName: userId,
+        roleName,
+        expiresAt: "2099-01-01T00:00:00.000Z"
+      })
+    }), env);
+    return res.headers.get("set-cookie") ?? "";
+  };
+  const memberCookie = await issueSession("plain-member-1", "Observer");
+  const adminCookie = await issueSession("waitlist-operator-1", "Owner");
+
+  const unauthAdminPage = await worker.fetch(new Request("https://shadow.test/ja/admin/waitlist"), env);
+  assert.equal(unauthAdminPage.status, 401);
+  const memberAdminPage = await worker.fetch(new Request("https://shadow.test/ja/admin/waitlist", {
+    headers: { cookie: memberCookie }
+  }), env);
+  assert.equal(memberAdminPage.status, 403);
+  const adminPage = await worker.fetch(new Request("https://shadow.test/ja/admin/waitlist", {
+    headers: { cookie: adminCookie }
+  }), env);
+  assert.equal(adminPage.status, 200);
+  const adminPageText = await adminPage.text();
+  assert.match(adminPageText, /Waiting Person/);
+  assert.match(adminPageText, /waiting-person@example\.test/);
+
+  const memberRelease = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/release", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      cookie: memberCookie
+    },
+    body: JSON.stringify({ userId: waitingUser.user_id })
+  }), env);
+  assert.equal(memberRelease.status, 403);
+  assert.equal(core.accountWaitlist.get(waitingUser.user_id)?.released_at, null);
+
+  const release = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/release", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      cookie: adminCookie
+    },
+    body: JSON.stringify({ userId: waitingUser.user_id })
+  }), env);
+  assert.equal(release.status, 200);
+  const releasePayload = await release.json() as any;
+  assert.equal(releasePayload.ok, true);
+  assert.equal(releasePayload.emailSent, false);
+  assert.equal(core.accountWaitlist.get(waitingUser.user_id)?.released_by, "waitlist-operator-1");
+
+  const adminPageAfter = await worker.fetch(new Request("https://shadow.test/ja/admin/waitlist", {
+    headers: { cookie: adminCookie }
+  }), env);
+  assert.equal(adminPageAfter.status, 200);
+  assert.match(await adminPageAfter.text(), /待機中の人はいません/);
+
+  const loginResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin"
+    },
+    body: JSON.stringify({
+      email: "waiting-person@example.test",
+      password: "waiting-password"
+    })
+  }), env);
+  assert.equal(loginResponse.status, 200);
+  const loginPayload = await loginResponse.json() as any;
+  assert.equal(loginPayload.ok, true);
+  assert.equal(loginPayload.session.userId, waitingUser.user_id);
 });
 
 test("v1 auth login keeps original form contract with Cloudflare-native sessions", async () => {
@@ -14425,7 +14637,8 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
     "0001_core.sql",
     "0002_auth_session_contract.sql",
     "0003_auth_user_accounts.sql",
-    "0031_password_reset_tokens.sql"
+    "0031_password_reset_tokens.sql",
+    "0036_account_waitlist.sql"
   ]) {
     sqlite.exec(await readFile(new URL(`../migrations/core/${file}`, import.meta.url), "utf8"));
   }
@@ -14480,9 +14693,11 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
   assert.equal(reg.status, 200);
   const regBody = await reg.json() as any;
   assert.equal(regBody.ok, true);
+  assert.equal(regBody.waiting, true);
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM users").get()?.n, 1);
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_users").get()?.n, 1);
-  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()?.n, 1);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()?.n, 0);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM account_waitlist WHERE released_at IS NULL").get()?.n, 1);
 
   const taken = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
     method: "POST",
@@ -14501,6 +14716,25 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
   assert.equal(taken.status, 409);
   assert.deepEqual(await taken.json(), { ok: false, error: "field_name_taken" });
 
+  const waitingLogin = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin"
+    },
+    body: JSON.stringify({
+      email: "real-sqlite@example.test",
+      password: "strong-password"
+    })
+  }), env);
+  assert.equal(waitingLogin.status, 200);
+  const waitingLoginBody = await waitingLogin.json() as any;
+  assert.equal(waitingLoginBody.waiting, true);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()?.n, 0);
+
+  sqlite.prepare("UPDATE account_waitlist SET released_at = ?, released_by = ? WHERE email = ?").run(new Date().toISOString(), "user_admin", "real-sqlite@example.test");
+
   const login = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
     method: "POST",
     headers: {
@@ -14514,6 +14748,7 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
     })
   }), env);
   assert.equal(login.status, 200);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_sessions").get()?.n, 1);
 
   const oauthFirst = await runOAuthCallback(env, {
     provider: "google",
@@ -14523,7 +14758,7 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
     verified: true
   });
   assert.equal(oauthFirst.status, 303);
-  assert.equal(oauthFirst.headers.get("location"), "/record");
+  assert.equal(oauthFirst.headers.get("location"), "/ja/waitlist?from=oauth");
   const oauthRow = sqlite.prepare("SELECT user_id, email, password_hash, display_name, role_name, banned FROM auth_users WHERE email = ?").get("sqlite-google@example.test") as any;
   assert.ok(oauthRow);
   assert.equal(oauthRow.password_hash, null);
@@ -14539,7 +14774,7 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
     name: "X Observer One"
   });
   assert.equal(twitterFirst.status, 303);
-  assert.equal(twitterFirst.headers.get("location"), "/record");
+  assert.equal(twitterFirst.headers.get("location"), "/ja/waitlist?from=oauth");
   const twitterSecond = await runOAuthCallback(env, {
     provider: "twitter",
     id: "sqlite-x-2",
@@ -14547,7 +14782,7 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
     name: "X Observer Two"
   });
   assert.equal(twitterSecond.status, 303);
-  assert.equal(twitterSecond.headers.get("location"), "/record");
+  assert.equal(twitterSecond.headers.get("location"), "/ja/waitlist?from=oauth");
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM auth_users").get()?.n, 4);
 
   for (let i = 0; i < 5; i++) {
@@ -21478,19 +21713,20 @@ test("oauth app callback reports the email conflict without issuing an exchange 
   assert.equal(core.oauthAccounts.size, 0);
 });
 
-test("oauth callback creates a new user and issues a session when the Google email matches no account", async () => {
+test("oauth callback creates a new user into the waitlist without a session when the Google email matches no account", async () => {
   const { env, core } = createEnv();
   seedPasswordAccount(core, "someone-else@example.test");
   const callback = await runOAuthCallback(env, { provider: "google", id: "google-fresh-1", email: "fresh@example.test" });
   assert.equal(callback.status, 303);
-  assert.equal(callback.headers.get("location"), "/record");
-  assert.match(callback.headers.get("set-cookie") ?? "", /ikimon_v2_session=[^;]/);
+  assert.equal(callback.headers.get("location"), "/ja/waitlist?from=oauth");
+  assert.doesNotMatch(callback.headers.get("set-cookie") ?? "", /ikimon_v2_session=[^;]/);
   const linked = core.oauthAccounts.get("google:google-fresh-1");
   assert.ok(linked);
   assert.notEqual(linked.user_id, "preclaimed-user");
   assert.equal(core.authUsers.get("fresh@example.test")?.user_id, linked.user_id);
   assert.equal(core.authUsers.get("fresh@example.test")?.password_hash, null);
-  assert.deepEqual([...core.authSessions.values()].map((session) => session.user_id), [linked.user_id]);
+  assert.deepEqual([...core.authSessions.values()].map((session) => session.user_id), []);
+  assert.equal(core.accountWaitlist.get(linked.user_id)?.released_at, null);
 });
 
 test("oauth callback still logs in an already linked identity", async () => {
@@ -21516,17 +21752,18 @@ test("oauth callback still logs in an already linked identity", async () => {
   assert.deepEqual([...core.authSessions.values()].map((session) => session.user_id), ["linked-user"]);
 });
 
-test("oauth twitter identity without email never links by email and creates an isolated user", async () => {
+test("oauth twitter identity without email never links by email and creates an isolated user into the waitlist", async () => {
   const { env, core } = createEnv();
   seedPasswordAccount(core, "victim@example.test");
   const callback = await runOAuthCallback(env, { provider: "twitter", id: "x-user-1", email: null });
   assert.equal(callback.status, 303);
-  assert.equal(callback.headers.get("location"), "/record");
+  assert.equal(callback.headers.get("location"), "/ja/waitlist?from=oauth");
   const linked = core.oauthAccounts.get("twitter:x-user-1");
   assert.ok(linked);
   assert.notEqual(linked.user_id, "preclaimed-user");
   assert.equal(core.users.has(linked.user_id), true);
-  assert.deepEqual([...core.authSessions.values()].map((session) => session.user_id), [linked.user_id]);
+  assert.deepEqual([...core.authSessions.values()].map((session) => session.user_id), []);
+  assert.equal(core.accountWaitlist.get(linked.user_id)?.released_at, null);
 });
 
 test("production oauth start fails closed when provider secrets are not configured", async () => {

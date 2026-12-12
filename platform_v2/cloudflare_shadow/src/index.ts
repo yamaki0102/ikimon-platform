@@ -16,6 +16,7 @@ import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolve
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
 import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
+import { WaitlistPendingError, assertAccountNotWaiting, buildWaitingEmailCookie, isAccountWaiting, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage } from "./accountWaitlist";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
@@ -4229,8 +4230,32 @@ export const worker = {
         if (barePathRedirect) return barePathRedirect;
       }
 
+      if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/admin/waitlist") {
+        await requireMunicipalWalkMapAdminSession(request, env);
+        const rows = await listWaitingAccounts(env.CORE_DB);
+        const page = renderWaitlistAdminPage({ rows, released: url.searchParams.get("released") });
+        return new Response(request.method === "HEAD" ? null : page, {
+          status: 200,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store"
+          }
+        });
+      }
+
       if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/waitlist") {
-        return redirectWaitlistToRegister(url);
+        const waitlistLang = /^\/(en)(?:\/|$)/.test(url.pathname) ? "en" : "ja";
+        const page = renderWaitlistWaitingPage({
+          lang: waitlistLang as "ja" | "en",
+          email: readWaitingEmail(request.headers.get("cookie"))
+        });
+        return new Response(request.method === "HEAD" ? null : page, {
+          status: 200,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store"
+          }
+        });
       }
 
       const liveMapPageMatch = nativePathname.match(/^\/events\/([^/]+)\/live-map$/);
@@ -6697,6 +6722,39 @@ export const worker = {
         }
         const result = await getWaitlistStatusForEmail(env.CORE_DB, url.searchParams.get("email"));
         return json(result, result.ok ? 200 : 400, { "cache-control": "no-store" });
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/admin/waitlist/release") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        const adminSession = await requireMunicipalWalkMapAdminSession(request, env);
+        const body = await readJson<{ userId?: unknown }>(request).catch(() => ({} as { userId?: unknown }));
+        const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+        if (!targetUserId) {
+          return json({ ok: false, error: "user_id_required" }, 400, { "cache-control": "no-store" });
+        }
+        const released = await releaseAccountFromWaitlist(env.CORE_DB, targetUserId, adminSession.userId);
+        if (!released) {
+          return json({ ok: false, error: "not_waiting" }, 404, { "cache-control": "no-store" });
+        }
+        let emailSent = false;
+        if (env.ALERT_EMAIL) {
+          try {
+            await env.ALERT_EMAIL.send({
+              from: alertEmailFrom(env),
+              to: released.email,
+              subject: "ZUKANの利用を開始できます",
+              text: `${released.display_name} さん\n\nウェイティングリストの順番が来ました。ZUKANの利用を開始できます。\nログインはこちらからお願いします。\nhttps://zukan.earth/ja/login\n\nZUKAN`
+            });
+            emailSent = true;
+          } catch (error) {
+            console.error("[waitlist] release email failed", {
+              userId: targetUserId,
+              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+            });
+          }
+        }
+        return json({ ok: true, userId: targetUserId, displayName: released.display_name, emailSent }, 200, { "cache-control": "no-store" });
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/register") {
@@ -30448,6 +30506,9 @@ async function issueCompatibleSession(request: Request, env: Env): Promise<Respo
   }
   const input = await readJson<SessionIssueInput>(request);
   assertNonEmpty(input.userId, "userId");
+  if (await isAccountWaiting(env.CORE_DB, input.userId)) {
+    return json({ ok: false, error: "waitlist_pending" }, 409, { "cache-control": "no-store" });
+  }
   const ttlHours = typeof input.ttlHours === "number" && Number.isFinite(input.ttlHours) && input.ttlHours > 0
     ? Math.min(input.ttlHours, 24 * 30)
     : 24 * 30;
@@ -30671,6 +30732,14 @@ async function handleOAuthCallback(request: Request, providerInput: unknown, env
       error: reasonCode
     }));
     if (error instanceof OAuthEmailConflictError) return oauthEmailConflictRedirect(env, conflictState);
+    if (error instanceof WaitlistPendingError) {
+      const headers = new Headers({
+        location: "/ja/waitlist?from=oauth",
+        "cache-control": "no-store"
+      });
+      headers.append("set-cookie", buildClearedOAuthStateCookie(env));
+      return new Response(null, { status: 303, headers });
+    }
     if (error instanceof OAuthRegistrationClosedError) {
       const headers = new Headers({
         location: "/ja/waitlist?from=oauth",
@@ -31004,17 +31073,18 @@ async function registerWithPasswordNative(request: Request, env: Env): Promise<R
         user.role_name,
         user.rank_label,
         user.banned
-      )
+      ),
+      env.CORE_DB.prepare(
+        "INSERT OR IGNORE INTO account_waitlist (user_id, email, display_name, created_at, released_at, released_by) VALUES (?, ?, ?, ?, NULL, NULL)"
+      ).bind(userId, email, displayName, new Date().toISOString())
     ]);
-    const session = await issueSessionForAuthUser(request, env, user);
-    await env.CORE_DB.prepare("UPDATE auth_users SET last_login_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(userId).run();
     return json({
       ok: true,
-      redirect: postAuthRedirect(input.redirect),
-      session: session.session
+      waiting: true,
+      redirect: "/ja/waitlist"
     }, 200, {
       "cache-control": "no-store",
-      "set-cookie": session.cookie
+      "set-cookie": buildWaitingEmailCookie(email)
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -31059,6 +31129,17 @@ async function loginWithPassword(request: Request, env: Env): Promise<Response> 
   }
   if (user.banned) {
     return json({ ok: false, error: "account_disabled" }, 403, { "cache-control": "no-store" });
+  }
+
+  if (await isAccountWaiting(env.CORE_DB, user.user_id)) {
+    return json({
+      ok: true,
+      waiting: true,
+      redirect: "/ja/waitlist"
+    }, 200, {
+      "cache-control": "no-store",
+      "set-cookie": buildWaitingEmailCookie(email)
+    });
   }
 
   const session = await issueSessionForAuthUser(request, env, user);
@@ -31218,6 +31299,12 @@ async function issueStagingAccessSessionIfNeeded(
       return new Response("この招待ではZUKANを利用できません。", {
         status: 403,
         headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" }
+      });
+    }
+    if (error instanceof WaitlistPendingError) {
+      return new Response(null, {
+        status: 303,
+        headers: { location: "/ja/waitlist", "cache-control": "no-store" }
       });
     }
     return new Response("ZUKANへのログインを完了できませんでした。時間をおいて再読み込みしてください。", {
@@ -31531,7 +31618,10 @@ async function findOrCreateOAuthUser(profile: OAuthProfile, env: Env): Promise<A
         "観察者",
         0,
         JSON.stringify(profile.rawProfile)
-      )
+      ),
+      env.CORE_DB.prepare(
+        "INSERT OR IGNORE INTO account_waitlist (user_id, email, display_name, created_at, released_at, released_by) VALUES (?, ?, ?, ?, NULL, NULL)"
+      ).bind(userId, authEmail, displayName, new Date().toISOString())
     ]);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -31656,6 +31746,7 @@ async function findAuthUserByEmail(email: string, env: Env): Promise<AuthUserRow
 }
 
 async function issueSessionForAuthUser(request: Request, env: Env, user: AuthUserRow, ttlSeconds?: number): Promise<{ cookie: string; rawToken: string; session: SessionSnapshot }> {
+  await assertAccountNotWaiting(env.CORE_DB, user.user_id);
   const rawToken = randomToken();
   const tokenHash = await sha256Hex(textToArrayBuffer(rawToken));
   const expiresAt = new Date(Date.now() + (ttlSeconds ?? 24 * 30 * 60 * 60) * 1000).toISOString();
