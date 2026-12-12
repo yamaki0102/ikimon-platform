@@ -5122,6 +5122,7 @@ export const worker = {
             ? null
             : renderLibraryV2Page({
                 visits: v2.visits,
+                loadError: v2.loadError,
                 lang,
                 authenticated: true,
                 displayName: session.displayName,
@@ -24834,6 +24835,7 @@ async function getNativeZukanTopHtmlIfAvailable(
       ? null
       : renderLibraryV2Page({
           visits: v2.visits,
+          loadError: v2.loadError,
           lang,
           authenticated: true,
           displayName: session.displayName,

@@ -582,6 +582,7 @@ export function renderLibraryV2Page(options: {
   nextCursor?: string | null;
   cspNonce?: string | null;
   identifyCount?: number | null;
+  loadError?: boolean;
 }): string {
   const sort = normalizeLibrarySort(options.sort);
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
@@ -603,7 +604,16 @@ export function renderLibraryV2Page(options: {
 
   const trimmedSearch = (options.searchQuery ?? "").trim();
   let listContent = "";
-  if (options.visits.length === 0) {
+  if (options.visits.length === 0 && options.loadError) {
+    listContent = `<section class="zv2l-zero" data-library-error="1">
+      <div class="zv2l-zicon">${ICONS.photo}</div>
+      <h2>${t("記録を読み込めませんでした", "Couldn't load your records")}</h2>
+      <div class="zv2l-zbody">
+        <p>${t("一時的な問題で、記録の一覧を取得できませんでした。あなたの記録が消えたわけではありません。", "A temporary problem prevented loading your records. Your records have not been deleted.")}</p>
+      </div>
+      <a class="zv2l-btn-main" href="${esc(`${prefix}/library${sort === "old" ? "?sort=old" : ""}`)}">${t("もう一度読み込む", "Try again")}</a>
+    </section>`;
+  } else if (options.visits.length === 0) {
     if (trimmedSearch) {
       listContent = `<section class="zv2l-zero" data-library-search-empty="1">
       <div class="zv2l-zicon">${ZUKAN_SHELL_ICONS.search}</div>
@@ -1116,12 +1126,12 @@ function notebookDateLabel(entry: FieldNotebookEntryView, dayLabel: string): str
   return dayLabel;
 }
 
-export async function loadUserLibraryV2Data(
+async function loadUserLibraryV2DataInner(
   env: Env,
   userId: string,
   searchQuery = "",
   options: { limit?: number; before?: string | null; nowMs?: number; sort?: string | null } = {},
-): Promise<{ visits: LibraryV2Visit[]; nextCursor: string | null }> {
+): Promise<{ visits: LibraryV2Visit[]; nextCursor: string | null; loadError: boolean }> {
   const limit = options.limit ?? 60;
   const sort = normalizeLibrarySort(options.sort);
   const asc = sort === "old";
@@ -1158,12 +1168,7 @@ export async function loadUserLibraryV2Data(
     return res.results ?? [];
   };
 
-  let rows: DbObsRow[] = [];
-  try {
-    rows = await runQuery(null, []);
-  } catch {
-    return { visits: [], nextCursor: null };
-  }
+  let rows: DbObsRow[] = await runQuery(null, []);
   if (isSearchMode) {
     const patterns = trimmedQuery.normalize("NFKC").split(/\s+/u).filter(Boolean).slice(0, 8).map((tk) => likePatternFromQuery(tk)).filter((x): x is string => Boolean(x));
     if (patterns.length > 0) {
@@ -1420,9 +1425,9 @@ export async function loadUserLibraryV2Data(
       const page = allVisits.slice(0, limit);
       const last = page.at(-1);
       return { visits: page, nextCursor: allVisits.length > limit && last
-        ? encodePageCursor(last.endedAt, last.visitKey) : null };
+        ? encodePageCursor(last.endedAt, last.visitKey) : null, loadError: false };
     }
-    return { visits: allVisits, nextCursor };
+    return { visits: allVisits, nextCursor, loadError: false };
   }
 
   const visitExtraTexts = new Map<string, string[]>();
@@ -1444,5 +1449,23 @@ export async function loadUserLibraryV2Data(
   const searchNextCursor = filteredCursor.length > limit && lastVisit
     ? encodePageCursor(lastVisit.endedAt, lastVisit.observationIds[0] ?? lastVisit.visitKey)
     : null;
-  return { visits: pageVisits, nextCursor: searchNextCursor };
+  return { visits: pageVisits, nextCursor: searchNextCursor, loadError: false };
+}
+
+export async function loadUserLibraryV2Data(
+  env: Env,
+  userId: string,
+  searchQuery = "",
+  options: { limit?: number; before?: string | null; nowMs?: number; sort?: string | null } = {},
+): Promise<{ visits: LibraryV2Visit[]; nextCursor: string | null; loadError: boolean }> {
+  try {
+    return await loadUserLibraryV2DataInner(env, userId, searchQuery, options);
+  } catch (err) {
+    console.error("[library-v2] load failed", {
+      userId,
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+      stack: err instanceof Error ? (err.stack ?? "").split("\n").slice(0, 4).join(" | ") : "",
+    });
+    return { visits: [], nextCursor: null, loadError: true };
+  }
 }
