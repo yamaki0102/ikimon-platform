@@ -74,6 +74,12 @@ const RECORDS_SQL = `SELECT m.record_id AS record_id,
    AND o.emergency_hidden = 0
    AND o.observed_at >= ?2
    AND o.observed_at < ?3
+   AND EXISTS (
+     SELECT 1 FROM observation_data_rights rights
+      WHERE rights.visit_id = o.observation_id
+        AND rights.withdrawal_status = 'active'
+        AND rights.record_consent IN ('public_summary', 'external_export')
+   )
  ORDER BY o.observed_at ASC, m.record_id ASC
  LIMIT ${ROW_LIMIT}`;
 

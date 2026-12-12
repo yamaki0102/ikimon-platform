@@ -15,6 +15,9 @@ type RecordOptions = {
   emergencyHidden?: number;
   taxonLabel?: string | null;
   placeId?: string;
+  recordConsent?: string;
+  withdrawalStatus?: string;
+  omitRights?: boolean;
 };
 
 function makeDb() {
@@ -37,6 +40,11 @@ function makeDb() {
       place_id TEXT NOT NULL,
       membership_state TEXT NOT NULL,
       removed_at TEXT
+    );
+    CREATE TABLE observation_data_rights (
+      visit_id TEXT PRIMARY KEY,
+      withdrawal_status TEXT NOT NULL,
+      record_consent TEXT NOT NULL
     );
   `);
   sqlite.prepare("INSERT INTO places (place_id, public_profile_status) VALUES (?, 'published')").run(PLACE_ID);
@@ -65,6 +73,11 @@ function addRecord(sqlite: DatabaseSync, id: string, observedAt: string, options
   sqlite.prepare(
     "INSERT INTO record_place_memberships (membership_id, record_id, place_id, membership_state, removed_at) VALUES (?, ?, ?, ?, ?)",
   ).run(`membership-${id}`, id, options.placeId ?? PLACE_ID, options.membershipState ?? "confirmed", options.removedAt ?? null);
+  if (!options.omitRights) {
+    sqlite.prepare(
+      "INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, ?, ?)",
+    ).run(id, options.withdrawalStatus ?? "active", options.recordConsent ?? "public_summary");
+  }
 }
 
 function windowFor(startedAt = STARTED_AT, endedAt = ENDED_AT) {
@@ -106,6 +119,20 @@ test("confirmed and candidate memberships are labelled and public records only",
   ]);
 });
 
+test("records without an active public rights row are excluded", async () => {
+  const { sqlite, db } = makeDb();
+  addRecord(sqlite, "qualifying", "2026-05-20T01:00:00.000Z", { taxonLabel: "アオサギ" });
+  addRecord(sqlite, "withdrawn-rights", "2026-05-20T02:00:00.000Z", { withdrawalStatus: "withdrawn" });
+  addRecord(sqlite, "private-consent", "2026-05-20T03:00:00.000Z", { recordConsent: "private" });
+  addRecord(sqlite, "no-rights-row", "2026-05-20T04:00:00.000Z", { omitRights: true });
+
+  const read = await readPlaceWorkWindow({ db }, PLACE_ID, windowFor());
+  assert.ok(read);
+  assert.deepEqual(read.after, [
+    { recordId: "qualifying", observedAt: "2026-05-20T01:00:00.000Z", taxonLabel: "アオサギ", membershipState: "confirmed" },
+  ]);
+});
+
 test("GET work-window returns labelled records split by window", async () => {
   const { sqlite, db } = makeDb();
   addRecord(sqlite, "after", "2026-05-21T00:00:00.000Z", { taxonLabel: "カワセミ" });
@@ -115,6 +142,7 @@ test("GET work-window returns labelled records split by window", async () => {
     { OBS_DB: db } as never,
   );
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), {
     ok: true,
     placeId: PLACE_ID,
@@ -133,6 +161,7 @@ test("GET work-window returns 404 for a non-public place", async () => {
     { OBS_DB: db } as never,
   );
   assert.equal(response.status, 404);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { ok: false });
 });
 

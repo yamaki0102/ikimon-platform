@@ -3150,7 +3150,7 @@ async function getPlaceWorkWindowApi(env: Env, url: URL, canonicalPlaceId: strin
     url.searchParams.get("endedAt"),
   );
   return json(result.body, result.status, {
-    "cache-control": result.status === 200 ? "public, max-age=60, stale-while-revalidate=300" : "no-store",
+    "cache-control": "no-store",
   });
 }
 
