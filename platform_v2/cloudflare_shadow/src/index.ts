@@ -16,7 +16,7 @@ import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolve
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
 import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
-import { WaitlistPendingError, assertAccountNotWaiting, buildWaitingEmailCookie, getWaitlistAccount, isAccountWaiting, listReleasedAccounts, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage, type WaitlistAdminNotice } from "./accountWaitlist";
+import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiting, buildWaitingEmailCookie, getWaitlistAccount, isAccountWaiting, listReleasedAccounts, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage, type WaitlistAdminNotice } from "./accountWaitlist";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
@@ -30538,7 +30538,16 @@ async function issueCompatibleSession(request: Request, env: Env): Promise<Respo
   }
   const input = await readJson<SessionIssueInput>(request);
   assertNonEmpty(input.userId, "userId");
-  if (await isAccountWaiting(env.CORE_DB, input.userId)) {
+  let compatibleWaiting: boolean;
+  try {
+    compatibleWaiting = await isAccountWaiting(env.CORE_DB, input.userId);
+  } catch (error) {
+    if (error instanceof WaitlistStatusUnknownError) {
+      return json({ ok: false, error: "waitlist_status_unknown" }, 503, { "cache-control": "no-store" });
+    }
+    throw error;
+  }
+  if (compatibleWaiting) {
     return json({ ok: false, error: "waitlist_pending" }, 409, { "cache-control": "no-store" });
   }
   const ttlHours = typeof input.ttlHours === "number" && Number.isFinite(input.ttlHours) && input.ttlHours > 0
@@ -30771,6 +30780,9 @@ async function handleOAuthCallback(request: Request, providerInput: unknown, env
       });
       headers.append("set-cookie", buildClearedOAuthStateCookie(env));
       return new Response(null, { status: 303, headers });
+    }
+    if (error instanceof WaitlistStatusUnknownError) {
+      return oauthErrorRedirect(env, true);
     }
     if (error instanceof OAuthRegistrationClosedError) {
       const headers = new Headers({
@@ -31163,7 +31175,16 @@ async function loginWithPassword(request: Request, env: Env): Promise<Response> 
     return json({ ok: false, error: "account_disabled" }, 403, { "cache-control": "no-store" });
   }
 
-  if (await isAccountWaiting(env.CORE_DB, user.user_id)) {
+  let loginWaiting: boolean;
+  try {
+    loginWaiting = await isAccountWaiting(env.CORE_DB, user.user_id);
+  } catch (error) {
+    if (error instanceof WaitlistStatusUnknownError) {
+      return json({ ok: false, error: "waitlist_status_unknown" }, 503, { "cache-control": "no-store" });
+    }
+    throw error;
+  }
+  if (loginWaiting) {
     return json({
       ok: true,
       waiting: true,
