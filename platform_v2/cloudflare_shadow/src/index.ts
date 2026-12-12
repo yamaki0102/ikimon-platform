@@ -3658,6 +3658,20 @@ export const worker = {
         return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
       }
 
+      if (request.method === "GET" && nativePathname === "/food") {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        const nonce = createHtmlCspNonce();
+        const body = renderFoodIndex("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, cspNonce: nonce });
+        return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
+      }
+
+      if (request.method === "GET" && nativePathname === "/food/data") {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        const nonce = createHtmlCspNonce();
+        const body = renderFoodDataPage("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, cspNonce: nonce });
+        return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
+      }
+
       const personalQrPageMatch = nativePathname.match(/^\/people\/([a-z0-9][a-z0-9-]*)\/qr$/);
       if (request.method === "GET" && personalQrPageMatch?.[1]) {
         return await getPersonalPageResponse(env, personalQrPageMatch[1], true);
@@ -24376,6 +24390,7 @@ function isOriginalUiStaticAssetPath(pathname: string): boolean {
   if (pathname === "/assets/biosecurity/photo-watch.webp") return true;
   if (/^\/assets\/brand\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/people\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
+  if (/^\/assets\/data\/food\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/img\/invasive\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/img\/landing\/[a-zA-Z0-9._-]+$/.test(pathname)) return true;
   if (/^\/assets\/event-discovery\/ryuyo-(?:hero|discovery|memories)\.webp$/.test(pathname)) return true;
@@ -42557,3 +42572,4 @@ async function handleUpdateOtayoriStatusRequest(request: Request, env: Env, lett
   ).bind(nextStatus, replyText, repliedAt, now, letterId).run();
   return json({ ok: true, letterId, status: nextStatus, notifyUser }, 200, { "cache-control": "no-store" });
 }
+import { renderFoodDataPage, renderFoodIndex } from "./zukanFoodPages";

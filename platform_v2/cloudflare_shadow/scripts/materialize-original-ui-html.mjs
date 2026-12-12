@@ -273,6 +273,9 @@ const staticAssetPaths = [
   "/assets/event-discovery/ryuyo-discovery.webp",
   "/assets/event-discovery/ryuyo-memories.webp",
   "/assets/biosecurity/photo-watch.webp",
+  "/assets/data/food/hamamatsu-restaurant-menu-20261210.csv",
+  "/assets/data/food/hamamatsu-restaurant-menu-20261210.json",
+  "/assets/data/food/hamamatsu-restaurant-districts-20261210.csv",
   "/assets/people/yamaki-face-v1.jpg",
   "/assets/people/yamaki-qr-v1.png",
   "/assets/people/verify-u4-face-v1.jpg",
@@ -418,6 +421,7 @@ function staticContentType(pathname) {
   if (pathname.endsWith(".wasm")) return "application/wasm";
   if (pathname.endsWith(".css")) return "text/css";
   if (pathname.endsWith(".xml")) return "application/xml";
+  if (pathname.endsWith(".json")) return "application/json";
   if (pathname.endsWith(".webmanifest")) return "application/manifest+json";
   if (pathname.endsWith(".ico")) return "image/x-icon";
   if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) return "image/jpeg";
