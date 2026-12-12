@@ -29,26 +29,57 @@ export type AccountWaitlistRow = {
   released_by: string | null;
 };
 
-export async function isAccountWaiting(db: D1Db, userId: string): Promise<boolean> {
-  if (!userId) return false;
+export class WaitlistStatusUnknownError extends Error {
+  constructor(userId: string) {
+    super(`waitlist status unknown for ${userId}`);
+    this.name = "WaitlistStatusUnknownError";
+  }
+}
+
+export type AccountWaitingStatus = "waiting" | "not_waiting" | "unknown";
+
+function isMissingWaitlistTableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table/i.test(message) && /account_waitlist/i.test(message);
+}
+
+export async function checkAccountWaiting(db: D1Db, userId: string): Promise<AccountWaitingStatus> {
+  if (!userId) return "not_waiting";
   try {
     const row = await db
       .prepare("SELECT user_id FROM account_waitlist WHERE user_id = ? AND released_at IS NULL LIMIT 1")
       .bind(userId)
       .first<{ user_id: string }>();
-    return Boolean(row);
+    return row ? "waiting" : "not_waiting";
   } catch (error) {
+    if (isMissingWaitlistTableError(error)) {
+      // 移行前にテーブルが無い状態では全利用者を締め出さない（互換のための fail-open）。
+      console.error("[waitlist] account_waitlist table missing; treating as not waiting", { userId });
+      return "not_waiting";
+    }
     console.error("[waitlist] status check failed", {
       userId,
       error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
     });
-    return false;
+    return "unknown";
   }
 }
 
+export async function isAccountWaiting(db: D1Db, userId: string): Promise<boolean> {
+  const status = await checkAccountWaiting(db, userId);
+  if (status === "unknown") {
+    throw new WaitlistStatusUnknownError(userId);
+  }
+  return status === "waiting";
+}
+
 export async function assertAccountNotWaiting(db: D1Db, userId: string): Promise<void> {
-  if (await isAccountWaiting(db, userId)) {
+  const status = await checkAccountWaiting(db, userId);
+  if (status === "waiting") {
     throw new WaitlistPendingError(userId);
+  }
+  if (status === "unknown") {
+    throw new WaitlistStatusUnknownError(userId);
   }
 }
 

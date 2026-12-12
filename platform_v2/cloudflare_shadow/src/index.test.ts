@@ -1862,6 +1862,7 @@ class FakeD1 {
   operationAudit: OperationAuditRow[] = [];
   authSessions = new Map<string, AuthSessionRow>();
   accountWaitlist = new Map<string, { user_id: string; email: string; display_name: string; created_at: string; released_at: string | null; released_by: string | null }>();
+  accountWaitlistSelectError: Error | null = null;
   contactSubmissions = new Map<string, ContactSubmissionRow>();
   contactProofNonces = new Map<string, ContactProofNonceRow>();
   userProfiles = new Map<string, UserProfileRow>();
@@ -5356,6 +5357,7 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("SELECT user_id FROM account_waitlist")) {
+      if (this.db.accountWaitlistSelectError) throw this.db.accountWaitlistSelectError;
       const row = this.db.accountWaitlist.get(string(this.values[0]));
       return (row && !row.released_at ? { user_id: row.user_id } : null) as T | null;
     }
@@ -14539,6 +14541,100 @@ test("account waitlist: a waiting account cannot obtain a session by any route, 
   const loginPayload = await loginResponse.json() as any;
   assert.equal(loginPayload.ok, true);
   assert.equal(loginPayload.session.userId, waitingUser.user_id);
+});
+
+test("account waitlist: a waitlist query error fails closed on login, session issue and OAuth, while a missing table keeps the old open behavior", async () => {
+  const { env, core } = createEnv();
+  const registerResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      "cf-connecting-ip": "198.51.100.41"
+    },
+    body: JSON.stringify({
+      fieldName: "Fail Closed",
+      email: "fail-closed@example.test",
+      password: "fail-closed-password"
+    })
+  }), env);
+  assert.equal(registerResponse.status, 200);
+  const registeredUser = core.authUsers.get("fail-closed@example.test");
+  assert.ok(registeredUser);
+  const waitlistRow = core.accountWaitlist.get(registeredUser.user_id);
+  assert.ok(waitlistRow);
+  waitlistRow.released_at = new Date().toISOString();
+  waitlistRow.released_by = "user_admin";
+
+  const loginRequest = () => worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin"
+    },
+    body: JSON.stringify({
+      email: "fail-closed@example.test",
+      password: "fail-closed-password"
+    })
+  }), env);
+
+  const oauthFirst = await runOAuthCallback(env, {
+    provider: "google",
+    id: "fail-closed-oauth-user",
+    email: "fail-closed-oauth@example.test",
+    name: "Fail Closed OAuth",
+    verified: true
+  });
+  assert.equal(oauthFirst.headers.get("location"), "/ja/waitlist?from=oauth");
+  const oauthUser = core.authUsers.get("fail-closed-oauth@example.test");
+  assert.ok(oauthUser);
+  const oauthRow = core.accountWaitlist.get(oauthUser.user_id);
+  assert.ok(oauthRow);
+  oauthRow.released_at = new Date().toISOString();
+  oauthRow.released_by = "user_admin";
+  assert.equal(core.authSessions.size, 0);
+
+  core.accountWaitlistSelectError = new Error("injected waitlist select failure");
+  const failedLogin = await loginRequest();
+  assert.equal(failedLogin.status, 503);
+  assert.deepEqual(await failedLogin.json(), { ok: false, error: "waitlist_status_unknown" });
+  assert.equal(core.authSessions.size, 0);
+
+  const failedIssue = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      userId: registeredUser.user_id,
+      rawToken: "fail-closed-token",
+      displayName: "Fail Closed",
+      roleName: "Observer",
+      expiresAt: "2099-01-01T00:00:00.000Z"
+    })
+  }), env);
+  assert.equal(failedIssue.status, 503);
+  assert.deepEqual(await failedIssue.json(), { ok: false, error: "waitlist_status_unknown" });
+  assert.equal(core.authSessions.size, 0);
+
+  const oauthSecond = await runOAuthCallback(env, {
+    provider: "google",
+    id: "fail-closed-oauth-user",
+    email: "fail-closed-oauth@example.test",
+    name: "Fail Closed OAuth",
+    verified: true
+  });
+  assert.equal(oauthSecond.status, 303);
+  assert.equal(oauthSecond.headers.get("location"), "/login?error=oauth");
+  assert.equal(core.authSessions.size, 0);
+
+  core.accountWaitlistSelectError = new Error("no such table: account_waitlist");
+  const openLogin = await loginRequest();
+  assert.equal(openLogin.status, 200);
+  const openPayload = await openLogin.json() as any;
+  assert.equal(openPayload.ok, true);
+  assert.equal(core.authSessions.size, 1);
+  core.accountWaitlistSelectError = null;
 });
 
 test("v1 auth login keeps original form contract with Cloudflare-native sessions", async () => {

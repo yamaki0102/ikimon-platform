@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   WaitlistPendingError,
+  WaitlistStatusUnknownError,
   addAccountToWaitlist,
   assertAccountNotWaiting,
+  checkAccountWaiting,
   buildWaitingEmailCookie,
   getWaitlistAccount,
   isAccountWaiting,
@@ -16,13 +18,15 @@ import {
   type AccountWaitlistRow,
 } from "./accountWaitlist";
 
-function makeDb(rows: AccountWaitlistRow[], failOnSelect = false) {
+function makeDb(rows: AccountWaitlistRow[], failOnSelect: boolean | "generic" = false) {
   const store = new Map(rows.map((row) => [row.user_id, { ...row }]));
   const prepare = (sql: string) => ({
     bind(...values: unknown[]) {
       return {
         async first<T>() {
-          if (failOnSelect && sql.includes("SELECT")) throw new Error("no such table: account_waitlist");
+          if (failOnSelect && sql.includes("SELECT")) {
+            throw new Error(failOnSelect === "generic" ? "injected waitlist select failure" : "no such table: account_waitlist");
+          }
           if (sql.includes("WHERE user_id = ? AND released_at IS NULL")) {
             const row = store.get(values[0] as string);
             return (row && !row.released_at ? { user_id: row.user_id } : null) as T | null;
@@ -106,6 +110,22 @@ describe("accountWaitlist gate", () => {
     const { db } = makeDb([waitingRow]);
     await assert.rejects(() => assertAccountNotWaiting(db, "user_waiting"), WaitlistPendingError);
     await assertAccountNotWaiting(db, "user_other");
+  });
+
+  it("a non-table query error is unknown, not open", async () => {
+    const { db } = makeDb([waitingRow], "generic");
+    assert.equal(await checkAccountWaiting(db, "user_waiting"), "unknown");
+    await assert.rejects(() => isAccountWaiting(db, "user_waiting"), WaitlistStatusUnknownError);
+    await assert.rejects(() => assertAccountNotWaiting(db, "user_waiting"), WaitlistStatusUnknownError);
+  });
+
+  it("checkAccountWaiting reports waiting and not-waiting", async () => {
+    const { db } = makeDb([waitingRow, releasedRow]);
+    assert.equal(await checkAccountWaiting(db, "user_waiting"), "waiting");
+    assert.equal(await checkAccountWaiting(db, "user_released"), "not_waiting");
+    assert.equal(await checkAccountWaiting(db, "user_unknown"), "not_waiting");
+    const missing = makeDb([waitingRow], true);
+    assert.equal(await checkAccountWaiting(missing.db, "user_waiting"), "not_waiting");
   });
 
   it("a missing table fails open so existing users are never locked out", async () => {
