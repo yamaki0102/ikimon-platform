@@ -691,6 +691,7 @@ import { resolvePersonalShelves } from "./personalShelfResolve";
 import { getPersonalPageByOwner, getPersonalPageBySlug, hasPersonalPageRow, isValidPersonalPageSlug, listPersonalPageRedirects, renamePersonalPage, resolvePersonalPageSlug, savePersonalPage, stopPersonalPageRedirect, validatePersonalPageDocument } from "./personalPageStore";
 import { handlePersonalSettingsRequest } from "./personalPageSettings";
 import { readPlaceAreas } from "./placeAreas";
+import { handlePlaceWorkWindow } from "./placeWorkWindow";
 import { loadFixedPointRecords, readPlaceFixedPoints, toFixedPointView, type FixedPointDeps } from "./placeFixedPoint";
 import { loadEstimateMapCells, readPlaceEstimateMap, toEstimateMapView, type EstimateMapDeps } from "./placeEstimateMap";
 import {
@@ -3131,6 +3132,18 @@ async function getPlaceAreasApi(env: Env, canonicalPlaceId: string): Promise<Res
   });
 }
 
+async function getPlaceWorkWindowApi(env: Env, url: URL, canonicalPlaceId: string): Promise<Response> {
+  const result = await handlePlaceWorkWindow(
+    { db: env.OBS_DB },
+    canonicalPlaceId,
+    url.searchParams.get("startedAt"),
+    url.searchParams.get("endedAt"),
+  );
+  return json(result.body, result.status, {
+    "cache-control": result.status === 200 ? "public, max-age=60, stale-while-revalidate=300" : "no-store",
+  });
+}
+
 async function getGlobalPlaceDetailPage(
   request: Request,
   url: URL,
@@ -3653,6 +3666,11 @@ export const worker = {
       const placeAreasApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/areas$/);
       if (request.method === "GET" && placeAreasApiMatch?.[1]) {
         return getPlaceAreasApi(env, decodeURIComponent(placeAreasApiMatch[1]));
+      }
+
+      const placeWorkWindowApiMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/work-window$/);
+      if (request.method === "GET" && placeWorkWindowApiMatch?.[1]) {
+        return getPlaceWorkWindowApi(env, url, decodeURIComponent(placeWorkWindowApiMatch[1]));
       }
 
       const placeMembershipReviewPageMatch = url.pathname.match(/^\/(ja|en)\/places\/([^/]+)\/candidates$/u);
