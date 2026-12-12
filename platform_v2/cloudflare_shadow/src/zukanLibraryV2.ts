@@ -3,7 +3,7 @@ import { loadOwnFieldNotebookEntries, type FieldNotebookEntryView } from "./fiel
 import { loadOwnerAreaLabels } from "./ownerAreaLabel";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { sizedImgAttrs } from "./derivedImageUrl";
-import { ZUKAN_STATUS_BAND_CSS } from "./zukanShell";
+import { ZUKAN_STATUS_BAND_CSS, pwaHeadTags, pwaRegisterScript } from "./zukanShell";
 import { ZUKAN_SHELL_CSS, ZUKAN_SHELL_ICONS, renderZukanChrome } from "./zukanShellChrome";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import {
@@ -712,6 +712,7 @@ export function renderLibraryV2Page(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${t("ライブラリ", "Library")} — ZUKAN</title>
+${pwaHeadTags(options.lang)}
   <style${nonceAttr}>${LIBRARY_V2_CSS}</style>
 </head>
 <body>
@@ -800,6 +801,7 @@ export function renderLibraryV2Page(options: {
     })();
   </script>
   ${chrome.feedbackUiHtml}
+  ${pwaRegisterScript(options.cspNonce)}
 </body>
 </html>`;
 }
@@ -874,6 +876,7 @@ export function renderLibraryV2VisitDetailPage(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>${esc(visit.headingTitle)} — ZUKAN</title>
+${pwaHeadTags(options.lang)}
   <style${nonceAttr}>${LIBRARY_V2_CSS}</style>
 </head>
 <body>
@@ -951,6 +954,7 @@ export function renderLibraryV2VisitDetailPage(
     })();
   </script>
   ${chrome.feedbackUiHtml}
+  ${pwaRegisterScript(options.cspNonce)}
 </body>
 </html>`;
 }

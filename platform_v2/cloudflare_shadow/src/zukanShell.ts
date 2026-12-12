@@ -211,6 +211,21 @@ export function renderZukanOfflineBanner(nonce?: string, lang?: ZukanLang): stri
 <script${nonceAttr}>(function(){var b=document.querySelector("[data-zukan-offline-banner]");if(!b)return;function u(){b.hidden=navigator.onLine!==false}u();window.addEventListener("online",u);window.addEventListener("offline",u)})();</script>`;
 }
 
+export function pwaHeadTags(lang: ZukanLang): string {
+  return `  <meta name="theme-color" content="#245c3a">
+  <meta name="application-name" content="ZUKAN">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ZUKAN">
+  <link rel="manifest" href="/manifest.webmanifest?lang=${encodeURIComponent(lang)}">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/zukan-apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/zukan-favicon-32.png">`;
+}
+
+export function pwaRegisterScript(nonce?: string | null): string {
+  const nonceAttr = nonce ? ` nonce="${esc(nonce)}"` : "";
+  return `<script${nonceAttr}>if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("/app-sw.js",{scope:"/",updateViaCache:"none"}).then(function(r){if(r&&typeof r.update==="function")return r.update()}).catch(function(){})},{once:true})}</script>`;
+}
+
 export function renderZukanShellDocument(options: {
   lang: ZukanLang;
   activeNav: ZukanShellNavKey;
@@ -249,6 +264,7 @@ export function renderZukanShellDocument(options: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(options.title ?? "ZUKAN")}</title>
+${pwaHeadTags(options.lang)}
   <style${nonceAttr}>${ZUKAN_SHELL_CSS}${options.extraCss ?? ""}</style>
 </head>
 <body>
@@ -267,6 +283,7 @@ export function renderZukanShellDocument(options: {
   ${options.afterShellHtml ?? ""}
   ${chrome.feedbackUiHtml}
   ${renderZukanOfflineBanner(options.cspNonce, options.lang)}
+  ${pwaRegisterScript(options.cspNonce)}
 </body>
 </html>`;
 }
