@@ -135,12 +135,16 @@ export function renderAppExperienceHeader(
   const defaultAccountHtml = member
     ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
     : `<a class="ik-ui-action zukan-app-account home-header-login site-login-link" href="${prefix}/login?redirect=${encodeURIComponent(loginRedirect)}">${loginLabels[language]}</a>`;
+  const noticesLabels: Record<keyof typeof labels, string> = { ja: "お知らせ", en: "Notices", es: "Avisos", "pt-br": "Avisos" };
+  const noticesHtml = member
+    ? `<a class="ik-ui-action zukan-app-notices" href="${prefix}/notices" aria-label="${noticesLabels[language]}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg></a>`
+    : "";
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
   const brandInner = brandSrc.endsWith("zukan-symbol.svg")
     ? `<img src="${brandSrc}" alt="" width="32" height="32"><img class="zukan-app-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">`
     : `<img src="${brandSrc}" alt="" width="32" height="32">`;
   const brandHtml = member ? "" : `<a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">${brandInner}</a>`;
-  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div>${brandHtml}${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
+  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div>${brandHtml}${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${noticesHtml}${accountHtml}</div></div></header>`;
 }
 
 export function renderAppExperienceQuickCamera(lang: string, options?: { nonce?: string }): string {

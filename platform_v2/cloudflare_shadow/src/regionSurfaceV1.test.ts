@@ -392,5 +392,5 @@ test("region page bottom nav highlights regions and offers no profile tab", () =
   const html = renderRegionSurfacePage({ data: sample(), lang: "ja", authenticated: true, displayName: "確認用" });
   assert.match(html, /<a class="zt-nav-item" href="\/ja\/regions" aria-current="page">/);
   assert.doesNotMatch(html, /<a class="zt-nav-item" href="\/ja\/profile">/);
-  assert.match(html, /<a class="zt-avatar" href="\/ja\/profile" aria-label="自分">確<\/a>/);
+  assert.match(html, /<a class="zt-me" href="\/ja\/profile"><span class="zt-avatar" aria-hidden="true">確<\/span>/);
 });

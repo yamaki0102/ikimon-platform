@@ -174,7 +174,7 @@ test("header avatar stays a square circle at 375px and 1280px even with long dis
     const mobile = await browser.newPage({ viewport: { width: 375, height: 812 } });
     await mobile.setContent(html);
     const mobileAvatar = await mobile.locator(".zt-topbar .zt-avatar").boundingBox();
-    assert.ok(mobileAvatar && Math.round(mobileAvatar.width) === 44 && Math.round(mobileAvatar.height) === 44, JSON.stringify(mobileAvatar));
+    assert.ok(mobileAvatar && Math.round(mobileAvatar.width) === 34 && Math.round(mobileAvatar.height) === 34, JSON.stringify(mobileAvatar));
     await mobile.close();
 
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });

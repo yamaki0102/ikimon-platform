@@ -18,6 +18,7 @@ export const ZUKAN_SHELL_ICONS = {
   regions: svg('<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Z"/><path d="M9 4v14M15 6v14"/>'),
   book: svg('<path d="M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14.5H7.500A1.5 1.5 0 0 1 6 18z"/><path d="M6 18a1.5 1.5 0 0 1 1.5-1.5H19"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+  bell: svg('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/>'),
 };
 
 export const ZUKAN_SHELL_CSS = `
@@ -28,6 +29,11 @@ export const ZUKAN_SHELL_CSS = `
     .zt-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
     .zt-shell{min-height:100vh;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
     .zt-topbar{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 20px 4px;background:var(--bg)}
+    .zt-topbar-member{padding:8px 16px 2px}
+    .zt-me{display:inline-flex;align-items:center;gap:9px;min-height:40px;text-decoration:none;color:var(--ink)}
+    .zt-me-name{font-size:15px;font-weight:600}
+    .zt-icon-btn{width:40px;height:40px;flex:none;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--ink);text-decoration:none}
+    .zt-topbar-member .zt-avatar{width:34px;height:34px;min-width:34px;min-height:34px;font-size:15px}
     .zt-logo,.zt-logo:visited{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
     .zt-logo img{display:block;height:30px;width:auto}
     .zt-logo .zt-wordmark,.zt-side-logo .zt-wordmark{height:19px;width:auto;margin-left:8px}
@@ -144,11 +150,13 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
       <a class="zt-btn-capture" href="${esc(`${prefix}/record`)}">${ZUKAN_SHELL_ICONS.camera}${captureLabel}</a>
       ${items.map(sideItem).join("\n      ")}
       <a class="zt-nav-item zt-nav-feedback" data-zukan-otayori-sidebar="1" href="${feedbackHref}">${feedbackLabel}</a>
+      ${options.authenticated ? `<a class="zt-nav-item zt-nav-notices" href="${esc(`${prefix}/notices`)}">${ZUKAN_SHELL_ICONS.bell}<span>${isEn ? "Notices" : "お知らせ"}</span></a>` : ""}
       ${options.authenticated ? `<a class="zt-side-me" href="${esc(`${prefix}/profile`)}"><span class="zt-avatar" aria-hidden="true">${initial}</span><span>${meLabel}</span></a>` : ""}
     </aside>`;
   const topbarHtml = options.authenticated
     ? `<header class="zt-topbar zt-topbar-member">
-        <a class="zt-avatar" href="${esc(`${prefix}/profile`)}" aria-label="${isEn ? "Me" : "自分"}">${initial}</a>
+        <a class="zt-me" href="${esc(`${prefix}/profile`)}"><span class="zt-avatar" aria-hidden="true">${initial}</span><span class="zt-me-name">${meLabel}</span></a>
+        <a class="zt-icon-btn" href="${esc(`${prefix}/notices`)}" aria-label="${isEn ? "Notices" : "お知らせ"}">${ZUKAN_SHELL_ICONS.bell}</a>
       </header>`
     : `<header class="zt-topbar">
         <a class="zt-logo" href="${esc(`${prefix}/`)}">${logoImg}</a>
