@@ -5,7 +5,7 @@ import { OWNER_AREA_LABEL_NO_LOCATION, loadOwnerAreaLabels } from "./ownerAreaLa
 import { renderZukanErrorState, renderZukanSheet, renderZukanShellDocument } from "./zukanShell";
 import { dayBoundsFromGroupKey, decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { ZUKAN_LIBRARY_CSS, renderLibraryEmpty, renderLibraryGroups, renderLibraryMore, renderYearPairCard } from "./zukanLibraryBlocks";
-import { GUEST_TOP_V2_CSS, renderGuestTopV2Main } from "./zukanGuestTopV2";
+import { FRONT_PAGE_CSS, renderFrontPageMain, type FrontPageInput, type FrontPageSlot } from "./zukanFrontPage";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 function publicMediaUrl(key: string, width: 360 | 680 = 360): string {
@@ -182,6 +182,8 @@ export type TopPublicRecordThumb = {
   photoUrl: string | null;
   dateLabel: string;
   href: string;
+  placeName?: string;
+  taxonLabel?: string | null;
 };
 
 export type TopLibraryPhoto = {
@@ -622,13 +624,14 @@ export async function loadRecentPublicRecords(env: Env, limit = 6, lang: ZukanTo
         observationId: r.observation_id,
         title: placeName,
         placeName,
+        taxonLabel: r.taxon_label,
         photoUrl: publicMediaUrl(r.derivative_key!, 360),
         dateLabel: formatMonthDay(r.observed_at, lang),
         href: linked?.placeId ? `${prefix}/places/${encodeURIComponent(linked.placeId)}` : `${prefix}/observations/${encodeURIComponent(r.observation_id)}`,
         hasNamedPlace: Boolean(explicitLabel || cellLabel)
       };
     });
-    return selectDiverseTopItems(candidates, limit).map(({ hasNamedPlace: _unused, placeName: _pn, ...rest }) => rest);
+    return selectDiverseTopItems(candidates, limit).map(({ hasNamedPlace: _unused, ...rest }) => rest);
   } catch {
     return [];
   }
@@ -1079,6 +1082,85 @@ export async function loadZukanTopPageData(
   };
 }
 
+export function buildFrontPageInput(data: ZukanTopPageData, prefix: string, isEn: boolean): FrontPageInput {
+  const records = data.recentPublicRecords.filter((r) => Boolean(r.photoUrl));
+  const heroRec = records[0] ?? null;
+  const hero = heroRec
+    ? {
+        photoUrl: heroRec.photoUrl!,
+        headline: heroRec.taxonLabel || heroRec.placeName || heroRec.title,
+        lead: isEn
+          ? `Recorded at ${heroRec.placeName || heroRec.title} on ${heroRec.dateLabel}.`
+          : `${heroRec.placeName || heroRec.title}で、${heroRec.dateLabel}に記録されました。`,
+        meta: isEn ? `${heroRec.placeName || heroRec.title} · ${heroRec.dateLabel}` : `${heroRec.placeName || heroRec.title}・${heroRec.dateLabel}の記録から`,
+        href: heroRec.href,
+      }
+    : null;
+  const slots: FrontPageSlot[] = [];
+  const spotted = records.find((r) => Boolean(r.taxonLabel) && r.observationId !== heroRec?.observationId) ?? null;
+  if (spotted) {
+    slots.push({ label: isEn ? "Spotted" : "見かけた", photoUrl: spotted.photoUrl!, caption: spotted.taxonLabel!, href: spotted.href });
+  }
+  const yearPhoto = data.oneYearPair?.photos.find((p) => Boolean(p.photoUrl));
+  if (yearPhoto && data.oneYearPair) {
+    slots.push({
+      label: isEn ? "From the past" : "なつかしい",
+      photoUrl: yearPhoto.photoUrl,
+      caption: isEn ? `${data.oneYearPair.placeName} · ${yearPhoto.monthLabel}` : `${data.oneYearPair.placeName}・${yearPhoto.monthLabel}`,
+      href: yearPhoto.href,
+    });
+  }
+  const placePhoto = data.heroPhotos.find((p) => p.observationId !== heroRec?.observationId) ?? data.heroPhotos[0];
+  if (placePhoto) {
+    slots.push({ label: isEn ? "Out and about" : "あそんだ", photoUrl: placePhoto.photoUrl, caption: placePhoto.placeName, href: placePhoto.placeHref });
+  }
+  const event = data.upcomingEvents[0];
+  const basic = event
+    ? { title: event.title, sub: event.dateLabel, href: event.href }
+    : { title: isEn ? "Hamamatsu town basics" : "浜松の町のきほん", sub: isEn ? "Places, events and calls" : "場所・催し・募集の入口", href: `${prefix}/regions/jp/shizuoka/hamamatsu` };
+  const now = new Date();
+  let dateLabel: string;
+  if (isEn) {
+    dateLabel = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" }).format(now);
+  } else {
+    const parts = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "numeric", day: "numeric", weekday: "short" }).formatToParts(now);
+    const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    dateLabel = `${part("year")}年${part("month")}月${part("day")}日（${part("weekday")}）`;
+  }
+  const base = {
+    prefix,
+    lang: isEn ? ("en" as const) : ("ja" as const),
+    editionLabel: isEn ? "Hamamatsu edition" : "浜松市版",
+    dateLabel,
+    hero,
+    slots,
+    basic,
+    todayRecords: data.recentPublicRecords.slice(0, 5).map((r) => ({
+      dateLabel: r.dateLabel,
+      headline: r.taxonLabel || r.placeName || r.title,
+      href: r.href,
+    })),
+  };
+  if (data.recentPublicRecords.length === 0 && data.heroPhotos.length === 0 && !data.oneYearPair) {
+    const basicsRows: NonNullable<FrontPageInput["zero"]>["basicsRows"] = [];
+    for (const pl of data.placesStrip.slice(0, 3)) {
+      basicsRows.push({
+        kind: "place",
+        title: pl.name,
+        sub: typeof pl.recordCount === "number" && pl.recordCount > 0 ? (isEn ? `${pl.recordCount} records` : `記録 ${pl.recordCount}件`) : "",
+        href: pl.href,
+      });
+    }
+    const ev = data.upcomingEvents[0];
+    if (ev) basicsRows.push({ kind: "event", title: ev.title, sub: ev.dateLabel, href: ev.href });
+    return {
+      ...base,
+      zero: { townLabel: isEn ? "Hamamatsu" : "浜松市", basicsRows, neighbor: null },
+    };
+  }
+  return base;
+}
+
 export function renderZukanTopPage(
   data: ZukanTopPageData,
   options: {
@@ -1171,7 +1253,7 @@ export function renderZukanTopPage(
   `;
 
   const guestTopV2 = options.guestTopV2 === true && !options.authenticated;
-  const guestTopV2Main = guestTopV2 ? renderGuestTopV2Main({ prefix, places: data.placesStrip, lang: options.lang === "ja" ? "ja" : "en" }) : "";
+  const frontPageMain = guestTopV2 ? renderFrontPageMain(buildFrontPageInput(data, prefix, options.lang !== "ja")) : "";
 
   const oneYearHtml = data.oneYearPair ? renderYearPairCard(data.oneYearPair, isEn, prefix) : "";
 
@@ -1281,8 +1363,8 @@ export function renderZukanTopPage(
     pathname: `${prefix}/`,
     homeHref: `${prefix}/`,
     cspNonce: options.cspNonce,
-    extraCss: `${ZUKAN_LIBRARY_CSS}${TOP_PAGE_CSS}${guestTopV2 ? GUEST_TOP_V2_CSS : ""}`,
-    bodyHtml: options.authenticated ? loggedInMain : guestTopV2 ? guestTopV2Main : loggedOutMain,
+    extraCss: `${ZUKAN_LIBRARY_CSS}${TOP_PAGE_CSS}${guestTopV2 ? FRONT_PAGE_CSS : ""}`,
+    bodyHtml: options.authenticated ? loggedInMain : guestTopV2 ? frontPageMain : loggedOutMain,
     afterShellHtml: `${publishScript}${renderOtayoriFloatingButton({ lang: options.lang, pathname: `${prefix}/` })}`,
     landing: !options.authenticated,
     showSearch: options.authenticated,

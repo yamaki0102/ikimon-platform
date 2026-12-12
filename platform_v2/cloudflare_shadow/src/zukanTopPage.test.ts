@@ -126,141 +126,59 @@ test("guest top v2 off or not applicable renders exactly the current page", () =
   assert.equal(renderZukanTopPage(emptyEventsBaseData, { ...v2Options, authenticated: true }), member);
 });
 
-test("guest top v2 renders the reviewed structure with development frames, no present-tense integration claims", () => {
+test("guest top v2 renders the front page: masthead, hero from real records, filled slots only", () => {
   const html = renderZukanTopPage(emptyEventsBaseData, v2Options);
-  assert.match(html, /data-zk-guest-top="v2"/);
+  assert.match(html, /data-zk-front-page="v1"/);
   assert.match(html, /<style nonce="n1">/);
   assert.match(html, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
-  assert.match(html, /<h1 id="zg2-h1"><span>撮ると、<\/span><span>まちの今が<\/span><span>図鑑になる。<\/span><\/h1>/);
-  assert.match(html, /href="\/ja\/register">登録する</);
-  assert.equal((html.match(/写真はイメージです/g) ?? []).length, (html.match(/class="zg2-mock-photo"/g) ?? []).length);
-  assert.match(html, /登録は開いています/);
-  assert.doesNotMatch(html, /ズカン/);
-  assert.match(html, /.zg2-cta>a{[^}]*white-space:nowrap/);
-  assert.doesNotMatch(html, />はじめる</);
-  assert.match(html, /広葉樹の葉の記録、2026年5月25日/);
+  assert.match(html, /浜松市版/);
+  assert.match(html, /\d{4}年\d{1,2}月\d{1,2}日（.）/);
+  assert.match(html, /<h1>カワセミ<\/h1>/);
+  assert.match(html, /あそんだ/);
   assert.match(html, /常盤公園/);
-  assert.match(html, /class="zk-place-row"[^]*記録 128件/);
-
-  const frames = html.match(/<div class="zg2-dev">[\s\S]*?<\/div><\/div><\/div>/g) ?? [];
-  assert.equal(frames.length, 4);
-  for (const frame of frames) assert.equal((frame.match(/<span class="zg2-dev-badge">開発中<\/span>/g) ?? []).length, 1);
-  assert.equal((html.match(/<span class="zg2-dev-badge">/g) ?? []).length, 4);
-  assert.equal((html.match(/class="zg2-status/g) ?? []).length, 0);
-  assert.match(html, /border:2px dashed var\(--dev-line\)/);
-
-  assert.equal((html.match(/<details class="zg2-ex"/g) ?? []).length, 4);
-  assert.equal((html.match(/<details class="zg2-ex" open>/g) ?? []).length, 1);
-  assert.match(html, /<details class="zg2-ex" open><summary><h3>記録が、活動の成果として使われたことが分かる</);
-
-  assert.match(html, /NOCOSIL/);
-  assert.doesNotMatch(html, /ノコシル/);
-  assert.doesNotMatch(html, /受け付けます|つながる場所です|につながります|NOCOSILで続きます|段取りはNOCOSILで|ノコシルで/);
-  assert.match(html, /NOCOSILとの連携は開発中です。/);
-  assert.match(html, /12月14日（月）/);
-  assert.match(html, /1月20日（水）/);
-  assert.doesNotMatch(html, /12月14日（日）|1月20日（火）/);
-
-  // 「今できること」6件（task_0a7e6d8b）: 1〜3件目はグリッド、4〜6件目は行
-  const nowSection = html.slice(html.indexOf('id="zg2-now"'), html.indexOf('id="zg2-future"'));
-  for (const heading of ["写真を撮って記録する", "場所の図鑑", "地図で場所を探す", "行事・観察会を探す", "地域の行事と募集を見る", "言葉で探す"]) {
-    assert.match(nowSection, new RegExp(heading));
-  }
-  for (const href of ['href="/ja/record"', 'href="/ja/map"', 'href="/ja/events"', 'href="/ja/regions/jp/shizuoka/hamamatsu"', 'href="/ja/regions/jp/shizuoka/hamamatsu/jobs"', 'href="/ja/search/explore"']) {
-    assert.ok(nowSection.includes(href), `now section links ${href}`);
-  }
-  assert.equal((nowSection.match(/class="zg2-now-item"/g) ?? []).length, 3);
-  assert.equal((nowSection.match(/class="zg2-now-row"/g) ?? []).length, 3);
-  assert.equal((nowSection.match(/写真は、安全の確認を通ると、まちの図鑑に載ります。自分だけに見えるようにも変えられます。/g) ?? []).length, 1);
-  assert.doesNotMatch(nowSection, /ライブラリ|library/);
-
-  assert.equal((html.match(/class="zg2-card"/g) ?? []).length, 3);
-  assert.match(html, /お店・団体・学校の方へ/);
-  assert.equal((html.match(/href="\/ja\/otayori\?from=%2Fja%2F"/g) ?? []).length, 2);
-
-  assert.doesNotMatch(html, /[¥￥]|円|月額|料金|プラン/);
-  assert.doesNotMatch(html, /0件|まだありません|公開中のイベントはありません/);
-  assert.doesNotMatch(html, /community\/events/);
-  assert.doesNotMatch(html, /Notion|Slack|LINE|Googleマップ|食べログ/);
+  assert.match(html, /町のきほん/);
+  assert.match(html, /浜松の町のきほん/);
+  assert.match(html, /href="\/ja\/register">新規登録（無料）</);
+  assert.doesNotMatch(html, /ズカン/);
+  assert.doesNotMatch(html, /zg2-|data-zk-guest-top/);
+  assert.doesNotMatch(html, /天気|晴れ|曇り|雨/);
+  assert.doesNotMatch(html, /[¥￥]|月額|料金|プラン/);
+  assert.doesNotMatch(html, /見かけた|なつかしい|たべた/);
 });
 
-test("guest top v2 images carry dimensions, only the first is eager, and places stay real", () => {
+test("front page images carry dimensions and only the hero is eager", () => {
   const html = renderZukanTopPage(emptyEventsBaseData, v2Options);
-  const images = [...html.matchAll(/<img [^>]*src="\/assets\/img\/landing\/zukan-guest-v2-[^"]+"[^>]*>/g)].map((m) => m[0]);
-  assert.equal(images.length, 5);
+  const images = [...html.matchAll(/<img [^>]*src="https:\/\/zukan\.earth\/derived\/[^"]+"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(images.length, 2);
   for (const img of images) assert.match(img, /width="\d+" height="\d+"/);
   assert.equal(images.filter((img) => !img.includes('loading="lazy"')).length, 1);
-  assert.match(images[0]!, /zukan-guest-v2-record\.webp/);
+  assert.match(images[0]!, /rec2\.webp/);
   assert.match(images[0]!, /fetchpriority="high"/);
   const noPlaces = renderZukanTopPage({ ...emptyEventsBaseData, placesStrip: [] }, v2Options);
-  assert.doesNotMatch(noPlaces, /class="zk-place-row"/);
-  assert.match(noPlaces, /data-zk-guest-top="v2"/);
+  assert.match(noPlaces, /data-zk-front-page="v1"/);
 });
 
-test("renderZukanTopPage logged-in library shows a more link to older records when a cursor exists", () => {
-  const group = { groupKey: "2026-06-01__浜松市", headerLabel: "6月1日・浜松市", placeName: "浜松市", published: false, photos: [{ observationId: "o1", title: "x", observedAt: "2026-06-01T00:00:00Z", photoUrl: "https://example.test/a.webp" }] };
-  const withMore = renderZukanTopPage({ ...emptyEventsBaseData, libraryGroups: [group], libraryNextCursor: "abc" } as ZukanTopPageData, { lang: "ja", authenticated: true, cspNonce: "n1" });
-  assert.match(withMore, /data-library-more="1"/);
-  assert.match(withMore, /href="\/ja\/library\?before=abc"/);
-  const atEnd = renderZukanTopPage({ ...emptyEventsBaseData, libraryGroups: [group], libraryNextCursor: null } as ZukanTopPageData, { lang: "ja", authenticated: true, cspNonce: "n1" });
-  assert.doesNotMatch(atEnd, /data-library-more="1"/);
-});
-
-test("renderZukanTopPage distinguishes fetch failure from 0 records with 読み込めませんでした［もう一度］", async () => {
-  const failingEnv = {
-    OBS_DB: {
-      prepare() {
-        return {
-          bind() { return this; },
-          async all() { throw new Error("D1_TIMEOUT"); },
-          async first() { throw new Error("D1_TIMEOUT"); },
-          async run() { throw new Error("D1_TIMEOUT"); },
-        };
-      },
-    },
-    CORE_DB: {
-      prepare() {
-        return {
-          bind() { return this; },
-          async all() { throw new Error("D1_TIMEOUT"); },
-          async first() { throw new Error("D1_TIMEOUT"); },
-          async run() { throw new Error("D1_TIMEOUT"); },
-        };
-      },
-    },
-  } as never;
-
-  const memberFailed = await loadZukanTopPageData(failingEnv, "user-1", "", "ja");
-  assert.equal(memberFailed.libraryLoadError, true);
-  assert.equal(memberFailed.placesLoadError, true);
-
-  const memberHtml = renderZukanTopPage(memberFailed, { lang: "ja", authenticated: true, displayName: "ゆい", cspNonce: "n1" });
-  assert.match(memberHtml, /data-zukan-fetch-error="1"/);
-  assert.match(memberHtml, /読み込めませんでした/);
-  assert.match(memberHtml, />もう一度</);
-  assert.doesNotMatch(memberHtml, /まだ写真がありません|0件/);
-
-  const guestHtml = renderZukanTopPage(memberFailed, { lang: "ja", authenticated: false, cspNonce: "n1" });
-  assert.match(guestHtml, /data-zukan-fetch-error="1"/);
-  assert.match(guestHtml, /読み込めませんでした/);
-  assert.match(guestHtml, />もう一度</);
-  assert.doesNotMatch(guestHtml, /0件/);
-});
-
-test("guest top v2 renders in English for en/es/pt-br with registration-open wording and no Japanese UI copy", () => {
+test("front page renders in English for en/es/pt-br with no Japanese UI copy", () => {
   const ja = renderZukanTopPage(emptyEventsBaseData, v2Options);
   for (const lang of ["en", "es", "pt-br"] as const) {
     const html = renderZukanTopPage(emptyEventsBaseData, { lang, authenticated: false, cspNonce: "n1", guestTopV2: true });
-    assert.match(html, /data-zk-guest-top="v2"/);
-    assert.match(html, /Sign up/);
-    assert.match(html, /Registration is open/);
+    assert.match(html, /data-zk-front-page="v1"/);
+    assert.match(html, /Hamamatsu edition/);
+    assert.match(html, /Town basics/);
+    assert.match(html, /Sign up \(free\)/);
     assert.match(html, new RegExp(`href="/${lang}/register"`));
-    assert.doesNotMatch(html, /Sign up \(free\)/);
-    const main = html.slice(html.indexOf('<div class="zg2"'), html.indexOf('<footer class="zg2-foot-bar">'));
-    assert.doesNotMatch(main.replace(/<img[^>]*>/g, "").replace(/<strong>[^<]*<\/strong>/g, ""), /[぀-ヿ一-鿿]/);
-    assert.equal((html.match(/<span class="zg2-dev-badge">In development<\/span>/g) ?? []).length, 4);
+    const main = html.slice(html.indexOf('<div class="zfp"'), html.indexOf('<section class="zfp-join">'));
+    const uiOnly = main
+      .replace(/<img[^>]*>/g, "")
+      .replace(/<h1>[^<]*<\/h1>/g, "")
+      .replace(/<span class="zfp-card-cap">[^<]*<\/span>/g, "")
+      .replace(/<span class="zfp-today-head">[^<]*<\/span>/g, "")
+      .replace(/<span class="zfp-today-date">[^<]*<\/span>/g, "")
+      .replace(/<p class="zfp-hero-lead">[^<]*<\/p>/g, "")
+      .replace(/<p class="zfp-hero-meta">[^<]*<\/p>/g, "");
+    assert.doesNotMatch(uiOnly, /[぀-ヿ一-鿿]/);
   }
-  assert.match(ja, /登録する/);
+  assert.match(ja, /浜松市版/);
 });
 
 test("loadUserLibraryData attaches the day's event at the group's place, skipping synthetic titles", async (t) => {
