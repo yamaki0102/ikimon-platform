@@ -73,6 +73,24 @@ export async function listWaitingAccounts(db: D1Db): Promise<AccountWaitlistRow[
   return results ?? [];
 }
 
+export async function listReleasedAccounts(db: D1Db): Promise<AccountWaitlistRow[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist WHERE released_at IS NOT NULL ORDER BY released_at DESC LIMIT 100"
+    )
+    .all<AccountWaitlistRow>();
+  return results ?? [];
+}
+
+export async function getWaitlistAccount(db: D1Db, userId: string): Promise<AccountWaitlistRow | null> {
+  return db
+    .prepare(
+      "SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist WHERE user_id = ? LIMIT 1"
+    )
+    .bind(userId)
+    .first<AccountWaitlistRow>();
+}
+
 export async function releaseAccountFromWaitlist(
   db: D1Db,
   userId: string,
@@ -198,7 +216,17 @@ ${emailBlock}
 </html>`;
 }
 
-export function renderWaitlistAdminPage(options: { rows: AccountWaitlistRow[]; released?: string | null }): string {
+export type WaitlistAdminNotice =
+  | { kind: "released"; name: string }
+  | { kind: "released-mail-failed"; name: string }
+  | { kind: "resent"; name: string }
+  | { kind: "resent-failed"; name: string };
+
+export function renderWaitlistAdminPage(options: {
+  rows: AccountWaitlistRow[];
+  releasedRows?: AccountWaitlistRow[];
+  notice?: WaitlistAdminNotice | null;
+}): string {
   const rowsHtml = options.rows.length
     ? options.rows
         .map(
@@ -211,8 +239,28 @@ export function renderWaitlistAdminPage(options: { rows: AccountWaitlistRow[]; r
         )
         .join("\n")
     : `<tr><td colspan="4">待機中の人はいません。</td></tr>`;
-  const releasedNote = options.released
-    ? `<p class="wa-note">${escapeHtml(options.released)} さんを解放しました。</p>`
+  const releasedRows = options.releasedRows ?? [];
+  const releasedRowsHtml = releasedRows.length
+    ? releasedRows
+        .map(
+          (row) => `<tr>
+<td>${escapeHtml(row.display_name)}</td>
+<td>${escapeHtml(row.email)}</td>
+<td>${escapeHtml((row.released_at ?? "").slice(0, 10))}</td>
+<td><form method="post" action="/api/v1/admin/waitlist/resend-notification" data-waitlist-resend="${escapeHtml(row.user_id)}"><button type="submit" class="wa-resend">通知を送り直す</button></form></td>
+</tr>`
+        )
+        .join("\n")
+    : `<tr><td colspan="4">解放済みの人はいません。</td></tr>`;
+  const notice = options.notice ?? null;
+  const noticeHtml = notice
+    ? notice.kind === "released"
+      ? `<p class="wa-note">${escapeHtml(notice.name)} さんを解放しました。通知メールを送りました。</p>`
+      : notice.kind === "released-mail-failed"
+        ? `<p class="wa-note wa-warn">${escapeHtml(notice.name)} さんを解放しました。ただし通知メールは送れませんでした。下の「解放済み」から通知を送り直せます。</p>`
+        : notice.kind === "resent"
+          ? `<p class="wa-note">${escapeHtml(notice.name)} さんへ通知を送り直しました。</p>`
+          : `<p class="wa-note wa-warn">${escapeHtml(notice.name)} さんへの通知を送り直せませんでした。時間をおいてもう一度試してください。</p>`
     : "";
   return `<!doctype html>
 <html lang="ja">
@@ -227,6 +275,9 @@ body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;backgroun
 h1{font-size:20px;color:#143F2E}
 .wa-count{color:#55615A;font-size:13.5px;margin-top:6px}
 .wa-note{background:#fff;border:1px solid #DDE2DC;border-radius:8px;padding:10px 14px;margin-top:14px}
+.wa-warn{border-color:#a32920;color:#a32920;font-weight:700}
+h2{font-size:16px;color:#143F2E;margin-top:32px}
+.wa-resend{background:#fff;color:#143F2E;border:1.5px solid #143F2E}
 table{width:100%;border-collapse:collapse;margin-top:16px;background:#fff}
 th,td{border:1px solid #DDE2DC;padding:10px 12px;text-align:left;font-size:14px;vertical-align:top}
 th{background:#F7F7F3;color:#143F2E}
@@ -237,11 +288,19 @@ button{background:#143F2E;color:#fff;border:0;border-radius:8px;padding:8px 14px
 <div class="wa-wrap">
 <h1>ウェイティングリストの解放</h1>
 <p class="wa-count">待機中 ${options.rows.length} 件（古い順）</p>
-${releasedNote}
+${noticeHtml}
 <table>
 <thead><tr><th>名前</th><th>メールアドレス</th><th>登録日</th><th>操作</th></tr></thead>
 <tbody>
 ${rowsHtml}
+</tbody>
+</table>
+<h2>解放済み（通知の再送）</h2>
+<p class="wa-count">通知メールが届いていないと言われたときは、ここから送り直せます。</p>
+<table>
+<thead><tr><th>名前</th><th>メールアドレス</th><th>解放日</th><th>操作</th></tr></thead>
+<tbody>
+${releasedRowsHtml}
 </tbody>
 </table>
 </div>
@@ -254,8 +313,20 @@ document.querySelectorAll("[data-waitlist-release]").forEach((form)=>{
     if(!confirm("この人を解放しますか？")) return;
     const response = await fetch("/api/v1/admin/waitlist/release", {method:"POST", headers:{"content-type":"application/json", accept:"application/json"}, body: JSON.stringify({userId})});
     const result = await response.json().catch(()=>null);
-    if(response.ok && result && result.ok===true){ location.assign("/ja/admin/waitlist?released=" + encodeURIComponent(result.displayName || "")); return; }
+    if(response.ok && result && result.ok===true){ location.assign("/ja/admin/waitlist?released=" + encodeURIComponent(result.displayName || "") + (result.emailSent===false ? "&mail=failed" : "")); return; }
     alert("解放できませんでした。もう一度試してください。");
+  });
+});
+document.querySelectorAll("[data-waitlist-resend]").forEach((form)=>{
+  form.addEventListener("submit", async (event)=>{
+    event.preventDefault();
+    const userId = form.getAttribute("data-waitlist-resend");
+    if(!userId) return;
+    if(!confirm("この人へ通知メールを送り直しますか？")) return;
+    const response = await fetch("/api/v1/admin/waitlist/resend-notification", {method:"POST", headers:{"content-type":"application/json", accept:"application/json"}, body: JSON.stringify({userId})});
+    const result = await response.json().catch(()=>null);
+    if(response.ok && result && result.ok===true){ location.assign("/ja/admin/waitlist?resent=" + encodeURIComponent(result.displayName || "") + (result.emailSent===false ? "&mail=failed" : "")); return; }
+    alert("通知を送り直せませんでした。もう一度試してください。");
   });
 });
 </script>

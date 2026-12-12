@@ -16,7 +16,7 @@ import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolve
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
 import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
-import { WaitlistPendingError, assertAccountNotWaiting, buildWaitingEmailCookie, isAccountWaiting, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage } from "./accountWaitlist";
+import { WaitlistPendingError, assertAccountNotWaiting, buildWaitingEmailCookie, getWaitlistAccount, isAccountWaiting, listReleasedAccounts, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage, type WaitlistAdminNotice } from "./accountWaitlist";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
@@ -4233,7 +4233,16 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && nativePathname === "/admin/waitlist") {
         await requireMunicipalWalkMapAdminSession(request, env);
         const rows = await listWaitingAccounts(env.CORE_DB);
-        const page = renderWaitlistAdminPage({ rows, released: url.searchParams.get("released") });
+        const releasedRows = await listReleasedAccounts(env.CORE_DB);
+        const releasedName = url.searchParams.get("released");
+        const resentName = url.searchParams.get("resent");
+        const mailFailed = url.searchParams.get("mail") === "failed";
+        const notice: WaitlistAdminNotice | null = releasedName
+          ? { kind: mailFailed ? "released-mail-failed" : "released", name: releasedName }
+          : resentName
+            ? { kind: mailFailed ? "resent-failed" : "resent", name: resentName }
+            : null;
+        const page = renderWaitlistAdminPage({ rows, releasedRows, notice });
         return new Response(request.method === "HEAD" ? null : page, {
           status: 200,
           headers: {
@@ -6737,24 +6746,25 @@ export const worker = {
         if (!released) {
           return json({ ok: false, error: "not_waiting" }, 404, { "cache-control": "no-store" });
         }
-        let emailSent = false;
-        if (env.ALERT_EMAIL) {
-          try {
-            await env.ALERT_EMAIL.send({
-              from: alertEmailFrom(env),
-              to: released.email,
-              subject: "ZUKANの利用を開始できます",
-              text: `${released.display_name} さん\n\nウェイティングリストの順番が来ました。ZUKANの利用を開始できます。\nログインはこちらからお願いします。\nhttps://zukan.earth/ja/login\n\nZUKAN`
-            });
-            emailSent = true;
-          } catch (error) {
-            console.error("[waitlist] release email failed", {
-              userId: targetUserId,
-              error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-            });
-          }
-        }
+        const emailSent = await sendWaitlistReleaseNotification(env, released);
         return json({ ok: true, userId: targetUserId, displayName: released.display_name, emailSent }, 200, { "cache-control": "no-store" });
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/admin/waitlist/resend-notification") {
+        const sameOriginError = assertSameOriginRequest(request);
+        if (sameOriginError) return sameOriginError;
+        await requireMunicipalWalkMapAdminSession(request, env);
+        const body = await readJson<{ userId?: unknown }>(request).catch(() => ({} as { userId?: unknown }));
+        const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+        if (!targetUserId) {
+          return json({ ok: false, error: "user_id_required" }, 400, { "cache-control": "no-store" });
+        }
+        const row = await getWaitlistAccount(env.CORE_DB, targetUserId);
+        if (!row || !row.released_at) {
+          return json({ ok: false, error: "not_released" }, 404, { "cache-control": "no-store" });
+        }
+        const emailSent = await sendWaitlistReleaseNotification(env, row);
+        return json({ ok: true, userId: targetUserId, displayName: row.display_name, emailSent }, 200, { "cache-control": "no-store" });
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/register") {
@@ -11516,6 +11526,28 @@ async function recordAlertDeliveryEvent(
       deliveryId: row.delivery_id,
       error: error instanceof Error ? error.message : String(error)
     }));
+  }
+}
+
+async function sendWaitlistReleaseNotification(
+  env: Env,
+  row: { user_id: string; email: string; display_name: string }
+): Promise<boolean> {
+  if (!env.ALERT_EMAIL) return false;
+  try {
+    await env.ALERT_EMAIL.send({
+      from: alertEmailFrom(env),
+      to: row.email,
+      subject: "ZUKANの利用を開始できます",
+      text: `${row.display_name} さん\n\nウェイティングリストの順番が来ました。ZUKANの利用を開始できます。\nログインはこちらからお願いします。\nhttps://zukan.earth/ja/login\n\nZUKAN`
+    });
+    return true;
+  } catch (error) {
+    console.error("[waitlist] release email failed", {
+      userId: row.user_id,
+      error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+    });
+    return false;
   }
 }
 
