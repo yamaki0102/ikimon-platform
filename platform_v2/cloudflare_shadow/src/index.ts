@@ -2053,6 +2053,16 @@ function resolvePreferredPublicLang(request: Request): "ja" | "en" | "es" | "pt-
 }
 
 function barePathJapaneseRedirectResponse(url: URL, request?: Request): Response | null {
+  const legacyHomeLang = /^\/(ja|en|es|pt-br)\/home$/.exec(url.pathname)?.[1] ?? (url.pathname === "/home" ? "ja" : null);
+  if (legacyHomeLang !== null) {
+    return new Response(null, {
+      status: 301,
+      headers: {
+        location: `/${legacyHomeLang}/${url.search}`,
+        "cache-control": "public, max-age=300"
+      }
+    });
+  }
   const preferredLang = request ? resolvePreferredPublicLang(request) : "ja";
   const preferredPrefix = `/${preferredLang}`;
   const langPrefix = publicLangFromPath(url.pathname);

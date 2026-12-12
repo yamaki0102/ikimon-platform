@@ -9089,6 +9089,22 @@ test("internal endpoints require an explicit bearer token in shadow", async () =
 
 });
 
+test("legacy home paths redirect permanently to the language top", async () => {
+  const { env } = createEnv();
+  for (const [path, location] of [
+    ["/ja/home", "/ja/"],
+    ["/home", "/ja/"],
+    ["/en/home", "/en/"],
+    ["/es/home", "/es/"],
+    ["/pt-br/home", "/pt-br/"],
+    ["/ja/home?from=legacy", "/ja/?from=legacy"]
+  ] as const) {
+    const response = await worker.fetch(new Request(`https://shadow.test${path}`), env);
+    assert.equal(response.status, 301, path);
+    assert.equal(response.headers.get("location"), location, path);
+  }
+});
+
 test("r2 inventory is limited to shadow environment and bounded prefixes", async () => {
   const { env } = createEnv();
   await post("/api/v1/observations/upsert", env, {
