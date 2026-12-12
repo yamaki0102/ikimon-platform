@@ -91,7 +91,7 @@ export function renderPersonalPage(d: PersonalPageData): string {
   const shown = personalDisplayName(d);
   const title = `${shown.name} | ZUKAN`;
   const hs = new Set(d.hiddenSections ?? []);
-  const mailShown = d.mailHref && !hs.has("mail");
+  const mailShown = d.mailHref && d.mailAssigned === true && !hs.has("mail");
   const contacts = [
     mailShown ? `<a class="pp-btn-primary" href="${e(d.mailHref!)}">${ICON.mail}メールを送る</a>` : "",
   ].join("");

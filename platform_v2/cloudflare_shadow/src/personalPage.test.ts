@@ -42,9 +42,21 @@ test("personal page: affiliation without a role renders the name only, without a
 });
 
 test("personal page: contacts render only the chosen channels", () => {
-  const html = renderPersonalPage({ ...base, mailHref: "mailto:a@example.jp" });
+  const html = renderPersonalPage({ ...base, mailHref: "mailto:a@example.jp", mailAssigned: true });
   assert.match(html, /メールを送る/);
   assert.doesNotMatch(html, /電話する/);
+});
+
+test("personal page: a real mail address in the document never reaches the public output", () => {
+  const withReal = { ...base, mailHref: "mailto:real@example.jp" };
+  const html = renderPersonalPage(withReal);
+  assert.doesNotMatch(html, /メールを送る/);
+  assert.doesNotMatch(html, /mailto:/);
+  assert.doesNotMatch(html, /real@example\.jp/);
+  const qr = renderPersonalQrPage(withReal);
+  assert.doesNotMatch(qr, /メールを送る/);
+  assert.doesNotMatch(qr, /mailto:/);
+  assert.doesNotMatch(qr, /real@example\.jp/);
 });
 
 test("personal page: a phone number in the document never reaches the public output", () => {
