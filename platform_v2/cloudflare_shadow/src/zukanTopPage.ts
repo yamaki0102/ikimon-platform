@@ -1091,8 +1091,10 @@ export function buildFrontPageInput(data: ZukanTopPageData, prefix: string, isEn
         headline: heroRec.taxonLabel || heroRec.placeName || heroRec.title,
         lead: isEn
           ? `Recorded at ${heroRec.placeName || heroRec.title} on ${heroRec.dateLabel}.`
-          : `${heroRec.placeName || heroRec.title}で、${heroRec.dateLabel}に記録されました。`,
-        meta: isEn ? `${heroRec.placeName || heroRec.title} · ${heroRec.dateLabel}` : `${heroRec.placeName || heroRec.title}・${heroRec.dateLabel}の記録から`,
+          : heroRec.placeName
+            ? `${heroRec.dateLabel}、${heroRec.placeName}の記録です。`
+            : `${heroRec.dateLabel}に記録されました。`,
+        meta: isEn ? `${heroRec.placeName || heroRec.title} · ${heroRec.dateLabel}` : `${heroRec.placeName || heroRec.title}・${heroRec.dateLabel}`,
         href: heroRec.href,
       }
     : null;
