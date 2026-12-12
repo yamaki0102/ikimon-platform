@@ -79,7 +79,6 @@ const YAMAKI: PersonalPageData = {
   catchParts: [{ t: "ボタンインコとお酒とゲーム、" }, { t: "元Vtuber", nb: true }],
   faceUrl: "/assets/people/yamaki-face-v1.jpg",
   mailHref: "mailto:takeshi.yamaki@ikimon.co.jp",
-  phoneHref: "tel:+819089060904",
   affiliations: [
     { name: "IKIMON株式会社", role: "代表取締役社長。NOCOSILとZUKANを作っています", roleParts: [{ t: "代表取締役社長。NOCOSILとZUKANを" }, { t: "作っています", nb: true }] },
     { name: "愛管株式会社", role: "ネイチャーポジティブ室 室長" },
