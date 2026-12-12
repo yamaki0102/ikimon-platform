@@ -140,9 +140,9 @@
   "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
  },
  "GET /home": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 301,
+  "contentType": null,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
  },
  "GET /records": {
   "status": 200,
