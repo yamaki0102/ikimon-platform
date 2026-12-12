@@ -5,7 +5,9 @@ import {
   addAccountToWaitlist,
   assertAccountNotWaiting,
   buildWaitingEmailCookie,
+  getWaitlistAccount,
   isAccountWaiting,
+  listReleasedAccounts,
   listWaitingAccounts,
   readWaitingEmail,
   releaseAccountFromWaitlist,
@@ -61,6 +63,12 @@ function makeDb(rows: AccountWaitlistRow[], failOnSelect = false) {
       return {};
     },
     async all<T>() {
+      if (sql.includes("released_at IS NOT NULL")) {
+        const released = [...store.values()]
+          .filter((row) => row.released_at)
+          .sort((a, b) => (b.released_at ?? "").localeCompare(a.released_at ?? ""));
+        return { results: released as unknown as T[] };
+      }
       const waiting = [...store.values()]
         .filter((row) => !row.released_at)
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -122,6 +130,24 @@ describe("accountWaitlist gate", () => {
     const rows = await listWaitingAccounts(db);
     assert.deepEqual(rows.map((row) => row.user_id), ["user_old", "user_waiting"]);
   });
+
+  it("released list returns only released accounts, newest release first", async () => {
+    const olderReleased: AccountWaitlistRow = {
+      ...releasedRow,
+      user_id: "user_released_old",
+      released_at: "2026-12-12T01:00:00.000Z",
+    };
+    const { db } = makeDb([waitingRow, olderReleased, releasedRow]);
+    const rows = await listReleasedAccounts(db);
+    assert.deepEqual(rows.map((row) => row.user_id), ["user_released", "user_released_old"]);
+  });
+
+  it("getWaitlistAccount returns the row or null", async () => {
+    const { db } = makeDb([waitingRow, releasedRow]);
+    assert.equal((await getWaitlistAccount(db, "user_released"))?.released_at, "2026-12-13T01:00:00.000Z");
+    assert.equal((await getWaitlistAccount(db, "user_waiting"))?.released_at, null);
+    assert.equal(await getWaitlistAccount(db, "user_unknown"), null);
+  });
 });
 
 describe("accountWaitlist screens", () => {
@@ -150,6 +176,29 @@ describe("accountWaitlist screens", () => {
     assert.match(html, /data-waitlist-release="user_waiting"/);
     const empty = renderWaitlistAdminPage({ rows: [] });
     assert.match(empty, /待機中の人はいません/);
+  });
+
+  it("admin page lists released accounts with resend actions", () => {
+    const html = renderWaitlistAdminPage({ rows: [], releasedRows: [releasedRow] });
+    assert.match(html, /解放済み（通知の再送）/);
+    assert.match(html, /data-waitlist-resend="user_released"/);
+    assert.match(html, /通知を送り直す/);
+    const empty = renderWaitlistAdminPage({ rows: [] });
+    assert.match(empty, /解放済みの人はいません/);
+  });
+
+  it("admin page distinguishes a release whose notification failed", () => {
+    const ok = renderWaitlistAdminPage({ rows: [], notice: { kind: "released", name: "まちの人" } });
+    assert.match(ok, /まちの人 さんを解放しました。通知メールを送りました。/);
+    assert.doesNotMatch(ok, /wa-note wa-warn/);
+    const failed = renderWaitlistAdminPage({ rows: [], notice: { kind: "released-mail-failed", name: "まちの人" } });
+    assert.match(failed, /ただし通知メールは送れませんでした/);
+    assert.match(failed, /wa-note wa-warn/);
+    const resent = renderWaitlistAdminPage({ rows: [], notice: { kind: "resent", name: "まちの人" } });
+    assert.match(resent, /まちの人 さんへ通知を送り直しました。/);
+    const resentFailed = renderWaitlistAdminPage({ rows: [], notice: { kind: "resent-failed", name: "まちの人" } });
+    assert.match(resentFailed, /通知を送り直せませんでした/);
+    assert.match(resentFailed, /wa-note wa-warn/);
   });
 
   it("waiting email cookie round-trips", () => {

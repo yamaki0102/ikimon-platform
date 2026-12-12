@@ -6943,6 +6943,12 @@ class FakeStatement {
     const v = this.values;
 
     if (normalized.startsWith("SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist")) {
+      if (normalized.includes("released_at IS NOT NULL")) {
+        const released = [...this.db.accountWaitlist.values()]
+          .filter((row) => row.released_at)
+          .sort((a, b) => (b.released_at ?? "").localeCompare(a.released_at ?? ""));
+        return { results: released as T[] };
+      }
       const rows = [...this.db.accountWaitlist.values()]
         .filter((row) => !row.released_at)
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -14472,7 +14478,50 @@ test("account waitlist: a waiting account cannot obtain a session by any route, 
     headers: { cookie: adminCookie }
   }), env);
   assert.equal(adminPageAfter.status, 200);
-  assert.match(await adminPageAfter.text(), /待機中の人はいません/);
+  const adminPageAfterText = await adminPageAfter.text();
+  assert.match(adminPageAfterText, /待機中の人はいません/);
+  assert.match(adminPageAfterText, /解放済み（通知の再送）/);
+  assert.ok(adminPageAfterText.includes(`data-waitlist-resend="${waitingUser.user_id}"`));
+
+  const memberResend = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/resend-notification", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      cookie: memberCookie
+    },
+    body: JSON.stringify({ userId: waitingUser.user_id })
+  }), env);
+  assert.equal(memberResend.status, 403);
+
+  const resendUnknown = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/resend-notification", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      cookie: adminCookie
+    },
+    body: JSON.stringify({ userId: "no-such-user" })
+  }), env);
+  assert.equal(resendUnknown.status, 404);
+  assert.deepEqual(await resendUnknown.json(), { ok: false, error: "not_released" });
+
+  const resend = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/resend-notification", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "https://shadow.test",
+      "sec-fetch-site": "same-origin",
+      cookie: adminCookie
+    },
+    body: JSON.stringify({ userId: waitingUser.user_id })
+  }), env);
+  assert.equal(resend.status, 200);
+  const resendPayload = await resend.json() as any;
+  assert.equal(resendPayload.ok, true);
+  assert.equal(resendPayload.emailSent, false);
 
   const loginResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/login", {
     method: "POST",
