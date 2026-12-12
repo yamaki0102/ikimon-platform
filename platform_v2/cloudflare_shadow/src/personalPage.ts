@@ -94,7 +94,6 @@ export function renderPersonalPage(d: PersonalPageData): string {
   const mailShown = d.mailHref && !hs.has("mail");
   const contacts = [
     mailShown ? `<a class="pp-btn-primary" href="${e(d.mailHref!)}">${ICON.mail}メールを送る</a>` : "",
-    d.phoneHref && !hs.has("phone") ? `<a class="pp-btn-line" href="${e(d.phoneHref)}">${ICON.phone}電話する</a>` : "",
   ].join("");
   const affiliations = !hs.has("affiliations") && d.affiliations.some((a) => !a.hidden)
     ? `<div><h2 class="pp-h">所属と役割</h2><div class="pp-card">${d.affiliations.filter((a) => !a.hidden).map(affiliationRow).join("")}</div></div>`

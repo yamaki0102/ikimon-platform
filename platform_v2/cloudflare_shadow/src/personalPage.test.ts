@@ -47,6 +47,16 @@ test("personal page: contacts render only the chosen channels", () => {
   assert.doesNotMatch(html, /電話する/);
 });
 
+test("personal page: a phone number in the document never reaches the public output", () => {
+  const html = renderPersonalPage({ ...base, phoneHref: "tel:+819000000000" });
+  assert.doesNotMatch(html, /電話する/);
+  assert.doesNotMatch(html, /tel:/);
+  assert.doesNotMatch(html, /\+819000000000/);
+  const qr = renderPersonalQrPage({ ...base, phoneHref: "tel:+819000000000" });
+  assert.doesNotMatch(qr, /tel:/);
+  assert.doesNotMatch(qr, /\+819000000000/);
+});
+
 test("personal page: a pet without photos renders name and kind only", () => {
   const html = renderPersonalPage(base);
   assert.doesNotMatch(html, /<div class="pp-petphotos">/);
