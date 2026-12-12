@@ -9,7 +9,8 @@ body{background:#F7F7F3;color:#17211B}
 .zt-sidebar,.zt-topbar,.zt-bottom-nav,.zt-feedback-foot{display:none}
 .zt-main{max-width:none;padding:0}
 .password-reset{box-sizing:border-box;max-width:480px;margin-inline:auto;padding:clamp(24px,6vw,64px) 16px 48px}
-.password-reset img{display:block;margin-block-end:24px}
+.password-reset img{display:inline-block;margin-block-end:24px;vertical-align:middle}
+.password-reset .pr-wordmark{height:19px;width:auto;margin-left:8px}
 .password-reset h1{margin:0 0 16px;font-size:1.5rem;line-height:1.4}
 .password-reset p{line-height:1.65}
 .password-reset form{display:grid;gap:16px}
@@ -142,7 +143,7 @@ export function handlePasswordResetPage(url: URL, lang: "ja" | "en", mode: "requ
     authenticated: false,
     extraCss: RESET_CSS,
     bodyHtml: `<section class="password-reset">
-      <img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30">
+      <img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30"><img class="pr-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">
       <h1 id="password-reset-title" tabindex="-1">${title}</h1>
       ${requesting || validLink ? form : invalidLink}
     </section>`,

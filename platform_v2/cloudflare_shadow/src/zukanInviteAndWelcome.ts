@@ -128,7 +128,7 @@ const WI_CSS = `
     a,a:visited{color:var(--green)}
     .zi-wrap{max-width:520px;margin:0 auto;padding:20px 16px 56px;display:grid;gap:20px}
     .zi-logo{display:flex;justify-content:center;padding:6px 0}
-    .zi-logo img{height:34px;width:auto}
+    .zi-logo img{height:34px;width:auto}.zi-logo .zi-wordmark{height:21px;width:auto;margin-left:8px}
     .zi-art{display:flex;align-items:center;justify-content:center;aspect-ratio:1.15/1;border-radius:24px;border:1px solid var(--line);background:var(--surface-2);color:var(--green)}
     .zi-art.is-wide{aspect-ratio:1.5/1}
     .zi-wrap h1{margin:0;font-size:28px;line-height:1.45;white-space:pre-line}
@@ -158,7 +158,7 @@ export function renderZukanWelcomeAndInvitePage(options: {
   const lang = options.lang === "en" ? "en" : "ja";
   const isEn = lang === "en";
   const prefix = `/${lang}`;
-  const logo = `<div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"></div>`;
+  const logo = `<div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"><img class="zi-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20"></div>`;
   let title = "";
   let inner = "";
 
@@ -231,7 +231,7 @@ export function renderZukanInviteNotFoundPage(lang: "ja" | "en"): string {
 </head>
 <body>
   <main class="zi-wrap" data-zukan-welcome-invite="invalid">
-    <div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"></div>
+    <div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"><img class="zi-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20"></div>
     <h1>${isEn ? "This invitation was not found" : "この招待は見つかりませんでした"}</h1>
     <p class="zi-lead">${isEn ? "The link may be wrong or no longer available. Please ask the person who invited you." : "リンクが違うか、すでに使えなくなっています。招待した人に確かめてください。"}</p>
     <div class="zi-actions"><a class="zi-btn" href="${prefix}/">${isEn ? "Open ZUKAN" : "ZUKANを開く"}</a></div>

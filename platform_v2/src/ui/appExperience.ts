@@ -136,7 +136,10 @@ export function renderAppExperienceHeader(
     ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
     : `<a class="ik-ui-action zukan-app-account home-header-login site-login-link" href="${prefix}/login?redirect=${encodeURIComponent(loginRedirect)}">${loginLabels[language]}</a>`;
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
-  const brandHtml = member ? "" : `<a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="32" height="32"></a>`;
+  const brandInner = brandSrc.endsWith("zukan-symbol.svg")
+    ? `<img src="${brandSrc}" alt="" width="32" height="32"><img class="zukan-app-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">`
+    : `<img src="${brandSrc}" alt="" width="32" height="32">`;
+  const brandHtml = member ? "" : `<a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">${brandInner}</a>`;
   return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div>${brandHtml}${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
 }
 
@@ -268,7 +271,7 @@ body[data-zukan-app-experience] .site-core-nav-link[aria-current=page]{color:var
 body[data-zukan-app-experience] .site-core-nav-link.is-capture{color:#fff;background:var(--zukan-action-capture)}
 .zukan-app-header{position:sticky;top:0;z-index:80;background:var(--zukan-surface-base);border-bottom:1px solid var(--zukan-line)}
 .zukan-app-header>div{display:flex;align-items:center;justify-content:space-between;gap:24px;max-width:1248px;height:72px;margin:auto;padding:0 24px}
-.zukan-app-brand{display:inline-flex;align-items:center;gap:8px;min-height:44px;flex-shrink:0}.zukan-app-brand img{object-fit:contain}
+.zukan-app-brand{display:inline-flex;align-items:center;gap:8px;min-height:44px;flex-shrink:0}.zukan-app-brand img{object-fit:contain}.zukan-app-brand .zukan-app-wordmark{height:19px;width:auto}
 .zukan-app-header-tools{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}
 .zukan-app-lang{position:relative}
 .zukan-app-lang summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:44px;min-height:44px;padding:0 10px;border:1px solid var(--zukan-line);border-radius:999px;background:#fff;color:var(--zukan-ink);font-size:14px;font-weight:700;cursor:pointer}
