@@ -31,7 +31,7 @@ test("K1/K2/K4 の文言と主な行き先", () => {
   const k1 = renderZukanStateDocument("loading", { prefix: "/ja" });
   assert.match(k1, /読み込んでいます/);
   assert.match(k1, /通信状態によっては、少し時間がかかります。/);
-  assert.match(k1, /zukan-lockup\.svg/);
+  assert.match(k1, /zukan-symbol\.svg/);
 
   const k2 = renderZukanStateDocument("error", { prefix: "/ja", retryHref: "/ja/library?x=1" });
   assert.match(k2, /読み込めませんでした/);

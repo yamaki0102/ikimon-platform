@@ -29,7 +29,7 @@ export const ZUKAN_SHELL_CSS = `
     .zt-shell{min-height:100vh;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
     .zt-topbar{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 20px 4px;background:var(--bg)}
     .zt-logo,.zt-logo:visited{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
-    .zt-logo img{display:block;height:26px;width:auto}
+    .zt-logo img{display:block;height:30px;width:auto}
     .zt-login-btn,.zt-login-btn:visited{min-height:44px;flex:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;padding:0 22px;border:2px solid var(--green);border-radius:999px;color:var(--green);font-weight:700;font-size:16px;text-decoration:none;background:#fff}
     .zt-avatar,.zt-avatar:visited{width:44px;height:44px;min-width:44px;min-height:44px;flex:none;aspect-ratio:1/1;line-height:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:var(--green);color:#fff;font-weight:700;font-size:18px;text-decoration:none;overflow:hidden}
     .zt-search{position:relative;display:block;width:100%;max-width:560px}
@@ -77,7 +77,7 @@ export const ZUKAN_SHELL_CSS = `
       .zt-shell:has(>.zt-sidebar){display:grid;grid-template-columns:236px minmax(0,1fr)}
       .zt-sidebar{display:flex;flex-direction:column;gap:6px;padding:20px 16px;border-right:1px solid var(--line);background:#fff;position:sticky;top:0;height:100vh}
       .zt-side-logo{display:inline-flex;align-items:center;min-height:44px;margin:0 0 14px 8px}
-      .zt-side-logo img{display:block;height:24px;width:auto}
+      .zt-side-logo img{display:block;height:28px;width:auto}
       .zt-sidebar .zt-btn-capture{width:100%;min-height:48px;border-radius:12px;margin-bottom:10px}
       .zt-sidebar .zt-nav-item{flex-direction:row;justify-content:flex-start;gap:14px;min-height:46px;padding:0 14px;border-radius:12px;font-size:15px;font-weight:500;color:var(--ink)}
       .zt-sidebar .zt-nav-item svg{width:22px;height:22px;color:var(--muted)}
@@ -128,7 +128,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   const feedbackPathname = (options.pathname ?? `${prefix}/`).split(/[?#]/)[0] || `${prefix}/`;
   const feedbackHref = esc(`${prefix}/otayori?from=${encodeURIComponent(feedbackPathname)}`);
   const feedbackLabel = isEn ? "Letters" : "おたより";
-  const logoImg = `<img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN" width="121" height="26">`;
+  const logoImg = `<img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30">`;
   const meLabel = esc(options.displayName || (isEn ? "Me" : "自分"));
   const captureLabel = isEn ? "Capture" : "撮る";
   const items: Array<[ZukanShellNavKey, string, string, string]> = [

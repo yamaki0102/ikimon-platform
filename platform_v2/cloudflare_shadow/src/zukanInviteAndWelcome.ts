@@ -158,7 +158,7 @@ export function renderZukanWelcomeAndInvitePage(options: {
   const lang = options.lang === "en" ? "en" : "ja";
   const isEn = lang === "en";
   const prefix = `/${lang}`;
-  const logo = `<div class="zi-logo"><img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN"></div>`;
+  const logo = `<div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"></div>`;
   let title = "";
   let inner = "";
 
@@ -231,7 +231,7 @@ export function renderZukanInviteNotFoundPage(lang: "ja" | "en"): string {
 </head>
 <body>
   <main class="zi-wrap" data-zukan-welcome-invite="invalid">
-    <div class="zi-logo"><img src="/assets/brand/zukan-lockup.svg" alt="ZUKAN"></div>
+    <div class="zi-logo"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN"></div>
     <h1>${isEn ? "This invitation was not found" : "この招待は見つかりませんでした"}</h1>
     <p class="zi-lead">${isEn ? "The link may be wrong or no longer available. Please ask the person who invited you." : "リンクが違うか、すでに使えなくなっています。招待した人に確かめてください。"}</p>
     <div class="zi-actions"><a class="zi-btn" href="${prefix}/">${isEn ? "Open ZUKAN" : "ZUKANを開く"}</a></div>

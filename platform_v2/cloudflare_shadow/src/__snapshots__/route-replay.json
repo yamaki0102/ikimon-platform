@@ -2,7 +2,7 @@
  "GET /": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "61e4e4104358575cd2d4a7dd978c6e65b6ee2434dfa54d97b45ef4d6bad81c8f"
+  "sha256": "0334848897d3318aebd734add01aea671c632b8ee7a9832549b2a576eb027c73"
  },
  "GET /healthz": {
   "status": 200,
@@ -147,7 +147,7 @@
  "GET /records": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "543c3770ae50b467c789c126914af767a41a8940942624776bec830755ec965f"
+  "sha256": "7c2ef0c174666f0a978fa4e963406a9a1b714e19a0c40cfb9b7fee68b89ceb02"
  },
  "GET /record": {
   "status": 404,
@@ -162,7 +162,7 @@
  "GET /observations/obs_missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "931c06605a7dc1720a44eadaa99a423cbb5903819375f3690270267c08fd4d0f"
+  "sha256": "dcf75d639594f8e94030b3cb3cd56520056b55d015bbc29ae63c9fab97e27508"
  },
  "GET /map": {
   "status": 404,
@@ -197,7 +197,7 @@
  "GET /register": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "5b3375f2c1d08375369eff41233046b58017b6936d77d9f8db2d06b08bb3d94e"
+  "sha256": "561735ecfed313abf7807a7924cac4f38e859070af25e939218b5dbf68a49ed1"
  },
  "GET /about": {
   "status": 404,
@@ -227,17 +227,17 @@
  "GET /en/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "87d4222eb8e71a5327f2462513a0ce668f4a5764590a7dbfe75d94b3928b1e0f"
+  "sha256": "8caac6a5027479d753e1406abc2d88cff5e93ca5637514b1c247cdf91e57bc5b"
  },
  "GET /en/records": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "3d2062d55b5e85feff7ba6347275941def56eacb1f937facc2a7ab422e3785fa"
+  "sha256": "50f98f86d741949254fbc6481d1d40f96a5e455149974a7318f37d4d33785233"
  },
  "GET /es/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "2a8f26e9507e38d4db20278a55318d7af7e2f760677c0e115408ec4172624138"
+  "sha256": "dc36aa46e1cec28dc2c2a54695ed2d8fe5e92d90bbaca0ff7f2ee068ee72787f"
  },
  "GET /zh-hans/": {
   "status": 404,
@@ -262,7 +262,7 @@
  "GET /places/missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "bd477afcaeaa0fd05849cc34a3ab75314949ee247b29d893ea36494db57d4878"
+  "sha256": "de220f5b2ca1768c0a2e90ca886c6224e118f575c1a4efeab3e46a6fadb48220"
  },
  "GET /favicon.ico": {
   "status": 404,

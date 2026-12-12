@@ -27946,7 +27946,7 @@ test("materialized original UI core entry registry is single-sourced from the Wo
     "/assets/brand/zukan-app-icon-maskable.svg",
     "/assets/brand/zukan-apple-touch-icon.png",
     "/assets/brand/zukan-favicon-32.png",
-    "/assets/brand/zukan-lockup.svg",
+    "/assets/brand/zukan-lockup-en.svg",
     "/assets/brand/zukan-symbol.svg",
     "/assets/brand/zukan-wordmark.svg",
     "/assets/brand/zukan-ogp-default.png"
@@ -29841,7 +29841,7 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
         assert.equal(response.headers.get("x-ikimon-cloudflare-native"), "record-session", check.path);
         assert.doesNotMatch(body, /materialized record/, check.path);
         assert.match(body, /<title>記録する \| ZUKAN<\/title>/, check.path);
-        assert.match(body, /class="[^"]*\bzukan-app-brand\b"[^>]*>[\s\S]*zukan-lockup\.svg[\s\S]*<\/a>/, check.path);
+        assert.match(body, /class="[^"]*\bzukan-app-brand\b"[^>]*>[\s\S]*zukan-symbol\.svg[\s\S]*<\/a>/, check.path);
         assert.match(body, /端末のカメラ/, check.path);
         assert.match(body, /\.cf-record-hero p\{[^}]*font-size:16px/);
         assert.match(body, /\.cf-record-pick span\{[^}]*font-size:14px/);
@@ -35279,7 +35279,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
     const prodHtml = await prodRes.text();
     assert.match(prodHtml, /新規登録（無料）/, topUrl);
     assert.match(prodHtml, /写真は、安全の確認を通ると、まちの図鑑に載ります/, topUrl);
-    assert.match(prodHtml, /<img src="\/assets\/brand\/zukan-lockup\.svg"/, topUrl);
+    assert.match(prodHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/, topUrl);
     assert.match(prodHtml, /data-zk-hero="designed"/, topUrl);
     assert.match(prodHtml, /\.zt-main>\*,\.zt-shell>\*\{min-width:0\}/, topUrl);
     assert.match(prodHtml, /\.zt-shell:has\(>\.zt-sidebar\)\{display:grid/, topUrl);
@@ -35299,7 +35299,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.equal(ownerTop.status, 200);
   const ownerHtml = await ownerTop.text();
   assert.match(ownerHtml, /class="zt-bottom-nav"/);
-  assert.match(ownerHtml, /<img src="\/assets\/brand\/zukan-lockup\.svg"/);
+  assert.match(ownerHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
   assert.match(ownerHtml, /class="zt-avatar"[^>]*>T</);
   assert.match(ownerHtml, /祭り・川・去年の秋で探す/);
   assert.match(ownerHtml, /class="zk-mosaic|data-library-empty="1"/);
@@ -37770,7 +37770,7 @@ test("guest top v2 switch: only rolled-in viewers see v2, everyone else keeps th
   assert.match(guestView.response.headers.get("content-security-policy") ?? "", /nonce-/);
   const nonce = /nonce-([A-Za-z0-9+/=_-]+)/.exec(guestView.response.headers.get("content-security-policy") ?? "")?.[1];
   assert.ok(nonce && guestView.html.includes(`<style nonce="${nonce}">`));
-  assert.match(guestView.html, /<img src="\/assets\/brand\/zukan-lockup\.svg"/);
+  assert.match(guestView.html, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
   assert.doesNotMatch(guestView.html, /ノコシル/);
 
   const otherView = await get(allow, "/ja/?as=guest", other);

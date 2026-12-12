@@ -6,7 +6,7 @@ const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
 const IMG = "/assets/img/landing/zukan-guest-v2-";
-const LOCKUP = "/assets/brand/zukan-lockup.svg";
+const MARK = "/assets/brand/zukan-symbol.svg";
 
 const screenFrame = (src: string, w: number, h: number, alt: string, first: boolean): string =>
   `<div class="zg2-screen"><div class="zg2-bar" aria-hidden="true"><span></span><span></span><span></span><i>zukan.earth</i></div><img src="${IMG}${src}.webp" width="${w}" height="${h}" alt="${esc(alt)}" decoding="async"${first ? ' fetchpriority="high"' : ' loading="lazy"'}></div>`;
@@ -17,7 +17,7 @@ const placeRow = (pl: GuestTopV2Place, en: boolean): string =>
   `<li><a class="zk-place-row" href="${esc(pl.href)}">${pl.photoUrl ? `<img src="${esc(pl.photoUrl)}" alt="" loading="lazy" width="76" height="76">` : `<span class="zk-place-ph" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#143F2E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>`}<span class="zk-place-text"><strong>${esc(pl.name)}</strong>${typeof pl.recordCount === "number" && pl.recordCount > 0 ? `<span>${en ? `${pl.recordCount} ${pl.recordCount === 1 ? "record" : "records"}` : `記録 ${pl.recordCount}件`}</span>` : ""}</span><span class="zk-chev" aria-hidden="true">›</span></a></li>`;
 
 const devFrame = (en: boolean, barLabel: string, body: string, photo?: string): string =>
-  `<div class="zg2-dev"><span class="zg2-dev-badge">${en ? "In development" : "開発中"}</span><div class="zg2-mock"><div class="zg2-mock-bar"><img src="${LOCKUP}" alt="ZUKAN" width="63" height="14" loading="lazy"><span>${esc(barLabel)}</span></div><div class="zg2-mock-body">${photo ? `<img class="zg2-mock-photo" src="${IMG}${photo}.webp" width="640" height="240" alt="" loading="lazy"><span class="zg2-photo-note">${en ? "Photo is an illustration" : "写真はイメージです"}</span>` : ""}${body}</div></div></div>`;
+  `<div class="zg2-dev"><span class="zg2-dev-badge">${en ? "In development" : "開発中"}</span><div class="zg2-mock"><div class="zg2-mock-bar"><img src="${MARK}" alt="ZUKAN" width="16" height="16" loading="lazy"><span>${esc(barLabel)}</span></div><div class="zg2-mock-body">${photo ? `<img class="zg2-mock-photo" src="${IMG}${photo}.webp" width="640" height="240" alt="" loading="lazy"><span class="zg2-photo-note">${en ? "Photo is an illustration" : "写真はイメージです"}</span>` : ""}${body}</div></div></div>`;
 
 const row = (k: string, v: string): string => `<div class="zg2-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
 

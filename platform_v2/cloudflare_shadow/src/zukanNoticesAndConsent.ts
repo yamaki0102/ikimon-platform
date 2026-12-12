@@ -170,7 +170,7 @@ export function renderNoticesPage(options: { lang: string; notices: ZukanNotices
   return pageDoc(
     "お知らせ",
     options.lang,
-    `<div class="nc-top"><a class="nc-logo" href="${prefix}/"><img src="${BRAND_ASSETS.lockupBlack}" alt="ZUKAN" width="120" height="32"></a></div>
+    `<div class="nc-top"><a class="nc-logo" href="${prefix}/"><img src="${BRAND_ASSETS.mark}" alt="ZUKAN" width="32" height="32"></a></div>
 <main class="nc-page" data-zukan-notices="k5">
 ${banner}
 <h2>${notices.maintenance ? "そのほかのお知らせ" : "お知らせ"}</h2>

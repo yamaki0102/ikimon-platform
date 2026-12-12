@@ -430,7 +430,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
 <div class="zv2-app${options.placeTab ? " zv2-pt" : ""}" role="main" data-map-v2="1"${options.placeTab ? ' data-place-tab="1"' : ""}>
   <h1 style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">${escapeHtml(placesLabel)}</h1>
   <header class="zv2-pchead">
-    <a class="zv2-logo" href="${escapeHtml(`${prefix}/`)}"><img src="${escapeHtml(withBasePath(options.basePath, BRAND_ASSETS.lockupBlack))}" alt="ZUKAN" width="140" height="30"></a>
+    <a class="zv2-logo" href="${escapeHtml(`${prefix}/`)}"><img src="${escapeHtml(withBasePath(options.basePath, BRAND_ASSETS.mark))}" alt="ZUKAN" width="30" height="30"></a>
     <nav class="zv2-pcnav" aria-label="${isEn ? "Primary" : "メインナビ"}">
       <a href="${escapeHtml(homeHref)}">${escapeHtml(homeLabel)}</a>
       <a href="${escapeHtml(eventsHref)}">${escapeHtml(eventsLabel)}</a>

@@ -6,7 +6,7 @@ import sharp from "sharp";
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BRAND_DIR = resolve(REPOSITORY_ROOT, "upload_package/public_html/assets/brand");
 const PUBLIC_ROOT = resolve(REPOSITORY_ROOT, "upload_package/public_html");
-const BRAND_BACKGROUND = { r: 36, g: 92, b: 58, alpha: 1 };
+const BRAND_BACKGROUND = { r: 255, g: 255, b: 255, alpha: 1 };
 const OGP_BACKGROUND = { r: 247, g: 247, b: 243, alpha: 1 };
 const MASKABLE_SOURCE_SIZE = 1024;
 const MASKABLE_ARTBOARD_SIZE = 720;
@@ -18,7 +18,7 @@ export const GENERATED_ASSET_SPECS = Object.freeze({
   "zukan-app-icon-512-maskable.png": { width: 512, height: 512, source: "zukan-app-icon-maskable.svg" },
   "zukan-apple-touch-icon.png": { width: 180, height: 180, source: "zukan-app-icon.svg" },
   "zukan-favicon-32.png": { width: 32, height: 32, source: "zukan-app-icon.svg" },
-  "zukan-ogp-default.png": { width: 1200, height: 630, source: "zukan-lockup.svg" },
+  "zukan-ogp-default.png": { width: 1200, height: 630, source: "zukan-lockup-en.svg" },
 });
 
 const PNG_OPTIONS = Object.freeze({
@@ -58,7 +58,7 @@ async function renderMaskableIcon(source, size) {
 
 async function renderOgp(source) {
   const lockup = await sharp(source, { density: 384 })
-    .resize({ width: 900, height: 250, fit: "inside", withoutEnlargement: false })
+    .resize({ width: 340, height: 470, fit: "inside", withoutEnlargement: false })
     .png(PNG_OPTIONS)
     .toBuffer();
   return sharp({
@@ -94,7 +94,7 @@ function pngAsIco(png) {
 export async function generateZukanBrandAssets() {
   const standardSource = await readFile(resolve(BRAND_DIR, "zukan-app-icon.svg"));
   const maskableSource = await readFile(resolve(BRAND_DIR, "zukan-app-icon-maskable.svg"));
-  const lockupSource = await readFile(resolve(BRAND_DIR, "zukan-lockup.svg"));
+  const lockupSource = await readFile(resolve(BRAND_DIR, "zukan-lockup-en.svg"));
 
   const outputs = {
     "zukan-app-icon-192.png": await renderSquareIcon(standardSource, 192),

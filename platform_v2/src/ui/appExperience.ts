@@ -130,13 +130,13 @@ export function renderAppExperienceHeader(
   const prefix = `/${language}`;
   const headerClass = options?.extraHeaderClass ? `${options.extraHeaderClass} zukan-app-header` : "zukan-app-header";
   const headerAttrs = options?.headerAttrs ? ` ${options.headerAttrs}` : "";
-  const brandSrc = options?.brandLockupSrc ? escapeAttr(options.brandLockupSrc) : "/assets/brand/zukan-lockup.svg";
+  const brandSrc = options?.brandLockupSrc ? escapeAttr(options.brandLockupSrc) : "/assets/brand/zukan-symbol.svg";
   const loginRedirect = options?.currentPath ?? `${prefix}/profile`;
   const defaultAccountHtml = member
     ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
     : `<a class="ik-ui-action zukan-app-account home-header-login site-login-link" href="${prefix}/login?redirect=${encodeURIComponent(loginRedirect)}">${loginLabels[language]}</a>`;
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
-  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div><a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="132" height="32"></a>${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
+  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div><a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="32" height="32"></a>${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
 }
 
 export function renderAppExperienceQuickCamera(lang: string, options?: { nonce?: string }): string {
@@ -213,7 +213,7 @@ export const ZUKAN_DESIGN_FOUNDATION_STYLES = `
   --zukan-focus-yellow-300:#111a14;
   --zukan-focus-outline:#66e6f2;
 }
-[data-zukan-theme="dark"] :is(.zukan-app-brand img,.brand-lockup-img){content:url("/assets/brand/zukan-lockup-dark.svg")}
+
 [data-zukan-theme="dark"] :is(.site-header,.zukan-app-header){background:var(--zukan-surface-base)!important}
 body[data-zukan-design],body[data-zukan-app-experience]{
   background:var(--zukan-surface-base);
