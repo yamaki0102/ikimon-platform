@@ -15,6 +15,7 @@ type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{
 export type TownEditionRecord = {
   id: string;
   label: string | null;
+  placeName?: string | null;
   observedAt: string;
   photoUrl: string | null;
   areaLabel?: string | null;
@@ -107,9 +108,20 @@ async function loadAreaRecords(
   ).bind(area).all<{ observation_id: string; taxon_label: string | null; observed_at: string }>());
   const ids = rows.map((r) => r.observation_id);
   const photos = ids.length ? await photoLoader(ids).catch(() => new Map<string, string>()) : new Map<string, string>();
+  const placeNames = new Map<string, string>();
+  if (ids.length) {
+    const marks = ids.map(() => "?").join(", ");
+    const memberRows = await safeAll(() => db.prepare(
+      `SELECT m.record_id AS rid, p.canonical_name AS pname FROM record_place_memberships m JOIN places p ON p.place_id = m.place_id WHERE m.record_id IN (${marks}) AND m.removed_at IS NULL AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL`,
+    ).bind(...ids).all<{ rid: string; pname: string }>());
+    for (const row of memberRows) {
+      if (!placeNames.has(row.rid) && row.pname) placeNames.set(row.rid, row.pname);
+    }
+  }
   return rows.map((r) => ({
     id: r.observation_id,
     label: !isWeakTaxonLabel(r.taxon_label) ? String(r.taxon_label ?? "").normalize("NFKC").trim() || null : null,
+    placeName: placeNames.get(r.observation_id) ?? null,
     observedAt: r.observed_at,
     photoUrl: photos.get(r.observation_id) ?? null,
   }));
@@ -222,19 +234,27 @@ export function renderTownEditionPage(options: {
   const prefix = L === "ja" ? "/ja" : `/${L}`;
   const base = regionPath(L, data.area);
   const recordHref = (id: string) => `${prefix}/observations/${encodeURIComponent(id)}`;
-  const recordTitle = (r: TownEditionRecord, areaName: string = data.area) => r.label ?? tr(L, `${areaName}の記録`, `A record from ${areaName}`);
+  const recordTitle = (r: TownEditionRecord): string | null => r.label ?? r.placeName ?? null;
+  const rowHtml = (r: TownEditionRecord, meta: string) => {
+    const title = recordTitle(r);
+    const text = title
+      ? `<span><span class="te-t">${esc(title)}</span><span class="te-d">${esc(meta)}</span></span>`
+      : `<span><span class="te-t">${esc(meta)}</span></span>`;
+    return `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}${text}</a>`;
+  };
 
+  const heroTitle = composition.hero ? recordTitle(composition.hero) : null;
   const heroHtml = composition.hero
     ? `<article class="te-hero">${composition.hero.photoUrl ? `<img src="${esc(composition.hero.photoUrl)}" alt="">` : ""}
         <div class="te-hero-body">${composition.hero.seasonal ? `<span class="te-chip">${tr(L, "季節の記録", "From this season")}</span>` : ""}
-        <h2>${esc(recordTitle(composition.hero))}</h2>
-        <p class="te-lead">${esc(tr(L, `${jaDateLabel(composition.hero.observedAt, L)}、${data.area}での記録です。`, `${jaDateLabel(composition.hero.observedAt, L)} in ${data.area}.`))}</p>
+        <h2>${esc(heroTitle ?? tr(L, `${jaShortDate(composition.hero.observedAt, L)}の記録`, `Recorded on ${jaShortDate(composition.hero.observedAt, L)}`))}</h2>
+        ${heroTitle ? `<p class="te-lead">${esc(tr(L, `${jaDateLabel(composition.hero.observedAt, L)}、${data.area}での記録です。`, `${jaDateLabel(composition.hero.observedAt, L)} in ${data.area}.`))}</p>` : ""}
         <p class="te-meta">${esc(data.area)}</p></div>
       </article>`
     : "";
 
   const arrivalsHtml = composition.arrivals.length > 0
-    ? `<section class="te-block"><h2>${tr(L, "町の新着", "New in this area")}</h2><div class="te-rows">${composition.arrivals.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(data.area)}</span></span></a>`).join("")}</div></section>`
+    ? `<section class="te-block"><h2>${tr(L, "町の新着", "New in this area")}</h2><div class="te-rows">${composition.arrivals.map((r) => rowHtml(r, `${jaShortDate(r.observedAt, L)}・${data.area}`)).join("")}</div></section>`
     : "";
 
   const placesHtml = data.placeTotal > 0
@@ -274,7 +294,10 @@ export function renderTownEditionPage(options: {
   </ul></div></section>`;
 
   const neighborHtml = composition.showNeighbor
-    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r, r.areaLabel ?? data.area))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`).join("")}</div></section>`
+    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => {
+      const title = recordTitle(r) ?? tr(L, `${r.areaLabel ?? data.area}の記録`, `A record from ${r.areaLabel ?? data.area}`);
+      return `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(title)}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`;
+    }).join("")}</div></section>`
     : "";
 
   const inviteHtml = composition.inviteFirst
