@@ -139,7 +139,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   ];
   const sideItem = (it: (typeof items)[number]) => `<a class="zt-nav-item" href="${esc(it[1])}"${cur(it[0])}>${it[3]}<span>${esc(it[2])}</span></a>`;
   const sidebarHtml = `<aside class="zt-sidebar" aria-label="${isEn ? "Navigation" : "ナビ"}">
-      <a class="zt-side-logo" href="${esc(`${prefix}/`)}">${logoImg}</a>
+      ${options.authenticated ? "" : `<a class="zt-side-logo" href="${esc(`${prefix}/`)}">${logoImg}</a>`}
       <a class="zt-btn-capture" href="${esc(`${prefix}/record`)}">${ZUKAN_SHELL_ICONS.camera}${captureLabel}</a>
       ${items.map(sideItem).join("\n      ")}
       <a class="zt-nav-item zt-nav-feedback" data-zukan-otayori-sidebar="1" href="${feedbackHref}">${feedbackLabel}</a>
@@ -147,7 +147,6 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     </aside>`;
   const topbarHtml = options.authenticated
     ? `<header class="zt-topbar zt-topbar-member">
-        <a class="zt-logo" href="${esc(`${prefix}/`)}">${logoImg}</a>
         <a class="zt-avatar" href="${esc(`${prefix}/profile`)}" aria-label="${isEn ? "Me" : "自分"}">${initial}</a>
       </header>`
     : `<header class="zt-topbar">

@@ -136,7 +136,8 @@ export function renderAppExperienceHeader(
     ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
     : `<a class="ik-ui-action zukan-app-account home-header-login site-login-link" href="${prefix}/login?redirect=${encodeURIComponent(loginRedirect)}">${loginLabels[language]}</a>`;
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
-  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div><a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="32" height="32"></a>${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
+  const brandHtml = member ? "" : `<a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home"><img src="${brandSrc}" alt="" width="32" height="32"></a>`;
+  return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div>${brandHtml}${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${accountHtml}</div></div></header>`;
 }
 
 export function renderAppExperienceQuickCamera(lang: string, options?: { nonce?: string }): string {
@@ -256,6 +257,8 @@ body[data-zukan-app-experience] [data-home-auth-state=member] .home-header-actio
 body[data-zukan-app-experience] [data-home-auth-state=member] .home-header-actions.is-guest{display:none}
 html[data-auth=signed-in] body[data-zukan-app-experience] .home-header-actions.is-member{display:flex}
 html[data-auth=signed-in] body[data-zukan-app-experience] .home-header-actions.is-guest{display:none}
+html[data-auth=signed-in] body[data-zukan-app-experience] .zukan-app-brand{display:none}
+body[data-zukan-app-experience] [data-home-auth-state=member] .zukan-app-brand{display:none}
 body[data-zukan-app-experience] .zukan-app-language .lang-switch-desktop{display:flex!important}
 body[data-zukan-app-experience] .zukan-app-language{margin-left:auto}
 body[data-zukan-app-experience] .site-brand-cluster{flex:0 0 auto;width:auto;min-width:0}

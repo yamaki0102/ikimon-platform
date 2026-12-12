@@ -1,4 +1,3 @@
-import { BRAND_ASSETS } from "../brandAssets.js";
 
 export type ZukanStateKind = "loading" | "error" | "offline" | "no-access";
 
@@ -22,8 +21,7 @@ html body[data-zukan-design]{display:block;min-height:0;padding:0;background:#ff
 .st-row strong{display:block;font-size:17px;color:#17251b}
 .st-row small{display:block;color:#5a6a60;font-size:14px;line-height:1.6}
 .st-row .st-chev{margin-left:auto;color:#9aa5a0}
-.st-logo{display:block;width:150px;height:auto;margin:0 auto 24px}
-.st-spin{width:38px;height:38px;margin:0 auto 6px;border:4px solid #dfe5e0;border-top-color:#143f2e;border-radius:50%;animation:st-rot 900ms linear infinite}
+.st-spin{width:38px;height:38px;margin:24px auto 6px;border:4px solid #dfe5e0;border-top-color:#143f2e;border-radius:50%;animation:st-rot 900ms linear infinite}
 @keyframes st-rot{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.st-spin{animation-duration:3s}.st-btn{transition:none}}
 `;
@@ -52,7 +50,6 @@ export function renderZukanStateBody(
   switch (kind) {
     case "loading":
       return `<main class="st-wrap" data-zukan-state="k1" aria-busy="true">
-<img class="st-logo" src="${BRAND_ASSETS.mark}" alt="ZUKAN" width="40" height="40">
 <div class="st-spin" aria-hidden="true"></div>
 <h1>読み込んでいます</h1>
 <p>通信状態によっては、少し時間がかかります。</p>

@@ -887,7 +887,7 @@ function nav(basePath: string, lang: SiteLang, currentPath: string, _activeNav: 
         <button class="desktop-side-nav-toggle" type="button" aria-label="${escapeHtml(shellAria(lang)?.toggle ?? "左メニューを切り替える")}" aria-pressed="false" data-desktop-side-nav-toggle${shellAria(lang) ? ` data-title-open="${escapeHtml(shellAria(lang)!.open)}" data-title-close="${escapeHtml(shellAria(lang)!.close)}"` : ""}>
           <span class="desktop-side-nav-toggle-lines" aria-hidden="true"></span>
         </button>
-        <a class="brand" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/"), lang))}" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">
+        <a class="brand brand-app" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/"), lang))}" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">
           <span class="brand-logo-lockup"><img class="brand-lockup-img" src="${escapeHtml(brandLockupSrc)}" alt="ZUKAN" width="32" height="32" /></span>
         </a>
       </div>
@@ -6460,6 +6460,9 @@ ${alternateLinks}
     }
     html[data-auth="signed-in"] .desktop-side-nav-section--signed-in {
       display: grid;
+    }
+    html[data-auth="signed-in"] .brand-app {
+      display: none;
     }
     html[data-auth="signed-in"] .desktop-side-nav-section--guest {
       display: none;
