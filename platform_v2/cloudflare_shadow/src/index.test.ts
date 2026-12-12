@@ -29841,7 +29841,7 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
         assert.equal(response.headers.get("x-ikimon-cloudflare-native"), "record-session", check.path);
         assert.doesNotMatch(body, /materialized record/, check.path);
         assert.match(body, /<title>記録する \| ZUKAN<\/title>/, check.path);
-        assert.match(body, /class="[^"]*\bzukan-app-brand\b"[^>]*>[\s\S]*zukan-symbol\.svg[\s\S]*<\/a>/, check.path);
+        assert.doesNotMatch(body, /class="[^"]*\bzukan-app-brand\b"/, check.path);
         assert.match(body, /端末のカメラ/, check.path);
         assert.match(body, /\.cf-record-hero p\{[^}]*font-size:16px/);
         assert.match(body, /\.cf-record-pick span\{[^}]*font-size:14px/);
@@ -35299,7 +35299,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.equal(ownerTop.status, 200);
   const ownerHtml = await ownerTop.text();
   assert.match(ownerHtml, /class="zt-bottom-nav"/);
-  assert.match(ownerHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
+  assert.doesNotMatch(ownerHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
   assert.match(ownerHtml, /class="zt-avatar"[^>]*>T</);
   assert.match(ownerHtml, /祭り・川・去年の秋で探す/);
   assert.match(ownerHtml, /class="zk-mosaic|data-library-empty="1"/);
@@ -37750,8 +37750,8 @@ test("guest top v2 switch: only rolled-in viewers see v2, everyone else keeps th
     const response = await worker.fetch(new Request(`https://zukan.earth${path}`, { headers }), { ...env, ENVIRONMENT: "production", ZUKAN_FEATURE_ROLLOUTS: rolloutJson });
     return { response, html: await response.text() };
   };
-  const isV2 = (r: { response: Response; html: string }) => r.html.includes('data-zk-guest-top="v2"') && r.response.headers.get("x-zukan-guest-top") === "v2";
-  const isCurrent = (r: { response: Response; html: string }) => r.html.includes('data-zk-hero="designed"') && !r.html.includes("data-zk-guest-top") && r.response.headers.get("x-zukan-guest-top") === null;
+  const isV2 = (r: { response: Response; html: string }) => r.html.includes("data-zk-front-page=") && r.response.headers.get("x-zukan-guest-top") === "v2";
+  const isCurrent = (r: { response: Response; html: string }) => r.html.includes('data-zk-hero="designed"') && !r.html.includes("data-zk-front-page") && r.response.headers.get("x-zukan-guest-top") === null;
 
   assert.equal(isCurrent(await get(allow, "/ja/")), true, "logged-out stays current under allowlist");
   assert.equal(isCurrent(await get(allow, "/ja/?as=guest")), true, "logged-out ?as=guest is not a switch");
@@ -37775,7 +37775,7 @@ test("guest top v2 switch: only rolled-in viewers see v2, everyone else keeps th
 
   const otherView = await get(allow, "/ja/?as=guest", other);
   assert.equal(isV2(otherView), false, "logged-in but not allowlisted: ?as=guest is ignored");
-  assert.equal(otherView.html.includes("data-zk-guest-top"), false);
+  assert.equal(otherView.html.includes("data-zk-front-page"), false);
 
   const expired = rollouts({ state: "allowlist", allowlist: ["user_journey_synthetic"], expiresOn: day(-1), removeBy: day(6) });
   assert.equal(isV2(await get(expired, "/ja/?as=guest", journey)), false);
