@@ -65,7 +65,8 @@ function renderZeroMain(input: FrontPageInput, zero: FrontPageZero): string {
       <section class="zfp-zblank">
         ${CAMERA_ICON}
         <h1>${en ? "This town's front page is still blank." : "この町の1面は、まだ空いています。"}</h1>
-        <p>${en ? `There are no records from ${zero.townLabel} yet. The first photo starts this town's field guide.` : `${zero.townLabel}では、まだ記録がありません。最初の1枚が、この町の図鑑のはじまりになります。`}</p>
+        <p>${en ? `There are no records from ${zero.townLabel} yet. The first photo is the beginning of connecting with this town.` : `${zero.townLabel}では、まだ記録がありません。最初の1枚が、この町とつながる<span class="zfp-nowrap">はじまりになります。</span>`}</p>
+        <p class="zfp-zscope">${en ? "People, places, work, events, nature — this town's possibilities gather here." : "人・場所・仕事・催し・自然——この町の可能性が、ここに集まっていきます。"}</p>
         <a class="zfp-zbtn" href="${esc(prefix)}/record">${en ? "Record the first photo" : "最初の1枚を記録する"}</a>
       </section>
       ${basics}
@@ -155,6 +156,8 @@ export const FRONT_PAGE_CSS = `
     .zfp-zblank{margin-top:14px;border:2.5px dashed var(--green);background:#fff;padding:34px 20px 26px;text-align:center;display:grid;justify-items:center;gap:0}
     .zfp-zblank h1{font-size:21px;font-weight:900;line-height:1.55;color:var(--green);margin-top:12px}
     .zfp-zblank p{font-size:14px;line-height:1.75;margin-top:10px}
+    .zfp-zblank .zfp-zscope{font-size:13px;color:var(--muted);margin-top:8px}
+    .zfp-nowrap{white-space:nowrap}
     .zfp-zbtn,.zfp-zbtn:visited{display:inline-block;margin-top:16px;background:#F2B705;color:var(--ink);font-weight:800;font-size:15.5px;border-radius:999px;padding:12px 26px;text-decoration:none}
     .zfp-zbasic{margin-top:18px}
     .zfp-zbasic h2{font-size:15px;font-weight:800;color:var(--green);border-bottom:1.2px solid var(--green);padding-bottom:6px}
