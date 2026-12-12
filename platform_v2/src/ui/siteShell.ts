@@ -864,7 +864,7 @@ function nav(basePath: string, lang: SiteLang, currentPath: string, _activeNav: 
     <div class="site-header-inner">
       <div class="site-brand-cluster">
         <a class="brand" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/"), lang))}" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">
-          <span class="brand-logo-lockup"><img class="brand-lockup-img" src="${escapeHtml(brandLockupSrc)}" alt="ZUKAN" width="32" height="32" /></span>
+          <span class="brand-logo-lockup"><img class="brand-lockup-img" src="${escapeHtml(brandLockupSrc)}" alt="ZUKAN" width="32" height="32" /><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20" /></span>
         </a>
       </div>
       ${navLinks}
@@ -888,7 +888,7 @@ function nav(basePath: string, lang: SiteLang, currentPath: string, _activeNav: 
           <span class="desktop-side-nav-toggle-lines" aria-hidden="true"></span>
         </button>
         <a class="brand brand-app" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/"), lang))}" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">
-          <span class="brand-logo-lockup"><img class="brand-lockup-img" src="${escapeHtml(brandLockupSrc)}" alt="ZUKAN" width="32" height="32" /></span>
+          <span class="brand-logo-lockup"><img class="brand-lockup-img" src="${escapeHtml(brandLockupSrc)}" alt="ZUKAN" width="32" height="32" /><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20" /></span>
         </a>
       </div>
       ${navLinks}
@@ -6113,6 +6113,8 @@ ${alternateLinks}
       box-shadow: 0 7px 16px rgba(15,23,42,.10);
     }
     .brand-lockup-img { display: block; width: 32px; height: 32px; object-fit: contain; }
+    .brand-logo-lockup { display: inline-flex; align-items: center; gap: 8px; }
+    .brand-wordmark-img { display: block; height: 19px; width: auto; }
     .brand-wordmark {
       display: inline-flex;
       align-items: center;

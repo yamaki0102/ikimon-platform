@@ -199,7 +199,7 @@ test("site shell hydrates the login link from the v2 session endpoint", () => {
   assert.match(html, /\}, 3000\)/);
   assert.match(html, /window\.addEventListener\('load', scheduleAnalyticsLoad, \{ once: true \}\)/);
   assert.match(html, /host !== 'ikimon\.life' && host !== 'www\.ikimon\.life'/);
-  assert.match(html, /<span class="brand-logo-lockup"><img class="brand-lockup-img" src="\/assets\/brand\/zukan-symbol\.svg" alt="ZUKAN" width="32" height="32" \/><\/span>/);
+  assert.match(html, /<span class="brand-logo-lockup"><img class="brand-lockup-img" src="\/assets\/brand\/zukan-symbol\.svg" alt="ZUKAN" width="32" height="32" \/><img class="brand-wordmark-img" src="\/assets\/brand\/zukan-wordmark\.svg" alt="" aria-hidden="true" width="93" height="20" \/><\/span>/);
   assert.equal((html.match(/class="brand-lockup-img"/g) ?? []).length, 1);
   assert.match(html, /\.brand-logo-lockup \{[\s\S]*align-items: center;[\s\S]*gap: 7px;/);
   assert.match(html, /\.brand-lockup-img \{ display: block; width: 32px; height: 32px; object-fit: contain; \}/);
