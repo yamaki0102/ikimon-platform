@@ -310,9 +310,11 @@ import { EVENTS_TOPICS_V1_FLAG } from "./externalAggregation/eventTopics";
 import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData, loadTownRef, renderTownPage, townPageHasContent } from "./regionTownPage";
 import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
+import { REGION_EDITION_FLAG, composeTownEdition, loadTownEditionData, renderTownEditionPage } from "./townEdition";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
+const regionEditionOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_EDITION_FLAG, v.principalId, v.role); };
 import { handleMonitoringRoute } from "./monitoringRoutes";
 import { handleWalkRoute } from "./monitoringCandidatesPage";
 import { handleMonitoringMapApi, monitoringMapEnabled, MONITORING_MAP_API_PATH } from "./monitoringMapApi";
@@ -27492,9 +27494,27 @@ async function handleRegionSurfaceRoute(
   const authenticated = Boolean(session && !session.banned);
   const invasiveAvailable = invasiveMapV1On(env, session);
   const speciesSurface = speciesSurfaceV1On(env, session);
-  const page = speciesList
-    ? renderRegionSpeciesListPage({ data, group: parseGroupFilter(url.searchParams.get("group")), lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) })
-    : renderRegionSurfacePage({ data, lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
+  const useEdition = !speciesList && regionEditionOn(env, session);
+  let page: string;
+  if (speciesList) {
+    page = renderRegionSpeciesListPage({ data, group: parseGroupFilter(url.searchParams.get("group")), lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
+  } else if (useEdition) {
+    const now = new Date();
+    const edition = await loadTownEditionData(env.OBS_DB, area, (ids) => queryPublicMapPhotoUrls(env, ids), data.recordTotal, now);
+    const composition = composeTownEdition({
+      recent: edition.recent,
+      seasonalCandidates: edition.seasonalCandidates,
+      neighborRecords: edition.neighborRecords,
+      recordTotal: data.recordTotal,
+      placeTotal: data.placeTotal,
+      jobCount: data.jobShelf?.total ?? 0,
+      eventCount: Math.max(data.eventTotal, data.extEventTotal ?? 0, data.eventShelfV2?.total ?? 0),
+      now,
+    });
+    page = renderTownEditionPage({ data, edition, composition, lang, authenticated, displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), now });
+  } else {
+    page = renderRegionSurfacePage({ data, lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
+  }
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27502,7 +27522,7 @@ async function handleRegionSurfaceRoute(
       "content-type": "text/html; charset=utf-8",
       "cache-control": "private, max-age=120",
       "vary": "cookie, authorization",
-      "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : "region-surface-v1",
+      "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : useEdition ? "region-edition-v1" : "region-surface-v1",
     },
   });
 }
