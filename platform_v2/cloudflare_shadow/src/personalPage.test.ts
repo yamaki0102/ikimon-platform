@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
+import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 
 const base: PersonalPageData = {
@@ -120,4 +120,14 @@ test("personal and qr pages render the handle name, not the real name, for a han
   assert.match(qr, /まっきー/);
   assert.doesNotMatch(qr, /山田 花/);
   assert.doesNotMatch(qr, /やまだ はな/);
+});
+
+test("personalTrailingSlashRedirect: 末尾スラッシュを正規URLへ寄せる", () => {
+  assert.equal(personalTrailingSlashRedirect("/people/yamaki/", ""), "/people/yamaki");
+  assert.equal(personalTrailingSlashRedirect("/people/yamaki/qr/", ""), "/people/yamaki/qr");
+  assert.equal(personalTrailingSlashRedirect("/people/yamaki/settings/", ""), "/people/yamaki/settings");
+  assert.equal(personalTrailingSlashRedirect("/people/yamaki/", "?saved=1"), "/people/yamaki?saved=1");
+  assert.equal(personalTrailingSlashRedirect("/people/yamaki", ""), null);
+  assert.equal(personalTrailingSlashRedirect("/people/", ""), null);
+  assert.equal(personalTrailingSlashRedirect("/ja/library/", ""), null);
 });
