@@ -10,6 +10,7 @@ import {
   runScheduledPlaceEstimateGroundRefresh,
   runScheduledPlaceEstimateRecompute,
 } from "./placeEstimateCells";
+import { computeInputFingerprint } from "./backfillGuard";
 import {
   parsePlaceAtlasGeometry,
   pointInPlaceAtlasGeometry,
@@ -48,7 +49,8 @@ function createEstimateDb() {
       exact_lng REAL,
       observed_at TEXT,
       visibility TEXT,
-      emergency_hidden INTEGER NOT NULL DEFAULT 0
+      emergency_hidden INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
     );
     CREATE TABLE readmodel_public_observations (
       observation_id TEXT PRIMARY KEY,
@@ -56,7 +58,7 @@ function createEstimateDb() {
       updated_at TEXT
     );
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
-    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT, updated_at TEXT);
     CREATE TABLE place_boundaries (
       boundary_id TEXT,
       place_id TEXT,
@@ -68,7 +70,8 @@ function createEstimateDb() {
       bbox_south REAL,
       bbox_east REAL,
       bbox_north REAL,
-      boundary_geojson TEXT
+      boundary_geojson TEXT,
+      updated_at TEXT
     );
     CREATE TABLE asset_ledger (
       asset_id TEXT PRIMARY KEY,
@@ -103,7 +106,13 @@ function createEstimateDb() {
       cell_id TEXT NOT NULL,
       record_id TEXT NOT NULL,
       counted_at TEXT NOT NULL,
+      updated_at TEXT,
       PRIMARY KEY (cell_id, record_id)
+    );
+    CREATE TABLE backfill_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `);
   return { sqlite, db: wrapSqlite(sqlite) };
@@ -114,6 +123,14 @@ const NOW_MS = Date.parse("2026-06-01T00:00:00Z");
 const NOW_ISO = new Date(NOW_MS).toISOString();
 const DAY_MS = 86_400_000;
 const BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
+const PLACE_ESTIMATE_INPUT_TABLES = [
+  "place_boundaries",
+  "places",
+  "readmodel_public_observations",
+  "observations",
+  "place_estimate_cells",
+  "place_estimate_cell_records",
+] as const;
 const L_SHAPE_BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
 const TRIANGLE_BBOX = { west: 139.7, south: 35.6, east: 139.702, north: 35.602 };
 
@@ -275,6 +292,24 @@ const cellsFor = (sqlite: DatabaseSync, placeId: string) =>
 
 const cellById = (sqlite: DatabaseSync, cellId: string) =>
   sqlite.prepare("SELECT * FROM place_estimate_cells WHERE cell_id = ?").get(cellId) as Record<string, unknown> | undefined;
+
+async function createStaleSatelliteGuardDb() {
+  const { sqlite, db } = createEstimateDb();
+  const liveNow = Date.now();
+  addPlace(sqlite, "place-satellite-guard");
+  addBoundary(sqlite, "place-satellite-guard", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-satellite-guard", 35.6001, 139.7001, new Date(liveNow - DAY_MS).toISOString());
+  addRights(sqlite, "r-satellite-guard", "public_summary");
+  await refreshPlaceEstimateGround(db, "place-satellite-guard", liveNow);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_ndvi_mean = 0.6, sat_updated_at = ?, sat_source = 'sentinel-2'
+        WHERE place_id = ?`,
+    )
+    .run(new Date(liveNow + 1000).toISOString(), "place-satellite-guard");
+  return { sqlite, db };
+}
 
 test("recomputeEstimate covers the sat-absent and sat-present confidence branches", () => {
   assert.deepEqual(
@@ -712,4 +747,25 @@ test("recomputePlaceEstimates leaves a place without satellite values unchanged"
   assert.ok(before.length > 0);
   assert.equal(await recomputePlaceEstimates(db, "place-no-sat", NOW_MS), 0);
   assert.deepEqual(cellsFor(sqlite, "place-no-sat"), before);
+});
+
+test("runScheduledPlaceEstimateRecompute skips the stale satellite scan when the stored fingerprint matches", async () => {
+  const proof = await createStaleSatelliteGuardDb();
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: proof.db }, 5), 1);
+
+  const guarded = await createStaleSatelliteGuardDb();
+  const fingerprint = await computeInputFingerprint(guarded.db as never, PLACE_ESTIMATE_INPUT_TABLES);
+  guarded.sqlite
+    .prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
+    .run("place_estimate_recompute", fingerprint, NOW_ISO);
+  const queries: string[] = [];
+  const recording = {
+    prepare(sql: string) {
+      queries.push(sql);
+      return guarded.db.prepare(sql);
+    },
+  };
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
 });
