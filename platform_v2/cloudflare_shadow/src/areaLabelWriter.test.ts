@@ -34,6 +34,7 @@ const setup = (): DatabaseSync => {
     CREATE TABLE gbif_sensitive_list_versions (list_version TEXT PRIMARY KEY, status TEXT NOT NULL);
     CREATE TABLE gbif_sensitive_taxa (list_version TEXT NOT NULL, name_key TEXT NOT NULL, tier TEXT NOT NULL);
   `);
+  db.prepare("INSERT INTO gbif_sensitive_list_versions (list_version, status) VALUES ('v1', 'active')").run();
   return db;
 };
 
@@ -85,7 +86,6 @@ const insertReadmodel = (db: DatabaseSync, observationId: string, label: string 
 };
 
 const insertSensitive = (db: DatabaseSync, entries: ReadonlyArray<{ name_key: string; tier: string }>): void => {
-  db.prepare("INSERT INTO gbif_sensitive_list_versions (list_version, status) VALUES ('v1', 'active')").run();
   for (const entry of entries) {
     db.prepare("INSERT INTO gbif_sensitive_taxa (list_version, name_key, tier) VALUES ('v1', ?, ?)").run(entry.name_key, entry.tier);
   }
@@ -416,4 +416,15 @@ test("除外印のある記録は ownerAreaLabel の候補SQLから外れる", (
   assert.match(AREA_LABEL_WRITER_CANDIDATE_SQL, /TRIM\(c\.risk_lane\) = 'normal'/u);
   assert.match(AREA_LABEL_WRITER_CANDIDATE_SQL, /TRIM\(c\.audience_scope\) = 'public'/u);
   assert.match(AREA_LABEL_WRITER_CANDIDATE_SQL, /TRIM\(c\.public_precision\) IN \('municipality', 'mesh'\)/u);
+});
+
+test("機微種リストの有効版が無い回は外部呼び出しをせず止まる", async () => {
+  const db = setup();
+  db.prepare("DELETE FROM gbif_sensitive_list_versions").run();
+  insertObservation(db, { observation_id: "o1", public_cell: "26.64,127.97" });
+  insertReadmodel(db, "o1", null);
+  const calls: string[] = [];
+  const result = await runScheduledAreaLabelBackfill(envFor(db), jpFetch(calls));
+  assert.deepEqual(result, { scanned: 1, labeled: 0, excluded: 0, cellsResolved: 0 });
+  assert.equal(calls.length, 0);
 });

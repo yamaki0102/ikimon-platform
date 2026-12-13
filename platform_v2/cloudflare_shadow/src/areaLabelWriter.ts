@@ -91,7 +91,7 @@ const reverseGeocode = async (
 
 type SensitiveTierLookup =
   | { ok: true; tiers: Map<string, SensitiveTier> }
-  | { ok: false };
+  | { ok: false; reason: string };
 
 const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[]): Promise<SensitiveTierLookup> => {
   const tiers = new Map<string, SensitiveTier>();
@@ -105,10 +105,9 @@ const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[])
   if (keys.size === 0) return { ok: true, tiers };
   try {
     const versions = await env.OBS_DB.prepare(AREA_BACKFILL_ACTIVE_LIST_VERSION_SQL).all<{ list_version: string }>();
-    if (!Array.isArray(versions.results)) return { ok: false };
+    if (!Array.isArray(versions.results)) return { ok: false, reason: "sensitive_list_unavailable" };
     const listVersion = versions.results[0]?.list_version;
-    // 有効なリスト版が無い場合は照合対象が無いものとして扱う（従来挙動）。
-    if (!listVersion) return { ok: true, tiers };
+    if (!listVersion) return { ok: false, reason: "sensitive_list_unavailable" };
     const allKeys = [...keys];
     for (let i = 0; i < allKeys.length; i += SENSITIVE_KEY_CHUNK) {
       const part = allKeys.slice(i, i + SENSITIVE_KEY_CHUNK);
@@ -116,7 +115,7 @@ const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[])
       const found = await env.OBS_DB.prepare(
         `SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ? AND name_key IN (${marks})`
       ).bind(listVersion, ...part).all<{ name_key: string; tier: string }>();
-      if (!Array.isArray(found.results)) return { ok: false };
+      if (!Array.isArray(found.results)) return { ok: false, reason: "sensitive_lookup_failed" };
       for (const row of found.results) {
         const tier = row.tier === "withhold" ? "withhold" : row.tier === "fine" ? "fine" : "coarse";
         tiers.set(String(row.name_key), tier);
@@ -125,7 +124,7 @@ const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[])
   } catch {
     // 照合が完結しなかった部分結果を「照合済み」として使わない（fail-closed）。
     // 呼び出し側はこの実行自体を外部呼び出し前に打ち切る。
-    return { ok: false };
+    return { ok: false, reason: "sensitive_lookup_failed" };
   }
   return { ok: true, tiers };
 };
@@ -171,7 +170,10 @@ export async function runScheduledAreaLabelBackfill(
     if (rows.length === 0) return { scanned, labeled, excluded, cellsResolved };
 
     const lookup = await loadSensitiveTiers(env, rows);
-    if (!lookup.ok) return { scanned, labeled, excluded, cellsResolved };
+    if (!lookup.ok) {
+      console.warn(`[area-label-writer] aborted: ${lookup.reason}`);
+      return { scanned, labeled, excluded, cellsResolved };
+    }
     const tiers = lookup.tiers;
 
     const byCell = new Map<string, CellBucket>();
