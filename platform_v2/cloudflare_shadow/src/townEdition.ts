@@ -214,7 +214,7 @@ export const TOWN_EDITION_CSS = `
 .te-join p{font-size:15px;margin-top:4px}
 .te-join .te-btn{display:inline-block;background:#fff;color:#143F2E;font-weight:800;padding:11px 24px;border-radius:999px;margin-top:12px}
 .te-cta{margin-top:14px}
-.te-cta a{display:inline-block;background:#143F2E;color:#fff;font-weight:800;padding:11px 24px;border-radius:999px}
+.te-cta-btn{display:inline-block;background:#143F2E;color:#fff;font-weight:800;padding:11px 24px;border-radius:999px}
 @media (min-width:900px){.te-places{grid-template-columns:repeat(3,1fr)}.te-basics ul{grid-template-columns:1fr 1fr}.te-hero img{height:420px}}
 `;
 
@@ -317,7 +317,7 @@ export function renderTownEditionPage(options: {
       <h1 class="te-title">${esc(data.area)}</h1>
       <div class="te-dateline"><span>${esc(dateLine)}</span><a href="${esc(`${prefix}/`)}">${tr(L, "ZUKAN全体のトップへ", "ZUKAN top")}</a></div>
     </div>
-    <div class="te-cta"><a href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
+    <div class="te-cta"><a class="te-cta-btn" href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
     ${composition.promoteBasics ? basicsHtml : ""}
     ${heroHtml}
     ${arrivalsHtml}
