@@ -46,6 +46,7 @@ FROM observations o
 WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
   AND o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM owner_area_label_cache c WHERE c.observation_id = o.observation_id)
+  AND NOT EXISTS (SELECT 1 FROM area_label_backfill_state s WHERE s.observation_id = o.observation_id AND s.status = 'excluded')
 ORDER BY o.observation_id`;
 
 export const OWNER_AREA_COARSE_SQL = `SELECT o.observation_id, o.public_cell, ROUND(o.exact_lat, 2) AS lat2, ROUND(o.exact_lng, 2) AS lng2, c.label AS label
@@ -55,6 +56,7 @@ WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
   AND o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
   AND (c.label LIKE '%市' OR c.label LIKE '%区' OR c.label LIKE '%町' OR c.label LIKE '%村')
   AND LENGTH(c.label) <= 6 AND c.label NOT LIKE '%丁目%'
+  AND NOT EXISTS (SELECT 1 FROM area_label_backfill_state s WHERE s.observation_id = o.observation_id AND s.status = 'excluded')
 ORDER BY o.observation_id`;
 
 export type OwnerAreaBackfillRow = { observation_id: string; public_cell: string | null; lat2: number | null; lng2: number | null };
