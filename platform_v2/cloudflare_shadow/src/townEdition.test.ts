@@ -175,12 +175,27 @@ function fakeDb(fixtures: {
   recordsByArea: Map<string, Row[]>;
   areaCounts: Row[];
   placeRows: Row[];
+  linkedRows?: Row[];
 }) {
   const prepare = (sql: string) => ({
     bind: (...binds: unknown[]) => ({
       all: async <T>() => {
         if (sql.includes("WITH pub AS")) return { results: fixtures.areaCounts as T[] };
+        if (sql.includes("JOIN places p")) return { results: (fixtures.linkedRows ?? []) as T[] };
         if (sql.includes("FROM places WHERE public_profile_status")) return { results: fixtures.placeRows as T[] };
+        if (sql.includes("public_area_label IN")) {
+          const wanted = new Set(binds.map((b) => String(b)));
+          let rows = [...fixtures.recordsByArea.values()].flat().filter((r) => wanted.has(String(r.area_label ?? "")) || wanted.has(String(r.observation_id)));
+          rows.sort((a, b) => String(b.observed_at).localeCompare(String(a.observed_at)));
+          const monthMatch = /IN \((\d+(?:, \d+)*)\)/.exec(sql.slice(sql.indexOf("substr")));
+          if (monthMatch) {
+            const months = monthMatch[1]!.split(", ").map(Number);
+            rows = rows.filter((r) => months.includes(Number(String(r.observed_at).slice(5, 7))));
+          }
+          const limitMatch = /LIMIT (\d+)/.exec(sql);
+          if (limitMatch) rows = rows.slice(0, Number(limitMatch[1]));
+          return { results: rows as T[] };
+        }
         if (sql.includes("public_area_label = ?1")) {
           const area = String(binds[0]);
           let rows = fixtures.recordsByArea.get(area) ?? [];
@@ -258,4 +273,54 @@ test("loader: recent and seasonal records come from the town itself, photos atta
   assert.deepEqual(data.seasonalCandidates.map((r) => r.id), ["new1", "old1"]);
   assert.equal(data.prefecture, "静岡県");
   assert.deepEqual(data.neighborRecords, []);
+});
+
+test("loader: a city's pool includes records labeled with its towns and records linked to its places", async () => {
+  const cityRows: Row[] = [
+    { observation_id: "c1", taxon_label: "スズメ", observed_at: "2026-12-10T00:00:00Z", area_label: "浜松市" },
+  ];
+  const townRows: Row[] = [
+    { observation_id: "t1", taxon_label: null, observed_at: "2026-12-11T00:00:00Z", area_label: "都田町" },
+    { observation_id: "t2", taxon_label: null, observed_at: "2026-12-09T00:00:00Z", area_label: null },
+  ];
+  const db = fakeDb({
+    recordsByArea: new Map([["浜松市", cityRows], ["都田町", townRows]]),
+    areaCounts: [{ area: "浜松市", label: "スズメ", n: 3 }],
+    placeRows: [{ municipality: "浜松市", prefecture: "静岡県", locality_label: "静岡県浜松市", metadata_json: null }],
+    linkedRows: [{ rid: "t1", lbl: "都田町" }, { rid: "t2", lbl: null }],
+  });
+  const photoLoader = async (ids: readonly string[]) => new Map(ids.map((id) => [id, `/photos/${id}.webp`]));
+  const data = await loadTownEditionData(db, "浜松市", photoLoader, 3, NOW);
+  assert.deepEqual(data.recent.map((r) => r.id), ["t1", "c1", "t2"]);
+  assert.equal(data.recent[0]?.areaLabel, "都田町");
+  assert.equal(data.recent[1]?.areaLabel, null);
+  assert.equal(data.recent[2]?.areaLabel, null);
+});
+
+test("loader: place names and the area scope only follow confirmed, place-precision memberships", async () => {
+  const sqls: string[] = [];
+  const db = {
+    prepare: (sql: string) => {
+      sqls.push(sql);
+      return {
+        bind: (...binds: unknown[]) => ({
+          all: async <T>() => {
+            if (sql.includes("public_area_label = ?1")) {
+              return { results: [{ observation_id: "x1", taxon_label: null, observed_at: "2026-12-11T00:00:00Z", area_label: "浜松市" }] as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          first: async <T>() => null as T | null,
+        }),
+      };
+    },
+  } as never;
+  const photoLoader = async (ids: readonly string[]) => new Map<string, string>();
+  await loadTownEditionData(db, "浜松市", photoLoader, 1, NOW);
+  const membershipSqls = sqls.filter((s) => s.includes("record_place_memberships"));
+  assert.ok(membershipSqls.length >= 2);
+  for (const s of membershipSqls) {
+    assert.match(s, /membership_state = 'confirmed'/);
+    assert.match(s, /public_precision = 'place'/);
+  }
 });

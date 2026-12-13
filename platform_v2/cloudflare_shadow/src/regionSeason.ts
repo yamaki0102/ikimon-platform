@@ -1,3 +1,4 @@
+import { backfillShouldRun, writeBackfillFingerprint } from "./backfillGuard";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { PLACE_AREA_SQL, PUBLIC_RECORD_FROM_SQL, isHigherRankName } from "./regionCounts";
 import { regionPath, regionPathNoLang } from "./regionSlugs";
@@ -13,6 +14,17 @@ export type BlockedCheck = (observationId: string) => Promise<boolean>;
 export const REGION_SEASON_FLAG = "REGION_SEASON_ENABLED";
 export const PEAK_BACKFILL_LIMIT = 200;
 export const SEASON_SHELF_MAX = 3;
+
+const PLACE_PEAK_MONTHS_BACKFILL_KEY = "place_peak_months";
+const PLACE_PEAK_MONTHS_INPUT_TABLES = [
+  "readmodel_public_observations",
+  "observations",
+  "record_place_memberships",
+  "place_boundaries",
+  "places",
+  "observation_data_rights",
+  "civic_observation_contexts",
+] as const;
 
 const MEMBER_SQL = `m.membership_state = 'confirmed' AND m.public_precision = 'place' AND m.removed_at IS NULL`;
 const BOX_PLACE = `SELECT b.place_id FROM place_boundaries b JOIN places bp ON bp.place_id = b.place_id AND bp.public_profile_status = 'published' AND bp.superseded_by_place_id IS NULL
@@ -44,6 +56,8 @@ export async function runPlacePeakMonthsBackfill(
 ): Promise<{ scanned: number; assigned: number }> {
   const result = { scanned: 0, assigned: 0 };
   if (env.PLACE_CATEGORY_BACKFILL !== "on") return result;
+  const guard = await backfillShouldRun(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, PLACE_PEAK_MONTHS_INPUT_TABLES);
+  if (!guard.run) return result;
   try {
     const rows = (await env.OBS_DB.prepare(
       `WITH rec AS (SELECT ${PLACE_OF_RECORD} AS place_id ${SAFE_PUBLIC_FROM}),
@@ -53,7 +67,12 @@ export async function runPlacePeakMonthsBackfill(
         WHERE s.place_id IS NULL OR s.evidence_count < pm.n
         ORDER BY pm.place_id LIMIT ?1`,
     ).bind(PEAK_BACKFILL_LIMIT).all<{ place_id: string }>()).results ?? [];
-    if (rows.length === 0) return result;
+    if (rows.length === 0) {
+      if (guard.fingerprint) {
+        await writeBackfillFingerprint(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
+      }
+      return result;
+    }
     const ids = rows.map((r) => r.place_id);
     const counts = (await env.OBS_DB.prepare(
       `SELECT place_id, mo, COUNT(*) AS n FROM (SELECT ${PLACE_OF_RECORD} AS place_id, ${MONTH_OF} AS mo ${SAFE_PUBLIC_FROM})
@@ -88,6 +107,11 @@ export async function runPlacePeakMonthsBackfill(
     }
     if (env.OBS_DB.batch) await env.OBS_DB.batch(statements);
     else for (const s of statements) await s.run?.();
+    // A full batch may leave more candidates behind, so keep the stored
+    // fingerprint stale and let the next run process the remainder.
+    if (rows.length < PEAK_BACKFILL_LIMIT && guard.fingerprint) {
+      await writeBackfillFingerprint(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
+    }
   } catch (error) {
     console.error("[place-peak-months-backfill] failed", error);
   }

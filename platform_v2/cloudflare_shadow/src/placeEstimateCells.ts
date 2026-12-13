@@ -1,3 +1,4 @@
+import { backfillShouldRun, writeBackfillFingerprint } from "./backfillGuard";
 import { loadChronicleCandidates } from "./placeChronicle";
 import {
   parsePlaceAtlasGeometry,
@@ -505,6 +506,16 @@ export async function recomputePlaceEstimates(
   return updated;
 }
 
+const PLACE_ESTIMATE_BACKFILL_KEY = "place_estimate_recompute";
+const PLACE_ESTIMATE_INPUT_TABLES = [
+  "place_boundaries",
+  "places",
+  "readmodel_public_observations",
+  "observations",
+  "place_estimate_cells",
+  "place_estimate_cell_records",
+] as const;
+
 const STALE_SAT_PLACE_SQL = `SELECT b.place_id AS place_id
    FROM place_boundaries b
    JOIN places p
@@ -526,15 +537,24 @@ export async function runScheduledPlaceEstimateRecompute(
   limit = 3,
 ): Promise<number> {
   const db = env.OBS_DB as PlaceEstimateDb;
+  const guard = await backfillShouldRun(db, PLACE_ESTIMATE_BACKFILL_KEY, PLACE_ESTIMATE_INPUT_TABLES);
+  if (!guard.run) return 0;
   const rows = (await db.prepare(STALE_SAT_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];
   let processed = 0;
+  let failed = 0;
   for (const row of rows) {
     try {
       await recomputePlaceEstimates(db, String(row.place_id), Date.now());
       processed += 1;
     } catch {
+      failed += 1;
       continue;
     }
+  }
+  // A failed place, or a full batch that may leave more places behind, is
+  // retried next time: only store the fingerprint of a complete settled pass.
+  if (failed === 0 && rows.length < limit && guard.fingerprint) {
+    await writeBackfillFingerprint(db, PLACE_ESTIMATE_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
   }
   return processed;
 }

@@ -10,6 +10,8 @@ import {
   runScheduledPlaceEstimateGroundRefresh,
   runScheduledPlaceEstimateRecompute,
 } from "./placeEstimateCells";
+import { computeInputFingerprint } from "./backfillGuard";
+import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 import {
   parsePlaceAtlasGeometry,
   pointInPlaceAtlasGeometry,
@@ -56,7 +58,7 @@ function createEstimateDb() {
       updated_at TEXT
     );
     CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT, record_consent TEXT);
-    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, public_profile_status TEXT, updated_at TEXT);
     CREATE TABLE place_boundaries (
       boundary_id TEXT,
       place_id TEXT,
@@ -68,7 +70,8 @@ function createEstimateDb() {
       bbox_south REAL,
       bbox_east REAL,
       bbox_north REAL,
-      boundary_geojson TEXT
+      boundary_geojson TEXT,
+      updated_at TEXT
     );
     CREATE TABLE asset_ledger (
       asset_id TEXT PRIMARY KEY,
@@ -105,6 +108,11 @@ function createEstimateDb() {
       counted_at TEXT NOT NULL,
       PRIMARY KEY (cell_id, record_id)
     );
+    CREATE TABLE backfill_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   return { sqlite, db: wrapSqlite(sqlite) };
 }
@@ -114,6 +122,14 @@ const NOW_MS = Date.parse("2026-06-01T00:00:00Z");
 const NOW_ISO = new Date(NOW_MS).toISOString();
 const DAY_MS = 86_400_000;
 const BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
+const PLACE_ESTIMATE_INPUT_TABLES = [
+  "place_boundaries",
+  "places",
+  "readmodel_public_observations",
+  "observations",
+  "place_estimate_cells",
+  "place_estimate_cell_records",
+] as const;
 const L_SHAPE_BBOX = { west: 139.7, south: 35.6, east: 139.703, north: 35.603 };
 const TRIANGLE_BBOX = { west: 139.7, south: 35.6, east: 139.702, north: 35.602 };
 
@@ -250,7 +266,6 @@ const addObservation = (
   lng: number,
   observedAt: string,
   publicCell = FINE_CELL,
-  updatedAt = observedAt,
 ): void => {
   sqlite
     .prepare(
@@ -259,7 +274,7 @@ const addObservation = (
     .run(id, lat, lng, observedAt);
   sqlite
     .prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, updated_at) VALUES (?, ?, ?)")
-    .run(id, publicCell, updatedAt);
+    .run(id, publicCell, observedAt);
 };
 
 const addPhoto = (sqlite: DatabaseSync, assetId: string, observationId: string, mime = "image/jpeg", state = "uploaded"): void => {
@@ -275,6 +290,67 @@ const cellsFor = (sqlite: DatabaseSync, placeId: string) =>
 
 const cellById = (sqlite: DatabaseSync, cellId: string) =>
   sqlite.prepare("SELECT * FROM place_estimate_cells WHERE cell_id = ?").get(cellId) as Record<string, unknown> | undefined;
+
+const storedFingerprint = (sqlite: DatabaseSync, key: string): string | undefined =>
+  (sqlite.prepare("SELECT value FROM backfill_state WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+
+async function addStaleSatellitePlace(
+  sqlite: DatabaseSync,
+  db: Env["OBS_DB"],
+  placeId: string,
+): Promise<void> {
+  const now = Date.now();
+  addPlace(sqlite, placeId);
+  addBoundary(sqlite, placeId, BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, `r-${placeId}`, 35.6001, 139.7001, new Date(now - DAY_MS).toISOString());
+  addRights(sqlite, `r-${placeId}`, "public_summary");
+  await refreshPlaceEstimateGround(db, placeId, now);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_ndvi_mean = 0.6, sat_updated_at = ?, sat_source = 'sentinel-2',
+              est_updated_at = ?
+        WHERE place_id = ?`,
+    )
+    .run(new Date(now - 60_000).toISOString(), new Date(now - 120_000).toISOString(), placeId);
+}
+
+function withForcedPlaceFailure(db: Env["OBS_DB"], placeId: string): Env["OBS_DB"] {
+  return {
+    prepare(query: string) {
+      const statement = db.prepare(query);
+      return {
+        bind(...args: unknown[]) {
+          if (query.includes("FROM place_estimate_cells") && String(args[0]) === placeId) {
+            throw new Error(`forced failure for ${placeId}`);
+          }
+          return statement.bind(...(args as never[]));
+        },
+        first: () => statement.first(),
+        all: () => statement.all(),
+        run: () => statement.run(),
+      };
+    },
+  } as unknown as Env["OBS_DB"];
+}
+
+async function createStaleSatelliteGuardDb() {
+  const { sqlite, db } = createEstimateDb();
+  const liveNow = Date.now();
+  addPlace(sqlite, "place-satellite-guard");
+  addBoundary(sqlite, "place-satellite-guard", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-satellite-guard", 35.6001, 139.7001, new Date(liveNow - DAY_MS).toISOString());
+  addRights(sqlite, "r-satellite-guard", "public_summary");
+  await refreshPlaceEstimateGround(db, "place-satellite-guard", liveNow);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_ndvi_mean = 0.6, sat_updated_at = ?, sat_source = 'sentinel-2'
+        WHERE place_id = ?`,
+    )
+    .run(new Date(liveNow + 1000).toISOString(), "place-satellite-guard");
+  return { sqlite, db };
+}
 
 test("recomputeEstimate covers the sat-absent and sat-present confidence branches", () => {
   assert.deepEqual(
@@ -712,4 +788,148 @@ test("recomputePlaceEstimates leaves a place without satellite values unchanged"
   assert.ok(before.length > 0);
   assert.equal(await recomputePlaceEstimates(db, "place-no-sat", NOW_MS), 0);
   assert.deepEqual(cellsFor(sqlite, "place-no-sat"), before);
+});
+
+test("runScheduledPlaceEstimateRecompute skips the stale satellite scan when the stored fingerprint matches", async () => {
+  const proof = await createStaleSatelliteGuardDb();
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: proof.db }, 5), 1);
+
+  const guarded = await createStaleSatelliteGuardDb();
+  const fingerprint = await computeInputFingerprint(guarded.db as never, PLACE_ESTIMATE_INPUT_TABLES);
+  guarded.sqlite
+    .prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
+    .run("place_estimate_recompute", fingerprint, NOW_ISO);
+  const queries: string[] = [];
+  const recording = {
+    prepare(sql: string) {
+      queries.push(sql);
+      return guarded.db.prepare(sql);
+    },
+  };
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
+});
+
+test("runScheduledPlaceEstimateRecompute guards the migration-applied schema where observations has no updated_at", async (t) => {
+  const { sqlite, db } = migratedDb();
+  t.after(() => sqlite.close());
+  const columns = (sqlite.prepare("PRAGMA table_info(observations)").all() as Array<{ name: string }>)
+    .map((column) => column.name);
+  assert.equal(columns.includes("updated_at"), false);
+
+  const now = Date.now();
+  const observedAt = new Date(now - DAY_MS).toISOString();
+  const placeId = "place-guard-prod";
+  const recordId = "r-guard-prod";
+  sqlite
+    .prepare(
+      `INSERT INTO places (place_id, canonical_name, canonical_name_normalized, place_kind, public_profile_status, municipality, prefecture)
+       VALUES (?, ?, ?, 'park', 'published', '浜松市', '静岡県')`,
+    )
+    .run(placeId, "検証公園", "検証公園");
+  sqlite
+    .prepare(
+      `INSERT INTO place_boundaries
+         (boundary_id, place_id, geometry_kind, boundary_geojson, source_type, is_primary,
+          bbox_west, bbox_south, bbox_east, bbox_north)
+       VALUES (?, ?, 'polygon', ?, 'test', 1, ?, ?, ?, ?)`,
+    )
+    .run(`b-${placeId}`, placeId, rectanglePolygon(BBOX), BBOX.west, BBOX.south, BBOX.east, BBOX.north);
+  sqlite
+    .prepare(
+      `INSERT INTO observations
+         (observation_id, draft_id, owner_user_id, observed_at, exact_lat, exact_lng, public_cell, visibility)
+       VALUES (?, ?, 'u1', ?, ?, ?, ?, 'public')`,
+    )
+    .run(recordId, `d-${recordId}`, observedAt, 35.6001, 139.7001, FINE_CELL);
+  sqlite
+    .prepare(
+      "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, updated_at) VALUES (?, ?, ?, ?)",
+    )
+    .run(recordId, FINE_CELL, observedAt, observedAt);
+  sqlite
+    .prepare("INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, 'active', 'public_summary')")
+    .run(recordId);
+
+  await refreshPlaceEstimateGround(db as never, placeId, now);
+  sqlite
+    .prepare(
+      `UPDATE place_estimate_cells
+          SET sat_veg_fraction = 0.5, sat_ndvi_mean = 0.6, sat_updated_at = ?, sat_source = 'sentinel-2',
+              est_updated_at = ?
+        WHERE place_id = ?`,
+    )
+    .run(new Date(now - 60_000).toISOString(), new Date(now - 120_000).toISOString(), placeId);
+
+  const fingerprint = await computeInputFingerprint(db as never, PLACE_ESTIMATE_INPUT_TABLES);
+  assert.match(fingerprint, /(^|\|)observations:rowid:/u);
+  assert.match(fingerprint, /(^|\|)place_estimate_cell_records:rowid:/u);
+
+  const queries: string[] = [];
+  const recording = {
+    prepare(query: string) {
+      queries.push(query);
+      return db.prepare(query);
+    },
+  };
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 1);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), true);
+  assert.equal(storedFingerprint(sqlite, "place_estimate_recompute"), fingerprint);
+
+  // The successful pass changed the cell inputs, so this next pass only
+  // settles the fingerprint; the run after it must skip the stale scan.
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db as never }, 5), 0);
+  queries.length = 0;
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
+
+  sqlite
+    .prepare("UPDATE readmodel_public_observations SET updated_at = ? WHERE observation_id = ?")
+    .run(new Date().toISOString(), recordId);
+  queries.length = 0;
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), true);
+});
+
+test("runScheduledPlaceEstimateRecompute does not fingerprint a full limit batch and leaves the remainder", async () => {
+  const { sqlite, db } = createEstimateDb();
+  for (const placeId of ["place-limit-a", "place-limit-b", "place-limit-c"]) {
+    await addStaleSatellitePlace(sqlite, db, placeId);
+  }
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 2), 2);
+  assert.equal(
+    storedFingerprint(sqlite, "place_estimate_recompute"),
+    undefined,
+    "a full batch may leave places behind, so the fingerprint must stay unwritten",
+  );
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 2), 1);
+  assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
+});
+
+test("runScheduledPlaceEstimateRecompute does not fingerprint a run with a failed place and retries it next time", async () => {
+  const { sqlite, db } = createEstimateDb();
+  await addStaleSatellitePlace(sqlite, db, "place-fail-a");
+  await addStaleSatellitePlace(sqlite, db, "place-fail-b");
+  const failedCellId = "pec_place-fail-a_0_0";
+  const failedEstimateBefore = cellById(sqlite, failedCellId)?.est_updated_at;
+  assert.ok(failedEstimateBefore);
+
+  const failing = withForcedPlaceFailure(db, "place-fail-a");
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: failing }, 5), 1);
+  assert.equal(
+    storedFingerprint(sqlite, "place_estimate_recompute"),
+    undefined,
+    "a run with any failed place must not record the fingerprint",
+  );
+  assert.equal(cellById(sqlite, failedCellId)?.est_updated_at, failedEstimateBefore);
+
+  // The failed place still has an estimate older than its satellite values and
+  // is the only stale place, so the next run retries exactly it.
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
+  assert.notEqual(cellById(sqlite, failedCellId)?.est_updated_at, failedEstimateBefore);
+  assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
 });
