@@ -45,8 +45,8 @@ export function placeInArea(p: PlaceRow, area: string): boolean {
   try { return (p.metadata_json ? (JSON.parse(p.metadata_json) as { municipality?: unknown }).municipality : null) === area; } catch { return false; }
 }
 
-async function safeAll<T>(run: () => Promise<{ results?: T[] }>): Promise<T[]> {
-  try { return (await run()).results ?? []; } catch { return []; }
+async function safeAll<T>(run: () => Promise<{ results?: T[] }>): Promise<T[] | null> {
+  try { return (await run()).results ?? []; } catch { return null; }
 }
 
 function countSpecies(labels: Iterable<string | null>): number {
@@ -59,15 +59,22 @@ function countSpecies(labels: Iterable<string | null>): number {
   return fine.size;
 }
 
-export async function loadRegionCounts(db: CountDb, area: string): Promise<RegionCounts> {
+export async function loadRegionCounts(db: CountDb, area: string): Promise<RegionCounts | null> {
   const rows = await safeAll(() => db.prepare(
     `SELECT r.taxon_label AS label, COUNT(*) AS n ${PUBLIC_RECORD_FROM_SQL} AND r.public_area_label = ?1 GROUP BY r.taxon_label`,
   ).bind(area).all<{ label: string | null; n: number }>());
-  const placeCount = await db.prepare(`SELECT COUNT(*) AS n FROM places WHERE ${PLACE_AREA_SQL}`).bind(area).first<{ n: number }>().catch(() => null);
+  if (rows === null) return null;
+  let placeCount: { n: number } | null = null;
+  try {
+    placeCount = await db.prepare(`SELECT COUNT(*) AS n FROM places WHERE ${PLACE_AREA_SQL}`).bind(area).first<{ n: number }>();
+  } catch {
+    return null;
+  }
+  if (placeCount === null) return null;
   return {
     records: rows.reduce((s, r) => s + (Number(r.n) || 0), 0),
     species: countSpecies(rows.map((r) => r.label)),
-    places: Number(placeCount?.n ?? 0),
+    places: Number(placeCount.n ?? 0),
     hiddenRecords: 0,
   };
 }
@@ -78,14 +85,15 @@ export async function regionHasPublicRecords(db: CountDb, area: string): Promise
   } catch { return false; }
 }
 
-export async function listRegionAreasByRecords(db: CountDb, limit: number): Promise<string[]> {
+export async function listRegionAreasByRecords(db: CountDb, limit: number): Promise<string[] | null> {
   const rows = await safeAll(() => db.prepare(
     `SELECT r.public_area_label AS area, COUNT(*) AS n ${PUBLIC_RECORD_FROM_SQL} AND r.public_area_label IS NOT NULL GROUP BY r.public_area_label ORDER BY n DESC LIMIT ?1`,
   ).bind(limit).all<{ area: string | null }>());
+  if (rows === null) return null;
   return rows.map((r) => (typeof r.area === "string" ? r.area : "")).filter((a) => a !== "");
 }
 
-export async function loadAllRegionCounts(db: CountDb, normalize: (v: string) => string | null, limit = 300): Promise<RegionCountItem[]> {
+export async function loadAllRegionCounts(db: CountDb, normalize: (v: string) => string | null, limit = 300): Promise<RegionCountItem[] | null> {
   const rows = await safeAll(() => db.prepare(
     `WITH pub AS (SELECT r.public_area_label AS area, r.taxon_label AS label ${PUBLIC_RECORD_FROM_SQL} AND r.public_area_label IS NOT NULL),
      top AS (SELECT area FROM pub GROUP BY area ORDER BY COUNT(*) DESC LIMIT ?1)
@@ -93,10 +101,12 @@ export async function loadAllRegionCounts(db: CountDb, normalize: (v: string) =>
        FROM pub p JOIN top t ON t.area = p.area
       GROUP BY p.area, p.label LIMIT 30000`,
   ).bind(limit).all<{ area: string; label: string | null; n: number }>());
-  if (rows.length === 0) return [];
+  if (rows === null) return null;
   const placeRows = await safeAll(() => db.prepare(
     `SELECT municipality, prefecture, locality_label, metadata_json FROM places WHERE public_profile_status = 'published' AND superseded_by_place_id IS NULL LIMIT 5000`,
   ).bind().all<PlaceRow>());
+  if (placeRows === null) return null;
+  if (rows.length === 0) return [];
   const agg = new Map<string, { records: number; labels: Array<string | null>; named: boolean }>();
   for (const r of rows) {
     if (typeof r.area !== "string" || normalize(r.area) !== r.area) continue;

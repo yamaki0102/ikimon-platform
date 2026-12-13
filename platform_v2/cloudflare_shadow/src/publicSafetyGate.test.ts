@@ -448,6 +448,7 @@ test("public safety gate enforced across search, place, species, map/place summa
 
   // 5. Region counts
   const regionCounts = await loadRegionCounts(env.OBS_DB as never, "渋谷区");
+  assert.ok(regionCounts);
   assert.equal(regionCounts.records, 1);
   assert.equal(regionCounts.species, 1);
 
