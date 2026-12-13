@@ -70,7 +70,7 @@ test("peak months backfill: a matching stored fingerprint skips the scan, and a 
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   sqlite.exec("ALTER TABLE observations ADD COLUMN updated_at TEXT");
-  sqlite.exec("CREATE TABLE backfill_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)");
+  sqlite.exec("CREATE TABLE IF NOT EXISTS backfill_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)");
   seed(sqlite);
   for (const d of ["2025-11-03", "2025-11-10", "2026-04-03", "2026-04-09"]) {
     rec(sqlite, `g-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
