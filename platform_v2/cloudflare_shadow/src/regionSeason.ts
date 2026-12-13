@@ -107,7 +107,9 @@ export async function runPlacePeakMonthsBackfill(
     }
     if (env.OBS_DB.batch) await env.OBS_DB.batch(statements);
     else for (const s of statements) await s.run?.();
-    if (guard.fingerprint) {
+    // A full batch may leave more candidates behind, so keep the stored
+    // fingerprint stale and let the next run process the remainder.
+    if (rows.length < PEAK_BACKFILL_LIMIT && guard.fingerprint) {
       await writeBackfillFingerprint(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
     }
   } catch (error) {
