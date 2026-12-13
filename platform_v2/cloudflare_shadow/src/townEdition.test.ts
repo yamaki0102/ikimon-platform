@@ -212,6 +212,26 @@ test("render: neighbor rows are titled with the neighbor area, never the page ar
   assert.doesNotMatch(section, /引佐町の記録/);
 });
 
+test("render: rows use the place name when there is no species label, and never repeat the area name as a title", () => {
+  const withPlace = { ...rec("p1", 2), label: null, placeName: "連理の木の下で" };
+  const bare = { ...rec("p2", 4), label: null, placeName: null };
+  const hero = { ...rec("p0", 1), label: null, placeName: "連理の木の下で" };
+  const composition = composeTownEdition({ recent: [hero, withPlace, bare], seasonalCandidates: [], neighborRecords: [], recordTotal: 30, placeTotal: 1, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent: [hero, withPlace, bare], seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  const body = html.slice(html.indexOf("<main"));
+  assert.doesNotMatch(body, /浜松市の記録/);
+  assert.match(body, /連理の木の下で/);
+});
+
+test("render: a hero without a label or place is headlined by its date", () => {
+  const bare = { ...rec("h0", 2), label: null, placeName: null };
+  const composition = composeTownEdition({ recent: [bare], seasonalCandidates: [], neighborRecords: [], recordTotal: 5, placeTotal: 0, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent: [bare], seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  const body = html.slice(html.indexOf("<main"));
+  assert.match(body, /12月11日の記録/);
+  assert.doesNotMatch(body, /浜松市の記録/);
+});
+
 test("loader: recent and seasonal records come from the town itself, photos attached", async () => {
   const rows: Row[] = [
     { observation_id: "new1", taxon_label: "スズメ", observed_at: "2026-12-11T00:00:00Z" },
