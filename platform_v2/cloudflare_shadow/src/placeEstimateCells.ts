@@ -541,15 +541,19 @@ export async function runScheduledPlaceEstimateRecompute(
   if (!guard.run) return 0;
   const rows = (await db.prepare(STALE_SAT_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];
   let processed = 0;
+  let failed = 0;
   for (const row of rows) {
     try {
       await recomputePlaceEstimates(db, String(row.place_id), Date.now());
       processed += 1;
     } catch {
+      failed += 1;
       continue;
     }
   }
-  if (guard.fingerprint) {
+  // A failed place, or a full batch that may leave more places behind, is
+  // retried next time: only store the fingerprint of a complete settled pass.
+  if (failed === 0 && rows.length < limit && guard.fingerprint) {
     await writeBackfillFingerprint(db, PLACE_ESTIMATE_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
   }
   return processed;

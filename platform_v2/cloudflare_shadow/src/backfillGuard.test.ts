@@ -8,127 +8,175 @@ import {
   type BackfillGuardDb,
   type BackfillGuardStatement,
 } from "./backfillGuard";
+import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 
-type FingerprintInputs = Record<string, { c: number; m: string | null }>;
-
-type FakeDbOptions = {
-  rows?: FingerprintInputs;
-  state?: Map<string, string>;
-  missingTables?: readonly string[];
-  prepareThrows?: boolean;
-  readThrows?: boolean;
-  writeThrows?: boolean;
-};
-
-function fakeDb(options: FakeDbOptions = {}) {
-  const rows = options.rows ?? {};
-  const state = options.state ?? new Map<string, string>();
-  const queries: string[] = [];
-  const db: BackfillGuardDb = {
-    prepare(query: string) {
-      if (options.prepareThrows) throw new Error("no such table: backfill_state");
-      queries.push(query);
-      let values: unknown[] = [];
-      const statement: BackfillGuardStatement = {
-        bind(...args: unknown[]) {
-          values = args;
-          return statement;
-        },
-        async first<T = unknown>(): Promise<T | null> {
-          if (query.includes("FROM backfill_state")) {
-            if (options.readThrows) throw new Error("no such table: backfill_state");
-            const key = String(values[0] ?? "");
-            const value = state.get(key);
-            return (value === undefined ? null : { value }) as unknown as T;
-          }
-          const table = /FROM ([A-Za-z0-9_]+)/.exec(query)?.[1] ?? "";
-          if (options.missingTables?.includes(table)) throw new Error(`no such column: updated_at on ${table}`);
-          const row = rows[table];
-          if (!row) throw new Error(`no such table: ${table}`);
-          return { c: row.c, m: row.m } as unknown as T;
-        },
-        async all<T = unknown>(): Promise<{ results?: T[] }> {
-          return { results: [] };
-        },
-        async run(): Promise<unknown> {
-          if (options.writeThrows) throw new Error("no such table: backfill_state");
-          state.set(String(values[0] ?? ""), String(values[1] ?? ""));
-          return {};
-        },
-      };
-      return statement;
-    },
-  };
-  return { db, state, queries };
+function addObservation(sqlite: ReturnType<typeof migratedDb>["sqlite"], id: string): void {
+  sqlite
+    .prepare(
+      `INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(id, `d-${id}`, "u1", "2026-01-01T00:00:00Z", "c1", "public");
 }
 
-const TABLES = ["alpha_observations", "beta_places"] as const;
-const INPUT_ROWS: FingerprintInputs = {
-  alpha_observations: { c: 3, m: "2026-01-02T03:04:05Z" },
-  beta_places: { c: 0, m: null },
-};
+function addReadmodel(
+  sqlite: ReturnType<typeof migratedDb>["sqlite"],
+  id: string,
+  updatedAt: string,
+): void {
+  sqlite
+    .prepare(
+      "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, updated_at) VALUES (?, ?, ?, ?)",
+    )
+    .run(id, "c1", "2026-01-01T00:00:00Z", updatedAt);
+}
 
-test("input fingerprint is stable for unchanged inputs and changes with COUNT or MAX(updated_at)", async () => {
-  const first = await computeInputFingerprint(fakeDb({ rows: INPUT_ROWS }).db, TABLES);
-  const second = await computeInputFingerprint(fakeDb({ rows: INPUT_ROWS }).db, TABLES);
-  assert.equal(first, second);
-  assert.equal(first, "alpha_observations:3:2026-01-02T03:04:05Z|beta_places:0:");
+const throwingDb = (queries: string[]): BackfillGuardDb => ({
+  prepare(query: string) {
+    queries.push(query);
+    throw new Error("D1 is unreachable");
+  },
+});
 
-  const countChanged = await computeInputFingerprint(
-    fakeDb({ rows: { ...INPUT_ROWS, alpha_observations: { c: 4, m: "2026-01-02T03:04:05Z" } } }).db,
-    TABLES,
+test("fingerprint uses MAX(updated_at) where the column exists and MAX(rowid) where it does not", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  addObservation(sqlite, "o1");
+  addReadmodel(sqlite, "o1", "2026-01-01T00:00:00Z");
+
+  const queries: string[] = [];
+  const recording = {
+    prepare(query: string) {
+      queries.push(query);
+      return db.prepare(query);
+    },
+  };
+  const tables = ["observations", "readmodel_public_observations"] as const;
+  const first = await computeInputFingerprint(recording, tables);
+  assert.match(first, /(^|\|)observations:rowid:1:\d+/u);
+  assert.match(first, /\|readmodel_public_observations:updated_at:1:2026-01-01T00:00:00Z$/u);
+  assert.ok(queries.includes("PRAGMA table_info(observations)"));
+  assert.ok(
+    queries.some((query) => /SELECT COUNT\(\*\) AS c, MAX\(rowid\) AS m FROM observations/u.test(query)),
   );
+  assert.ok(
+    queries.every((query) => !/MAX\(updated_at\) AS m FROM observations/u.test(query)),
+    "observations has no updated_at column, so it must not be queried",
+  );
+
+  assert.equal(await computeInputFingerprint(db, tables), first);
+
+  addObservation(sqlite, "o2");
+  const countChanged = await computeInputFingerprint(db, tables);
   assert.notEqual(countChanged, first);
 
-  const maxChanged = await computeInputFingerprint(
-    fakeDb({ rows: { ...INPUT_ROWS, alpha_observations: { c: 3, m: "2026-02-02T03:04:05Z" } } }).db,
-    TABLES,
-  );
-  assert.notEqual(maxChanged, first);
+  sqlite
+    .prepare("UPDATE readmodel_public_observations SET updated_at = ? WHERE observation_id = ?")
+    .run("2026-02-02T03:04:05Z", "o1");
+  const maxChanged = await computeInputFingerprint(db, tables);
+  assert.notEqual(maxChanged, countChanged);
 });
 
-test("backfillShouldRun runs only when no stored fingerprint matches", async () => {
+test("a table-level failure drops only that table's component and keeps the rest", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  addObservation(sqlite, "o1");
+  const alone = await computeInputFingerprint(db, ["observations"]);
+  const withMissing = await computeInputFingerprint(db, ["observations", "missing_input_table"]);
+  assert.equal(withMissing, alone);
+  assert.match(withMissing, /^observations:rowid:/u);
+});
+
+test("the fingerprint falls back to column probing when PRAGMA is unavailable", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  addObservation(sqlite, "o1");
+  addReadmodel(sqlite, "o1", "2026-01-01T00:00:00Z");
+  const tables = ["observations", "readmodel_public_observations"] as const;
+  const expected = await computeInputFingerprint(db, tables);
+
+  const noPragma = {
+    prepare(query: string) {
+      if (query.startsWith("PRAGMA")) throw new Error("PRAGMA is not supported");
+      return db.prepare(query);
+    },
+  };
+  assert.equal(await computeInputFingerprint(noPragma, tables), expected);
+});
+
+test("a table without rowid contributes COUNT only", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.exec("CREATE TABLE settings_no_rowid (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID");
+  sqlite.prepare("INSERT INTO settings_no_rowid (key, value) VALUES (?, ?)").run("a", "1");
+  assert.equal(await computeInputFingerprint(db, ["settings_no_rowid"]), "settings_no_rowid:count:1");
+  sqlite.prepare("INSERT INTO settings_no_rowid (key, value) VALUES (?, ?)").run("b", "2");
+  assert.equal(await computeInputFingerprint(db, ["settings_no_rowid"]), "settings_no_rowid:count:2");
+});
+
+test("backfillShouldRun runs only when no stored fingerprint matches", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  addObservation(sqlite, "o1");
   const key = "example_backfill";
-  const fingerprint = await computeInputFingerprint(fakeDb({ rows: INPUT_ROWS }).db, TABLES);
+  const tables = ["observations"] as const;
+  const fingerprint = await computeInputFingerprint(db, tables);
+  const store = (value: string) =>
+    sqlite
+      .prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
+      .run(key, value, "2026-01-01T00:00:00Z");
 
-  const matching = fakeDb({ rows: INPUT_ROWS, state: new Map([[key, fingerprint]]) });
-  assert.deepEqual(await backfillShouldRun(matching.db, key, TABLES), { run: false, fingerprint });
+  store(fingerprint);
+  assert.deepEqual(await backfillShouldRun(db, key, tables), { run: false, fingerprint });
 
-  const different = fakeDb({ rows: INPUT_ROWS, state: new Map([[key, "stale-value"]]) });
-  assert.deepEqual(await backfillShouldRun(different.db, key, TABLES), { run: true, fingerprint });
+  sqlite.prepare("UPDATE backfill_state SET value = ? WHERE key = ?").run("stale-value", key);
+  assert.deepEqual(await backfillShouldRun(db, key, tables), { run: true, fingerprint });
 
-  const unset = fakeDb({ rows: INPUT_ROWS });
-  assert.deepEqual(await backfillShouldRun(unset.db, key, TABLES), { run: true, fingerprint });
+  sqlite.prepare("DELETE FROM backfill_state WHERE key = ?").run(key);
+  assert.deepEqual(await backfillShouldRun(db, key, tables), { run: true, fingerprint });
 });
 
-test("backfillShouldRun falls back to running when the fingerprint cannot be computed", async () => {
-  const key = "example_backfill";
-  const failing = fakeDb({ rows: INPUT_ROWS, missingTables: ["alpha_observations"] });
-  assert.deepEqual(await backfillShouldRun(failing.db, key, TABLES), { run: true, fingerprint: "" });
-  assert.equal(failing.queries.some((query) => query.includes("backfill_state")), false);
+test("backfillShouldRun fails open without touching state when the database is unreachable", async () => {
+  const queries: string[] = [];
+  assert.deepEqual(await backfillShouldRun(throwingDb(queries), "example_backfill", ["observations"]), {
+    run: true,
+    fingerprint: "",
+  });
+  assert.equal(queries.some((query) => query.includes("backfill_state")), false);
+  await assert.rejects(() => computeInputFingerprint(throwingDb([]), ["observations"]));
 });
 
-test("fingerprint state reads and writes do not throw when backfill_state is absent", async () => {
-  const absentPrepare = fakeDb({ prepareThrows: true }).db;
-  assert.equal(await readBackfillFingerprint(absentPrepare, "example_backfill"), null);
-  await assert.doesNotReject(() =>
-    writeBackfillFingerprint(absentPrepare, "example_backfill", "value", "2026-01-01T00:00:00Z"),
-  );
+test("fingerprint state reads and writes do not throw when backfill_state is absent", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  assert.equal(await readBackfillFingerprint(db, "missing"), null);
 
-  const brokenRead = fakeDb({ rows: INPUT_ROWS, readThrows: true }).db;
+  const brokenRead: BackfillGuardDb = {
+    prepare() {
+      throw new Error("no such table: backfill_state");
+    },
+  };
   assert.equal(await readBackfillFingerprint(brokenRead, "example_backfill"), null);
 
-  const brokenWrite = fakeDb({ writeThrows: true });
+  const statement: BackfillGuardStatement = {
+    bind: () => statement,
+    first: async () => null,
+    all: async () => ({ results: [] }),
+    run: async () => {
+      throw new Error("no such table: backfill_state");
+    },
+  };
+  const brokenWrite: BackfillGuardDb = { prepare: () => statement };
   await assert.doesNotReject(() =>
-    writeBackfillFingerprint(brokenWrite.db, "example_backfill", "value", "2026-01-01T00:00:00Z"),
+    writeBackfillFingerprint(brokenWrite, "example_backfill", "value", "2026-01-01T00:00:00Z"),
   );
-  assert.equal(brokenWrite.state.size, 0);
 });
 
-test("fingerprint state writes round-trip through readBackfillFingerprint", async () => {
-  const { db, state } = fakeDb();
+test("fingerprint state writes round-trip through readBackfillFingerprint", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
   await writeBackfillFingerprint(db, "example_backfill", "abc123", "2026-01-01T00:00:00Z");
-  assert.equal(state.get("example_backfill"), "abc123");
   assert.equal(await readBackfillFingerprint(db, "example_backfill"), "abc123");
-  assert.equal(await readBackfillFingerprint(db, "missing"), null);
+  await writeBackfillFingerprint(db, "example_backfill", "def456", "2026-01-02T00:00:00Z");
+  assert.equal(await readBackfillFingerprint(db, "example_backfill"), "def456");
 });
