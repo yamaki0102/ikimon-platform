@@ -232,6 +232,13 @@ test("render: a hero without a label or place is headlined by its date", () => {
   assert.doesNotMatch(body, /浜松市の記録/);
 });
 
+test("render: the record CTA anchor carries a class so the app-experience link rule cannot recolor it", () => {
+  const recent = [rec("a", 2)];
+  const composition = composeTownEdition({ recent, seasonalCandidates: [], neighborRecords: [], recordTotal: 30, placeTotal: 1, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent, seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  assert.match(html, /<a class="te-cta-btn" href="\/ja\/record">この地域で記録する<\/a>/);
+});
+
 test("loader: recent and seasonal records come from the town itself, photos attached", async () => {
   const rows: Row[] = [
     { observation_id: "new1", taxon_label: "スズメ", observed_at: "2026-12-11T00:00:00Z" },
