@@ -6,7 +6,7 @@ import * as flagDef from "./flags/REGION_SEASON_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
 import { computeInputFingerprint } from "./backfillGuard";
-import { pickPeakMonths, renderSeasonShelf, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runPlacePeakMonthsBackfill } from "./regionSeason";
+import { pickPeakMonths, renderSeasonShelf, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runPlacePeakMonthsBackfill, PEAK_BACKFILL_LIMIT } from "./regionSeason";
 import { RESERVED_REGION_SLUGS, resolveRegionSlugPath } from "./regionSlugs";
 
 const NOW = new Date("2026-11-28T03:00:00Z");
@@ -29,6 +29,8 @@ function rec(sqlite: any, id: string, at: string, label: string, placeId: string
 const photosFor = (map: Record<string, string>) => async (ids: readonly string[]) => new Map(ids.filter((i) => map[i]).map((i) => [i, map[i]!]));
 const never = async () => false;
 const peakRows = (sqlite: any, place: string) => sqlite.prepare("SELECT month, source, evidence_count FROM place_peak_months WHERE place_id = ? ORDER BY month").all(place).map((r: any) => ({ ...r }));
+const storedFingerprint = (sqlite: any, key: string): string | undefined =>
+  (sqlite.prepare("SELECT value FROM backfill_state WHERE key = ?").get(key) as { value: string } | undefined)?.value;
 
 test("flag is registered in zukan_region and off by default", () => {
   assert.equal(flagDef.flag, "REGION_SEASON_ENABLED");
@@ -66,15 +68,16 @@ test("peak months backfill: off by default, records-only, never overwrites human
   assert.equal((await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never })).scanned, 0);
 });
 
-test("peak months backfill: a matching stored fingerprint skips the scan, and a changed input runs and rewrites it", async (t) => {
+test("peak months backfill: the guard works on the production schema and skips unchanged input", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
-  sqlite.exec("ALTER TABLE observations ADD COLUMN updated_at TEXT");
-  sqlite.exec("CREATE TABLE IF NOT EXISTS backfill_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)");
   seed(sqlite);
   for (const d of ["2025-11-03", "2025-11-10", "2026-04-03", "2026-04-09"]) {
     rec(sqlite, `g-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
   }
+  const observationColumns = (sqlite.prepare("PRAGMA table_info(observations)").all() as Array<{ name: string }>)
+    .map((column) => column.name);
+  assert.equal(observationColumns.includes("updated_at"), false);
   const tables = [
     "readmodel_public_observations",
     "observations",
@@ -85,8 +88,14 @@ test("peak months backfill: a matching stored fingerprint skips the scan, and a 
     "civic_observation_contexts",
   ] as const;
   const fingerprint = await computeInputFingerprint(db as never, tables);
-  sqlite.prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
-    .run("place_peak_months", fingerprint, NOW.toISOString());
+  assert.match(fingerprint, /(^|\|)observations:rowid:/);
+
+  assert.deepEqual(
+    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }),
+    { scanned: 1, assigned: 1 },
+  );
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), fingerprint);
+
   const queries: string[] = [];
   const recording = {
     prepare(sql: string) {
@@ -113,8 +122,61 @@ test("peak months backfill: a matching stored fingerprint skips the scan, and a 
     { scanned: 1, assigned: 1 },
   );
   assert.equal(queries.some((query) => query.includes("place_peak_months")), true);
-  const stored = sqlite.prepare("SELECT value FROM backfill_state WHERE key = ?").get("place_peak_months") as { value: string };
-  assert.equal(stored.value, nextFingerprint);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), nextFingerprint);
+
+  queries.length = 0;
+  assert.deepEqual(
+    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recording as never }),
+    { scanned: 0, assigned: 0 },
+  );
+  assert.equal(queries.some((query) => query.includes("WITH rec")), false);
+});
+
+test("peak months backfill: a full limit batch is not fingerprinted and the remainder runs next time", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  const placeStatement = sqlite.prepare(
+    `INSERT INTO places (place_id,canonical_name,canonical_name_normalized,place_kind,public_profile_status,municipality,prefecture) VALUES (?,?,?, 'park','published',?, '静岡県')`,
+  );
+  for (let i = 0; i < PEAK_BACKFILL_LIMIT + 1; i += 1) {
+    const id = `bulk-${String(i).padStart(3, "0")}`;
+    placeStatement.run(id, `公園${i}`, `公園${i}`, AREA);
+    rec(sqlite, `bulk-rec-${i}`, "2026-11-05T10:00:00+09:00", "カモ", id);
+  }
+
+  const full = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
+  assert.equal(full.scanned, PEAK_BACKFILL_LIMIT);
+  assert.equal(
+    storedFingerprint(sqlite, "place_peak_months"),
+    undefined,
+    "a full batch may leave candidates behind, so the fingerprint must stay unwritten",
+  );
+
+  const rest = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
+  assert.equal(rest.scanned, 1);
+  assert.equal(typeof storedFingerprint(sqlite, "place_peak_months"), "string");
+
+  assert.equal((await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never })).scanned, 0);
+});
+
+test("peak months backfill: a failed write does not record the fingerprint", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2025-11-03", "2025-11-10", "2026-04-03", "2026-04-09"]) {
+    rec(sqlite, `f-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  }
+  const broken = {
+    prepare(sql: string) {
+      return db.prepare(sql);
+    },
+    async batch(): Promise<unknown> {
+      throw new Error("batch failed");
+    },
+  };
+  const result = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: broken as never });
+  assert.equal(result.scanned, 1);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
 });
 
 test("season shelf: only this month's places, one card per photo, gated records skipped, no shelf at 0", async (t) => {
