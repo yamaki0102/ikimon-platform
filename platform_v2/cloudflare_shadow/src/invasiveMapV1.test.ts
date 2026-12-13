@@ -285,6 +285,36 @@ test("found-places section lists municipalities without an abstract plot", () =>
   assert.match(html, /地図で広がりを見る/);
 });
 
+test("an explicit null area from the safety check wins over the source row label", () => {
+  const records = buildInvasiveRecords([row("r1", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "○○小学校")], {
+    areas: new Map([["r1", null]]),
+    photos: new Map(),
+    nowMs: NOW,
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0]!.area, null);
+});
+
+test("a row without an areas entry keeps the source row label", () => {
+  const records = buildInvasiveRecords([row("r2", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "掛川市")], {
+    areas: new Map(),
+    photos: new Map(),
+    nowMs: NOW,
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0]!.area, "掛川市");
+});
+
+test("a safe area value from the areas map is used as-is", () => {
+  const records = buildInvasiveRecords([row("r3", "ナガエツルノゲイトウ", "34.70,137.70", "2026-11-10T01:00:00Z", "○○小学校")], {
+    areas: new Map([["r3", "袋井市"]]),
+    photos: new Map(),
+    nowMs: NOW,
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0]!.area, "袋井市");
+});
+
 test("distribution section for the learn guide carries areas, counts and the map link", () => {
   const records = buildInvasiveRecords(SOURCE, { areas: new Map(), photos: new Map(), nowMs: NOW });
   const slug = records.find((r) => r.name === "ナガエツルノゲイトウ")!.slug;
