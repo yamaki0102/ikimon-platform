@@ -415,7 +415,7 @@ function renderListPage(basePath: string, lang: SiteLang): string {
   </div>`;
 }
 
-function renderDetailPage(basePath: string, lang: SiteLang, item: InvasiveSpeciesCatalogItem): string {
+function renderDetailPage(basePath: string, lang: SiteLang, item: InvasiveSpeciesCatalogItem, distributionHtml = ""): string {
   const listHref = appendLangToHref(withBasePath(basePath, INVASIVE_SPECIES_LIST_PATH), lang);
   const sourceHref = item.sourceUrl || INVASIVE_SPECIES_OFFICIAL_SOURCES[0].href;
   return `<div class="invasive-page invasive-detail">
@@ -433,7 +433,7 @@ function renderDetailPage(basePath: string, lang: SiteLang, item: InvasiveSpecie
       </dl>
       <a class="invasive-source-link" href="${escapeHtml(sourceHref)}" target="_blank" rel="noreferrer">${tr(lang, "出典を開く", "Open the official source (Japanese)")}</a>
     </section>
-    ${renderActionSources(item, lang)}
+    ${distributionHtml ? `${distributionHtml}\n    ` : ""}${renderActionSources(item, lang)}
     ${renderReportingVisibility(basePath, item, lang)}
     ${renderOfficialSources(lang)}
     ${renderReportingVisibilityScript(lang)}
@@ -478,6 +478,22 @@ const INVASIVE_SPECIES_STYLES = `
   .invasive-scientific { color: #64748b; font-size: 14px; font-style: italic; overflow-wrap: anywhere; }
   .invasive-card p { margin: 4px 0 0; color: #92400e; font-size: 14px; font-weight: 850; }
   .invasive-detail-card { display: grid; gap: 12px; padding: clamp(18px, 4vw, 32px); }
+  .invd h2 { margin: 0; color: #10251a; font-size: clamp(20px, 3vw, 28px); line-height: 1.25; }
+  .invd-note { margin: 0; color: #475569; font-size: 14px; line-height: 1.8; font-weight: 680; }
+  .invd-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 6px; color: #10251a; font-size: 16px; font-weight: 950; }
+  .invd-cnt { color: #047857; font-size: 14px; font-weight: 950; white-space: nowrap; }
+  .invd-sprow { display: flex; align-items: center; gap: 10px; padding: 12px 2px; border-top: 1px solid rgba(15,23,42,.08); color: #10251a; text-decoration: none; }
+  .invd-sb { display: grid; gap: 2px; flex: 1; min-width: 0; }
+  .invd-sname { font-size: 16px; font-weight: 900; }
+  .invd-sstate { color: #475569; font-size: 13.5px; font-weight: 680; }
+  .invd-link { display: flex; align-items: center; gap: 10px; padding: 12px 2px; border-top: 1px solid rgba(15,23,42,.08); color: #047857; font-size: 15px; font-weight: 900; text-decoration: none; }
+  .invd-link span { flex: 1; }
+  .invd-rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .invd .iv-rcard { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid rgba(15,23,42,.08); border-radius: 8px; color: #10251a; text-decoration: none; background: #fff; }
+  .invd .iv-rcard img, .invd .iv-rph { width: 48px; height: 48px; border-radius: 6px; object-fit: cover; background: #e2e8f0; flex: none; }
+  .invd .iv-rb { display: grid; gap: 1px; min-width: 0; }
+  .invd .iv-rt { font-size: 13.5px; font-weight: 900; overflow-wrap: anywhere; }
+  .invd .iv-rm { color: #475569; font-size: 12.5px; font-weight: 680; }
   .invasive-detail-card h2 { margin: 0; color: #10251a; font-size: clamp(30px, 5vw, 54px); line-height: 1.08; letter-spacing: 0; }
   .invasive-action-pill { width: fit-content; background: #fff7ed; color: #92400e; border: 1px solid rgba(217,119,6,.18); }
   .invasive-detail-card dl { display: grid; gap: 10px; margin: 6px 0 0; }
@@ -587,7 +603,7 @@ export function renderInvasiveListDocument(o: { basePath: string; lang: SiteLang
   });
 }
 
-export function renderInvasiveDetailDocument(o: { basePath: string; lang: SiteLang; item: InvasiveSpeciesCatalogItem; currentPath: string }): string {
+export function renderInvasiveDetailDocument(o: { basePath: string; lang: SiteLang; item: InvasiveSpeciesCatalogItem; currentPath: string; distributionHtml?: string }): string {
   const { basePath, lang, item, currentPath } = o;
   const name = displayName(item, lang);
   return renderSiteDocument({
@@ -607,6 +623,6 @@ export function renderInvasiveDetailDocument(o: { basePath: string; lang: SiteLa
       tone: "light",
       align: "center",
     },
-    body: renderDetailPage(basePath, lang, item),
+    body: renderDetailPage(basePath, lang, item, o.distributionHtml ?? ""),
   });
 }

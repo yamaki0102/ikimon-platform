@@ -593,3 +593,36 @@ export function parseInvasiveSlug(raw: string): string | null {
   const slug = decodeURIComponent(raw).trim().toLowerCase();
   return /^[a-z-]{3,60}$/.test(slug) && INVASIVE_SEED_ROWS.some((row) => row[2] === slug) ? slug : null;
 }
+
+export function renderInvasiveDistributionSection(options: {
+  slug: string;
+  records: readonly InvasiveRecord[];
+  lang: "ja" | "en" | "es" | "pt-br";
+}): string {
+  const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
+  const own = options.records.filter((r) => r.slug === options.slug);
+  const areas = new Map<string, InvasiveRecord[]>();
+  for (const r of own) {
+    if (!r.area) continue;
+    const list = areas.get(r.area) ?? [];
+    list.push(r);
+    areas.set(r.area, list);
+  }
+  const areaRows = [...areas.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).slice(0, 12).map(([area, list]) => {
+    const first = [...list].sort((a, b) => a.observedAt.localeCompare(b.observedAt))[0]!;
+    return `<a class="invd-sprow" href="${esc(regionPath(options.lang, area, "/invasive"))}"><span class="invd-sb"><span class="invd-sname">${esc(area)}</span><span class="invd-sstate">${options.lang === "ja" ? `記録 ${list.length}件 ・ ${esc(monthLabel(first.observedAt))}から` : `${list.length} records · since ${esc(monthLabel(first.observedAt, options.lang))}`}</span></span>${CHEV_ICON}</a>`;
+  }).join("");
+  const cellCount = new Set(own.map((r) => r.cell)).size;
+  const seenPhotos = new Set<string>();
+  const found = own.length > 0
+    ? `<div class="invd-h"><span>${tr(options.lang, "見つかっている場所", "Where it has been found")}</span><span class="invd-cnt">${tr(options.lang, `${cellCount}か所`, `${cellCount} places`)}</span></div>
+    ${areaRows ? `<div>${areaRows}</div>` : ""}`
+    : `<p class="invd-note">${tr(options.lang, "まだ確認された記録はありません。", "No confirmed records yet.")}</p>`;
+  return `<section class="invasive-detail-card invd" id="distribution">
+    <h2>${tr(options.lang, "分布", "Distribution")}</h2>
+    <p class="invd-note">${tr(options.lang, "ZUKANに寄せられた記録から作った分布です。場所は大まかに表示しています。新しい記録は、名前の確認が済んでから出ます。", "Built from records shared with ZUKAN. Locations are shown roughly. New records appear after the name has been confirmed.")}</p>
+    ${found}
+    <a class="invd-link" href="${esc(`${prefix}/map?taxon_group=invasive&species=${encodeURIComponent(options.slug)}${own[0] ? `&lat=${own[0].lat}&lng=${own[0].lng}&z=11` : ""}`)}"><span>${tr(options.lang, "地図で広がりを見る", "See the spread on the map")}</span>${CHEV_ICON}</a>
+    ${own.length > 0 ? `<div class="invd-h"><span>${tr(options.lang, "最近の発見", "Recent finds")}</span></div><div class="invd-rgrid">${recentHtml(own, prefix, 6, seenPhotos, options.lang)}</div>` : ""}
+  </section>`;
+}
