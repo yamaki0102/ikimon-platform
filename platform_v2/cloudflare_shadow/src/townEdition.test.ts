@@ -175,12 +175,29 @@ function fakeDb(fixtures: {
   recordsByArea: Map<string, Row[]>;
   areaCounts: Row[];
   placeRows: Row[];
+  cityPlaceRows?: Row[];
+  linkedRows?: Row[];
 }) {
   const prepare = (sql: string) => ({
     bind: (...binds: unknown[]) => ({
       all: async <T>() => {
         if (sql.includes("WITH pub AS")) return { results: fixtures.areaCounts as T[] };
+        if (sql.includes("locality_label LIKE")) return { results: (fixtures.cityPlaceRows ?? []) as T[] };
+        if (sql.includes("JOIN readmodel_public_observations")) return { results: (fixtures.linkedRows ?? []) as T[] };
         if (sql.includes("FROM places WHERE public_profile_status")) return { results: fixtures.placeRows as T[] };
+        if (sql.includes("public_area_label IN")) {
+          const wanted = new Set(binds.map((b) => String(b)));
+          let rows = [...fixtures.recordsByArea.values()].flat().filter((r) => wanted.has(String(r.area_label ?? "")) || wanted.has(String(r.observation_id)));
+          rows.sort((a, b) => String(b.observed_at).localeCompare(String(a.observed_at)));
+          const monthMatch = /IN \((\d+(?:, \d+)*)\)/.exec(sql.slice(sql.indexOf("substr")));
+          if (monthMatch) {
+            const months = monthMatch[1]!.split(", ").map(Number);
+            rows = rows.filter((r) => months.includes(Number(String(r.observed_at).slice(5, 7))));
+          }
+          const limitMatch = /LIMIT (\d+)/.exec(sql);
+          if (limitMatch) rows = rows.slice(0, Number(limitMatch[1]));
+          return { results: rows as T[] };
+        }
         if (sql.includes("public_area_label = ?1")) {
           const area = String(binds[0]);
           let rows = fixtures.recordsByArea.get(area) ?? [];
@@ -212,6 +229,33 @@ test("render: neighbor rows are titled with the neighbor area, never the page ar
   assert.doesNotMatch(section, /引佐町の記録/);
 });
 
+test("render: rows use the place name when there is no species label, and never repeat the area name as a title", () => {
+  const withPlace = { ...rec("p1", 2), label: null, placeName: "連理の木の下で" };
+  const bare = { ...rec("p2", 4), label: null, placeName: null };
+  const hero = { ...rec("p0", 1), label: null, placeName: "連理の木の下で" };
+  const composition = composeTownEdition({ recent: [hero, withPlace, bare], seasonalCandidates: [], neighborRecords: [], recordTotal: 30, placeTotal: 1, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent: [hero, withPlace, bare], seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  const body = html.slice(html.indexOf("<main"));
+  assert.doesNotMatch(body, /浜松市の記録/);
+  assert.match(body, /連理の木の下で/);
+});
+
+test("render: a hero without a label or place is headlined by its date", () => {
+  const bare = { ...rec("h0", 2), label: null, placeName: null };
+  const composition = composeTownEdition({ recent: [bare], seasonalCandidates: [], neighborRecords: [], recordTotal: 5, placeTotal: 0, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent: [bare], seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  const body = html.slice(html.indexOf("<main"));
+  assert.match(body, /12月11日の記録/);
+  assert.doesNotMatch(body, /浜松市の記録/);
+});
+
+test("render: the record CTA anchor carries a class so the app-experience link rule cannot recolor it", () => {
+  const recent = [rec("a", 2)];
+  const composition = composeTownEdition({ recent, seasonalCandidates: [], neighborRecords: [], recordTotal: 30, placeTotal: 1, jobCount: 0, eventCount: 0, now: NOW });
+  const html = renderTownEditionPage({ data: surfaceData(), edition: { area: "浜松市", prefecture: "静岡県", recent, seasonalCandidates: [], neighborAreas: [], neighborRecords: [] }, composition, lang: "ja", authenticated: false, now: NOW });
+  assert.match(html, /<a class="te-cta-btn" href="\/ja\/record">この地域で記録する<\/a>/);
+});
+
 test("loader: recent and seasonal records come from the town itself, photos attached", async () => {
   const rows: Row[] = [
     { observation_id: "new1", taxon_label: "スズメ", observed_at: "2026-12-11T00:00:00Z" },
@@ -231,4 +275,55 @@ test("loader: recent and seasonal records come from the town itself, photos atta
   assert.deepEqual(data.seasonalCandidates.map((r) => r.id), ["new1", "old1"]);
   assert.equal(data.prefecture, "静岡県");
   assert.deepEqual(data.neighborRecords, []);
+});
+
+test("loader: a city's pool includes records labeled with its towns and records linked to its places", async () => {
+  const cityRows: Row[] = [
+    { observation_id: "c1", taxon_label: "スズメ", observed_at: "2026-12-10T00:00:00Z", area_label: "浜松市" },
+  ];
+  const townRows: Row[] = [
+    { observation_id: "t1", taxon_label: null, observed_at: "2026-12-11T00:00:00Z", area_label: "都田町" },
+    { observation_id: "t2", taxon_label: null, observed_at: "2026-12-09T00:00:00Z", area_label: null },
+  ];
+  const db = fakeDb({
+    recordsByArea: new Map([["浜松市", cityRows], ["都田町", townRows]]),
+    areaCounts: [{ area: "浜松市", label: "スズメ", n: 3 }],
+    placeRows: [{ municipality: "浜松市", prefecture: "静岡県", locality_label: "静岡県浜松市", metadata_json: null }],
+    cityPlaceRows: [{ place_id: "plc1" }],
+    linkedRows: [{ rid: "t1", lbl: "都田町" }, { rid: "t2", lbl: null }],
+  });
+  const photoLoader = async (ids: readonly string[]) => new Map(ids.map((id) => [id, `/photos/${id}.webp`]));
+  const data = await loadTownEditionData(db, "浜松市", photoLoader, 3, NOW);
+  assert.deepEqual(data.recent.map((r) => r.id), ["t1", "c1", "t2"]);
+  assert.equal(data.recent[0]?.areaLabel, "都田町");
+  assert.equal(data.recent[1]?.areaLabel, null);
+  assert.equal(data.recent[2]?.areaLabel, null);
+});
+
+test("loader: place names and the area scope only follow confirmed, place-precision memberships", async () => {
+  const sqls: string[] = [];
+  const db = {
+    prepare: (sql: string) => {
+      sqls.push(sql);
+      return {
+        bind: (...binds: unknown[]) => ({
+          all: async <T>() => {
+            if (sql.includes("public_area_label = ?1")) {
+              return { results: [{ observation_id: "x1", taxon_label: null, observed_at: "2026-12-11T00:00:00Z", area_label: "浜松市" }] as T[] };
+            }
+            return { results: [] as T[] };
+          },
+          first: async <T>() => null as T | null,
+        }),
+      };
+    },
+  } as never;
+  const photoLoader = async (ids: readonly string[]) => new Map<string, string>();
+  await loadTownEditionData(db, "浜松市", photoLoader, 1, NOW);
+  const membershipSqls = sqls.filter((s) => s.includes("record_place_memberships"));
+  assert.ok(membershipSqls.length >= 2);
+  for (const s of membershipSqls) {
+    assert.match(s, /membership_state = 'confirmed'/);
+    assert.match(s, /public_precision = 'place'/);
+  }
 });

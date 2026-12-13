@@ -15,6 +15,7 @@ type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{
 export type TownEditionRecord = {
   id: string;
   label: string | null;
+  placeName?: string | null;
   observedAt: string;
   photoUrl: string | null;
   areaLabel?: string | null;
@@ -92,24 +93,71 @@ async function safeAll<T>(run: () => Promise<{ results?: T[] }>): Promise<T[]> {
   try { return (await run()).results ?? []; } catch { return []; }
 }
 
+type AreaScope = { labels: string[]; ids: string[] };
+
+async function loadAreaScope(db: Db, area: string): Promise<AreaScope> {
+  const placeRows = await safeAll(() => db.prepare(
+    "SELECT place_id FROM places WHERE public_profile_status = 'published' AND superseded_by_place_id IS NULL AND locality_label LIKE '%' || ?1 || '%' LIMIT 5000",
+  ).bind(area).all<{ place_id: string }>());
+  const placeIds = placeRows.map((r) => r.place_id).filter(Boolean);
+  const labels = new Set<string>([area]);
+  const ids = new Set<string>();
+  if (placeIds.length) {
+    const marks = placeIds.map(() => "?").join(", ");
+    const linked = await safeAll(() => db.prepare(
+      `SELECT m.record_id AS rid, r.public_area_label AS lbl FROM record_place_memberships m JOIN readmodel_public_observations r ON r.observation_id = m.record_id WHERE m.place_id IN (${marks}) AND m.removed_at IS NULL AND m.membership_state = 'confirmed' AND m.public_precision = 'place' ORDER BY r.observed_at DESC LIMIT 500`,
+    ).bind(...placeIds).all<{ rid: string; lbl: string | null }>());
+    for (const row of linked) {
+      if (row.rid) ids.add(row.rid);
+      if (row.lbl) labels.add(row.lbl);
+    }
+  }
+  return { labels: [...labels], ids: [...ids] };
+}
+
 async function loadAreaRecords(
   db: Db,
   area: string,
   photoLoader: (ids: readonly string[]) => Promise<Map<string, string>>,
   limit: number,
   months?: number[],
+  scope?: AreaScope,
 ): Promise<TownEditionRecord[]> {
   const monthFilter = months && months.length > 0
     ? ` AND CAST(substr(r.observed_at, 6, 2) AS INTEGER) IN (${months.map((m) => String(Math.trunc(m))).join(", ")})`
     : "";
+  let where = "r.public_area_label = ?1";
+  let binds: unknown[] = [area];
+  if (scope && (scope.labels.length > 1 || scope.ids.length > 0)) {
+    const labelMarks = scope.labels.map(() => "?").join(", ");
+    const parts = [`r.public_area_label IN (${labelMarks})`];
+    binds = [...scope.labels];
+    if (scope.ids.length) {
+      parts.push(`r.observation_id IN (${scope.ids.map(() => "?").join(", ")})`);
+      binds = [...binds, ...scope.ids];
+    }
+    where = `(${parts.join(" OR ")})`;
+  }
   const rows = await safeAll(() => db.prepare(
-    `SELECT r.observation_id, r.taxon_label, r.observed_at ${PUBLIC_RECORD_FROM_SQL} AND r.public_area_label = ?1${monthFilter} ORDER BY r.observed_at DESC LIMIT ${limit}`,
-  ).bind(area).all<{ observation_id: string; taxon_label: string | null; observed_at: string }>());
+    `SELECT r.observation_id, r.taxon_label, r.observed_at, r.public_area_label AS area_label ${PUBLIC_RECORD_FROM_SQL} AND ${where}${monthFilter} ORDER BY r.observed_at DESC LIMIT ${limit}`,
+  ).bind(...binds).all<{ observation_id: string; taxon_label: string | null; observed_at: string; area_label: string | null }>());
   const ids = rows.map((r) => r.observation_id);
   const photos = ids.length ? await photoLoader(ids).catch(() => new Map<string, string>()) : new Map<string, string>();
+  const placeNames = new Map<string, string>();
+  if (ids.length) {
+    const marks = ids.map(() => "?").join(", ");
+    const memberRows = await safeAll(() => db.prepare(
+      `SELECT m.record_id AS rid, p.canonical_name AS pname FROM record_place_memberships m JOIN places p ON p.place_id = m.place_id WHERE m.record_id IN (${marks}) AND m.removed_at IS NULL AND m.membership_state = 'confirmed' AND m.public_precision = 'place' AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL`,
+    ).bind(...ids).all<{ rid: string; pname: string }>());
+    for (const row of memberRows) {
+      if (!placeNames.has(row.rid) && row.pname) placeNames.set(row.rid, row.pname);
+    }
+  }
   return rows.map((r) => ({
     id: r.observation_id,
     label: !isWeakTaxonLabel(r.taxon_label) ? String(r.taxon_label ?? "").normalize("NFKC").trim() || null : null,
+    placeName: placeNames.get(r.observation_id) ?? null,
+    areaLabel: r.area_label && r.area_label !== area ? r.area_label : null,
     observedAt: r.observed_at,
     photoUrl: photos.get(r.observation_id) ?? null,
   }));
@@ -122,9 +170,10 @@ export async function loadTownEditionData(
   ownRecordTotal: number,
   now: Date,
 ): Promise<TownEditionData> {
-  const recent = await loadAreaRecords(db, area, photoLoader, 30);
+  const scope = await loadAreaScope(db, area);
+  const recent = await loadAreaRecords(db, area, photoLoader, 30, undefined, scope);
   const months = seasonMonths(now.getMonth() + 1);
-  const seasonalCandidates = await loadAreaRecords(db, area, photoLoader, 8, months);
+  const seasonalCandidates = await loadAreaRecords(db, area, photoLoader, 8, months, scope);
   let prefecture: string | null = null;
   let neighborAreas: string[] = [];
   let neighborRecords: TownEditionRecord[] = [];
@@ -202,7 +251,7 @@ export const TOWN_EDITION_CSS = `
 .te-join p{font-size:15px;margin-top:4px}
 .te-join .te-btn{display:inline-block;background:#fff;color:#143F2E;font-weight:800;padding:11px 24px;border-radius:999px;margin-top:12px}
 .te-cta{margin-top:14px}
-.te-cta a{display:inline-block;background:#143F2E;color:#fff;font-weight:800;padding:11px 24px;border-radius:999px}
+.te-cta-btn{display:inline-block;background:#143F2E;color:#fff;font-weight:800;padding:11px 24px;border-radius:999px}
 @media (min-width:900px){.te-places{grid-template-columns:repeat(3,1fr)}.te-basics ul{grid-template-columns:1fr 1fr}.te-hero img{height:420px}}
 `;
 
@@ -222,19 +271,27 @@ export function renderTownEditionPage(options: {
   const prefix = L === "ja" ? "/ja" : `/${L}`;
   const base = regionPath(L, data.area);
   const recordHref = (id: string) => `${prefix}/observations/${encodeURIComponent(id)}`;
-  const recordTitle = (r: TownEditionRecord, areaName: string = data.area) => r.label ?? tr(L, `${areaName}の記録`, `A record from ${areaName}`);
+  const recordTitle = (r: TownEditionRecord): string | null => r.label ?? r.placeName ?? null;
+  const rowHtml = (r: TownEditionRecord, meta: string) => {
+    const title = recordTitle(r);
+    const text = title
+      ? `<span><span class="te-t">${esc(title)}</span><span class="te-d">${esc(meta)}</span></span>`
+      : `<span><span class="te-t">${esc(meta)}</span></span>`;
+    return `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}${text}</a>`;
+  };
 
+  const heroTitle = composition.hero ? recordTitle(composition.hero) : null;
   const heroHtml = composition.hero
     ? `<article class="te-hero">${composition.hero.photoUrl ? `<img src="${esc(composition.hero.photoUrl)}" alt="">` : ""}
         <div class="te-hero-body">${composition.hero.seasonal ? `<span class="te-chip">${tr(L, "季節の記録", "From this season")}</span>` : ""}
-        <h2>${esc(recordTitle(composition.hero))}</h2>
-        <p class="te-lead">${esc(tr(L, `${jaDateLabel(composition.hero.observedAt, L)}、${data.area}での記録です。`, `${jaDateLabel(composition.hero.observedAt, L)} in ${data.area}.`))}</p>
-        <p class="te-meta">${esc(data.area)}</p></div>
+        <h2>${esc(heroTitle ?? tr(L, `${jaShortDate(composition.hero.observedAt, L)}の記録`, `Recorded on ${jaShortDate(composition.hero.observedAt, L)}`))}</h2>
+        ${heroTitle ? `<p class="te-lead">${esc(tr(L, `${jaDateLabel(composition.hero.observedAt, L)}、${composition.hero.placeName ?? composition.hero.areaLabel ?? data.area}での記録です。`, `${jaDateLabel(composition.hero.observedAt, L)} in ${composition.hero.placeName ?? composition.hero.areaLabel ?? data.area}.`))}</p>` : ""}
+        <p class="te-meta">${esc(composition.hero.areaLabel ?? data.area)}</p></div>
       </article>`
     : "";
 
   const arrivalsHtml = composition.arrivals.length > 0
-    ? `<section class="te-block"><h2>${tr(L, "町の新着", "New in this area")}</h2><div class="te-rows">${composition.arrivals.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(data.area)}</span></span></a>`).join("")}</div></section>`
+    ? `<section class="te-block"><h2>${tr(L, "町の新着", "New in this area")}</h2><div class="te-rows">${composition.arrivals.map((r) => rowHtml(r, `${jaShortDate(r.observedAt, L)}・${r.areaLabel ?? data.area}`)).join("")}</div></section>`
     : "";
 
   const placesHtml = data.placeTotal > 0
@@ -274,7 +331,10 @@ export function renderTownEditionPage(options: {
   </ul></div></section>`;
 
   const neighborHtml = composition.showNeighbor
-    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(recordTitle(r, r.areaLabel ?? data.area))}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`).join("")}</div></section>`
+    ? `<section class="te-block"><h2>${tr(L, "となり町から", "From nearby areas")}</h2><div class="te-rows">${edition.neighborRecords.map((r) => {
+      const title = recordTitle(r) ?? tr(L, `${r.areaLabel ?? data.area}の記録`, `A record from ${r.areaLabel ?? data.area}`);
+      return `<a class="te-row" href="${esc(recordHref(r.id))}">${r.photoUrl ? `<img src="${esc(r.photoUrl)}" alt="" loading="lazy">` : ""}<span><span class="te-t">${esc(title)}</span><span class="te-d">${esc(jaShortDate(r.observedAt, L))}・${esc(r.areaLabel ?? "")}（${tr(L, "となり町", "nearby")}）</span></span></a>`;
+    }).join("")}</div></section>`
     : "";
 
   const inviteHtml = composition.inviteFirst
@@ -294,7 +354,7 @@ export function renderTownEditionPage(options: {
       <h1 class="te-title">${esc(data.area)}</h1>
       <div class="te-dateline"><span>${esc(dateLine)}</span><a href="${esc(`${prefix}/`)}">${tr(L, "ZUKAN全体のトップへ", "ZUKAN top")}</a></div>
     </div>
-    <div class="te-cta"><a href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
+    <div class="te-cta"><a class="te-cta-btn" href="${esc(`${prefix}/record`)}">${tr(L, "この地域で記録する", "Record in this area")}</a></div>
     ${composition.promoteBasics ? basicsHtml : ""}
     ${heroHtml}
     ${arrivalsHtml}
