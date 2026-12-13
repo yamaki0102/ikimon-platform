@@ -7161,7 +7161,6 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
-    ctx.waitUntil(runScheduledAreaLabelBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
