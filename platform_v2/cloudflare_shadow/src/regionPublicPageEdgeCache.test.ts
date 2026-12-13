@@ -17,6 +17,7 @@ type CachedEntry = { body: string; status: number; headers: Headers };
 class FakeCache {
   entries = new Map<string, CachedEntry>();
   putCalls = 0;
+  deleteCalls = 0;
 
   async match(request: Request): Promise<Response | undefined> {
     const entry = this.entries.get(request.url);
@@ -28,6 +29,11 @@ class FakeCache {
     this.putCalls += 1;
     const body = await response.text();
     this.entries.set(request.url, { body, status: response.status, headers: new Headers(response.headers) });
+  }
+
+  async delete(request: Request): Promise<boolean> {
+    this.deleteCalls += 1;
+    return this.entries.delete(request.url);
   }
 }
 

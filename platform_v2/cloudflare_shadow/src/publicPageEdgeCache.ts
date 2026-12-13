@@ -13,6 +13,9 @@ import type { ExecutionContext } from "./core/env";
  *   the cache;
  * - responses that are not 200 HTML, that set cookies, or that carry
  *   `no-store` never enter the cache;
+ * - a stale entry whose re-render cannot be stored (404, `no-store`, ...) is
+ *   evicted, so withdrawn or private pages stop being served before the stale
+ *   window ends; a re-render that throws leaves the entry untouched;
  * - when `caches.default` is unavailable (Node tests, local tooling) the wrapper
  *   falls back to rendering as before.
  *
@@ -32,6 +35,7 @@ export const NO_STORE_CACHE_CONTROL = "private, no-store";
 export type PublicPageCacheLike = {
   match(request: Request): Promise<Response | undefined>;
   put(request: Request, response: Response): Promise<void>;
+  delete(request: Request): Promise<boolean>;
 };
 
 type CacheGlobal = { caches?: { default?: PublicPageCacheLike } };
@@ -110,7 +114,11 @@ export async function withPublicPageEdgeCache(options: PublicPageEdgeCacheOption
       const refresh = (async () => {
         const built = await load();
         const entry = cacheEntry(built.clone(), now());
+        // A re-render that cannot be stored (404, no-store, ...) means the old
+        // public HTML is no longer valid: evict it instead of serving it until
+        // the stale window ends. A failed re-render (exception) leaves it alone.
         if (entry) await cache.put(key, entry).catch(() => undefined);
+        else await cache.delete(key).catch(() => undefined);
       })().catch(() => undefined);
       if (options.ctx?.waitUntil) options.ctx.waitUntil(refresh);
       else void refresh;
@@ -121,6 +129,7 @@ export async function withPublicPageEdgeCache(options: PublicPageEdgeCacheOption
   const response = await load();
   const entry = cacheEntry(response.clone(), now());
   if (entry) await cache.put(key, entry).catch(() => undefined);
+  else if (cached) await cache.delete(key).catch(() => undefined);
   const headers = new Headers(response.headers);
   headers.set(PUBLIC_PAGE_CACHE_STATE_HEADER, entry ? "miss" : "bypass");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
