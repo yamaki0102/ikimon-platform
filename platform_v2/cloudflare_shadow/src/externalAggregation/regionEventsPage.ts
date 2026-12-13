@@ -73,6 +73,42 @@ export type RegionEventList = {
 const dayOf = (iso: string): string => iso.slice(0, 10);
 const CAT_EXPR = `e.category`;
 
+/**
+ * District (ward) chips are a coarse facet derived from the same active events as
+ * the page. Keep them for a short TTL per isolate so a public page render cache
+ * miss (or an authenticated render) does not re-run the DISTINCT scan every time.
+ * No database writes; entries are scoped to the db object so tests and separate
+ * DB bindings never share them.
+ */
+const WARD_MEMO_TTL_MS = 10 * 60 * 1000;
+const wardMemo = new WeakMap<object, Map<string, { at: number; rows: { code: string; name: string }[] }>>();
+
+async function loadEventWardRows(
+  db: Db,
+  cityCode: string,
+  day: string,
+  activeTimeCond: string,
+): Promise<{ code: string; name: string }[]> {
+  const key = `${cityCode}|${day}|${activeTimeCond}`;
+  const nowMs = Date.now();
+  const byKey = wardMemo.get(db);
+  const hit = byKey?.get(key);
+  if (hit && nowMs - hit.at < WARD_MEMO_TTL_MS) return hit.rows.slice();
+  const rows = (await db.prepare(
+    `SELECT DISTINCT w.code AS code, w.name_ja AS name FROM ext_events e
+     JOIN ext_places p ON p.place_id=e.place_id
+     JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' AND w.valid_to IS NULL AND w.parent_code=?1
+     WHERE e.city_unit_id=?1 AND e.status='active' AND ${activeTimeCond} AND ${SOURCED}
+     ORDER BY w.code`,
+  ).bind(cityCode, day).all<{ code: string; name: string }>()).results ?? [];
+  if (rows.length > 0) {
+    const map = byKey ?? new Map<string, { at: number; rows: { code: string; name: string }[] }>();
+    map.set(key, { at: nowMs, rows: rows.slice() });
+    wardMemo.set(db, map);
+  }
+  return rows;
+}
+
 type Row = {
   event_id: string; title: string; starts_at: string; ends_at: string | null; all_day: number;
   place_name: string | null; ward_name: string | null; organizer_name: string | null;
@@ -114,13 +150,7 @@ export async function loadRegionEventList(
     if (!city) return emptyList(page0, catChip?.key ?? null, null, f);
     const day = jstDay(now);
     const activeTimeCond = opts.extEventsV2 ? `COALESCE(e.ends_at, e.starts_at)>=?2` : `e.starts_at>=?2`;
-    const wardRows = (await db.prepare(
-      `SELECT DISTINCT w.code AS code, w.name_ja AS name FROM ext_events e
-       JOIN ext_places p ON p.place_id=e.place_id
-       JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward' AND w.valid_to IS NULL AND w.parent_code=?1
-       WHERE e.city_unit_id=?1 AND e.status='active' AND ${activeTimeCond} AND ${SOURCED}
-       ORDER BY w.code`,
-    ).bind(city.code, day).all<{ code: string; name: string }>()).results ?? [];
+    const wardRows = await loadEventWardRows(db, city.code, day, activeTimeCond);
     const ward = wardRows.find((w) => w.code === wardIn)?.code ?? null;
     const binds: unknown[] = [city.code, day];
     let cond = `e.city_unit_id=?1 AND e.status='active' AND ${activeTimeCond}`;
