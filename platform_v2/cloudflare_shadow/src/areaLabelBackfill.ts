@@ -165,24 +165,43 @@ const skip = (row: AreaBackfillRow, reason: string, extra: Partial<AreaDecision>
   ...extra,
 });
 
-export function decideAreaLabel(
+export type AreaLabelPrecheck =
+  | { ok: true; cell: { lat: number; lng: number; key: string }; tier: SensitiveTier }
+  | { ok: false; reason: string; cell: string | null; tier: SensitiveTier };
+
+/**
+ * 外部呼び出し（Nominatim）より前に済ませる安全判定。
+ * ここを通らない行は、セルの逆ジオコーディング対象へ一切含めない。
+ * 名前の解決は呼び出し側が DB 内で完結させた tiers を使う（fail-closed）。
+ */
+export function precheckAreaLabelRow(
   row: AreaBackfillRow,
-  localities: ReadonlyMap<string, CellLocality | null>,
   tiers: ReadonlyMap<string, SensitiveTier>
-): AreaDecision {
-  if (row.visibility !== "public") return skip(row, "not_public");
-  if (Number(row.emergency_hidden ?? 0) !== 0) return skip(row, "emergency_hidden");
-  if (Number(row.withdrawn ?? 0) !== 0) return skip(row, "withdrawn");
+): AreaLabelPrecheck {
+  if (row.visibility !== "public") return { ok: false, reason: "not_public", cell: null, tier: "none" };
+  if (Number(row.emergency_hidden ?? 0) !== 0) return { ok: false, reason: "emergency_hidden", cell: null, tier: "none" };
+  if (Number(row.withdrawn ?? 0) !== 0) return { ok: false, reason: "withdrawn", cell: null, tier: "none" };
   const safety = publicSafetyDecisionForContext(
     row.risk_lane || row.audience_scope || row.public_precision
       ? { risk_lane: row.risk_lane, audience_scope: row.audience_scope, public_precision: row.public_precision }
       : null
   );
-  if (safety.blocked) return skip(row, `safety_blocked:${safety.reason}`);
+  if (safety.blocked) return { ok: false, reason: `safety_blocked:${safety.reason}`, cell: null, tier: "none" };
   const cell = parsePublicCellCenter(row.public_cell);
-  if (!cell) return skip(row, "no_public_cell");
+  if (!cell) return { ok: false, reason: "no_public_cell", cell: null, tier: "none" };
   const tier = sensitiveTierFor(row, tiers);
-  if (tier === "withhold") return skip(row, "sensitive_withhold", { cell: cell.key, tier });
+  if (tier === "withhold") return { ok: false, reason: "sensitive_withhold", cell: cell.key, tier };
+  return { ok: true, cell, tier };
+}
+
+export function decideAreaLabel(
+  row: AreaBackfillRow,
+  localities: ReadonlyMap<string, CellLocality | null>,
+  tiers: ReadonlyMap<string, SensitiveTier>
+): AreaDecision {
+  const precheck = precheckAreaLabelRow(row, tiers);
+  if (!precheck.ok) return skip(row, precheck.reason, { cell: precheck.cell, tier: precheck.tier });
+  const { cell, tier } = precheck;
 
   const existing = normalizeSafePublicAreaLabelCandidate(row.obs_label);
   if (!isEmpty(row.obs_label)) {

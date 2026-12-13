@@ -5,7 +5,7 @@ import {
   buildAreaBackfillSql,
   cellLocalityFromNominatim,
   decideAreaLabel,
-  parsePublicCellCenter,
+  precheckAreaLabelRow,
   type AreaBackfillRow,
   type AreaDecision,
   type CellLocality,
@@ -35,6 +35,12 @@ FROM observations o
 LEFT JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
 LEFT JOIN civic_observation_contexts c ON c.visit_id = o.observation_id
 WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
+  AND o.visibility = 'public'
+  AND COALESCE(o.emergency_hidden, 0) = 0
+  AND NOT EXISTS (SELECT 1 FROM observation_data_rights d WHERE d.visit_id = o.observation_id AND d.withdrawal_status IS NOT NULL AND d.withdrawal_status <> 'active')
+  AND (c.risk_lane IS NULL OR TRIM(c.risk_lane) = '' OR TRIM(c.risk_lane) = 'normal')
+  AND (c.audience_scope IS NULL OR TRIM(c.audience_scope) = '' OR TRIM(c.audience_scope) = 'public')
+  AND (c.public_precision IS NULL OR TRIM(c.public_precision) = '' OR TRIM(c.public_precision) IN ('municipality', 'mesh'))
   AND NOT EXISTS (SELECT 1 FROM area_label_backfill_state s WHERE s.observation_id = o.observation_id AND s.status = 'excluded')
 ORDER BY o.observation_id
 LIMIT 40`;
@@ -52,14 +58,18 @@ type ReverseGeocodeOutcome = { kind: "failed" } | { kind: "response"; locality: 
 
 type CellBucket = { lat: number; lng: number; rows: AreaLabelWriterRow[] };
 
-const cellForRow = (row: AreaLabelWriterRow): { lat: number; lng: number; key: string } | null => {
-  const parsed = parsePublicCellCenter(row.public_cell);
-  if (parsed) return parsed;
-  if (row.exact_lat === null || row.exact_lat === undefined || row.exact_lng === null || row.exact_lng === undefined) return null;
+/**
+ * 外部送信に使える座標は公開セル（public_cell）の中心だけ。
+ * exact_lat / exact_lng は「座標が本当に無い行」を no_location と区別するためだけに読み、
+ * 外部送信・ラベル合成には一切使わない。
+ */
+const hasUsableExactCoordinates = (row: AreaLabelWriterRow): boolean => {
+  if (row.exact_lat === null || row.exact_lat === undefined || row.exact_lng === null || row.exact_lng === undefined) return false;
   const lat = Number(row.exact_lat);
   const lng = Number(row.exact_lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  return { lat, lng, key: `${lat.toFixed(2)},${lng.toFixed(2)}` };
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
+  // 0,0 は既存の no_location と同じ「座標なし」の扱い。
+  return !(lat === 0 && lng === 0);
 };
 
 const reverseGeocode = async (
@@ -69,7 +79,7 @@ const reverseGeocode = async (
 ): Promise<ReverseGeocodeOutcome> => {
   try {
     const response = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=ja&lat=${lat.toFixed(3)}&lon=${lng.toFixed(3)}`,
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=ja&lat=${lat.toFixed(2)}&lon=${lng.toFixed(2)}`,
       { headers: { "user-agent": NOMINATIM_USER_AGENT }, signal: AbortSignal.timeout(NOMINATIM_TIMEOUT_MS) }
     );
     if (!response.ok) return { kind: "failed" };
@@ -79,7 +89,11 @@ const reverseGeocode = async (
   }
 };
 
-const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[]): Promise<Map<string, SensitiveTier>> => {
+type SensitiveTierLookup =
+  | { ok: true; tiers: Map<string, SensitiveTier> }
+  | { ok: false; reason: string };
+
+const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[]): Promise<SensitiveTierLookup> => {
   const tiers = new Map<string, SensitiveTier>();
   const keys = new Set<string>();
   for (const row of rows) {
@@ -88,11 +102,12 @@ const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[])
       if (key) keys.add(key);
     }
   }
-  if (keys.size === 0) return tiers;
+  if (keys.size === 0) return { ok: true, tiers };
   try {
     const versions = await env.OBS_DB.prepare(AREA_BACKFILL_ACTIVE_LIST_VERSION_SQL).all<{ list_version: string }>();
-    const listVersion = versions.results?.[0]?.list_version;
-    if (!listVersion) return tiers;
+    if (!Array.isArray(versions.results)) return { ok: false, reason: "sensitive_list_unavailable" };
+    const listVersion = versions.results[0]?.list_version;
+    if (!listVersion) return { ok: false, reason: "sensitive_list_unavailable" };
     const allKeys = [...keys];
     for (let i = 0; i < allKeys.length; i += SENSITIVE_KEY_CHUNK) {
       const part = allKeys.slice(i, i + SENSITIVE_KEY_CHUNK);
@@ -100,15 +115,18 @@ const loadSensitiveTiers = async (env: Env, rows: readonly AreaLabelWriterRow[])
       const found = await env.OBS_DB.prepare(
         `SELECT name_key, tier FROM gbif_sensitive_taxa WHERE list_version = ? AND name_key IN (${marks})`
       ).bind(listVersion, ...part).all<{ name_key: string; tier: string }>();
-      for (const row of found.results ?? []) {
+      if (!Array.isArray(found.results)) return { ok: false, reason: "sensitive_lookup_failed" };
+      for (const row of found.results) {
         const tier = row.tier === "withhold" ? "withhold" : row.tier === "fine" ? "fine" : "coarse";
         tiers.set(String(row.name_key), tier);
       }
     }
   } catch {
-    return tiers;
+    // 照合が完結しなかった部分結果を「照合済み」として使わない（fail-closed）。
+    // 呼び出し側はこの実行自体を外部呼び出し前に打ち切る。
+    return { ok: false, reason: "sensitive_lookup_failed" };
   }
-  return tiers;
+  return { ok: true, tiers };
 };
 
 const markExcluded = async (env: Env, rows: readonly AreaLabelWriterRow[], reason: string): Promise<number> => {
@@ -151,26 +169,39 @@ export async function runScheduledAreaLabelBackfill(
     scanned = rows.length;
     if (rows.length === 0) return { scanned, labeled, excluded, cellsResolved };
 
-    const tiers = await loadSensitiveTiers(env, rows);
+    const lookup = await loadSensitiveTiers(env, rows);
+    if (!lookup.ok) {
+      console.warn(`[area-label-writer] aborted: ${lookup.reason}`);
+      return { scanned, labeled, excluded, cellsResolved };
+    }
+    const tiers = lookup.tiers;
+
     const byCell = new Map<string, CellBucket>();
     for (const row of rows) {
-      const cell = cellForRow(row);
-      if (!cell) {
+      // 外部呼び出しより前に安全判定を済ませる。通らない行はセルへ一切含めない。
+      const precheck = precheckAreaLabelRow(row, tiers);
+      if (!precheck.ok) {
+        if (precheck.reason === "sensitive_withhold") {
+          excluded += await markExcluded(env, [row], "sensitive_withhold");
+        } else if (precheck.reason === "no_public_cell") {
+          excluded += await markExcluded(env, [row], hasUsableExactCoordinates(row) ? "no_public_cell" : "no_location");
+        }
+        // not_public / emergency_hidden / withdrawn / safety_blocked は候補SQLで除外済み。
+        // 取得後に状態が変わった場合も外部送信せず、次回の候補で再評価する（除外印は付けない）。
+        continue;
+      }
+      if (precheck.cell.lat === 0 && precheck.cell.lng === 0) {
         excluded += await markExcluded(env, [row], "no_location");
         continue;
       }
-      const bucket = byCell.get(cell.key) ?? { lat: cell.lat, lng: cell.lng, rows: [] };
+      const bucket = byCell.get(precheck.cell.key) ?? { lat: precheck.cell.lat, lng: precheck.cell.lng, rows: [] };
       bucket.rows.push(row);
-      byCell.set(cell.key, bucket);
+      byCell.set(precheck.cell.key, bucket);
     }
 
     let fetchedCells = 0;
     for (const [key, bucket] of byCell) {
       try {
-        if (bucket.lat === 0 && bucket.lng === 0) {
-          excluded += await markExcluded(env, bucket.rows, "no_location");
-          continue;
-        }
         if (fetchedCells >= AREA_LABEL_WRITER_CELL_LIMIT) continue;
         fetchedCells += 1;
         const outcome = await reverseGeocode(bucket.lat, bucket.lng, fetchImpl);
@@ -191,8 +222,7 @@ export async function runScheduledAreaLabelBackfill(
         const localities = new Map<string, CellLocality>([[key, outcome.locality]]);
         for (const row of bucket.rows) {
           try {
-            const decisionRow = parsePublicCellCenter(row.public_cell) ? row : { ...row, public_cell: key };
-            const decision = decideAreaLabel(decisionRow, localities, tiers);
+            const decision = decideAreaLabel(row, localities, tiers);
             if (decision.reason === "sensitive_withhold") {
               excluded += await markExcluded(env, [row], "sensitive_withhold");
               continue;
