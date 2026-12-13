@@ -21,6 +21,7 @@ import { hashNewPassword, isValidNewPassword } from "../../src/services/password
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { runScheduledAreaLabelBackfill } from "./areaLabelWriter";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
   isWeakTaxonLabel,
@@ -311,6 +312,7 @@ import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData,
 import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { REGION_EDITION_FLAG, composeTownEdition, loadTownEditionData, renderTownEditionPage } from "./townEdition";
+import { NO_STORE_CACHE_CONTROL, PUBLIC_PAGE_EDGE_CACHE_CONTROL, withPublicPageEdgeCache } from "./publicPageEdgeCache";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveDistributionSection, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
@@ -337,6 +339,21 @@ const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompa
 const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production", ...(session && !session.banned && eventsSavedFiltersOn(env, session) ? { saved: { db: env.CORE_DB } } : {}) });
 const eventsSavedFiltersOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_SAVED_FILTERS_FLAG, v.principalId, v.role); };
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
+
+/**
+ * Edge-cache only anonymous public page responses. A resolved session (including a
+ * banned account) always renders directly, and a runtime without `caches.default`
+ * (Node tests, local tooling) falls through to the normal render path.
+ */
+const withAnonymousPublicPageCache = (
+  request: Request,
+  ctx: ExecutionContext,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  load: () => Promise<Response>,
+): Promise<Response> => withPublicPageEdgeCache({ request, ctx, cacheable: session === null, load });
+
+const publicPageCacheControl = (session: Awaited<ReturnType<typeof readCompatibleSession>>): string =>
+  session === null ? PUBLIC_PAGE_EDGE_CACHE_CONTROL : NO_STORE_CACHE_CONTROL;
 const MAP_INVASIVE_FLAG = "MAP_INVASIVE_LAYER_ENABLED";
 const MAP_INVASIVE_TOP_CHIP_FLAG = "MAP_INVASIVE_TOP_CHIP_ENABLED";
 const mapInvasiveOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, MAP_INVASIVE_FLAG, v.principalId, v.role); };
@@ -4773,11 +4790,12 @@ export const worker = {
         const slugNative = stripPublicLangPrefix(url.pathname);
         const eventDetailMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/events\/(xe_[A-Za-z0-9_-]{1,64})$/u);
         if (eventDetailMatch?.[1] && eventDetailMatch[2]) {
+          const eventId = eventDetailMatch[2];
           const detailResolved = resolveRegionSlugPath(eventDetailMatch[1].split("/"));
           if (detailResolved?.kind === "current" && detailResolved.level === "city") {
             const detailSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, detailSession) && extEventsV2On(env, detailSession)) {
-              return handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventDetailMatch[2]);
+              return withAnonymousPublicPageCache(request, ctx, detailSession, () => handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventId));
             }
           }
           return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
@@ -4794,11 +4812,12 @@ export const worker = {
         }
         const townMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/town\/(\d{9})$/u);
         if (townMatch?.[1] && townMatch[2]) {
+          const townCode = townMatch[2];
           const townResolved = resolveRegionSlugPath(townMatch[1].split("/"));
           if (townResolved?.kind === "current" && townResolved.level === "city") {
             const townSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, townSession) && regionPageV1On(env, townSession)) {
-              return handleRegionTownRoute(request, url, env, townSession, townResolved.label, townMatch[2]);
+              return withAnonymousPublicPageCache(request, ctx, townSession, () => handleRegionTownRoute(request, url, env, townSession, townResolved.label, townCode));
             }
           }
         }
@@ -4824,11 +4843,11 @@ export const worker = {
                 }
                 if (slugCalendar) {
                   if (resolved.level === "city" && regionSeasonOn(env, slugSession)) {
-                    return handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar));
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar)));
                   }
                 } else if (slugSuffix === "/events") {
                   if (resolved.level === "city" && (externalShelvesOn(env, slugSession) || extEventsV2On(env, slugSession))) {
-                    return handleRegionEventsRoute(request, url, env, slugSession, resolved.label);
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionEventsRoute(request, url, env, slugSession, resolved.label));
                   }
                 } else if (slugSuffix === "/jobs") {
                   if (resolved.level === "city" && extJobsOn(env, slugSession)) {
@@ -4836,14 +4855,14 @@ export const worker = {
                   }
                 } else if (slugSuffix === "/places") {
                   if (resolved.level === "city" && placeCategoriesOn(env, slugSession)) {
-                    return handleRegionPlacesRoute(request, url, env, slugSession, resolved.label);
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionPlacesRoute(request, url, env, slugSession, resolved.label));
                   }
                 } else if (slugSuffix === "/invasive") {
                   if (invasiveMapV1On(env, slugSession)) {
                     return handleInvasiveMapV1Route(request, url, env, slugSession, { kind: "region", value: encodeURIComponent(resolved.label) });
                   }
                 } else {
-                  return handleRegionSurfaceRoute(request, url, env, slugSession, encodeURIComponent(resolved.label), slugSuffix === "/species");
+                  return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionSurfaceRoute(request, url, env, slugSession, encodeURIComponent(resolved.label), slugSuffix === "/species"));
                 }
               }
             }
@@ -4880,15 +4899,16 @@ export const worker = {
 
       if ((request.method === "GET" || request.method === "HEAD") && stripPublicLangPrefix(url.pathname) === "/regions") {
         const regionIndexSession = await readCompatibleSession(request, env).catch(() => null);
-        if (regionSurfaceV1On(env, regionIndexSession)) return handleRegionIndexRoute(request, url, env, regionIndexSession);
+        if (regionSurfaceV1On(env, regionIndexSession)) return withAnonymousPublicPageCache(request, ctx, regionIndexSession, () => handleRegionIndexRoute(request, url, env, regionIndexSession));
       }
 
       if (request.method === "GET" || request.method === "HEAD") {
         const regionMatch = stripPublicLangPrefix(url.pathname).match(/^\/regions\/([^/]+)(\/species)?$/u);
         if (regionMatch?.[1]) {
+          const regionAreaRaw = regionMatch[1];
           const regionSession = await readCompatibleSession(request, env).catch(() => null);
           if (regionSurfaceV1On(env, regionSession)) {
-            return handleRegionSurfaceRoute(request, url, env, regionSession, regionMatch[1], Boolean(regionMatch[2]));
+            return withAnonymousPublicPageCache(request, ctx, regionSession, () => handleRegionSurfaceRoute(request, url, env, regionSession, regionAreaRaw, Boolean(regionMatch[2])));
           }
         }
       }
@@ -7166,6 +7186,7 @@ export const worker = {
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
     ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
+    ctx.waitUntil(runScheduledAreaLabelBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
@@ -25667,13 +25688,11 @@ let sitemapRegionCache: { at: number; areas: string[] } | null = null;
 
 async function listSitemapRegions(env: Env, limit = 200): Promise<string[]> {
   if (sitemapRegionCache && Date.now() - sitemapRegionCache.at < 3_600_000) return sitemapRegionCache.areas;
-  try {
-    const areas = (await listRegionAreasByRecords(env.OBS_DB, limit)).filter((a) => normalizeSafePublicAreaLabelCandidate(a) === a);
-    sitemapRegionCache = { at: Date.now(), areas };
-    return areas;
-  } catch {
-    return [];
-  }
+  const areas = await listRegionAreasByRecords(env.OBS_DB, limit);
+  if (areas === null) throw new Error("sitemap_region_areas_unavailable");
+  const safeAreas = areas.filter((a) => normalizeSafePublicAreaLabelCandidate(a) === a);
+  sitemapRegionCache = { at: Date.now(), areas: safeAreas };
+  return safeAreas;
 }
 
 let sitemapSpeciesCache: { at: number; names: string[] } | null = null;
@@ -27468,7 +27487,7 @@ async function handleRegionIndexRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-index-v1",
     },
@@ -27526,7 +27545,7 @@ async function handleRegionSurfaceRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : useEdition ? "region-edition-v1" : "region-surface-v1",
     },
@@ -27597,7 +27616,7 @@ async function handleRegionTownRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-town-v1",
     },
@@ -27622,7 +27641,7 @@ async function handleRegionCalendarRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-calendar-v1",
     },
@@ -27695,7 +27714,7 @@ async function handleRegionPlacesRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-places-v1",
     },
@@ -27723,7 +27742,7 @@ async function handleRegionEventsRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": savedFilters ? "private, no-store" : "private, max-age=120",
+      "cache-control": savedFilters ? NO_STORE_CACHE_CONTROL : publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-events-v1",
     },
@@ -27877,7 +27896,7 @@ async function handleRegionEventDetailRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-event-detail-v1",
     },
@@ -28383,6 +28402,32 @@ function approximateRadiusBoundaryLabel(label: string | null | undefined): strin
   return `${APPROXIMATE_RADIUS_BOUNDARY_LABEL} / ${clean}`;
 }
 
+async function queryAreaPolygonRowsWithoutRtree(
+  env: Env,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+  limit: number
+): Promise<AreaPolygonReadmodelRow[]> {
+  const allRows = await env.OBS_DB.prepare(
+    `SELECT field_id, source, admin_level, name, name_kana, summary, prefecture, city,
+            public_cell, public_lat, public_lng, radius_m, area_ha,
+            has_polygon, has_simplified_geometry,
+            certification_id, certification_url, official_url, owner_url, story_url,
+            verification_level, verification_method, verification_label, source_confidence,
+            valid_from, valid_to, entity_key, updated_at
+       FROM production_import_field_detail_readmodel
+      WHERE public_lat >= ?
+        AND public_lat <= ?
+        AND public_lng >= ?
+        AND public_lng <= ?
+      ORDER BY COALESCE(area_ha, 999999), name
+      LIMIT ?`
+  ).bind(minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+  return allRows.results;
+}
+
 async function queryAreaPolygonRows(
   env: Env,
   bbox: [number, number, number, number],
@@ -28391,23 +28436,35 @@ async function queryAreaPolygonRows(
 ): Promise<AreaPolygonReadmodelRow[]> {
   const [minLng, minLat, maxLng, maxLat] = bbox;
   try {
-    const allRows = await env.OBS_DB.prepare(
-      `SELECT field_id, source, admin_level, name, name_kana, summary, prefecture, city,
-              public_cell, public_lat, public_lng, radius_m, area_ha,
-              has_polygon, has_simplified_geometry,
-              certification_id, certification_url, official_url, owner_url, story_url,
-              verification_level, verification_method, verification_label, source_confidence,
-              valid_from, valid_to, entity_key, updated_at
-         FROM production_import_field_detail_readmodel
-        WHERE public_lat >= ?
-          AND public_lat <= ?
-          AND public_lng >= ?
-          AND public_lng <= ?
-        ORDER BY COALESCE(area_ha, 999999), name
-        LIMIT ?`
-    ).bind(minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+    let results: AreaPolygonReadmodelRow[];
+    try {
+      const rows = await env.OBS_DB.prepare(
+        `SELECT f.field_id, f.source, f.admin_level, f.name, f.name_kana, f.summary, f.prefecture, f.city,
+                f.public_cell, f.public_lat, f.public_lng, f.radius_m, f.area_ha,
+                f.has_polygon, f.has_simplified_geometry,
+                f.certification_id, f.certification_url, f.official_url, f.owner_url, f.story_url,
+                f.verification_level, f.verification_method, f.verification_label, f.source_confidence,
+                f.valid_from, f.valid_to, f.entity_key, f.updated_at
+           FROM production_import_field_detail_readmodel f
+           JOIN production_import_field_point_rtree t ON t.id = f.rowid
+          WHERE t.max_lat >= ?
+            AND t.min_lat <= ?
+            AND t.max_lng >= ?
+            AND t.min_lng <= ?
+            AND f.public_lat >= ?
+            AND f.public_lat <= ?
+            AND f.public_lng >= ?
+            AND f.public_lng <= ?
+          ORDER BY COALESCE(f.area_ha, 999999), f.name
+          LIMIT ?`
+      ).bind(minLat, maxLat, minLng, maxLng, minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+      results = rows.results;
+    } catch (rtreeError) {
+      if (!String(rtreeError).includes("no such table: production_import_field_point_rtree")) throw rtreeError;
+      results = await queryAreaPolygonRowsWithoutRtree(env, minLat, maxLat, minLng, maxLng, limit);
+    }
     const allowed = new Set(sources);
-    return allRows.results.filter((row) => sources.length === 0 || allowed.has(areaLayerSource(row)));
+    return results.filter((row) => sources.length === 0 || allowed.has(areaLayerSource(row)));
   } catch (error) {
     const message = String(error);
     if (message.includes("production_import_field_detail_readmodel") || /no such table|no such column/i.test(message)) {
@@ -28415,6 +28472,38 @@ async function queryAreaPolygonRows(
     }
     throw error;
   }
+}
+
+async function queryNativeAreaPolygonRowsWithoutRtree(
+  env: Env,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+  sources: string[],
+  limit: number
+): Promise<AreaPolygonGeometryReadmodelRow[]> {
+  const sourceClause = sources.length > 0
+    ? ` AND source IN (${sources.map(() => "?").join(", ")})`
+    : "";
+  const rows = await env.OBS_DB.prepare(
+    `SELECT field_id, source, admin_level, name, prefecture, city,
+            center_lat, center_lng,
+            bbox_min_lat, bbox_max_lat, bbox_min_lng, bbox_max_lng,
+            area_ha, geometry_json, approximate_boundary, boundary_approximation,
+            source_confidence, verification_level, verification_label,
+            official_url, owner_url, story_url, certification_url,
+            entity_key, updated_at
+       FROM production_import_area_polygon_readmodel
+      WHERE bbox_max_lat >= ?
+        AND bbox_min_lat <= ?
+        AND bbox_max_lng >= ?
+        AND bbox_min_lng <= ?
+        ${sourceClause}
+      ORDER BY COALESCE(area_ha, 999999), name
+      LIMIT ?`
+  ).bind(minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+  return rows.results;
 }
 
 async function queryNativeAreaPolygonRows(
@@ -28425,28 +28514,40 @@ async function queryNativeAreaPolygonRows(
 ): Promise<AreaPolygonGeometryReadmodelRow[]> {
   const [minLng, minLat, maxLng, maxLat] = bbox;
   const sourceClause = sources.length > 0
-    ? ` AND source IN (${sources.map(() => "?").join(", ")})`
+    ? ` AND p.source IN (${sources.map(() => "?").join(", ")})`
     : "";
   try {
-    const rows = await env.OBS_DB.prepare(
-      `SELECT field_id, source, admin_level, name, prefecture, city,
-              center_lat, center_lng,
-              bbox_min_lat, bbox_max_lat, bbox_min_lng, bbox_max_lng,
-              area_ha, geometry_json, approximate_boundary, boundary_approximation,
-              source_confidence, verification_level, verification_label,
-              official_url, owner_url, story_url, certification_url,
-              entity_key, updated_at
-         FROM production_import_area_polygon_readmodel
-        WHERE bbox_max_lat >= ?
-          AND bbox_min_lat <= ?
-          AND bbox_max_lng >= ?
-          AND bbox_min_lng <= ?
-          ${sourceClause}
-        ORDER BY COALESCE(area_ha, 999999), name
-        LIMIT ?`
-    ).bind(minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+    let results: AreaPolygonGeometryReadmodelRow[];
+    try {
+      const rows = await env.OBS_DB.prepare(
+        `SELECT p.field_id, p.source, p.admin_level, p.name, p.prefecture, p.city,
+                p.center_lat, p.center_lng,
+                p.bbox_min_lat, p.bbox_max_lat, p.bbox_min_lng, p.bbox_max_lng,
+                p.area_ha, p.geometry_json, p.approximate_boundary, p.boundary_approximation,
+                p.source_confidence, p.verification_level, p.verification_label,
+                p.official_url, p.owner_url, p.story_url, p.certification_url,
+                p.entity_key, p.updated_at
+           FROM production_import_area_polygon_readmodel p
+           JOIN production_import_area_polygon_rtree t ON t.id = p.rowid
+          WHERE t.max_lat >= ?
+            AND t.min_lat <= ?
+            AND t.max_lng >= ?
+            AND t.min_lng <= ?
+            AND p.bbox_max_lat >= ?
+            AND p.bbox_min_lat <= ?
+            AND p.bbox_max_lng >= ?
+            AND p.bbox_min_lng <= ?
+            ${sourceClause}
+          ORDER BY COALESCE(p.area_ha, 999999), p.name
+          LIMIT ?`
+      ).bind(minLat, maxLat, minLng, maxLng, minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+      results = rows.results;
+    } catch (rtreeError) {
+      if (!String(rtreeError).includes("no such table: production_import_area_polygon_rtree")) throw rtreeError;
+      results = await queryNativeAreaPolygonRowsWithoutRtree(env, minLat, maxLat, minLng, maxLng, sources, limit);
+    }
     const evidence = await getBoundaryProvenanceReadmodelRowOrNull(RYUYO_FIELD_ID, env);
-    return rows.results.map((row) => applyBoundaryProvenanceToPolygon(row, evidence));
+    return results.map((row) => applyBoundaryProvenanceToPolygon(row, evidence));
   } catch (error) {
     const message = String(error);
     if (message.includes("production_import_area_polygon_readmodel") || /no such table|no such column/i.test(message)) {
@@ -33333,7 +33434,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   const placeId = normalizeOptionalId(input.siteId) ?? normalizeOptionalId(input.placeId) ?? `place:${publicCell}`;
   const visibility = !wantsPublicRoute || input.visibility === "private" || locationUnset ? "private" : "public";
   const publicAreaLabel = visibility === "public" && locationShareMode !== "hidden"
-    ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input)))
+    ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input, { isPublic: visibility === "public", publicCell })))
     : null;
   const normalizedDataRights = normalizeObservationDataRightsNative(input.dataRights ?? input.sourcePayload?.dataRights);
   const dataRights = visibility === "public" && normalizedDataRights.recordConsent === "private"
@@ -33540,7 +33641,8 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   observationBatchIssued = true;
   await env.OBS_DB.batch(observationBatch);
   if (visibility === "private" && !locationUnset) {
-    await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input));
+    // 非公開で保存される記録は入力由来の市区町村ラベルだけを使い、座標を外部送信しない。
+    await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input, { isPublic: false }));
   }
 
   if (!locationUnset) await insertCompatibleAutoEnvironmentRecordIfPresent({

@@ -1,5 +1,10 @@
 import type { Env } from "./core/env";
-import { normalizeSafePublicAreaLabelCandidate, resolveSafePublicAreaLabel } from "./publicAreaLabel";
+import { parsePublicCellCenter } from "./areaLabelBackfill";
+import {
+  normalizeSafePublicAreaLabelCandidate,
+  publicSafetyDecisionForContext,
+  resolveSafePublicAreaLabel,
+} from "./publicAreaLabel";
 
 export const OWNER_AREA_LABEL_NO_LOCATION = "場所なし";
 
@@ -41,29 +46,105 @@ export async function saveOwnerAreaLabel(env: Env, observationId: string, label:
   }
 }
 
-export const OWNER_AREA_BACKFILL_SQL = `SELECT o.observation_id, o.public_cell, ROUND(o.exact_lat, 2) AS lat2, ROUND(o.exact_lng, 2) AS lng2
+// 候補になった時点で安全条件を満たさない記録を落とす。補完本体の判定と二重に持つのは、
+// 候補SQLが将来変わっても外部送信の前に必ず公開可否を確認するため。
+const OWNER_AREA_PUBLIC_SAFETY_SQL = `o.visibility = 'public'
+  AND COALESCE(o.emergency_hidden, 0) = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM observation_data_rights d
+    WHERE d.visit_id = o.observation_id
+      AND d.withdrawal_status IS NOT NULL
+      AND d.withdrawal_status <> 'active'
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM civic_observation_contexts civic
+    WHERE civic.visit_id = o.observation_id
+      AND (
+        (civic.risk_lane IS NOT NULL AND TRIM(civic.risk_lane) NOT IN ('', 'normal'))
+        OR (civic.audience_scope IS NOT NULL AND TRIM(civic.audience_scope) NOT IN ('', 'public'))
+        OR (civic.public_precision IS NOT NULL AND TRIM(civic.public_precision) NOT IN ('', 'municipality', 'mesh'))
+      )
+  )`;
+
+export const OWNER_AREA_BACKFILL_SQL = `SELECT o.observation_id, o.public_cell, o.visibility, o.emergency_hidden,
+  CASE WHEN EXISTS (
+    SELECT 1 FROM observation_data_rights d
+    WHERE d.visit_id = o.observation_id
+      AND d.withdrawal_status IS NOT NULL
+      AND d.withdrawal_status <> 'active'
+  ) THEN 1 ELSE 0 END AS withdrawn,
+  civic.risk_lane, civic.audience_scope, civic.public_precision
 FROM observations o
+LEFT JOIN civic_observation_contexts civic ON civic.visit_id = o.observation_id
 WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
-  AND o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
+  AND o.public_cell IS NOT NULL AND TRIM(o.public_cell) <> ''
+  AND ${OWNER_AREA_PUBLIC_SAFETY_SQL}
   AND NOT EXISTS (SELECT 1 FROM owner_area_label_cache c WHERE c.observation_id = o.observation_id)
+  AND NOT EXISTS (SELECT 1 FROM area_label_backfill_state s WHERE s.observation_id = o.observation_id AND s.status = 'excluded')
 ORDER BY o.observation_id`;
 
-export const OWNER_AREA_COARSE_SQL = `SELECT o.observation_id, o.public_cell, ROUND(o.exact_lat, 2) AS lat2, ROUND(o.exact_lng, 2) AS lng2, c.label AS label
+export const OWNER_AREA_COARSE_SQL = `SELECT o.observation_id, o.public_cell, o.visibility, o.emergency_hidden,
+  CASE WHEN EXISTS (
+    SELECT 1 FROM observation_data_rights d
+    WHERE d.visit_id = o.observation_id
+      AND d.withdrawal_status IS NOT NULL
+      AND d.withdrawal_status <> 'active'
+  ) THEN 1 ELSE 0 END AS withdrawn,
+  civic.risk_lane, civic.audience_scope, civic.public_precision,
+  c.label AS label
 FROM owner_area_label_cache c
 JOIN observations o ON o.observation_id = c.observation_id
+LEFT JOIN civic_observation_contexts civic ON civic.visit_id = o.observation_id
 WHERE (o.public_area_label IS NULL OR TRIM(o.public_area_label) = '')
-  AND o.exact_lat IS NOT NULL AND o.exact_lng IS NOT NULL
+  AND o.public_cell IS NOT NULL AND TRIM(o.public_cell) <> ''
+  AND ${OWNER_AREA_PUBLIC_SAFETY_SQL}
   AND (c.label LIKE '%市' OR c.label LIKE '%区' OR c.label LIKE '%町' OR c.label LIKE '%村')
   AND LENGTH(c.label) <= 6 AND c.label NOT LIKE '%丁目%'
+  AND NOT EXISTS (SELECT 1 FROM area_label_backfill_state s WHERE s.observation_id = o.observation_id AND s.status = 'excluded')
 ORDER BY o.observation_id`;
 
-export type OwnerAreaBackfillRow = { observation_id: string; public_cell: string | null; lat2: number | null; lng2: number | null };
+export type OwnerAreaBackfillRow = {
+  observation_id: string;
+  public_cell: string | null;
+  visibility?: string | null;
+  emergency_hidden?: number | null;
+  withdrawn?: number | null;
+  withdrawal_status?: string | null;
+  risk_lane?: string | null;
+  audience_scope?: string | null;
+  public_precision?: string | null;
+};
 
+const ownerAreaRowIsPublicSafe = (row: OwnerAreaBackfillRow): boolean => {
+  if (row.visibility !== undefined && row.visibility !== null && row.visibility !== "public") return false;
+  if (row.emergency_hidden !== undefined && row.emergency_hidden !== null && Number(row.emergency_hidden) !== 0) return false;
+  if (row.withdrawn !== undefined && row.withdrawn !== null && Number(row.withdrawn) !== 0) return false;
+  if (row.withdrawal_status !== undefined && row.withdrawal_status !== null) {
+    const status = row.withdrawal_status.trim().toLowerCase();
+    if (status !== "" && status !== "active") return false;
+  }
+  const hasContext = (row.risk_lane !== undefined && row.risk_lane !== null)
+    || (row.audience_scope !== undefined && row.audience_scope !== null)
+    || (row.public_precision !== undefined && row.public_precision !== null);
+  if (!hasContext) return true;
+  return !publicSafetyDecisionForContext({
+    risk_lane: row.risk_lane ?? null,
+    audience_scope: row.audience_scope ?? null,
+    public_precision: row.public_precision ?? null,
+  }).blocked;
+};
+
+/**
+ * 公開セルだけをキーにする。内部座標（exact_lat/exact_lng）へは絶対にフォールバックしない。
+ * 公開セルが読めない行は null になり、外部送信も補完もされない。
+ */
 export function ownerAreaCellKey(row: OwnerAreaBackfillRow): string | null {
   const m = /^(?:cell:)?(-?\d{1,3}\.\d{1,2}),(-?\d{1,3}\.\d{1,2})$/u.exec((row.public_cell ?? "").trim());
-  if (m) return `${Number(m[1]).toFixed(2)},${Number(m[2]).toFixed(2)}`;
-  if (row.lat2 !== null && row.lng2 !== null && Number.isFinite(row.lat2) && Number.isFinite(row.lng2)) return `${row.lat2.toFixed(2)},${row.lng2.toFixed(2)}`;
-  return null;
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return `${lat.toFixed(2)},${lng.toFixed(2)}`;
 }
 
 const sqlText = (value: string): string => `'${value.replaceAll("'", "''")}'`;
@@ -105,9 +186,12 @@ export async function resolveAreaLabelByCoordinates(
   const lat = Number(latitude);
   const lng = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  // 公開セル（blurLocation）と同じ丸めで小数2桁に揃える。
+  const latCell = Math.round(lat * 100) / 100;
+  const lngCell = Math.round(lng * 100) / 100;
   try {
     const response = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=ja&lat=${lat.toFixed(3)}&lon=${lng.toFixed(3)}`,
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=ja&lat=${latCell.toFixed(2)}&lon=${lngCell.toFixed(2)}`,
       { headers: { "user-agent": "zukan-area-label/1.0" }, signal: AbortSignal.timeout(timeoutMs) }
     );
     if (!response.ok) return null;
@@ -129,6 +213,7 @@ export async function backfillOwnerAreaLabels(
     const rows = found.results ?? [];
     const byCell = new Map<string, OwnerAreaBackfillRow[]>();
     for (const row of rows) {
+      if (!ownerAreaRowIsPublicSafe(row)) continue;
       const key = ownerAreaCellKey(row);
       if (!key) continue;
       const list = byCell.get(key) ?? [];
@@ -154,6 +239,7 @@ export async function backfillOwnerAreaLabels(
     const coarse = await env.OBS_DB.prepare(`${OWNER_AREA_COARSE_SQL} LIMIT ?1`).bind(rowLimit).all<OwnerAreaBackfillRow & { label: string }>();
     const coarseByCell = new Map<string, Array<OwnerAreaBackfillRow & { label: string }>>();
     for (const row of coarse.results ?? []) {
+      if (!ownerAreaRowIsPublicSafe(row)) continue;
       const key = ownerAreaCellKey(row);
       if (!key) continue;
       const list = coarseByCell.get(key) ?? [];
@@ -179,9 +265,43 @@ export async function backfillOwnerAreaLabels(
   }
 }
 
+export type OwnerAreaLabelSaveContext = boolean | string | {
+  isPublic?: boolean;
+  visibility?: string | null;
+  publicCell?: string | null;
+};
+
+const ownerAreaSaveIsPublic = (
+  input: { visibility?: unknown },
+  context: OwnerAreaLabelSaveContext | undefined
+): boolean => {
+  if (typeof context === "boolean") return context;
+  if (typeof context === "string") return context === "public";
+  if (context && typeof context === "object") {
+    if (typeof context.isPublic === "boolean") return context.isPublic;
+    if (typeof context.visibility === "string") return context.visibility === "public";
+  }
+  // 呼び出し側が公開可否を渡し忘れた場合は送信しない（fail-closed）。
+  return input.visibility === "public";
+};
+
+/**
+ * 保存時のラベル。入力由来の市区町村ラベルを優先し、座標での外部解決は
+ * 保存される記録が公開になるときだけ行う。非公開レコードは外部送信しない。
+ * 第2引数は従来どおり fetch だが、公開可否だけを渡す短縮形も受け付ける。
+ */
 export async function ownerAreaLabelForSave(
-  input: { municipality?: unknown; prefecture?: unknown; latitude?: unknown; longitude?: unknown },
-  fetchImpl: typeof fetch = fetch
+  input: { municipality?: unknown; prefecture?: unknown; latitude?: unknown; longitude?: unknown; visibility?: unknown },
+  fetchOrContext: typeof fetch | OwnerAreaLabelSaveContext = fetch,
+  maybeContext?: OwnerAreaLabelSaveContext
 ): Promise<string | null> {
-  return ownerAreaLabelFromInput(input) ?? (await resolveAreaLabelByCoordinates(input.latitude, input.longitude, fetchImpl));
+  const fetchImpl: typeof fetch = typeof fetchOrContext === "function" ? fetchOrContext : fetch;
+  const context = typeof fetchOrContext === "function" ? maybeContext : fetchOrContext;
+  const fromInput = ownerAreaLabelFromInput(input);
+  if (fromInput) return fromInput;
+  if (!ownerAreaSaveIsPublic(input, context)) return null;
+  const cellText = context && typeof context === "object" ? context.publicCell : null;
+  const cell = parsePublicCellCenter(cellText);
+  if (!cell) return null;
+  return await resolveAreaLabelByCoordinates(cell.lat, cell.lng, fetchImpl);
 }

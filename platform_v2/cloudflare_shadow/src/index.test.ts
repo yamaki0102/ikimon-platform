@@ -8157,6 +8157,26 @@ class FakeStatement {
         }));
       return { results: rows as T[] };
     }
+    if (normalized.startsWith("SELECT p.field_id, p.source, p.admin_level, p.name, p.prefecture, p.city,")) {
+      const minLat = number(this.values[0]);
+      const maxLat = number(this.values[1]);
+      const minLng = number(this.values[2]);
+      const maxLng = number(this.values[3]);
+      const limit = number(this.values.at(-1));
+      const sources = this.values.slice(8, -1).map((value) => string(value));
+      const allowed = new Set(sources);
+      const rows = [...this.db.productionAreaPolygons.values()]
+        .filter((row) =>
+          row.bbox_max_lat >= minLat &&
+          row.bbox_min_lat <= maxLat &&
+          row.bbox_max_lng >= minLng &&
+          row.bbox_min_lng <= maxLng &&
+          (sources.length === 0 || allowed.has(row.source))
+        )
+        .sort((a, b) => (a.area_ha ?? 999999) - (b.area_ha ?? 999999) || a.name.localeCompare(b.name, "ja"))
+        .slice(0, limit);
+      return { results: rows as T[] };
+    }
     if (normalized.startsWith("SELECT field_id, source, admin_level, name, prefecture, city, center_lat, center_lng")) {
       const minLat = number(this.values[0]);
       const maxLat = number(this.values[1]);
@@ -8207,6 +8227,23 @@ class FakeStatement {
         return { results: rows as T[] };
       }
       return { results: [] as T[] };
+    }
+    if (normalized.startsWith("SELECT f.field_id, f.source, f.admin_level, f.name, f.name_kana, f.summary, f.prefecture, f.city,")) {
+      const minLat = number(this.values[0]);
+      const maxLat = number(this.values[1]);
+      const minLng = number(this.values[2]);
+      const maxLng = number(this.values[3]);
+      const limit = number(this.values.at(-1));
+      const rows = [...this.db.productionFieldDetails.values()]
+        .filter((row) =>
+          row.public_lat >= minLat &&
+          row.public_lat <= maxLat &&
+          row.public_lng >= minLng &&
+          row.public_lng <= maxLng
+        )
+        .sort((a, b) => (a.area_ha ?? 999999) - (b.area_ha ?? 999999) || a.name.localeCompare(b.name, "ja"))
+        .slice(0, limit);
+      return { results: rows as T[] };
     }
     if (normalized.startsWith("SELECT field_id, source, admin_level, name, name_kana, summary, prefecture, city")) {
       if (normalized.includes("WHERE 1=1")) {

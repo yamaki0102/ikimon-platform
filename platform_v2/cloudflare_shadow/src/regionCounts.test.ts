@@ -51,8 +51,10 @@ test("region counts follow one definition on list, city page and counts module",
   const { sqlite, db } = setup();
   t.after(() => sqlite.close());
   const counts = await loadRegionCounts(db, "浜松市");
+  assert.ok(counts);
   assert.deepEqual(counts, { records: 8, species: 2, places: 1, hiddenRecords: 0 });
   const all = await loadAllRegionCounts(db, normalize);
+  assert.ok(all);
   const hamamatsu = all.find((i) => i.area === "浜松市")!;
   assert.equal(hamamatsu.records, counts.records);
   assert.equal(hamamatsu.species, counts.species);
@@ -75,4 +77,63 @@ test("region helpers exclude hidden, withdrawn and emergency_hidden records", as
   assert.deepEqual(await listRegionAreasByRecords(db, 10), ["浜松市", "磐田市"]);
   sqlite.prepare("UPDATE observations SET visibility = 'private' WHERE observation_id = 'b1'").run();
   assert.equal(await regionHasPublicRecords(db, "磐田市"), false);
+});
+
+test("region count helpers return null instead of empty results when reads fail", async () => {
+  const db = {
+    prepare(): never {
+      throw new Error("forced read failure");
+    },
+  };
+  assert.equal(await loadRegionCounts(db, "浜松市"), null);
+  assert.equal(await listRegionAreasByRecords(db, 10), null);
+  assert.equal(await loadAllRegionCounts(db, normalize), null);
+});
+
+test("loadRegionCounts returns null when the place count read fails", async () => {
+  const db = {
+    prepare() {
+      const stmt = {
+        bind() { return stmt; },
+        async all<T>() { return { results: [] as T[] }; },
+        async first<T>(): Promise<T | null> { throw new Error("forced place count failure"); },
+      };
+      return stmt;
+    },
+  };
+  assert.equal(await loadRegionCounts(db, "浜松市"), null);
+  const missingPlaceRow = {
+    prepare() {
+      const stmt = {
+        bind() { return stmt; },
+        async all<T>() { return { results: [] as T[] }; },
+        async first<T>(): Promise<T | null> { return null; },
+      };
+      return stmt;
+    },
+  };
+  assert.equal(await loadRegionCounts(missingPlaceRow, "浜松市"), null);
+});
+
+test("loadAllRegionCounts returns null when either query read fails", async () => {
+  const recordFailure = {
+    prepare(): never {
+      throw new Error("forced record read failure");
+    },
+  };
+  assert.equal(await loadAllRegionCounts(recordFailure, normalize), null);
+  const placeFailure = {
+    prepare(query: string) {
+      const stmt = {
+        bind() { return stmt; },
+        async all<T>() {
+          if (query.includes("WITH pub")) return { results: [{ area: "浜松市", label: "カワセミ", n: 1 }] as T[] };
+          throw new Error("forced place read failure");
+        },
+        async first<T>() { return null as T | null; },
+      };
+      return stmt;
+    },
+  };
+  assert.equal(await loadAllRegionCounts(placeFailure, normalize), null);
 });
