@@ -29557,9 +29557,13 @@ test("production original UI html serves whitelisted public reading routes from 
     assertCspNoncedInlineScript(about, aboutBody, "ikimon-app-outbox-v1");
     assert.equal(about.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
 
-    const staleInvasiveDetail = await worker.fetch(new Request("https://ikimon.life/ja/learn/invasive-species/procyon-lotor"), productionEnv);
-    assert.equal(staleInvasiveDetail.status, 404);
-    assert.doesNotMatch(await staleInvasiveDetail.text(), /Invasive species \/ ikimon/);
+    const nativeInvasiveDetail = await worker.fetch(new Request("https://ikimon.life/ja/learn/invasive-species/procyon-lotor"), productionEnv);
+    assert.equal(nativeInvasiveDetail.status, 200);
+    assert.equal(nativeInvasiveDetail.headers.get("x-ikimon-cloudflare-native"), "invasive-guide-i18n");
+    assert.equal(nativeInvasiveDetail.headers.get("x-ikimon-cloudflare-materialized"), null);
+    const nativeInvasiveDetailBody = await nativeInvasiveDetail.text();
+    assert.match(nativeInvasiveDetailBody, /アライグマ/);
+    assert.doesNotMatch(nativeInvasiveDetailBody, /Invasive species \/ ikimon/);
 
     const englishMap = await worker.fetch(new Request("https://ikimon.life/en/map"), productionEnv);
     assert.equal(englishMap.status, 200);
