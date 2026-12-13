@@ -96,21 +96,14 @@ async function safeAll<T>(run: () => Promise<{ results?: T[] }>): Promise<T[]> {
 type AreaScope = { labels: string[]; ids: string[] };
 
 async function loadAreaScope(db: Db, area: string): Promise<AreaScope> {
-  const placeRows = await safeAll(() => db.prepare(
-    "SELECT place_id FROM places WHERE public_profile_status = 'published' AND superseded_by_place_id IS NULL AND locality_label LIKE '%' || ?1 || '%' LIMIT 5000",
-  ).bind(area).all<{ place_id: string }>());
-  const placeIds = placeRows.map((r) => r.place_id).filter(Boolean);
   const labels = new Set<string>([area]);
   const ids = new Set<string>();
-  if (placeIds.length) {
-    const marks = placeIds.map(() => "?").join(", ");
-    const linked = await safeAll(() => db.prepare(
-      `SELECT m.record_id AS rid, r.public_area_label AS lbl FROM record_place_memberships m JOIN readmodel_public_observations r ON r.observation_id = m.record_id WHERE m.place_id IN (${marks}) AND m.removed_at IS NULL AND m.membership_state = 'confirmed' AND m.public_precision = 'place' ORDER BY r.observed_at DESC LIMIT 500`,
-    ).bind(...placeIds).all<{ rid: string; lbl: string | null }>());
-    for (const row of linked) {
-      if (row.rid) ids.add(row.rid);
-      if (row.lbl) labels.add(row.lbl);
-    }
+  const linked = await safeAll(() => db.prepare(
+    "SELECT m.record_id AS rid, r.public_area_label AS lbl FROM record_place_memberships m JOIN places p ON p.place_id = m.place_id JOIN readmodel_public_observations r ON r.observation_id = m.record_id WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND p.locality_label LIKE '%' || ?1 || '%' AND m.removed_at IS NULL AND m.membership_state = 'confirmed' AND m.public_precision = 'place' ORDER BY r.observed_at DESC LIMIT 500",
+  ).bind(area).all<{ rid: string; lbl: string | null }>());
+  for (const row of linked) {
+    if (row.rid) ids.add(row.rid);
+    if (row.lbl) labels.add(row.lbl);
   }
   return { labels: [...labels], ids: [...ids] };
 }

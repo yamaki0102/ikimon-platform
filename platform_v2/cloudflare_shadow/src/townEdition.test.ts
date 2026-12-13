@@ -175,15 +175,13 @@ function fakeDb(fixtures: {
   recordsByArea: Map<string, Row[]>;
   areaCounts: Row[];
   placeRows: Row[];
-  cityPlaceRows?: Row[];
   linkedRows?: Row[];
 }) {
   const prepare = (sql: string) => ({
     bind: (...binds: unknown[]) => ({
       all: async <T>() => {
         if (sql.includes("WITH pub AS")) return { results: fixtures.areaCounts as T[] };
-        if (sql.includes("locality_label LIKE")) return { results: (fixtures.cityPlaceRows ?? []) as T[] };
-        if (sql.includes("JOIN readmodel_public_observations")) return { results: (fixtures.linkedRows ?? []) as T[] };
+        if (sql.includes("JOIN places p")) return { results: (fixtures.linkedRows ?? []) as T[] };
         if (sql.includes("FROM places WHERE public_profile_status")) return { results: fixtures.placeRows as T[] };
         if (sql.includes("public_area_label IN")) {
           const wanted = new Set(binds.map((b) => String(b)));
@@ -289,7 +287,6 @@ test("loader: a city's pool includes records labeled with its towns and records 
     recordsByArea: new Map([["浜松市", cityRows], ["都田町", townRows]]),
     areaCounts: [{ area: "浜松市", label: "スズメ", n: 3 }],
     placeRows: [{ municipality: "浜松市", prefecture: "静岡県", locality_label: "静岡県浜松市", metadata_json: null }],
-    cityPlaceRows: [{ place_id: "plc1" }],
     linkedRows: [{ rid: "t1", lbl: "都田町" }, { rid: "t2", lbl: null }],
   });
   const photoLoader = async (ids: readonly string[]) => new Map(ids.map((id) => [id, `/photos/${id}.webp`]));
