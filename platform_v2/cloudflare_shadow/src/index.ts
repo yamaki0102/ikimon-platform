@@ -28377,6 +28377,32 @@ function approximateRadiusBoundaryLabel(label: string | null | undefined): strin
   return `${APPROXIMATE_RADIUS_BOUNDARY_LABEL} / ${clean}`;
 }
 
+async function queryAreaPolygonRowsWithoutRtree(
+  env: Env,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+  limit: number
+): Promise<AreaPolygonReadmodelRow[]> {
+  const allRows = await env.OBS_DB.prepare(
+    `SELECT field_id, source, admin_level, name, name_kana, summary, prefecture, city,
+            public_cell, public_lat, public_lng, radius_m, area_ha,
+            has_polygon, has_simplified_geometry,
+            certification_id, certification_url, official_url, owner_url, story_url,
+            verification_level, verification_method, verification_label, source_confidence,
+            valid_from, valid_to, entity_key, updated_at
+       FROM production_import_field_detail_readmodel
+      WHERE public_lat >= ?
+        AND public_lat <= ?
+        AND public_lng >= ?
+        AND public_lng <= ?
+      ORDER BY COALESCE(area_ha, 999999), name
+      LIMIT ?`
+  ).bind(minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+  return allRows.results;
+}
+
 async function queryAreaPolygonRows(
   env: Env,
   bbox: [number, number, number, number],
@@ -28385,23 +28411,35 @@ async function queryAreaPolygonRows(
 ): Promise<AreaPolygonReadmodelRow[]> {
   const [minLng, minLat, maxLng, maxLat] = bbox;
   try {
-    const allRows = await env.OBS_DB.prepare(
-      `SELECT field_id, source, admin_level, name, name_kana, summary, prefecture, city,
-              public_cell, public_lat, public_lng, radius_m, area_ha,
-              has_polygon, has_simplified_geometry,
-              certification_id, certification_url, official_url, owner_url, story_url,
-              verification_level, verification_method, verification_label, source_confidence,
-              valid_from, valid_to, entity_key, updated_at
-         FROM production_import_field_detail_readmodel
-        WHERE public_lat >= ?
-          AND public_lat <= ?
-          AND public_lng >= ?
-          AND public_lng <= ?
-        ORDER BY COALESCE(area_ha, 999999), name
-        LIMIT ?`
-    ).bind(minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+    let results: AreaPolygonReadmodelRow[];
+    try {
+      const rows = await env.OBS_DB.prepare(
+        `SELECT f.field_id, f.source, f.admin_level, f.name, f.name_kana, f.summary, f.prefecture, f.city,
+                f.public_cell, f.public_lat, f.public_lng, f.radius_m, f.area_ha,
+                f.has_polygon, f.has_simplified_geometry,
+                f.certification_id, f.certification_url, f.official_url, f.owner_url, f.story_url,
+                f.verification_level, f.verification_method, f.verification_label, f.source_confidence,
+                f.valid_from, f.valid_to, f.entity_key, f.updated_at
+           FROM production_import_field_detail_readmodel f
+           JOIN production_import_field_point_rtree t ON t.id = f.rowid
+          WHERE t.max_lat >= ?
+            AND t.min_lat <= ?
+            AND t.max_lng >= ?
+            AND t.min_lng <= ?
+            AND f.public_lat >= ?
+            AND f.public_lat <= ?
+            AND f.public_lng >= ?
+            AND f.public_lng <= ?
+          ORDER BY COALESCE(f.area_ha, 999999), f.name
+          LIMIT ?`
+      ).bind(minLat, maxLat, minLng, maxLng, minLat, maxLat, minLng, maxLng, limit).all<AreaPolygonReadmodelRow>();
+      results = rows.results;
+    } catch (rtreeError) {
+      if (!String(rtreeError).includes("no such table: production_import_field_point_rtree")) throw rtreeError;
+      results = await queryAreaPolygonRowsWithoutRtree(env, minLat, maxLat, minLng, maxLng, limit);
+    }
     const allowed = new Set(sources);
-    return allRows.results.filter((row) => sources.length === 0 || allowed.has(areaLayerSource(row)));
+    return results.filter((row) => sources.length === 0 || allowed.has(areaLayerSource(row)));
   } catch (error) {
     const message = String(error);
     if (message.includes("production_import_field_detail_readmodel") || /no such table|no such column/i.test(message)) {
@@ -28409,6 +28447,38 @@ async function queryAreaPolygonRows(
     }
     throw error;
   }
+}
+
+async function queryNativeAreaPolygonRowsWithoutRtree(
+  env: Env,
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+  sources: string[],
+  limit: number
+): Promise<AreaPolygonGeometryReadmodelRow[]> {
+  const sourceClause = sources.length > 0
+    ? ` AND source IN (${sources.map(() => "?").join(", ")})`
+    : "";
+  const rows = await env.OBS_DB.prepare(
+    `SELECT field_id, source, admin_level, name, prefecture, city,
+            center_lat, center_lng,
+            bbox_min_lat, bbox_max_lat, bbox_min_lng, bbox_max_lng,
+            area_ha, geometry_json, approximate_boundary, boundary_approximation,
+            source_confidence, verification_level, verification_label,
+            official_url, owner_url, story_url, certification_url,
+            entity_key, updated_at
+       FROM production_import_area_polygon_readmodel
+      WHERE bbox_max_lat >= ?
+        AND bbox_min_lat <= ?
+        AND bbox_max_lng >= ?
+        AND bbox_min_lng <= ?
+        ${sourceClause}
+      ORDER BY COALESCE(area_ha, 999999), name
+      LIMIT ?`
+  ).bind(minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+  return rows.results;
 }
 
 async function queryNativeAreaPolygonRows(
@@ -28419,28 +28489,40 @@ async function queryNativeAreaPolygonRows(
 ): Promise<AreaPolygonGeometryReadmodelRow[]> {
   const [minLng, minLat, maxLng, maxLat] = bbox;
   const sourceClause = sources.length > 0
-    ? ` AND source IN (${sources.map(() => "?").join(", ")})`
+    ? ` AND p.source IN (${sources.map(() => "?").join(", ")})`
     : "";
   try {
-    const rows = await env.OBS_DB.prepare(
-      `SELECT field_id, source, admin_level, name, prefecture, city,
-              center_lat, center_lng,
-              bbox_min_lat, bbox_max_lat, bbox_min_lng, bbox_max_lng,
-              area_ha, geometry_json, approximate_boundary, boundary_approximation,
-              source_confidence, verification_level, verification_label,
-              official_url, owner_url, story_url, certification_url,
-              entity_key, updated_at
-         FROM production_import_area_polygon_readmodel
-        WHERE bbox_max_lat >= ?
-          AND bbox_min_lat <= ?
-          AND bbox_max_lng >= ?
-          AND bbox_min_lng <= ?
-          ${sourceClause}
-        ORDER BY COALESCE(area_ha, 999999), name
-        LIMIT ?`
-    ).bind(minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+    let results: AreaPolygonGeometryReadmodelRow[];
+    try {
+      const rows = await env.OBS_DB.prepare(
+        `SELECT p.field_id, p.source, p.admin_level, p.name, p.prefecture, p.city,
+                p.center_lat, p.center_lng,
+                p.bbox_min_lat, p.bbox_max_lat, p.bbox_min_lng, p.bbox_max_lng,
+                p.area_ha, p.geometry_json, p.approximate_boundary, p.boundary_approximation,
+                p.source_confidence, p.verification_level, p.verification_label,
+                p.official_url, p.owner_url, p.story_url, p.certification_url,
+                p.entity_key, p.updated_at
+           FROM production_import_area_polygon_readmodel p
+           JOIN production_import_area_polygon_rtree t ON t.id = p.rowid
+          WHERE t.max_lat >= ?
+            AND t.min_lat <= ?
+            AND t.max_lng >= ?
+            AND t.min_lng <= ?
+            AND p.bbox_max_lat >= ?
+            AND p.bbox_min_lat <= ?
+            AND p.bbox_max_lng >= ?
+            AND p.bbox_min_lng <= ?
+            ${sourceClause}
+          ORDER BY COALESCE(p.area_ha, 999999), p.name
+          LIMIT ?`
+      ).bind(minLat, maxLat, minLng, maxLng, minLat, maxLat, minLng, maxLng, ...sources, limit).all<AreaPolygonGeometryReadmodelRow>();
+      results = rows.results;
+    } catch (rtreeError) {
+      if (!String(rtreeError).includes("no such table: production_import_area_polygon_rtree")) throw rtreeError;
+      results = await queryNativeAreaPolygonRowsWithoutRtree(env, minLat, maxLat, minLng, maxLng, sources, limit);
+    }
     const evidence = await getBoundaryProvenanceReadmodelRowOrNull(RYUYO_FIELD_ID, env);
-    return rows.results.map((row) => applyBoundaryProvenanceToPolygon(row, evidence));
+    return results.map((row) => applyBoundaryProvenanceToPolygon(row, evidence));
   } catch (error) {
     const message = String(error);
     if (message.includes("production_import_area_polygon_readmodel") || /no such table|no such column/i.test(message)) {
