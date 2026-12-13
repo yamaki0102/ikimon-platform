@@ -142,7 +142,7 @@ export async function loadTownEditionData(
   let neighborRecords: TownEditionRecord[] = [];
   const newestStale = !recent[0] || daysBetween(recent[0].observedAt, now) > STALE_DAYS;
   if (ownRecordTotal === 0 || newestStale) {
-    const items = await loadAllRegionCounts(db, regionKeyFromLabel, 300).catch(() => []);
+    const items = (await loadAllRegionCounts(db, regionKeyFromLabel, 300).catch(() => [])) ?? [];
     const own = items.find((i) => i.area === area);
     prefecture = own?.prefecture ?? null;
     if (prefecture) {
@@ -158,7 +158,7 @@ export async function loadTownEditionData(
     }
   }
   if (!prefecture) {
-    const items = await loadAllRegionCounts(db, regionKeyFromLabel, 300).catch(() => []);
+    const items = (await loadAllRegionCounts(db, regionKeyFromLabel, 300).catch(() => [])) ?? [];
     prefecture = items.find((i) => i.area === area)?.prefecture ?? null;
   }
   return { area, prefecture, recent, seasonalCandidates, neighborAreas, neighborRecords };

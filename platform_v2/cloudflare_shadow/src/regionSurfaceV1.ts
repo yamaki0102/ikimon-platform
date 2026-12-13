@@ -20,6 +20,7 @@ export type RegionEvent = { id: string; title: string; startedAt: string };
 export type RegionSurfaceData = {
   area: string;
   recordTotal: number;
+  countsFailed?: boolean;
   species: RegionSpecies[];
   places: RegionPlace[];
   placeTotal: number;
@@ -163,10 +164,11 @@ export async function loadRegionSurfaceData(
   return {
     area,
     cells: cellRows.map((c) => ({ cell: String(c.cell), count: Number(c.n) })),
-    recordTotal: counts.records,
+    countsFailed: counts === null,
+    recordTotal: counts?.records ?? 0,
     species,
     places: placeRows.map((p) => ({ id: p.place_id, name: p.canonical_name, locality: p.locality_label, kind: p.place_kind })),
-    placeTotal: counts.places,
+    placeTotal: counts?.places ?? 0,
     recentPhotos,
     events: eventRows.map((e) => ({ id: e.session_id, title: e.title, startedAt: e.started_at })),
     eventTotal: Number(eventCount?.n ?? 0),
@@ -320,6 +322,7 @@ export function renderRegionSurfacePage(options: {
   const townCount = data.townShelf?.items.length ?? 0;
 
   const stats: string[] = [];
+  if (data.countsFailed) stats.push(`<div class="rs-stat" data-region-counts-failed="1" role="status"><b>—</b><span>${tr(L, "件数を読み込めませんでした", "Counts could not be loaded")}</span></div>`);
   if (data.placeTotal > 0) stats.push(`<div class="rs-stat"><b>${data.placeTotal}</b><span>${tr(L, "この地域の場所", "Places in this area")}</span></div>`);
   if (eventsCount > 0) stats.push(`<div class="rs-stat"><b>${eventsCount}</b><span>${tr(L, "行事", "Events")}</span></div>`);
   if (jobCount > 0) stats.push(`<div class="rs-stat"><b>${jobCount}</b><span>${tr(L, "募集", "Openings")}</span></div>`);
@@ -512,7 +515,9 @@ let regionIndexCache: { at: number; db: unknown; items: RegionIndexItem[] } | nu
 
 export async function loadRegionIndex(db: Db, normalize: (v: string) => string | null, limit = 300): Promise<RegionIndexItem[]> {
   if (regionIndexCache && regionIndexCache.db === db && Date.now() - regionIndexCache.at < 3_600_000) return regionIndexCache.items;
-  const items: RegionIndexItem[] = (await loadAllRegionCounts(db, normalize, limit)).map(({ area, prefecture, records, species, places }) => ({ area, prefecture, records, species, places }));
+  const counts = await loadAllRegionCounts(db, normalize, limit);
+  if (counts === null) throw new Error("region_index_counts_unavailable");
+  const items: RegionIndexItem[] = counts.map(({ area, prefecture, records, species, places }) => ({ area, prefecture, records, species, places }));
   if (items.length === 0) return [];
   regionIndexCache = { at: Date.now(), db, items };
   return items;

@@ -25661,13 +25661,11 @@ let sitemapRegionCache: { at: number; areas: string[] } | null = null;
 
 async function listSitemapRegions(env: Env, limit = 200): Promise<string[]> {
   if (sitemapRegionCache && Date.now() - sitemapRegionCache.at < 3_600_000) return sitemapRegionCache.areas;
-  try {
-    const areas = (await listRegionAreasByRecords(env.OBS_DB, limit)).filter((a) => normalizeSafePublicAreaLabelCandidate(a) === a);
-    sitemapRegionCache = { at: Date.now(), areas };
-    return areas;
-  } catch {
-    return [];
-  }
+  const areas = await listRegionAreasByRecords(env.OBS_DB, limit);
+  if (areas === null) throw new Error("sitemap_region_areas_unavailable");
+  const safeAreas = areas.filter((a) => normalizeSafePublicAreaLabelCandidate(a) === a);
+  sitemapRegionCache = { at: Date.now(), areas: safeAreas };
+  return safeAreas;
 }
 
 let sitemapSpeciesCache: { at: number; names: string[] } | null = null;

@@ -187,6 +187,32 @@ test("loader tolerates missing places and events tables", async () => {
   sqlite.close();
 });
 
+test("region surface reports a counts read failure instead of showing zero counts", async () => {
+  const db = {
+    prepare(query: string) {
+      const stmt = {
+        bind() { return stmt; },
+        async first<T>(): Promise<T | null> {
+          if (query.includes("FROM places WHERE")) throw new Error("forced count failure");
+          return null;
+        },
+        async all<T>() {
+          if (query.includes("taxon_label AS label, COUNT(*)")) throw new Error("forced count failure");
+          return { results: [] as T[] };
+        },
+      };
+      return stmt;
+    },
+  };
+  const data = await loadRegionSurfaceData(db as never, "テスト市", async () => new Map<string, string>());
+  assert.equal(data.countsFailed, true);
+  const html = renderRegionSurfacePage({ data, lang: "ja", authenticated: false });
+  assert.match(html, /data-region-counts-failed="1"/);
+  assert.match(html, /件数を読み込めませんでした/);
+  assert.doesNotMatch(html, /<b>0<\/b>/);
+  assert.doesNotMatch(html, /0件/);
+});
+
 test("region map card only when cells exist", () => {
   const withCells = renderRegionSurfacePage({ data: sample({ cells: [{ cell: "34.70,137.70", count: 3 }, { cell: "34.71,137.72", count: 1 }] }), lang: "ja", authenticated: false });
   assert.match(withCells, /data-region-map="1"/);
@@ -217,6 +243,9 @@ test("region key normalization and place fallback from locality/metadata", async
   assert.equal(regionKeyFromLabel("  "), null);
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE places (place_id TEXT, public_profile_status TEXT, superseded_by_place_id TEXT, municipality TEXT, prefecture TEXT, locality_label TEXT, metadata_json TEXT, canonical_name TEXT, place_kind TEXT)");
+  sqlite.exec("CREATE TABLE readmodel_public_observations (observation_id TEXT, public_area_label TEXT, taxon_label TEXT)");
+  sqlite.exec("CREATE TABLE observations (observation_id TEXT, visibility TEXT, emergency_hidden INTEGER)");
+  sqlite.exec("CREATE TABLE observation_data_rights (visit_id TEXT, withdrawal_status TEXT)");
   const ins = sqlite.prepare("INSERT INTO places VALUES (?,?,?,?,?,?,?,?,?)");
   ins.run("p1", "published", null, null, null, "静岡県浜松市", "{}", "a", "park");
   ins.run("p2", "published", null, null, null, null, '{"municipality":"浜松市"}', "b", "park");
