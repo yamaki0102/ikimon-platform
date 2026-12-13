@@ -20,7 +20,7 @@ import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiti
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
-import { ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { runScheduledAreaLabelBackfill } from "./areaLabelWriter";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
@@ -7160,6 +7160,7 @@ export const worker = {
     ctx.waitUntil(runRecordHealthCheck(env).catch(() => null));
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
+    ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledAreaLabelBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
@@ -33410,7 +33411,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   const placeId = normalizeOptionalId(input.siteId) ?? normalizeOptionalId(input.placeId) ?? `place:${publicCell}`;
   const visibility = !wantsPublicRoute || input.visibility === "private" || locationUnset ? "private" : "public";
   const publicAreaLabel = visibility === "public" && locationShareMode !== "hidden"
-    ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input)))
+    ? (resolveSafePublicAreaLabel(input) ?? (locationUnset ? null : await ownerAreaLabelForSave(input, { isPublic: visibility === "public", publicCell })))
     : null;
   const normalizedDataRights = normalizeObservationDataRightsNative(input.dataRights ?? input.sourcePayload?.dataRights);
   const dataRights = visibility === "public" && normalizedDataRights.recordConsent === "private"
@@ -33617,7 +33618,8 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   observationBatchIssued = true;
   await env.OBS_DB.batch(observationBatch);
   if (visibility === "private" && !locationUnset) {
-    await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input));
+    // 非公開で保存される記録は入力由来の市区町村ラベルだけを使い、座標を外部送信しない。
+    await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input, { isPublic: false }));
   }
 
   if (!locationUnset) await insertCompatibleAutoEnvironmentRecordIfPresent({

@@ -126,7 +126,7 @@ const nominatimMock = (calls: string[]) => (async (url: string) => {
 
 test("save path without municipality but with lat/lng resolves and stores the label", async () => {
   const calls: string[] = [];
-  const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls));
+  const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls), { isPublic: true, publicCell: "34.71,137.73" });
   assert.equal(calls.length, 1);
   assert.ok(label && label.includes("佐鳴台"));
   const bound: unknown[][] = [];
@@ -141,8 +141,8 @@ test("save path with municipality does not call the resolver and failures never 
   assert.equal(calls.length, 0);
   assert.ok(label);
   const failing = (async () => { throw new Error("net"); }) as unknown as typeof fetch;
-  assert.equal(await ownerAreaLabelForSave({ latitude: 34.7, longitude: 137.7 }, failing), null);
-  assert.equal(await ownerAreaLabelForSave({}, failing), null);
+  assert.equal(await ownerAreaLabelForSave({ latitude: 34.7, longitude: 137.7 }, failing, { isPublic: true }), null);
+  assert.equal(await ownerAreaLabelForSave({}, failing, { isPublic: true }), null);
 });
 
 test("backfill inserts labels for unlabeled rows idempotently with a bounded batch", async () => {
@@ -150,8 +150,8 @@ test("backfill inserts labels for unlabeled rows idempotently with a bounded bat
   const inserts: unknown[][] = [];
   const env = { OBS_DB: { prepare: (sql: string) => ({ bind: (...a: unknown[]) => ({
     all: async () => ({ results: /JOIN observations o ON/.test(sql) ? [] : [
-      { observation_id: "a", public_cell: null, lat2: 34.71, lng2: 137.73 },
-      { observation_id: "b", public_cell: null, lat2: 34.71, lng2: 137.73 },
+      { observation_id: "a", public_cell: "34.71,137.73" },
+      { observation_id: "b", public_cell: "34.71,137.73" },
     ] }),
     run: async () => { assert.ok(/INSERT OR IGNORE/.test(sql)); inserts.push(a); return {}; },
   }) }) } } as never;
@@ -164,7 +164,7 @@ test("backfill inserts labels for unlabeled rows idempotently with a bounded bat
 test("backfill replaces bare city labels only when a finer label resolves", async () => {
   const updates: unknown[][] = [];
   const env = { OBS_DB: { prepare: (sql: string) => ({ bind: (...a: unknown[]) => ({
-    all: async () => ({ results: /JOIN observations o ON/.test(sql) ? [{ observation_id: "c", public_cell: null, lat2: 34.71, lng2: 137.73, label: "浜松市" }] : [] }),
+    all: async () => ({ results: /JOIN observations o ON/.test(sql) ? [{ observation_id: "c", public_cell: "34.71,137.73", label: "浜松市" }] : [] }),
     run: async () => { assert.ok(/UPDATE owner_area_label_cache SET label = \?2.*AND label = \?3/.test(sql)); updates.push(a); return {}; },
   }) }) } } as never;
   const coarseOnly = (async () => new Response(JSON.stringify({ address: { country_code: "jp", state: "静岡県", city: "浜松市" } }), { status: 200 })) as unknown as typeof fetch;
