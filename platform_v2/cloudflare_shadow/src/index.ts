@@ -311,7 +311,7 @@ import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData,
 import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { REGION_EDITION_FLAG, composeTownEdition, loadTownEditionData, renderTownEditionPage } from "./townEdition";
-import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
+import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveDistributionSection, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
 const regionEditionOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_EDITION_FLAG, v.principalId, v.role); };
@@ -4198,13 +4198,19 @@ export const worker = {
       if (request.method === "GET" || request.method === "HEAD") {
         const invasiveGuideUrlLang = publicLangFromPath(url.pathname);
         const invasiveGuideLang: SiteLang | null = invasiveGuideUrlLang === "pt-br" ? "pt-BR" : invasiveGuideUrlLang;
-        const invasiveGuideMatch = invasiveGuideLang && invasiveGuideLang !== "ja" ? nativePathname.match(/^\/learn\/invasive-species(?:\/([^/]+))?$/u) : null;
-        if (invasiveGuideLang && invasiveGuideMatch) {
+        const invasiveGuideMatch = invasiveGuideLang ? nativePathname.match(/^\/learn\/invasive-species(?:\/([^/]+))?$/u) : null;
+        const invasiveGuideJaDetail = invasiveGuideLang === "ja" && !!invasiveGuideMatch?.[1];
+        if (invasiveGuideLang && invasiveGuideMatch && (invasiveGuideLang !== "ja" || invasiveGuideJaDetail)) {
           const guideItem = invasiveGuideMatch[1] ? findInvasiveSpeciesBySlug((() => { try { return decodeURIComponent(invasiveGuideMatch[1]!); } catch { return ""; } })()) : null;
           const guideCspNonce = createHtmlCspNonce();
+          let distributionHtml = "";
+          if (invasiveGuideJaDetail && guideItem) {
+            const invasiveRecords = await loadInvasivePublicRecords(env).catch(() => [] as InvasiveRecord[]);
+            distributionHtml = renderInvasiveDistributionSection({ slug: (() => { try { return decodeURIComponent(invasiveGuideMatch[1]!); } catch { return invasiveGuideMatch[1]!; } })(), records: invasiveRecords, lang: "ja" });
+          }
           const guideDoc = invasiveGuideMatch[1]
             ? guideItem
-              ? renderInvasiveDetailDocument({ basePath: "", lang: invasiveGuideLang, item: guideItem, currentPath: url.pathname })
+              ? renderInvasiveDetailDocument({ basePath: "", lang: invasiveGuideLang, item: guideItem, currentPath: url.pathname, distributionHtml })
               : renderInvasiveNotFoundDocument({ basePath: "", lang: invasiveGuideLang, currentPath: url.pathname })
             : renderInvasiveListDocument({ basePath: "", lang: invasiveGuideLang, currentPath: url.pathname });
           return html(request.method === "HEAD" ? "" : applyCspNonceToHtmlScripts(guideDoc, guideCspNonce), invasiveGuideMatch[1] && !guideItem ? 404 : 200, {

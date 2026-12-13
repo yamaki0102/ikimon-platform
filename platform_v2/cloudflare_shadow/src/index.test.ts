@@ -28428,7 +28428,7 @@ test("materialized original UI core entry registry is single-sourced from the Wo
   }
 });
 
-test("production invasive Learn routes require an exact current manifest entry", async () => {
+test("production invasive Learn detail routes are served natively with the distribution section", async () => {
   const { env } = createEnv();
   const manifestHash = "a".repeat(64);
   const versionPrefix = `original-ui/versions/${manifestHash}`;
@@ -28452,15 +28452,17 @@ test("production invasive Learn routes require an exact current manifest entry",
 
   const getResponse = await worker.fetch(new Request("https://ikimon.life/ja/learn/invasive-species/procyon-lotor"), productionEnv);
   assert.equal(getResponse.status, 200);
-  assert.match(await getResponse.text(), /catalogue detail from manifest/);
-  assert.equal(getResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
-  assert.equal(getResponse.headers.get("x-ikimon-cloudflare-materialized-sha256"), objectHash);
+  const getBody = await getResponse.text();
+  assert.match(getBody, /アライグマ/);
+  assert.match(getBody, /id="distribution"/);
+  assert.doesNotMatch(getBody, /catalogue detail from manifest/);
+  assert.equal(getResponse.headers.get("x-ikimon-cloudflare-native"), "invasive-guide-i18n");
+  assert.equal(getResponse.headers.get("x-ikimon-cloudflare-materialized"), null);
 
   const headResponse = await worker.fetch(new Request("https://ikimon.life/ja/learn/invasive-species/procyon-lotor", { method: "HEAD" }), productionEnv);
   assert.equal(headResponse.status, 200);
   assert.equal(await headResponse.text(), "");
-  assert.equal(headResponse.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-html");
-  assert.equal(headResponse.headers.get("x-ikimon-cloudflare-materialized-sha256"), objectHash);
+  assert.equal(headResponse.headers.get("x-ikimon-cloudflare-native"), "invasive-guide-i18n");
 
   for (const path of [
     "/ja/learn/invasive-species/not-real",

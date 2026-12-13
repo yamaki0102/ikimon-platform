@@ -9,6 +9,7 @@ import {
   buildInvasiveRecords,
   mapCellsPayload,
   recordsForRegion,
+  renderInvasiveDistributionSection,
   renderInvasiveSpeciesPage,
   renderRegionInvasivePage,
   summarizeCells,
@@ -282,4 +283,17 @@ test("found-places section lists municipalities without an abstract plot", () =>
   assert.match(html, /掛川市/);
   assert.match(html, /袋井市/);
   assert.match(html, /地図で広がりを見る/);
+});
+
+test("distribution section for the learn guide carries areas, counts and the map link", () => {
+  const records = buildInvasiveRecords(SOURCE, { areas: new Map(), photos: new Map(), nowMs: NOW });
+  const slug = records.find((r) => r.name === "ナガエツルノゲイトウ")!.slug;
+  const html = renderInvasiveDistributionSection({ slug, records, lang: "ja" });
+  assert.match(html, /id="distribution"/);
+  assert.match(html, /見つかっている場所/);
+  assert.match(html, /テスト市/);
+  assert.match(html, /地図で広がりを見る/);
+  assert.match(html, /taxon_group=invasive/);
+  const empty = renderInvasiveDistributionSection({ slug: "procyon-lotor", records, lang: "ja" });
+  assert.match(empty, /まだ確認された記録はありません/);
 });
