@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderLibraryV2Page, type LibraryV2Visit } from "./zukanLibraryV2";
-import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { backfillOwnerAreaLabels, OWNER_AREA_BACKFILL_SQL, OWNER_AREA_COARSE_SQL, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 
 function visit(extra: Partial<LibraryV2Visit> = {}): LibraryV2Visit {
   return {
@@ -172,4 +172,10 @@ test("backfill replaces bare city labels only when a finer label resolves", asyn
   const r = await backfillOwnerAreaLabels(env, nominatimMock([]));
   assert.equal(r.replaced, 1);
   assert.deepEqual(updates[0], ["c", "佐鳴台", "浜松市"]);
+});
+
+test("owner area backfill candidates skip excluded observations", () => {
+  for (const sql of [OWNER_AREA_BACKFILL_SQL, OWNER_AREA_COARSE_SQL]) {
+    assert.match(sql, /NOT EXISTS \(SELECT 1 FROM area_label_backfill_state s WHERE s\.observation_id = o\.observation_id AND s\.status = 'excluded'\)/u);
+  }
 });
