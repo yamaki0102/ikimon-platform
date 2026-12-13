@@ -109,12 +109,14 @@ test("owner area cache: lookup tolerates a missing table and sanitizes labels", 
   assert.equal((await loadOwnerAreaLabels(broken, ["cached"])).size, 0);
 });
 
-test("owner area backfill: select-only, rounded cells, idempotent sql", () => {
+test("owner area backfill: select-only, public-cell keys, idempotent sql", () => {
   assert.match(OWNER_AREA_BACKFILL_SQL, /^SELECT/);
-  assert.match(OWNER_AREA_BACKFILL_SQL, /ROUND\(o\.exact_lat, 2\)/);
-  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "34.71,137.73", lat2: null, lng2: null }), "34.71,137.73");
-  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "hidden", lat2: 34.71, lng2: 137.73 }), "34.71,137.73");
-  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "hidden", lat2: null, lng2: null }), null);
+  assert.match(OWNER_AREA_BACKFILL_SQL, /o\.visibility = 'public'/);
+  assert.doesNotMatch(OWNER_AREA_BACKFILL_SQL, /exact_lat|exact_lng|lat2|lng2/);
+  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "34.71,137.73" }), "34.71,137.73");
+  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "cell:34.7,137.7" }), "34.70,137.70");
+  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: "hidden" }), null);
+  assert.equal(ownerAreaCellKey({ observation_id: "a", public_cell: null }), null);
   const sql = buildOwnerAreaBackfillSql([{ observationId: "a'b", label: "磐田市" }]);
   assert.match(sql.updates, /INSERT OR IGNORE INTO owner_area_label_cache/);
   assert.match(sql.updates, /'a''b'/);
