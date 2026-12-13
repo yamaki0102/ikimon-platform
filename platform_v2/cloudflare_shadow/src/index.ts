@@ -20,7 +20,7 @@ import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiti
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
-import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
   isWeakTaxonLabel,
@@ -7159,7 +7159,6 @@ export const worker = {
     ctx.waitUntil(runRecordHealthCheck(env).catch(() => null));
     ctx.waitUntil(runScheduledObservationGuideBackfill(env).catch(() => null));
     ctx.waitUntil(runPlaceFactsBackfill(env).catch(() => null));
-    ctx.waitUntil(backfillOwnerAreaLabels(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
