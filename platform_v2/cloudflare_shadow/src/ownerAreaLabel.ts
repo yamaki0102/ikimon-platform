@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { parsePublicCellCenter } from "./areaLabelBackfill";
 import {
   normalizeSafePublicAreaLabelCandidate,
   publicSafetyDecisionForContext,
@@ -267,6 +268,7 @@ export async function backfillOwnerAreaLabels(
 export type OwnerAreaLabelSaveContext = boolean | string | {
   isPublic?: boolean;
   visibility?: string | null;
+  publicCell?: string | null;
 };
 
 const ownerAreaSaveIsPublic = (
@@ -298,5 +300,8 @@ export async function ownerAreaLabelForSave(
   const fromInput = ownerAreaLabelFromInput(input);
   if (fromInput) return fromInput;
   if (!ownerAreaSaveIsPublic(input, context)) return null;
-  return await resolveAreaLabelByCoordinates(input.latitude, input.longitude, fetchImpl);
+  const cellText = context && typeof context === "object" ? context.publicCell : null;
+  const cell = parsePublicCellCenter(cellText);
+  if (!cell) return null;
+  return await resolveAreaLabelByCoordinates(cell.lat, cell.lng, fetchImpl);
 }

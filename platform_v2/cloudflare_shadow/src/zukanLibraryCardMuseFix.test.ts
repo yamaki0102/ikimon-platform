@@ -126,7 +126,7 @@ const nominatimMock = (calls: string[]) => (async (url: string) => {
 
 test("save path without municipality but with lat/lng resolves and stores the label", async () => {
   const calls: string[] = [];
-  const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls), { isPublic: true });
+  const label = await ownerAreaLabelForSave({ latitude: 34.71, longitude: 137.73 }, nominatimMock(calls), { isPublic: true, publicCell: "34.71,137.73" });
   assert.equal(calls.length, 1);
   assert.ok(label && label.includes("佐鳴台"));
   const bound: unknown[][] = [];
