@@ -118,7 +118,9 @@ export function buildInvasiveRecords(
       lat: parsed.lat,
       lng: parsed.lng,
       halfStep: cellHalfStep(row.public_cell),
-      area: context.areas?.get(row.observation_id) ?? row.public_area_label ?? null,
+      area: context.areas?.has(row.observation_id)
+        ? context.areas.get(row.observation_id) ?? null
+        : row.public_area_label ?? null,
       photoUrl: context.photos?.get(row.observation_id) ?? null,
     });
   }
