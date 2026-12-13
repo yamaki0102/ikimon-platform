@@ -312,6 +312,7 @@ import { REGION_PAGE_V1_FLAG, TOWN_CODE_RE, loadCityTownShelf, loadTownPageData,
 import { ORG_PAGE_V1_FLAG, loadOrgPageV1Data, renderOrgPageV1, resolveOrgV1Config } from "./orgPageV1";
 import { REGION_SURFACE_V1_FLAG, loadPlaceRegionArea, isHigherRankName, loadRegionIndex, loadRegionSurfaceData, parseGroupFilter, regionSurfaceHasContent, renderRegionIndexPage, renderRegionSpeciesListPage, renderRegionSurfacePage } from "./regionSurfaceV1";
 import { REGION_EDITION_FLAG, composeTownEdition, loadTownEditionData, renderTownEditionPage } from "./townEdition";
+import { NO_STORE_CACHE_CONTROL, PUBLIC_PAGE_EDGE_CACHE_CONTROL, withPublicPageEdgeCache } from "./publicPageEdgeCache";
 import { INVASIVE_MAP_V1_FLAG, buildInvasiveRecords, mapCellsPayload, parseInvasiveSlug, recordsForRegion, renderInvasiveSpeciesPage, renderRegionInvasivePage, type InvasiveRecord } from "./invasiveMapV1";
 const invasiveMapV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, INVASIVE_MAP_V1_FLAG, v.principalId, v.role); };
 const regionSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, REGION_SURFACE_V1_FLAG, v.principalId, v.role); };
@@ -338,6 +339,21 @@ const eventsPortalV2On = (env: Env, session: Awaited<ReturnType<typeof readCompa
 const eventsPortalV2Response = (request: Request, url: URL, env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>, lang: "ja" | "en" | "es" | "pt-br"): Promise<Response> => handleEventsPortalV2({ method: request.method, url, lang, session, db: env.OBS_DB, deps: { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), isProtected: async (id) => (await publicSafetyGateForObservation(id, env)).blocked }, extDetail: regionSurfaceV1On(env, session) && extEventsV2On(env, session), isProduction: env.ENVIRONMENT === "production", ...(session && !session.banned && eventsSavedFiltersOn(env, session) ? { saved: { db: env.CORE_DB } } : {}) });
 const eventsSavedFiltersOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, EVENTS_SAVED_FILTERS_FLAG, v.principalId, v.role); };
 const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, SPECIES_SURFACE_V1_FLAG, v.principalId, v.role); };
+
+/**
+ * Edge-cache only anonymous public page responses. A resolved session (including a
+ * banned account) always renders directly, and a runtime without `caches.default`
+ * (Node tests, local tooling) falls through to the normal render path.
+ */
+const withAnonymousPublicPageCache = (
+  request: Request,
+  ctx: ExecutionContext,
+  session: Awaited<ReturnType<typeof readCompatibleSession>>,
+  load: () => Promise<Response>,
+): Promise<Response> => withPublicPageEdgeCache({ request, ctx, cacheable: session === null, load });
+
+const publicPageCacheControl = (session: Awaited<ReturnType<typeof readCompatibleSession>>): string =>
+  session === null ? PUBLIC_PAGE_EDGE_CACHE_CONTROL : NO_STORE_CACHE_CONTROL;
 const MAP_INVASIVE_FLAG = "MAP_INVASIVE_LAYER_ENABLED";
 const MAP_INVASIVE_TOP_CHIP_FLAG = "MAP_INVASIVE_TOP_CHIP_ENABLED";
 const mapInvasiveOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, MAP_INVASIVE_FLAG, v.principalId, v.role); };
@@ -4768,11 +4784,12 @@ export const worker = {
         const slugNative = stripPublicLangPrefix(url.pathname);
         const eventDetailMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/events\/(xe_[A-Za-z0-9_-]{1,64})$/u);
         if (eventDetailMatch?.[1] && eventDetailMatch[2]) {
+          const eventId = eventDetailMatch[2];
           const detailResolved = resolveRegionSlugPath(eventDetailMatch[1].split("/"));
           if (detailResolved?.kind === "current" && detailResolved.level === "city") {
             const detailSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, detailSession) && extEventsV2On(env, detailSession)) {
-              return handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventDetailMatch[2]);
+              return withAnonymousPublicPageCache(request, ctx, detailSession, () => handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventId));
             }
           }
           return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
@@ -4789,11 +4806,12 @@ export const worker = {
         }
         const townMatch = slugNative.match(/^\/regions\/(jp\/[^/]+\/[^/]+)\/town\/(\d{9})$/u);
         if (townMatch?.[1] && townMatch[2]) {
+          const townCode = townMatch[2];
           const townResolved = resolveRegionSlugPath(townMatch[1].split("/"));
           if (townResolved?.kind === "current" && townResolved.level === "city") {
             const townSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, townSession) && regionPageV1On(env, townSession)) {
-              return handleRegionTownRoute(request, url, env, townSession, townResolved.label, townMatch[2]);
+              return withAnonymousPublicPageCache(request, ctx, townSession, () => handleRegionTownRoute(request, url, env, townSession, townResolved.label, townCode));
             }
           }
         }
@@ -4819,11 +4837,11 @@ export const worker = {
                 }
                 if (slugCalendar) {
                   if (resolved.level === "city" && regionSeasonOn(env, slugSession)) {
-                    return handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar));
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar)));
                   }
                 } else if (slugSuffix === "/events") {
                   if (resolved.level === "city" && (externalShelvesOn(env, slugSession) || extEventsV2On(env, slugSession))) {
-                    return handleRegionEventsRoute(request, url, env, slugSession, resolved.label);
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionEventsRoute(request, url, env, slugSession, resolved.label));
                   }
                 } else if (slugSuffix === "/jobs") {
                   if (resolved.level === "city" && extJobsOn(env, slugSession)) {
@@ -4831,14 +4849,14 @@ export const worker = {
                   }
                 } else if (slugSuffix === "/places") {
                   if (resolved.level === "city" && placeCategoriesOn(env, slugSession)) {
-                    return handleRegionPlacesRoute(request, url, env, slugSession, resolved.label);
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionPlacesRoute(request, url, env, slugSession, resolved.label));
                   }
                 } else if (slugSuffix === "/invasive") {
                   if (invasiveMapV1On(env, slugSession)) {
                     return handleInvasiveMapV1Route(request, url, env, slugSession, { kind: "region", value: encodeURIComponent(resolved.label) });
                   }
                 } else {
-                  return handleRegionSurfaceRoute(request, url, env, slugSession, encodeURIComponent(resolved.label), slugSuffix === "/species");
+                  return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionSurfaceRoute(request, url, env, slugSession, encodeURIComponent(resolved.label), slugSuffix === "/species"));
                 }
               }
             }
@@ -4875,15 +4893,16 @@ export const worker = {
 
       if ((request.method === "GET" || request.method === "HEAD") && stripPublicLangPrefix(url.pathname) === "/regions") {
         const regionIndexSession = await readCompatibleSession(request, env).catch(() => null);
-        if (regionSurfaceV1On(env, regionIndexSession)) return handleRegionIndexRoute(request, url, env, regionIndexSession);
+        if (regionSurfaceV1On(env, regionIndexSession)) return withAnonymousPublicPageCache(request, ctx, regionIndexSession, () => handleRegionIndexRoute(request, url, env, regionIndexSession));
       }
 
       if (request.method === "GET" || request.method === "HEAD") {
         const regionMatch = stripPublicLangPrefix(url.pathname).match(/^\/regions\/([^/]+)(\/species)?$/u);
         if (regionMatch?.[1]) {
+          const regionAreaRaw = regionMatch[1];
           const regionSession = await readCompatibleSession(request, env).catch(() => null);
           if (regionSurfaceV1On(env, regionSession)) {
-            return handleRegionSurfaceRoute(request, url, env, regionSession, regionMatch[1], Boolean(regionMatch[2]));
+            return withAnonymousPublicPageCache(request, ctx, regionSession, () => handleRegionSurfaceRoute(request, url, env, regionSession, regionAreaRaw, Boolean(regionMatch[2])));
           }
         }
       }
@@ -27464,7 +27483,7 @@ async function handleRegionIndexRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-index-v1",
     },
@@ -27522,7 +27541,7 @@ async function handleRegionSurfaceRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": speciesList ? "region-species-v1" : useEdition ? "region-edition-v1" : "region-surface-v1",
     },
@@ -27593,7 +27612,7 @@ async function handleRegionTownRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-town-v1",
     },
@@ -27618,7 +27637,7 @@ async function handleRegionCalendarRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-calendar-v1",
     },
@@ -27691,7 +27710,7 @@ async function handleRegionPlacesRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-places-v1",
     },
@@ -27719,7 +27738,7 @@ async function handleRegionEventsRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": savedFilters ? "private, no-store" : "private, max-age=120",
+      "cache-control": savedFilters ? NO_STORE_CACHE_CONTROL : publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-events-v1",
     },
@@ -27873,7 +27892,7 @@ async function handleRegionEventDetailRoute(
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
       "content-type": "text/html; charset=utf-8",
-      "cache-control": "private, max-age=120",
+      "cache-control": publicPageCacheControl(session),
       "vary": "cookie, authorization",
       "x-ikimon-cloudflare-native": "region-event-detail-v1",
     },
