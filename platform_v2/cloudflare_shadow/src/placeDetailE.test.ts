@@ -192,7 +192,9 @@ test("NOCOSIL event link shows encoded place name only when on", () => {
   p.place.name = "連理の木&下<で>";
   const main = mainOf(render(p, { e2: true, nocosilEventLink: true } as any));
   const url = "https://nocosil.com/app/start/zukan?place=" + encodeURIComponent("連理の木&下<で>");
-  assert.ok(main.includes(`<a href="${url}" rel="noopener">ここで観察会を開く</a>`));
+  assert.ok(main.includes(`<a class="pe-host-btn" href="${url}" rel="noopener">ここで観察会を開く</a>`));
+  assert.ok(main.includes(`<h2>観察会を開く</h2>`));
+  assert.ok(main.includes(`参加する人をつのるのも、当日の連絡も、ノコシルでできます。`));
   assert.equal((main.match(/class="gpd-primary"/g) ?? []).length, 1);
   assert.doesNotMatch(main, /target="_blank"/);
 });
