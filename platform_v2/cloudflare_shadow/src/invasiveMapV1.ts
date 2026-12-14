@@ -433,7 +433,7 @@ export function renderRegionInvasivePage(options: {
       const p = options.records.filter((r) => r.slug === s.slug && r.photoUrl && !seen.has(r.photoUrl)).sort((a, b) => b.observedAt.localeCompare(a.observedAt))[0]?.photoUrl;
       if (p) { seen.add(p); thumbs.set(s.slug, p); }
     }
-    const rows = species.map((s) => `<div class="iv-sw-row" data-invasive-species-row="${esc(s.slug)}"><a class="iv-sprow" href="${esc(`${prefix}/invasive/${encodeURIComponent(s.slug)}`)}">${thumbs.has(s.slug) ? `<img class="iv-thumb" src="${esc(thumbs.get(s.slug)!)}" alt="" loading="lazy" width="56" height="56">` : `<span class="iv-thumb-ph" aria-hidden="true"></span>`}
+    const rows = species.map((s) => `<div class="iv-sw-row" data-invasive-species-row="${esc(s.slug)}"><a class="iv-sprow" href="${esc(`${prefix}/learn/invasive-species/${encodeURIComponent(s.slug)}`)}">${thumbs.has(s.slug) ? `<img class="iv-thumb" src="${esc(thumbs.get(s.slug)!)}" alt="" loading="lazy" width="56" height="56">` : `<span class="iv-thumb-ph" aria-hidden="true"></span>`}
       <span class="iv-sb"><span class="iv-sname iv-nb">${esc(s.name)}</span><span style="display:block;margin-top:4px">${badge(s.category, categoryLabelFor(s.category, s.categoryLabel, options.lang))}</span><span class="iv-sstate">${options.lang === "ja" ? `${s.cells}か所 ・ 記録 <span class="iv-nb">${s.records}件</span> ・ 最初は<span class="iv-nb">${esc(monthLabel(s.first))}</span>` : `${plural(s.cells, "place", "places")} · <span class="iv-nb">${plural(s.records, "record", "records")}</span> · first in <span class="iv-nb">${esc(monthLabel(s.first, options.lang))}</span>`}</span></span>${CHEV_ICON}</a>${speciesLinks(s.slug, options.lang)}</div>`).join("");
     const recent = recentHtml(options.records, prefix, 6, seen, options.lang);
     const L = options.lang;
@@ -447,7 +447,7 @@ export function renderRegionInvasivePage(options: {
     ${CAUTION_HTML(species.some((s) => s.category === "iaspecified") ? "iaspecified" : null, L)}`;
   } else {
     const nationwide = INVASIVE_SEED_ROWS.filter((row) => classifyInvasive(row[0])?.category === "iaspecified").slice(0, 6);
-    const rows = nationwide.map((row) => `<a class="iv-sprow" href="${esc(`${prefix}/invasive/${row[2]}`)}"><span class="iv-sb"><span class="iv-sname iv-nb">${esc(row[0])}</span><span style="display:block;margin-top:4px">${badge("iaspecified", categoryLabelFor("iaspecified", "特定外来生物", options.lang))}</span></span>${CHEV_ICON}</a>`).join("");
+    const rows = nationwide.map((row) => `<a class="iv-sprow" href="${esc(`${prefix}/learn/invasive-species/${row[2]}`)}"><span class="iv-sb"><span class="iv-sname iv-nb">${esc(row[0])}</span><span style="display:block;margin-top:4px">${badge("iaspecified", categoryLabelFor("iaspecified", "特定外来生物", options.lang))}</span></span>${CHEV_ICON}</a>`).join("");
     const L = options.lang;
     inner = `<p class="iv-desc">${tr(L, `${area}の生きものを、外来種の印で見た面です。この地域では、名前の確認が済んだ外来種の記録は、まだ集まっていません。`, `Wildlife in ${area} seen through the invasive-species lens. No invasive-species records with confirmed names have been gathered in this area yet.`)}</p>
     <div class="iv-h"><span>${tr(L, "全国で指定されている種", "Species designated nationwide")}</span></div>

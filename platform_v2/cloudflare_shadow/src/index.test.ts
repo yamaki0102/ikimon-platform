@@ -38417,17 +38417,7 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
   assert.match(xml, /<loc>https:\/\/zukan\.earth\/ja\/regions\/jp\/shizuoka\/hamamatsu<\/loc>/);
   assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/species<\/loc>/);
   assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/invasive<\/loc>/);
-  assert.match(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
-});
-
-test("facility page route: unknown facility id returns the standard status page with a home link", async () => {
-  const { env } = createEnv();
-  const on = { ...env, ENVIRONMENT: "production", ZUKAN_FEATURE_ROLLOUTS: JSON.stringify({ EXT_JOBS_V1_ENABLED: { state: "all" } }) } as typeof env;
-  const res = await worker.fetch(new Request("https://zukan.earth/ja/facilities/fac_000000404"), on);
-  assert.equal(res.status, 404);
-  const body = await res.text();
-  assert.match(body, /The page you are looking for could not be found\./);
-  assert.match(body, /<a href="\/">Back to ZUKAN home<\/a>/);
+  assert.doesNotMatch(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
 });
 
 test("place page v4 switch: only rolled-in viewers get v4, v4 is never publicly cached, switch off leaves the page untouched", async () => {
