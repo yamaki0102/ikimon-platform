@@ -25680,6 +25680,21 @@ async function listFeaturedPublicPlaces(env: Env, limit = 8): Promise<Array<{ pl
              AND pp.place_visibility = 'public'
              AND pp.valid_to IS NULL
          )
+         AND EXISTS (
+           SELECT 1
+           FROM place_boundaries b
+           JOIN place_source_references bs
+             ON bs.source_reference_id = b.source_reference_id
+            AND bs.place_id = b.place_id
+           WHERE b.place_id = p.place_id
+             AND b.is_primary = 1
+             AND b.valid_to IS NULL
+             AND b.superseded_by_boundary_id IS NULL
+             AND b.validation_state IN ('valid', 'verified')
+             AND bs.verification_status IN ('verified', 'source_verified')
+             AND bs.valid_to IS NULL
+             AND bs.superseded_by_source_reference_id IS NULL
+         )
        ORDER BY p.updated_at DESC
        LIMIT ?`
     ).bind(limit).all<{ place_id?: unknown; canonical_name?: unknown }>();
@@ -25795,7 +25810,7 @@ export async function withPublicPlacesInSitemap(xml: string, env: Env): Promise<
   if (regionSurfaceV1On(env, null)) {
     locs.push(`${origin}/ja/regions`);
     for (const area of await listSitemapRegions(env)) {
-      locs.push(`${origin}${regionPath("ja", area)}`, `${origin}${regionPath("ja", area, "/species")}`);
+      if (labelToSlugPath(area)) locs.push(`${origin}${regionPath("ja", area)}`, `${origin}${regionPath("ja", area, "/species")}`);
     }
   }
   if (speciesSurfaceV1On(env, null)) {

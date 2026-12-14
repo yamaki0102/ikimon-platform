@@ -38464,7 +38464,7 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
   const on = { ...env, ENVIRONMENT: "production", ZUKAN_FEATURE_ROLLOUTS: JSON.stringify({ REGION_SURFACE_V1_ENABLED: { state: "all" }, INVASIVE_MAP_V1_ENABLED: { state: "all" } }) } as typeof env;
   on.OBS_DB.prepare = ((query: string) => {
     if (query.includes("GROUP BY r.public_area_label")) {
-      return { bind: () => ({ all: async () => ({ results: [{ area: "浜松市", n: 9 }, { area: "", n: 3 }] }) }) } as unknown as ReturnType<typeof originalPrepare>;
+      return { bind: () => ({ all: async () => ({ results: [{ area: "浜松市", n: 9 }, { area: "都田町", n: 2 }, { area: "", n: 3 }] }) }) } as unknown as ReturnType<typeof originalPrepare>;
     }
     return originalPrepare(query);
   }) as typeof env.OBS_DB.prepare;
@@ -38473,6 +38473,9 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
   assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/species<\/loc>/);
   assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/invasive<\/loc>/);
   assert.doesNotMatch(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
+  assert.doesNotMatch(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA<\/loc>/);
+  assert.doesNotMatch(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA\/species<\/loc>/);
+  assert.match(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA\/invasive<\/loc>/);
 });
 
 test("facility page route: unknown facility id returns the standard status page with a home link", async () => {
