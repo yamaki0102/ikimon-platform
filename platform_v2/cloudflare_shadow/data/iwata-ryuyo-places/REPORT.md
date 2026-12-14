@@ -15,3 +15,10 @@
 
 - 受付・集合地点の正確な位置（観察会の public_page.meeting_point に入る情報で、場所そのものの登録とは別）
 - 園内の細部の案内は、2027年1月の訪問・下見で確認する
+
+## 適用時の訂正（2026-12-14）
+
+- place_policies の行（place_visibility='public'）が初版 import.sql から漏れており、適用後に追加した（場所ページの公開判定に必須）。
+- place_source_references.source_id は読み取り側の形式に合わせ 'way:530835577' が正（'osm:way:...' では場所ページが 503 になる）。
+- validation_details_json は NOT NULL のため '{}' を明示する。
+- 本番適用済み：places／place_source_references／place_boundaries／place_policies 各1件。場所ページ https://zukan.earth/ja/places/plc_1a1d78bab204759b が 200 で表示され、観察会の入口リンクも出ている。
