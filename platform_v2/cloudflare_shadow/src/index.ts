@@ -24706,6 +24706,9 @@ function contentTypeForOriginalUiStaticAsset(pathname: string): string {
 function cacheControlForOriginalUiStaticAsset(pathname: string): string {
   if (pathname === "/app-sw.js" || pathname === "/offline.html") return "no-cache, no-store, must-revalidate";
   if (pathname === "/manifest.webmanifest") return "public, max-age=300";
+  // Rewritten at serve time from current data (sitemap) or environment signals (robots):
+  // these are dynamic listings, never immutable.
+  if (pathname === "/sitemap.xml" || pathname === "/robots.txt") return "public, max-age=300";
   // Not content-hashed: a later MediaPipe/model update must reach browsers within a day.
   if (isFacePrivacyStaticAssetPath(pathname)) return "public, max-age=86400";
   return "public, max-age=31536000, immutable";
