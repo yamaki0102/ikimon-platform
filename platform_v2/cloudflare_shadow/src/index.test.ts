@@ -22512,6 +22512,60 @@ test("observation event public flow reuses the QR for participant-only recap, br
   assert.equal(JSON.stringify(recapPayload).includes("event-public-contract-organizer"), false);
   assert.equal(JSON.stringify(recapPayload).includes("public_lat"), false);
 
+  for (const [status, userId] of [
+    ["invited", "event-public-contract-invited"],
+    ["pending", "event-public-contract-pending"]
+  ] as const) {
+    obs.observationEventParticipants.set(`${userId}-participant`, participant({
+      display_name: `${status} viewer`,
+      user_id: userId,
+      guest_token: null,
+      status,
+      checked_in_at: null
+    }));
+    const issueResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId, displayName: `${status} viewer`, ttlHours: 1 })
+    }), env);
+    const cookie = issueResponse.headers.get("set-cookie") ?? "";
+    const viewerRecap = await worker.fetch(new Request(`https://ikimon.life/api/v1/observation-events/${activeEvent.sessionId}/recap`, {
+      headers: { cookie }
+    }), env);
+    const viewerRecapPayload = await viewerRecap.json() as any;
+    assert.equal(viewerRecap.status, 200, JSON.stringify(viewerRecapPayload));
+    assert.equal(viewerRecapPayload.highlights.observationCount, 0, `${status} viewer must not receive event-visibility records`);
+    assert.equal(viewerRecapPayload.photos.length, 0, `${status} viewer must not receive event-visibility photos`);
+    assert.equal(
+      viewerRecapPayload.timeline.some((event: any) => event.type === "observation_added"),
+      false,
+      `${status} viewer must not receive event-visibility timeline entries`
+    );
+  }
+
+  const registeredUserId = "event-public-contract-registered";
+  obs.observationEventParticipants.set("event-public-contract-registered-participant", participant({
+    display_name: "登録済み参加者",
+    user_id: registeredUserId,
+    guest_token: null,
+    status: "registered",
+    checked_in_at: null
+  }));
+  const registeredIssueResponse = await worker.fetch(new Request("https://shadow.test/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ userId: registeredUserId, displayName: "登録済み参加者", ttlHours: 1 })
+  }), env);
+  const registeredCookie = registeredIssueResponse.headers.get("set-cookie") ?? "";
+  const registeredRecap = await worker.fetch(new Request(`https://ikimon.life/api/v1/observation-events/${activeEvent.sessionId}/recap`, {
+    headers: { cookie: registeredCookie }
+  }), env);
+  const registeredRecapPayload = await registeredRecap.json() as any;
+  assert.equal(registeredRecap.status, 200, JSON.stringify(registeredRecapPayload));
+  assert.equal(registeredRecapPayload.highlights.observationCount, 1);
+  assert.equal(registeredRecapPayload.photos.length, 1);
+  assert.equal(registeredRecapPayload.timeline.some((event: any) => event.type === "observation_added"), true);
+
   const eventPhoto = await worker.fetch(new Request(`https://ikimon.life${recapPayload.photos[0].photoUrl}`, {
     headers: { cookie: organizerCookie }
   }), env);
