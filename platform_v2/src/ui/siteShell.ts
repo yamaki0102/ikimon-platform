@@ -6923,8 +6923,8 @@ ${alternateLinks}
     }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 850; border: 1px solid transparent; text-align: center; line-height: 1.25; }
     .btn-solid { background: #143F2E; color: white; box-shadow: 0 9px 20px rgba(20,63,46,.18); }
-    .btn-solid:hover { background: #065f46; }
-    .btn-solid-on-light { background: #059669; color: white; box-shadow: 0 10px 22px rgba(5,150,105,.18); }
+    .btn-solid:hover { background: #0F3023; }
+    .btn-solid-on-light { background: #143F2E; color: white; box-shadow: 0 10px 22px rgba(20,63,46,.18); }
     .btn-ghost { background: rgba(255,255,255,.86); border-color: var(--border); color: var(--ink); }
     .btn-ghost-on-dark { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.32); color: white; backdrop-filter: blur(4px); }
     .btn.secondary { background: rgba(255,255,255,.88); border-color: var(--border); color: var(--ink); }
@@ -7089,7 +7089,7 @@ ${alternateLinks}
       border-color: rgba(15,23,42,.08);
       color: #475569;
     }
-    .hero-panel.is-light .btn-solid-on-light { background: linear-gradient(135deg, #10b981, #0ea5e9); color: white; box-shadow: 0 12px 24px rgba(14,165,233,.16); }
+    .hero-panel.is-light .btn-solid-on-light { background: #143F2E; color: white; box-shadow: 0 12px 24px rgba(20,63,46,.18); }
     .hero-panel.is-light .btn-ghost-on-dark { background: rgba(255,255,255,.92); border-color: rgba(148,163,184,.45); color: #334155; }
     .hero-panel.is-light.has-media { display: block; }
     .hero-panel.is-light .hero-media {
