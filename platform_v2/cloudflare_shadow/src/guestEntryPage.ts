@@ -6,9 +6,11 @@ import {
   GUEST_PHOTO_MAX_BYTES,
   destinationKey,
   findActiveGuestPass,
+  isGuestPassBoundToDestination,
   isGuestPostingEnabled,
   normalizeGuestDestination,
 } from "./guestPosting";
+import { isObservationEventUnlisted } from "./programs/rally";
 
 const IN_APP_BROWSER_RE = /(Line\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger|YJApp|TikTok)/i;
 
@@ -16,26 +18,46 @@ export function isInAppBrowserUserAgent(userAgent: string): boolean {
   return IN_APP_BROWSER_RE.test(userAgent);
 }
 
+type GuestDestinationTarget = {
+  title: string;
+  unlistedEvent: boolean;
+};
+
 async function loadGuestDestinationTitle(
   db: Env["OBS_DB"],
   kind: "place" | "event",
   id: string
-): Promise<string | null> {
+): Promise<GuestDestinationTarget | null> {
   if (kind === "place") {
     try {
       const row = await db.prepare(
         "SELECT canonical_name FROM places WHERE place_id = ? AND public_profile_status = 'published' AND superseded_by_place_id IS NULL LIMIT 1"
       ).bind(id).first<{ canonical_name: string }>();
-      return row?.canonical_name ?? null;
+      return row?.canonical_name ? { title: row.canonical_name, unlistedEvent: false } : null;
     } catch (error) {
       console.error("guest entry place lookup failed", error);
       return null;
     }
   }
-  const row = await db.prepare(
-    "SELECT title FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
-  ).bind(id).first<{ title: string }>();
-  return row?.title ?? null;
+  let row: { title: string; config_json?: unknown } | null = null;
+  try {
+    row = await db.prepare(
+      "SELECT title, config_json FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
+    ).bind(id).first<{ title: string; config_json?: unknown }>();
+  } catch {
+    row = await db.prepare(
+      "SELECT title FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
+    ).bind(id).first<{ title: string }>();
+  }
+  if (!row?.title) return null;
+  let config: Record<string, unknown> = {};
+  try {
+    const parsed = typeof row.config_json === "string" ? JSON.parse(row.config_json) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) config = parsed as Record<string, unknown>;
+  } catch {
+    config = {};
+  }
+  return { title: row.title, unlistedEvent: isObservationEventUnlisted({ config }) };
 }
 
 /**
@@ -57,18 +79,26 @@ export async function handleGuestEntryPageRoute(
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
 
-  const destTitle = await loadGuestDestinationTitle(env.OBS_DB, dest.kind, dest.id);
-  if (!destTitle) {
+  const target = await loadGuestDestinationTitle(env.OBS_DB, dest.kind, dest.id);
+  if (!target) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
 
   const key = destinationKey(dest);
+  const activePass = await findActiveGuestPass(env.OBS_DB, request);
+  if (
+    dest.kind === "event"
+    && target.unlistedEvent
+    && (!activePass || !(await isGuestPassBoundToDestination(env.OBS_DB, activePass.pass_id, dest)))
+  ) {
+    return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  const destTitle = target.title;
   const quota = await env.OBS_DB.prepare(
     "SELECT qr_stopped FROM guest_destination_quotas WHERE destination_key = ? LIMIT 1"
   ).bind(key).first<{ qr_stopped: number }>();
   const qrStopped = quota?.qr_stopped === 1;
 
-  const activePass = await findActiveGuestPass(env.OBS_DB, request);
   const isEn = lang === "en";
   const isInAppBrowser = isInAppBrowserUserAgent(request.headers.get("user-agent") ?? "");
   const maxPhotoMb = Math.round(GUEST_PHOTO_MAX_BYTES / (1024 * 1024));

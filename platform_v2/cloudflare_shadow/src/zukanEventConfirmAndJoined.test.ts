@@ -38,7 +38,8 @@ function setupDb(t: test.TestContext) {
       session_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       organizer_user_id TEXT NOT NULL,
-      started_at TEXT NOT NULL
+      started_at TEXT NOT NULL,
+      config_json TEXT
     );
     CREATE TABLE observation_event_participants (
       participant_id TEXT PRIMARY KEY,
@@ -51,6 +52,11 @@ function setupDb(t: test.TestContext) {
       party_size INTEGER NOT NULL DEFAULT 1,
       UNIQUE(session_id, user_id)
     );
+    CREATE TABLE observation_event_hosts (
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      consent_status TEXT NOT NULL DEFAULT 'pending'
+    );
   `);
   sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at) VALUES (?, ?, ?, ?)").run(
     "evt-1",
@@ -60,6 +66,61 @@ function setupDb(t: test.TestContext) {
   );
   return { sqlite, db: sqliteObsDb(sqlite) };
 }
+
+test("confirm and joined routes gate unlisted events to organizer, hosts, and non-cancelled participants", async (t) => {
+  const { sqlite, db } = setupDb(t);
+
+  // Public event: anonymous visitor still reaches the confirm page.
+  const publicAnon = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", null, db);
+  assert.equal(publicAnon.status, 200);
+
+  sqlite.prepare("UPDATE observation_event_sessions SET config_json = ? WHERE session_id = 'evt-1'").run(
+    JSON.stringify({ public_listed: false })
+  );
+
+  // Anonymous and banned visitors always get 404 for an unlisted event, including joined.
+  for (const view of ["confirm", "joined"] as const) {
+    const anon = await handleEventConfirmOrJoinedRoute("evt-1", view, "ja", null, db);
+    assert.equal(anon.status, 404);
+    assert.equal(anon.headers.get("cache-control"), "no-store");
+    assert.doesNotMatch(await anon.text(), /里山の昆虫観察会/);
+  }
+  const banned = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "org-1", displayName: "主催者", banned: true }, db);
+  assert.equal(banned.status, 404);
+
+  // Logged-in non-participant gets 404.
+  const stranger = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-9", displayName: "未参加", banned: false }, db);
+  assert.equal(stranger.status, 404);
+  assert.doesNotMatch(await stranger.text(), /里山の昆虫観察会/);
+
+  // Cancelled participant does not count.
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-cancel', 'evt-1', 'u-cancel', 'キャンセル済み', 'cancelled')").run();
+  const cancelled = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-cancel", displayName: "キャンセル済み", banned: false }, db);
+  assert.equal(cancelled.status, 404);
+
+  // Invited or registered participant gets 200.
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-invited', 'evt-1', 'u-invited', '招待された人', 'invited')").run();
+  const invited = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-invited", displayName: "招待された人", banned: false }, db);
+  assert.equal(invited.status, 200);
+  assert.match(await invited.text(), /里山の昆虫観察会/);
+
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, display_name, status) VALUES ('p-reg', 'evt-1', 'u-reg', '参加者', 'registered')").run();
+  const registered = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-reg", displayName: "参加者", banned: false }, db);
+  assert.equal(registered.status, 200);
+
+  // Accepted co-host counts, pending consent does not.
+  sqlite.prepare("INSERT INTO observation_event_hosts (session_id, user_id, consent_status) VALUES ('evt-1', 'u-host-ok', 'accepted')").run();
+  sqlite.prepare("INSERT INTO observation_event_hosts (session_id, user_id, consent_status) VALUES ('evt-1', 'u-host-pending', 'pending')").run();
+  const hostOk = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-host-ok", displayName: "共同主催", banned: false }, db);
+  assert.equal(hostOk.status, 200);
+  const hostPending = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "u-host-pending", displayName: "承認待ち", banned: false }, db);
+  assert.equal(hostPending.status, 404);
+
+  // Organizer gets 200 (even without a participant row).
+  const organizer = await handleEventConfirmOrJoinedRoute("evt-1", "confirm", "ja", { userId: "org-1", displayName: "主催者", banned: false }, db);
+  assert.equal(organizer.status, 200);
+  assert.match(await organizer.text(), /里山の昆虫観察会/);
+});
 
 test("F7 confirm and F8 joined render in zukanShell with field-name privacy notice", async (t) => {
   const { sqlite, db } = setupDb(t);

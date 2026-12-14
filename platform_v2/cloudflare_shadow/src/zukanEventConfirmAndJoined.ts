@@ -1,5 +1,6 @@
 import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
+import { isObservationEventUnlisted } from "./programs/rally";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_EVENT_CSS, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead } from "./zukanEventUi";
 
@@ -44,6 +45,31 @@ function resolveServerFieldName(session: SessionLike, lang: "ja" | "en" | "es" |
   return lang !== "ja" ? "Participant" : "参加者";
 }
 
+async function canAccessUnlistedConfirmSurface(
+  db: Env["OBS_DB"],
+  eventId: string,
+  event: { organizerUserId: string; config: Record<string, unknown> },
+  session: SessionLike
+): Promise<boolean> {
+  if (!isObservationEventUnlisted({ config: event.config })) return true;
+  if (!session || session.banned || !session.userId) return false;
+  const userId = session.userId;
+  if (userId === event.organizerUserId) return true;
+  try {
+    const host = await db.prepare(
+      "SELECT 1 AS ok FROM observation_event_hosts WHERE session_id = ? AND user_id = ? AND consent_status = 'accepted' LIMIT 1"
+    ).bind(eventId, userId).first<{ ok: number }>();
+    if (host) return true;
+  } catch {}
+  try {
+    const participant = await db.prepare(
+      "SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? AND status <> 'cancelled' LIMIT 1"
+    ).bind(eventId, userId).first<{ ok: number }>();
+    if (participant) return true;
+  } catch {}
+  return false;
+}
+
 export async function handleEventConfirmOrJoinedRoute(
   eventId: string,
   view: "confirm" | "joined",
@@ -53,6 +79,9 @@ export async function handleEventConfirmOrJoinedRoute(
 ): Promise<Response> {
   const event = await loadEventCore(db, eventId);
   if (!event) {
+    return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  if (!(await canAccessUnlistedConfirmSurface(db, eventId, event, session))) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
 
