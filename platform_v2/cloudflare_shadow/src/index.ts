@@ -25737,11 +25737,58 @@ async function listSitemapSpecies(env: Env, limit = 500): Promise<string[]> {
   }
 }
 
+let sitemapRecordCache: { at: number; ids: string[] } | null = null;
+
+async function listSitemapRecords(env: Env, limit = 1000): Promise<string[]> {
+  if (sitemapRecordCache && Date.now() - sitemapRecordCache.at < 3_600_000) return sitemapRecordCache.ids;
+  try {
+    const result = await env.OBS_DB.prepare(
+      `SELECT r.observation_id AS id
+         FROM readmodel_public_observations r
+         JOIN observations o ON o.observation_id = r.observation_id
+        WHERE o.visibility = 'public' AND o.emergency_hidden = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM observation_data_rights rights
+             WHERE rights.visit_id = o.observation_id
+               AND rights.withdrawal_status IS NOT NULL
+               AND rights.withdrawal_status <> 'active')
+        ORDER BY o.observed_at DESC LIMIT ?1`
+    ).bind(limit).all<{ id?: unknown }>();
+    const ids: string[] = [];
+    for (const row of result.results ?? []) {
+      const id = typeof row.id === "string" ? row.id : "";
+      if (id) ids.push(id);
+    }
+    sitemapRecordCache = { at: Date.now(), ids };
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+async function listSitemapPeople(env: Env): Promise<string[]> {
+  try {
+    const result = await env.CORE_DB.prepare(
+      `SELECT slug FROM personal_pages WHERE published = 1 AND slug NOT LIKE 'verify-%' ORDER BY slug LIMIT 200`
+    ).all<{ slug?: unknown }>();
+    const slugs: string[] = [];
+    for (const row of result.results ?? []) {
+      const slug = typeof row.slug === "string" ? row.slug : "";
+      if (slug) slugs.push(slug);
+    }
+    return slugs;
+  } catch {
+    return [];
+  }
+}
+
 export async function withPublicPlacesInSitemap(xml: string, env: Env): Promise<string> {
   if (!xml.includes("</urlset>")) return xml;
   const places = await listFeaturedPublicPlaces(env, 50);
   const origin = seoOrigin(env);
   const locs: string[] = places.map((p) => `${origin}/ja/places/${encodeURIComponent(p.placeId)}`);
+  for (const id of await listSitemapRecords(env)) locs.push(`${origin}/ja/observations/${encodeURIComponent(id)}`);
+  for (const slug of await listSitemapPeople(env)) locs.push(`${origin}/people/${encodeURIComponent(slug)}`);
   if (regionSurfaceV1On(env, null)) {
     locs.push(`${origin}/ja/regions`);
     for (const area of await listSitemapRegions(env)) {
