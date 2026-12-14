@@ -71,7 +71,7 @@ function fixture(t: test.TestContext, empty = false) {
   const env = { OBS_DB: stores.db, CORE_DB: stores.coreDb, EVENTS_V2_WALKIN_CHECKIN_ENABLED: "false" } as Env;
   if (empty) return { ...stores, env };
   const ev = sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, location_lat, location_lng, started_at, ended_at, config_json, field_id) VALUES (?,?,?,?,?,?,?,?,?,?)");
-  const cfg = JSON.stringify({ meetingPoint: "北口 7:50", bring: "買い物袋・飲み物", nearestStation: "浜松駅", parking: "公園の駐車場（無料）", cautions: "足元に注意", capacity: 15, eventKind: "観察会", schedule: ["8:00 集合", { time: "8:30", title: "朝市を歩く" }] });
+  const cfg = JSON.stringify({ meetingPoint: "北口 7:50", reception: "公園入口の受付テント", bring: "買い物袋・飲み物", nearestStation: "浜松駅", parking: "公園の駐車場（無料）", cautions: "足元に注意", capacity: 15, eventKind: "観察会", schedule: ["8:00 集合", { time: "8:30", title: "朝市を歩く" }] });
   ev.run("up2", "c-up2", "二つ目の朝市", "org", 35.0, 139.0, day(10), day(10, 11), cfg, "pl1");
   ev.run("up1", "c-up1", "一つ目のクリーン作戦", "org", 35.1, 139.1, day(3), day(3, 11), "{}", null);
   ev.run("td", "c-td", "本日の観察会", "org", 35.0, 139.0, day(0, 0), day(0, 23), cfg, "pl1");
@@ -214,6 +214,8 @@ test("detail upcoming: meeting point, bring, flow, join button", async (t) => {
   const html = await (await handleEventsV2Detail("up2", "ja", memberSession("u9"), db, coreDb, env)).text();
   assert.match(html, /集合場所/);
   assert.match(html, /北口 7:50/);
+  assert.match(html, /受付場所/);
+  assert.match(html, /公園入口の受付テント/);
   assert.match(html, /買い物袋・飲み物/);
   assert.match(html, /最寄り駅/);
   assert.match(html, /浜松駅/);
@@ -224,7 +226,7 @@ test("detail upcoming: meeting point, bring, flow, join button", async (t) => {
   assert.match(html, /data-event-cta="join"[^>]*>参加する/);
   assert.match(html, /\/ja\/events\/up2\/confirm/);
   const bare = await (await handleEventsV2Detail("up1", "ja", memberSession("u9"), db, coreDb, env)).text();
-  assert.equal((bare.match(/まだ決まっていません。決まりしだい、このページで知らせます/g) ?? []).length, 5);
+  assert.equal((bare.match(/まだ決まっていません。決まりしだい、このページで知らせます/g) ?? []).length, 6);
   const joined = await (await handleEventsV2Detail("up2", "ja", memberSession("u1"), db, coreDb, env)).text();
   assert.match(joined, /参加予定です/);
   assert.ok(!joined.includes('data-event-cta="join"'));

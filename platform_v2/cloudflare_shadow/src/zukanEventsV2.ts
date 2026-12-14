@@ -29,6 +29,7 @@ export type EventsV2Event = {
   participants: number;
   placeName: string | null;
   meetingPoint: string | null;
+  reception: string | null;
   organizerLabel: string | null;
   summary: string | null;
   bring: string | null;
@@ -57,6 +58,7 @@ export type EventsV2Records = { records: EventsV2Record[]; recordCount: number; 
 
 const PLACE_KEYS = ["placeName", "locationName", "venueName", "venue", "siteName"];
 const MEETING_KEYS = ["meetingPoint", "meetingPlace", "assemblyPoint", "gatherPlace"];
+const RECEPTION_KEYS = ["reception", "receptionPlace", "receptionPoint", "receptionDesk", "checkinPlace"];
 const ORGANIZER_KEYS = ["organizerName", "hostName", "host", "issuerName", "issuer"];
 const SUMMARY_KEYS = ["summary", "description", "overview", "lead"];
 const BRING_KEYS = ["bring", "whatToBring", "belongings"];
@@ -191,6 +193,7 @@ function mapRow(row: Record<string, unknown>, participants: number, placeNames: 
     participants,
     placeName: configText(config, PLACE_KEYS) ?? (fieldId ? placeNames.get(fieldId) ?? null : null),
     meetingPoint: configText(config, MEETING_KEYS),
+    reception: configText(config, RECEPTION_KEYS),
     organizerLabel: configText(config, ORGANIZER_KEYS),
     summary: configText(config, SUMMARY_KEYS, 600),
     bring: configText(config, BRING_KEYS),
@@ -529,6 +532,7 @@ function guideHtml(ev: EventsV2Event, en = false): string {
   const t = (ja: string, e: string): string => (en ? e : ja);
   const rows: Array<[string, string | null]> = [
     [t("集合場所", "Meeting point"), ev.meetingPoint],
+    [t("受付場所", "Reception"), ev.reception],
     [t("最寄り駅", "Nearest station"), ev.station],
     [t("駐車場", "Parking"), ev.parking],
     [t("持ち物", "What to bring"), ev.bring],
