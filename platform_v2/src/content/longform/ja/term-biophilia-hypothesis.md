@@ -15,3 +15,8 @@ ZUKAN では、バイオフィリア仮説を「人は必ず自然が好き」�
 - [自然とのつながり](/learn/terms/nature-connectedness)
 - [注意回復理論](/learn/terms/attention-restoration-theory)
 - [自然とウェルビーイング](/learn/wellbeing)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

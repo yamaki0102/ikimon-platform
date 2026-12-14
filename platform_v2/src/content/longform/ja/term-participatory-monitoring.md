@@ -17,3 +17,8 @@
 市民参加型モニタリングは、投稿数が多ければよいという話ではありません。誤同定、位置情報の扱い、参加者の偏り、観察努力量の違いを分けて見る必要があります。
 
 関連: [市民科学](/learn/terms/citizen-science), [生物多様性モニタリング](/learn/terms/biodiversity-monitoring), [open dispute](/learn/terms/open-dispute)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): みんなの記録が集まっている場所の例です
+- [記録する](/record): 写真や音、場所のメモから記録を残せます

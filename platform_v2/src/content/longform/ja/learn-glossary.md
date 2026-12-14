@@ -116,3 +116,7 @@ Darwin Core形式のデータをまとめて配布するためのアーカイブ
 
 [One Health](/learn/terms/one-health)
 人、動物、環境の健康がつながっているという考え方。
+
+## ZUKANで見る
+
+- [探す](/search/explore): 種の名前や言葉から、記録や場所を探せます
