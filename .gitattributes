@@ -24,3 +24,4 @@
 .gitignore text eol=lf
 *.sh text eol=lf
 platform_v2/src/productRegistry*.ts text eol=lf
+*.sql text eol=lf
