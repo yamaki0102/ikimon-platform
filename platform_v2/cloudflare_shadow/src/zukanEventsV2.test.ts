@@ -222,6 +222,40 @@ test("detail: program_receiver_private rows are hidden from anonymous viewers", 
   assert.match(await owner.text(), /受け口の非公開行/);
 });
 
+test("detail: cancelled participant cannot read a program_receiver_private event", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("recv-cancel", "c-recv-cancel", "受け口の非公開行（取消）", "org", day(5), JSON.stringify({ program_receiver_private: 1 }));
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?,?,?,?)")
+    .run("p-recv-cancel", "recv-cancel", "u1", "cancelled");
+  const cancelled = await handleEventsV2Detail("recv-cancel", "ja", memberSession("u1"), db, coreDb, env);
+  assert.equal(cancelled.status, 404);
+  assert.equal(await cancelled.text(), "Not found");
+  assert.equal(cancelled.headers.get("cache-control"), "no-store");
+});
+
+test("detail: registered participant can read a program_receiver_private event", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("recv-reg", "c-recv-reg", "受け口の非公開行（登録）", "org", day(5), JSON.stringify({ program_receiver_private: 1 }));
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?,?,?,?)")
+    .run("p-recv-reg", "recv-reg", "u1", "registered");
+  const registered = await handleEventsV2Detail("recv-reg", "ja", memberSession("u1"), db, coreDb, env);
+  assert.equal(registered.status, 200);
+  assert.match(await registered.text(), /受け口の非公開行（登録）/);
+});
+
+test("detail: checked-in participant can read a program_receiver_private event", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("recv-checkin", "c-recv-checkin", "受け口の非公開行（チェックイン）", "org", day(5), JSON.stringify({ program_receiver_private: 1 }));
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?,?,?,?)")
+    .run("p-recv-checkin", "recv-checkin", "u1", "checked_in");
+  const checkedIn = await handleEventsV2Detail("recv-checkin", "ja", memberSession("u1"), db, coreDb, env);
+  assert.equal(checkedIn.status, 200);
+  assert.match(await checkedIn.text(), /受け口の非公開行（チェックイン）/);
+});
+
 test("detail: hidden public_list rows are hidden from anonymous viewers", async (t) => {
   const { db, coreDb, env, sqlite } = fixture(t);
   sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
