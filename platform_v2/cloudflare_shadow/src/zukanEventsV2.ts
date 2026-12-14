@@ -644,6 +644,35 @@ async function loadEventsV2Notebooks(
   }
 }
 
+export async function canViewUnlistedEvent(
+  db: Env["OBS_DB"],
+  eventId: string,
+  organizerUserId: string,
+  config: Record<string, unknown>,
+  session: SessionLike
+): Promise<boolean> {
+  if (!isObservationEventUnlisted({ config })) return true;
+  const authed = Boolean(session && !session.banned);
+  const userId = authed ? session!.userId : null;
+  if (!userId) return false;
+  if (userId === organizerUserId) return true;
+  try {
+    const host = await db
+      .prepare("SELECT 1 AS ok FROM observation_event_hosts WHERE session_id = ? AND user_id = ? AND consent_status = 'accepted' LIMIT 1")
+      .bind(eventId, userId)
+      .first<{ ok: number }>();
+    if (host) return true;
+  } catch {}
+  try {
+    const participant = await db
+      .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? AND status IN ('registered', 'checked_in') LIMIT 1")
+      .bind(eventId, userId)
+      .first<{ ok: number }>();
+    if (participant) return true;
+  } catch {}
+  return false;
+}
+
 export async function handleEventsV2Detail(
   eventId: string,
   lang: Lang,
