@@ -442,6 +442,14 @@ export async function refreshPlaceEstimateGround(
       )
       .run();
   }
+  await db
+    .prepare(
+      `INSERT INTO place_estimate_ground_state (place_id, ground_updated_at)
+       VALUES (?, ?)
+       ON CONFLICT(place_id) DO UPDATE SET ground_updated_at = excluded.ground_updated_at`,
+    )
+    .bind(placeId, nowIso)
+    .run();
   return { cells: grid.cells.length, records: assignments.length };
 }
 
@@ -604,27 +612,94 @@ const MISSING_CELL_PLACE_SQL = `SELECT DISTINCT b.place_id AS place_id
     )`;
 
 // Priority 1: places with a readmodel observation inside their primary boundary
-// that updated after the place's last ground refresh. Driven from the change side
-// and joined to place_boundaries through idx_place_boundaries_bbox. The unary
-// plus on is_primary keeps SQLite from preferring an automatic partial index on
-// is_primary over the bbox index.
-const CHANGED_PLACE_SQL = `SELECT DISTINCT b.place_id AS place_id
+// that updated after the place's last ground refresh. The state table is read in
+// full, changed readmodel rows after its minimum timestamp are read once, and the
+// published primary bbox set is matched in code so the bbox index is never driven
+// from the change side.
+const GROUND_STATE_SQL = `SELECT place_id, ground_updated_at
+   FROM place_estimate_ground_state`;
+
+const CHANGED_READMODEL_RECORD_SQL = `SELECT rm.observation_id AS observation_id,
+        rm.updated_at AS updated_at,
+        o.exact_lat AS exact_lat,
+        o.exact_lng AS exact_lng
    FROM readmodel_public_observations rm
    JOIN observations o
      ON o.observation_id = rm.observation_id
-   CROSS JOIN place_boundaries b
-   CROSS JOIN places p
-  WHERE p.place_id = b.place_id
+  WHERE rm.updated_at > ?`;
+
+const PUBLISHED_PRIMARY_BBOX_SQL = `SELECT b.place_id AS place_id,
+        b.bbox_west AS bbox_west,
+        b.bbox_south AS bbox_south,
+        b.bbox_east AS bbox_east,
+        b.bbox_north AS bbox_north
+   FROM place_boundaries b
+   JOIN places p
+     ON p.place_id = b.place_id
     AND p.public_profile_status = 'published'
-    AND +b.is_primary = 1
+  WHERE b.is_primary = 1
     AND b.valid_to IS NULL
-    AND b.superseded_by_boundary_id IS NULL
-    AND o.exact_lat BETWEEN b.bbox_south AND b.bbox_north
-    AND o.exact_lng BETWEEN b.bbox_west AND b.bbox_east
-    AND rm.updated_at > COALESCE(
-      (SELECT MAX(c2.ground_updated_at) FROM place_estimate_cells c2 WHERE c2.place_id = b.place_id),
-      ''
-    )`;
+    AND b.superseded_by_boundary_id IS NULL`;
+
+type GroundStateRow = { place_id: string; ground_updated_at: string | null };
+type ChangedReadmodelRow = {
+  observation_id: string;
+  updated_at: string | null;
+  exact_lat: number | null;
+  exact_lng: number | null;
+};
+type PublishedPrimaryBboxRow = {
+  place_id: string;
+  bbox_west: number | null;
+  bbox_south: number | null;
+  bbox_east: number | null;
+  bbox_north: number | null;
+};
+
+const loadChangedPlaceIds = async (db: PlaceEstimateDb): Promise<Set<string>> => {
+  const changed = new Set<string>();
+  const stateRows = (await db.prepare(GROUND_STATE_SQL).all<GroundStateRow>()).results ?? [];
+  const groundUpdatedByPlace = new Map<string, string>();
+  let minGroundUpdatedAt: string | null = null;
+  for (const row of stateRows) {
+    if (row.ground_updated_at === null || row.ground_updated_at === undefined) continue;
+    const groundUpdatedAt = String(row.ground_updated_at);
+    if (groundUpdatedAt === "") continue;
+    groundUpdatedByPlace.set(String(row.place_id), groundUpdatedAt);
+    if (minGroundUpdatedAt === null || groundUpdatedAt < minGroundUpdatedAt) {
+      minGroundUpdatedAt = groundUpdatedAt;
+    }
+  }
+  if (groundUpdatedByPlace.size === 0 || minGroundUpdatedAt === null) return changed;
+  const bboxRows = (await db.prepare(PUBLISHED_PRIMARY_BBOX_SQL).all<PublishedPrimaryBboxRow>()).results ?? [];
+  const places: Array<{ placeId: string; west: number; south: number; east: number; north: number }> = [];
+  for (const row of bboxRows) {
+    const west = toFiniteNumber(row.bbox_west);
+    const south = toFiniteNumber(row.bbox_south);
+    const east = toFiniteNumber(row.bbox_east);
+    const north = toFiniteNumber(row.bbox_north);
+    if (west === null || south === null || east === null || north === null) continue;
+    places.push({ placeId: String(row.place_id), west, south, east, north });
+  }
+  if (places.length === 0) return changed;
+  const recordRows = (
+    await db.prepare(CHANGED_READMODEL_RECORD_SQL).bind(minGroundUpdatedAt).all<ChangedReadmodelRow>()
+  ).results ?? [];
+  for (const row of recordRows) {
+    if (row.updated_at === null || row.updated_at === undefined) continue;
+    const updatedAt = String(row.updated_at);
+    const lat = toFiniteNumber(row.exact_lat);
+    const lng = toFiniteNumber(row.exact_lng);
+    if (lat === null || lng === null) continue;
+    for (const place of places) {
+      if (lat < place.south || lat > place.north) continue;
+      if (lng < place.west || lng > place.east) continue;
+      const groundUpdatedAt = groundUpdatedByPlace.get(place.placeId) ?? "";
+      if (updatedAt > groundUpdatedAt) changed.add(place.placeId);
+    }
+  }
+  return changed;
+};
 
 export async function runScheduledPlaceEstimateGroundRefresh(
   env: { OBS_DB: unknown },
@@ -636,9 +711,12 @@ export async function runScheduledPlaceEstimateGroundRefresh(
   const recordRows = (await db.prepare(STALE_RECORD_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
   for (const row of recordRows) priorityZero.add(String(row.place_id));
   const missingRows = (await db.prepare(MISSING_CELL_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
-  const changedRows = (await db.prepare(CHANGED_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
-  for (const row of [...missingRows, ...changedRows]) {
+  const changedPlaceIds = await loadChangedPlaceIds(db);
+  for (const row of missingRows) {
     const placeId = String(row.place_id);
+    if (!priorityZero.has(placeId)) priorityOne.add(placeId);
+  }
+  for (const placeId of changedPlaceIds) {
     if (!priorityZero.has(placeId)) priorityOne.add(placeId);
   }
   const byPlaceId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
