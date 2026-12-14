@@ -256,7 +256,7 @@ test("map v2 header logo is the official mark asset, not a redrawn mark", () => 
     lang: "ja",
     authenticated: false,
   });
-  assert.match(html, /<a class="zv2-logo" href="\/ja\/"><img src="\/assets\/brand\/zukan-symbol\.svg" alt="ZUKAN" width="30" height="30"><\/a>/u);
+  assert.match(html, /<a class="zv2-logo" href="\/ja\/"><img src="\/assets\/brand\/zukan-symbol-v2\.svg" alt="ZUKAN" width="30" height="30"><\/a>/u);
   assert.ok(!html.includes("<span>ZUKAN</span>"), "no text-drawn pseudo logo");
 });
 

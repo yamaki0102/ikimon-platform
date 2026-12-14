@@ -10,14 +10,14 @@ test("ZUKAN OGP resolves from explicit origin or explicit materialization target
   assert.equal(resolveZukanPublicAssetOrigin("materialize-admin-preview", ["node", "materialize", "--target-env", "staging"]), "");
   assert.equal(resolveZukanPublicAssetOrigin("https://example.invalid", []), "");
 
-  assert.equal(zukanOgpDefaultAssetUrl(""), "/assets/brand/zukan-ogp-default.png");
+  assert.equal(zukanOgpDefaultAssetUrl(""), "/assets/brand/zukan-ogp-default-v2.png");
   assert.equal(
     zukanOgpDefaultAssetUrl("https://staging.ikimon.life"),
-    "https://staging.zukan.earth/assets/brand/zukan-ogp-default.png",
+    "https://staging.zukan.earth/assets/brand/zukan-ogp-default-v2.png",
   );
   assert.equal(
     zukanOgpDefaultAssetUrl("https://ikimon.life"),
-    "https://zukan.earth/assets/brand/zukan-ogp-default.png",
+    "https://zukan.earth/assets/brand/zukan-ogp-default-v2.png",
   );
-  assert.equal(zukanOgpDefaultAssetUrl("materialize-admin-preview"), "/assets/brand/zukan-ogp-default.png");
+  assert.equal(zukanOgpDefaultAssetUrl("materialize-admin-preview"), "/assets/brand/zukan-ogp-default-v2.png");
 });

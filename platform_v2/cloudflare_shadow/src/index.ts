@@ -40559,7 +40559,7 @@ function renderPublicObservationDetailHtml(
       </div>
     </section>`;
   const headerBlock = polish?.headerBlock ?? `<header class="site-header">
-  <a class="brand" href="/"><span class="brand-mark"><img src="/assets/brand/zukan-app-icon-192.png" alt=""></span><span class="brand-wordmark" aria-label="ZUKAN"><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark.svg" alt=""></span></a>
+  <a class="brand" href="/"><span class="brand-mark"><img src="/assets/brand/zukan-app-icon-192-v2.png" alt=""></span><span class="brand-wordmark" aria-label="ZUKAN"><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark-v2.svg" alt=""></span></a>
   <details class="header-menu">
     <summary aria-label="メニュー" title="メニュー"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></summary>
     <nav class="header-menu-panel" aria-label="主要リンク">
@@ -41932,8 +41932,8 @@ function renderVpsImageHeader(recordsHref = "/ja/records", _lang = "ja", _curren
       </button>
       <a class="brand" href="/ja/">
         <span class="brand-logo-lockup">
-          <span class="brand-mark"><img src="/assets/brand/zukan-app-icon-192.png" alt=""></span>
-          <span class="brand-wordmark" aria-label="ZUKAN"><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark.svg" alt=""></span>
+          <span class="brand-mark"><img src="/assets/brand/zukan-app-icon-192-v2.png" alt=""></span>
+          <span class="brand-wordmark" aria-label="ZUKAN"><img class="brand-wordmark-img" src="/assets/brand/zukan-wordmark-v2.svg" alt=""></span>
         </span>
       </a>
     </div>

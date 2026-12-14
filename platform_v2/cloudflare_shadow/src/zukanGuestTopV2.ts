@@ -6,7 +6,7 @@ const esc = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
 const IMG = "/assets/img/landing/zukan-guest-v2-";
-const MARK = "/assets/brand/zukan-symbol.svg";
+const MARK = "/assets/brand/zukan-symbol-v2.svg";
 
 const screenFrame = (src: string, w: number, h: number, alt: string, first: boolean): string =>
   `<div class="zg2-screen"><div class="zg2-bar" aria-hidden="true"><span></span><span></span><span></span><i>zukan.earth</i></div><img src="${IMG}${src}.webp" width="${w}" height="${h}" alt="${esc(alt)}" decoding="async"${first ? ' fetchpriority="high"' : ' loading="lazy"'}></div>`;

@@ -37,10 +37,10 @@ test("manifest is app-first and localized from device or query language", async 
     assert.deepEqual(
       manifest.icons.map(({ src, sizes, type, purpose }) => ({ src, sizes, type, purpose })),
       [
-        { src: "/assets/brand/zukan-app-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-        { src: "/assets/brand/zukan-app-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-        { src: "/assets/brand/zukan-app-icon-192-maskable.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
-        { src: "/assets/brand/zukan-app-icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        { src: "/assets/brand/zukan-app-icon-192-v2.png", sizes: "192x192", type: "image/png", purpose: "any" },
+        { src: "/assets/brand/zukan-app-icon-512-v2.png", sizes: "512x512", type: "image/png", purpose: "any" },
+        { src: "/assets/brand/zukan-app-icon-192-maskable-v2.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
+        { src: "/assets/brand/zukan-app-icon-512-maskable-v2.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
       ],
     );
     assert.ok(manifest.shortcuts.every((shortcut) => shortcut.icons.every((icon) => icon.sizes === "192x192" && icon.type === "image/png")));
@@ -63,8 +63,8 @@ test("app service worker keeps authenticated navigation out of shared caches wit
     assert.doesNotMatch(response.body, /APP_NAV_RE|SHELL_CACHE/);
     assert.match(response.body, /OFFLINE_URLS/);
     assert.match(response.body, /offline\.html\?lang=en/);
-    assert.match(response.body, /\/assets\/brand\/zukan-app-icon-192\.png/);
-    assert.match(response.body, /\/assets\/brand\/zukan-favicon-32\.png/);
+    assert.match(response.body, /\/assets\/brand\/zukan-app-icon-192-v2\.png/);
+    assert.match(response.body, /\/assets\/brand\/zukan-favicon-32-v2\.png/);
     assert.match(response.body, /MAP_NAV_RE/);
     assert.match(response.body, /PERSONAL_NAV_RE/);
     assert.doesNotMatch(response.body, /REFRESH_NAV_RE/);
@@ -149,7 +149,7 @@ test("offline page displays its precached brand mark without caching private nav
         state: active.state,
         controllerScriptUrl: navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL,
         offlineShellCached: Boolean(await caches.match('/offline.html?lang=ja')),
-        brandMarkCached: Boolean(await caches.match('/assets/brand/zukan-app-icon-192.png')),
+        brandMarkCached: Boolean(await caches.match('/assets/brand/zukan-app-icon-192-v2.png')),
       };
     }`)() as () => Promise<{ scope: string; scriptUrl: string; state: string; controllerScriptUrl: string | null; offlineShellCached: boolean; brandMarkCached: boolean }>;
     const registration = await page.evaluate(waitForWorker);
@@ -170,10 +170,10 @@ test("offline page displays its precached brand mark without caching private nav
     })`)() as () => Promise<{ offlineShellVisible: boolean; image: Array<{ src: string; complete: boolean; naturalWidth: number }>; privatePageCached: boolean }>;
     const offlineState = await page.evaluate(inspectOfflinePage);
     assert.equal(offlineState.offlineShellVisible, true);
-    assert.deepEqual(offlineState.image, [{ src: "/assets/brand/zukan-app-icon-192.png", complete: true, naturalWidth: 192 }]);
+    assert.deepEqual(offlineState.image, [{ src: "/assets/brand/zukan-app-icon-192-v2.png", complete: true, naturalWidth: 192 }]);
     assert.equal(offlineState.privatePageCached, false);
     assert.deepEqual(unsafeRequests, []);
-    assert.equal(failedRequests.some(({ url }) => url.includes("/assets/brand/zukan-app-icon-192.png")), false);
+    assert.equal(failedRequests.some(({ url }) => url.includes("/assets/brand/zukan-app-icon-192-v2.png")), false);
   } finally {
     if (context) await context.close();
     await browser.close();

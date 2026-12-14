@@ -143,7 +143,7 @@ export function handlePasswordResetPage(url: URL, lang: "ja" | "en", mode: "requ
     authenticated: false,
     extraCss: RESET_CSS,
     bodyHtml: `<section class="password-reset">
-      <img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30"><img class="pr-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">
+      <img src="/assets/brand/zukan-symbol-v2.svg" alt="ZUKAN" width="30" height="30"><img class="pr-wordmark" src="/assets/brand/zukan-wordmark-v2.svg" alt="" aria-hidden="true" width="93" height="20">
       <h1 id="password-reset-title" tabindex="-1">${title}</h1>
       ${requesting || validLink ? form : invalidLink}
     </section>`,

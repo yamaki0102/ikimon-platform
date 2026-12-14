@@ -15,13 +15,13 @@ const publicRoot = path.join(repoRoot, "upload_package", "public_html");
 const generator = path.join(process.cwd(), "scripts", "generate-zukan-brand-assets.mjs");
 
 const expected = {
-  "zukan-app-icon-192.png": [192, 192],
-  "zukan-app-icon-512.png": [512, 512],
-  "zukan-app-icon-192-maskable.png": [192, 192],
-  "zukan-app-icon-512-maskable.png": [512, 512],
-  "zukan-apple-touch-icon.png": [180, 180],
-  "zukan-favicon-32.png": [32, 32],
-  "zukan-ogp-default.png": [1200, 630],
+  "zukan-app-icon-192-v2.png": [192, 192],
+  "zukan-app-icon-512-v2.png": [512, 512],
+  "zukan-app-icon-192-maskable-v2.png": [192, 192],
+  "zukan-app-icon-512-maskable-v2.png": [512, 512],
+  "zukan-apple-touch-icon-v2.png": [180, 180],
+  "zukan-favicon-32-v2.png": [32, 32],
+  "zukan-ogp-default-v2.png": [1200, 630],
 } as const;
 
 async function assetHashes(): Promise<Record<string, string>> {
@@ -48,16 +48,16 @@ test("generated ZUKAN raster assets are deterministic PNGs with declared dimensi
     assert.equal(metadata.height, height, name);
   }
 
-  const ogp = await sharp(path.join(brandDir, "zukan-ogp-default.png")).metadata();
+  const ogp = await sharp(path.join(brandDir, "zukan-ogp-default-v2.png")).metadata();
   assert.equal(ogp.hasAlpha, false);
 });
 
 test("ZUKAN vector assets use the 2026 tile mark and outlined English wordmark", async () => {
-  const symbol = await readFile(path.join(brandDir, "zukan-symbol.svg"), "utf8");
-  const wordmark = await readFile(path.join(brandDir, "zukan-wordmark.svg"), "utf8");
-  const lockupEn = await readFile(path.join(brandDir, "zukan-lockup-en.svg"), "utf8");
-  const appIcon = await readFile(path.join(brandDir, "zukan-app-icon.svg"), "utf8");
-  const maskableIcon = await readFile(path.join(brandDir, "zukan-app-icon-maskable.svg"), "utf8");
+  const symbol = await readFile(path.join(brandDir, "zukan-symbol-v2.svg"), "utf8");
+  const wordmark = await readFile(path.join(brandDir, "zukan-wordmark-v2.svg"), "utf8");
+  const lockupEn = await readFile(path.join(brandDir, "zukan-lockup-en-v2.svg"), "utf8");
+  const appIcon = await readFile(path.join(brandDir, "zukan-app-icon-v2.svg"), "utf8");
+  const maskableIcon = await readFile(path.join(brandDir, "zukan-app-icon-maskable-v2.svg"), "utf8");
 
   // The mark is the two-tone tile (DESIGN.md 5.5): deep green with the
   // knocked-out zu, plus the brighter green tile.
@@ -95,8 +95,8 @@ test("ZUKAN SVG materialization uses gateway-compatible XML metadata", async () 
     materializer,
     /content_type: materializationGatewayContentType\(item\.contentType\)/,
   );
-  assert.match(materializer, /"\/assets\/brand\/zukan-lockup-en\.svg"/);
-  assert.match(materializer, /"\/assets\/brand\/zukan-symbol\.svg"/);
+  assert.match(materializer, /"\/assets\/brand\/zukan-lockup-en-v2\.svg"/);
+  assert.match(materializer, /"\/assets\/brand\/zukan-symbol-v2\.svg"/);
   assert.doesNotMatch(materializer, /zukan-lockup-dark\.svg|zukan-wordmark-dark\.svg/);
 });
 
@@ -134,7 +134,7 @@ test("manifest, runtime paths, MIME types, ICO payload, and maskable safe zone a
   assert.equal(ico.readUInt8(7), 32);
   assert.deepEqual([...ico.subarray(22, 30)], [137, 80, 78, 71, 13, 10, 26, 10]);
 
-  const { data, info } = await sharp(path.join(brandDir, "zukan-app-icon-512-maskable.png"))
+  const { data, info } = await sharp(path.join(brandDir, "zukan-app-icon-512-maskable-v2.png"))
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });

@@ -6,7 +6,7 @@ import { ORIGINAL_UI_CACHE_TTL_MS } from "./originalUiVersionCache";
 
 const hash = "a".repeat(64);
 const prefix = `original-ui/versions/${hash}`;
-const relative = "static/assets/brand/zukan-symbol.svg";
+const relative = "static/assets/brand/zukan-symbol-v2.svg";
 const bytes = "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
 const digest = createHash("sha256").update(bytes).digest("hex");
 
@@ -32,7 +32,7 @@ function fixture(pinned = true) {
     CORE_DB: { prepare() { throw new Error("static assets must not read the database"); } },
     OBS_DB: { prepare() { throw new Error("static assets must not read the database"); } },
   };
-  const read = (path = "/assets/brand/zukan-symbol.svg") => worker.fetch(
+  const read = (path = "/assets/brand/zukan-symbol-v2.svg") => worker.fetch(
     new Request(`https://staging.zukan.earth${path}`), env, { waitUntil() {} });
   return { objects, gets, read, env };
 }

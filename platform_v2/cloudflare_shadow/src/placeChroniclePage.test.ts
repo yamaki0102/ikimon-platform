@@ -11,7 +11,7 @@ test("chronicle page: all rows, place back link, mark header, closes on the firs
       { observedAt: "2026-03-04T00:00:00+09:00", title: "ノゲシ属", href: "/ja/observations/r2", thumbUrl: null, kind: "organism", tags: ["第一発見"] },
     ],
   });
-  assert.match(html, /zukan-symbol\.svg/);
+  assert.match(html, /zukan-symbol-v2\.svg/);
   assert.match(html, /連理の木の下での年代記/);
   assert.match(html, /href="\/ja\/places\/plc_98aaae2aa4bd02fa"/);
   assert.equal((html.match(/<a class="pv4-crow"/g) ?? []).length, 2);

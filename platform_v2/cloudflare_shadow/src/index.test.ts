@@ -11004,8 +11004,8 @@ test("public observation detail route exposes a safe read page and JSON without 
   assert.match(pageHtml, /data-cloudflare-observation-detail="1"/);
   assert.match(pageHtml, /data-observation-visibility="public"/);
   assert.match(pageHtml, /obs-vps-image-detail-body/);
-  assert.match(pageHtml, /\/assets\/brand\/zukan-app-icon-192\.png/);
-  assert.match(pageHtml, /\/assets\/brand\/zukan-wordmark\.svg/);
+  assert.match(pageHtml, /\/assets\/brand\/zukan-app-icon-192-v2\.png/);
+  assert.match(pageHtml, /\/assets\/brand\/zukan-wordmark-v2\.svg/);
   assert.match(pageHtml, /obs-reading-hero/);
   assert.match(pageHtml, /obs-read-progress/);
   assert.match(pageHtml, /obs-media-ledger/);
@@ -26035,10 +26035,10 @@ test("production original UI static assets serve materialized bytes from R2 with
     ...env,
     ENVIRONMENT: "production",
   };
-  await env.ASSET_BUCKET.put("original-ui/static/assets/brand/zukan-app-icon-192.png", "png-bytes", {
+  await env.ASSET_BUCKET.put("original-ui/static/assets/brand/zukan-app-icon-192-v2.png", "png-bytes", {
     httpMetadata: { contentType: "image/png" }
   });
-  await env.ASSET_BUCKET.put("original-ui/static/assets/brand/zukan-symbol.svg", "<svg></svg>", {
+  await env.ASSET_BUCKET.put("original-ui/static/assets/brand/zukan-symbol-v2.svg", "<svg></svg>", {
     httpMetadata: { contentType: "application/xml" }
   });
   await env.ASSET_BUCKET.put("original-ui/static/sitemap.xml", "<urlset></urlset>", {
@@ -26063,13 +26063,13 @@ test("production original UI static assets serve materialized bytes from R2 with
     return new Response("fallback should not be called", { status: 599 });
   }) as typeof fetch;
   try {
-    const response = await worker.fetch(new Request("https://ikimon.life/assets/brand/zukan-app-icon-192.png"), productionEnv);
+    const response = await worker.fetch(new Request("https://ikimon.life/assets/brand/zukan-app-icon-192-v2.png"), productionEnv);
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "png-bytes");
     assert.equal(response.headers.get("content-type"), "image/png");
     assert.equal(response.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-static-asset");
 
-    const symbol = await worker.fetch(new Request("https://ikimon.life/assets/brand/zukan-symbol.svg"), productionEnv);
+    const symbol = await worker.fetch(new Request("https://ikimon.life/assets/brand/zukan-symbol-v2.svg"), productionEnv);
     assert.equal(symbol.status, 200);
     assert.equal(await symbol.text(), "<svg></svg>");
     assert.equal(symbol.headers.get("content-type"), "image/svg+xml");
@@ -28373,18 +28373,18 @@ test("materialized original UI core entry registry is single-sourced from the Wo
   assert.match(workerSource, /const ORIGINAL_UI_HTML_STATIC_PATHS = new Set\(\[\s*\.\.\.ORIGINAL_UI_HTML_CORE_PATHS,/);
   assert.match(workerSource, /\.\.\.ORIGINAL_UI_HTML_STAGING_QA_SMOKE_PATHS,/);
   for (const assetPath of [
-    "/assets/brand/zukan-app-icon-192.png",
-    "/assets/brand/zukan-app-icon-192-maskable.png",
-    "/assets/brand/zukan-app-icon-512.png",
-    "/assets/brand/zukan-app-icon-512-maskable.png",
-    "/assets/brand/zukan-app-icon.svg",
-    "/assets/brand/zukan-app-icon-maskable.svg",
-    "/assets/brand/zukan-apple-touch-icon.png",
-    "/assets/brand/zukan-favicon-32.png",
-    "/assets/brand/zukan-lockup-en.svg",
-    "/assets/brand/zukan-symbol.svg",
-    "/assets/brand/zukan-wordmark.svg",
-    "/assets/brand/zukan-ogp-default.png"
+    "/assets/brand/zukan-app-icon-192-v2.png",
+    "/assets/brand/zukan-app-icon-192-maskable-v2.png",
+    "/assets/brand/zukan-app-icon-512-v2.png",
+    "/assets/brand/zukan-app-icon-512-maskable-v2.png",
+    "/assets/brand/zukan-app-icon-v2.svg",
+    "/assets/brand/zukan-app-icon-maskable-v2.svg",
+    "/assets/brand/zukan-apple-touch-icon-v2.png",
+    "/assets/brand/zukan-favicon-32-v2.png",
+    "/assets/brand/zukan-lockup-en-v2.svg",
+    "/assets/brand/zukan-symbol-v2.svg",
+    "/assets/brand/zukan-wordmark-v2.svg",
+    "/assets/brand/zukan-ogp-default-v2.png"
   ]) {
     assert.match(materializerSource, new RegExp(assetPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
@@ -29778,8 +29778,8 @@ test("production language-prefixed observation detail stays native and public-sa
     assert.equal(response.status, 200, body);
     assert.match(body, /data-cloudflare-observation-detail="1"/);
     assert.match(body, /obs-vps-image-detail-body/);
-    assert.match(body, /\/assets\/brand\/zukan-app-icon-192\.png/);
-    assert.match(body, /\/assets\/brand\/zukan-wordmark\.svg/);
+    assert.match(body, /\/assets\/brand\/zukan-app-icon-192-v2\.png/);
+    assert.match(body, /\/assets\/brand\/zukan-wordmark-v2\.svg/);
     assert.match(body, /obs-reading-hero/);
     assert.match(body, /obs-read-progress/);
     assert.match(body, /obs-media-ledger/);
@@ -35720,7 +35720,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
     const prodHtml = await prodRes.text();
     assert.match(prodHtml, /新規登録（無料）/, topUrl);
     assert.match(prodHtml, /写真は、安全の確認を通ると、まちの図鑑に載ります/, topUrl);
-    assert.match(prodHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/, topUrl);
+    assert.match(prodHtml, /<img src="\/assets\/brand\/zukan-symbol-v2\.svg"/, topUrl);
     assert.match(prodHtml, /data-zk-hero="designed"/, topUrl);
     assert.match(prodHtml, /\.zt-main>\*,\.zt-shell>\*\{min-width:0\}/, topUrl);
     assert.match(prodHtml, /\.zt-shell:has\(>\.zt-sidebar\)\{display:grid/, topUrl);
@@ -35740,7 +35740,7 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.equal(ownerTop.status, 200);
   const ownerHtml = await ownerTop.text();
   assert.match(ownerHtml, /class="zt-bottom-nav"/);
-  assert.doesNotMatch(ownerHtml, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
+  assert.doesNotMatch(ownerHtml, /<img src="\/assets\/brand\/zukan-symbol-v2\.svg"/);
   assert.match(ownerHtml, /class="zt-avatar"[^>]*>T</);
   assert.match(ownerHtml, /祭り・川・去年の秋で探す/);
   assert.match(ownerHtml, /class="zk-mosaic|data-library-empty="1"/);
@@ -38211,7 +38211,7 @@ test("guest top v2 switch: only rolled-in viewers see v2, everyone else keeps th
   assert.match(guestView.response.headers.get("content-security-policy") ?? "", /nonce-/);
   const nonce = /nonce-([A-Za-z0-9+/=_-]+)/.exec(guestView.response.headers.get("content-security-policy") ?? "")?.[1];
   assert.ok(nonce && guestView.html.includes(`<style nonce="${nonce}">`));
-  assert.match(guestView.html, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
+  assert.match(guestView.html, /<img src="\/assets\/brand\/zukan-symbol-v2\.svg"/);
   assert.doesNotMatch(guestView.html, /ノコシル/);
 
   const otherView = await get(allow, "/ja/?as=guest", other);

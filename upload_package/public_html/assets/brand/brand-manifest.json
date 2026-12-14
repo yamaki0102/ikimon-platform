@@ -1,19 +1,19 @@
 {
   "brand": "ZUKAN",
   "canonicalPath": "/assets/brand/",
-  "mark": "/assets/brand/zukan-symbol.svg",
-  "wordmark": "/assets/brand/zukan-wordmark.svg",
-  "lockup": "/assets/brand/zukan-lockup-en.svg",
-  "ogpDefault": "/assets/brand/zukan-ogp-default.png",
+  "mark": "/assets/brand/zukan-symbol-v2.svg",
+  "wordmark": "/assets/brand/zukan-wordmark-v2.svg",
+  "lockup": "/assets/brand/zukan-lockup-en-v2.svg",
+  "ogpDefault": "/assets/brand/zukan-ogp-default-v2.png",
   "pwaIcons": {
-    "any192": "/assets/brand/zukan-app-icon-192.png",
-    "any512": "/assets/brand/zukan-app-icon-512.png",
-    "maskable192": "/assets/brand/zukan-app-icon-192-maskable.png",
-    "maskable512": "/assets/brand/zukan-app-icon-512-maskable.png"
+    "any192": "/assets/brand/zukan-app-icon-192-v2.png",
+    "any512": "/assets/brand/zukan-app-icon-512-v2.png",
+    "maskable192": "/assets/brand/zukan-app-icon-192-maskable-v2.png",
+    "maskable512": "/assets/brand/zukan-app-icon-512-maskable-v2.png"
   },
   "browserIcons": {
-    "appleTouch": "/assets/brand/zukan-apple-touch-icon.png",
-    "favicon32": "/assets/brand/zukan-favicon-32.png"
+    "appleTouch": "/assets/brand/zukan-apple-touch-icon-v2.png",
+    "favicon32": "/assets/brand/zukan-favicon-32-v2.png"
   },
   "rootFavicon": "/favicon.ico"
 }

@@ -130,7 +130,7 @@ export function renderAppExperienceHeader(
   const prefix = `/${language}`;
   const headerClass = options?.extraHeaderClass ? `${options.extraHeaderClass} zukan-app-header` : "zukan-app-header";
   const headerAttrs = options?.headerAttrs ? ` ${options.headerAttrs}` : "";
-  const brandSrc = options?.brandLockupSrc ? escapeAttr(options.brandLockupSrc) : "/assets/brand/zukan-symbol.svg";
+  const brandSrc = options?.brandLockupSrc ? escapeAttr(options.brandLockupSrc) : "/assets/brand/zukan-symbol-v2.svg";
   const loginRedirect = options?.currentPath ?? `${prefix}/profile`;
   const defaultAccountHtml = member
     ? `<a class="ik-ui-action zukan-app-account is-member" href="${prefix}/profile" aria-label="${copy[5]}"><svg viewBox="0 0 24 24" aria-hidden="true">${accountIcon}</svg></a>`
@@ -140,8 +140,8 @@ export function renderAppExperienceHeader(
     ? `<a class="ik-ui-action zukan-app-notices" href="${prefix}/notices" aria-label="${noticesLabels[language]}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg></a>`
     : "";
   const accountHtml = options?.authControlsHtml ?? defaultAccountHtml;
-  const brandInner = brandSrc.endsWith("zukan-symbol.svg")
-    ? `<img src="${brandSrc}" alt="" width="32" height="32"><img class="zukan-app-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">`
+  const brandInner = brandSrc.endsWith("zukan-symbol-v2.svg")
+    ? `<img src="${brandSrc}" alt="" width="32" height="32"><img class="zukan-app-wordmark" src="/assets/brand/zukan-wordmark-v2.svg" alt="" aria-hidden="true" width="93" height="20">`
     : `<img src="${brandSrc}" alt="" width="32" height="32">`;
   const brandHtml = member ? "" : `<a class="brand zukan-app-brand" href="${prefix}/" aria-label="ZUKAN" data-kpi-event="logo_home_tap" data-kpi-action="logo_home">${brandInner}</a>`;
   return `<a class="zukan-app-skip" href="#${escapeAttr(mainId)}">${copy[6]}</a><header class="${headerClass}"${headerAttrs}><div>${brandHtml}${renderAppExperienceNavigation(lang, active, "header", member)}<div class="zukan-app-header-tools">${noticesHtml}${accountHtml}</div></div></header>`;
