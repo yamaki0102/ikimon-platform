@@ -9,7 +9,7 @@ import { escapeHtml } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_EVENT_CSS, eventTiming, phaseChip, renderEventHero, EVENT_ICON_CAMERA, EVENT_ICON_SHARE, type EventPhase } from "./zukanEventUi";
 import { canViewEventRecord, isSensitiveOrRareEventRecord, resolveEventRecordVisibility } from "./programs/eventRecordVisibility";
-import { isObservationEventQaFixture } from "./programs/rally";
+import { isObservationEventQaFixture, isObservationEventUnlisted } from "./programs/rally";
 import { mapObservationEventSession, type ObservationEventSessionD1Row } from "./programs/runtime";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -234,7 +234,8 @@ export async function loadEventsV2List(
   const visible = rows.filter((row) => {
     try {
       const mapped = mapObservationEventSession(row);
-      return options.viewerUserId === row.organizer_user_id || !isObservationEventQaFixture(mapped);
+      return options.viewerUserId === row.organizer_user_id
+        || (!isObservationEventQaFixture(mapped) && !isObservationEventUnlisted(mapped));
     } catch {
       return false;
     }
@@ -687,6 +688,9 @@ export async function handleEventsV2Detail(
         .first<{ ok: number }>();
       isAcceptedHost = Boolean(host);
     } catch {}
+  }
+  if (isObservationEventUnlisted({ config: ev.config ?? {} }) && !isOrganizer && !isAcceptedHost && !joined) {
+    return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
   const member = joined || isOrganizer;
   const recs = phase === "upcoming" ? null : await loadEventsV2Records(db, ev, userId, member);

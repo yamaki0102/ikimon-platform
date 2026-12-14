@@ -17,6 +17,19 @@ export function isPrivateReceivedProgram(
     && session.config.program_receiver_private === true;
 }
 
+export function isObservationEventUnlisted(
+  session: { config: Record<string, unknown> }
+): boolean {
+  const config = session.config;
+  if (config.public_listed === false || config.publicListVisible === false) return true;
+  const visibility = normalizeOptionalText(config.public_list_visibility ?? config.publicListVisibility);
+  if (visibility && /^(?:private-until-explicit|hidden|internal|qa|fixture|test)$/iu.test(visibility)) return true;
+  const privateFlag = config.program_receiver_private;
+  return privateFlag === true
+    || privateFlag === 1
+    || (typeof privateFlag === "string" && /^(?:1|true)$/iu.test(privateFlag.trim()));
+}
+
 export function isObservationEventQaFixture(
   session: NonNullable<Awaited<ReturnType<typeof getObservationEventSessionById>>>
 ): boolean {

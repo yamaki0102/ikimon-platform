@@ -209,6 +209,52 @@ test("participant counts sum party_size excluding the organizer and cancelled ro
   assert.equal((await loadEventCore(db, "up2"))?.participants, 3);
 });
 
+test("detail: program_receiver_private rows are hidden from anonymous viewers", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("recv1", "c-recv1", "受け口の非公開行", "org", day(5), JSON.stringify({ program_receiver_private: 1 }));
+  const anon = await handleEventsV2Detail("recv1", "ja", null, db, coreDb, env);
+  assert.equal(anon.status, 404);
+  assert.equal(await anon.text(), "Not found");
+  assert.equal(anon.headers.get("cache-control"), "no-store");
+  const owner = await handleEventsV2Detail("recv1", "ja", memberSession("org"), db, coreDb, env);
+  assert.equal(owner.status, 200);
+  assert.match(await owner.text(), /受け口の非公開行/);
+});
+
+test("detail: hidden public_list rows are hidden from anonymous viewers", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("hidden1", "c-hidden1", "非公開の下見", "org", day(5), JSON.stringify({ public_list_visibility: "hidden", public_listed: false }));
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id) VALUES (?,?,?)")
+    .run("p-hidden", "hidden1", "u1");
+  const anon = await handleEventsV2Detail("hidden1", "ja", null, db, coreDb, env);
+  assert.equal(anon.status, 404);
+  assert.equal(await anon.text(), "Not found");
+  const participant = await handleEventsV2Detail("hidden1", "ja", memberSession("u1"), db, coreDb, env);
+  assert.equal(participant.status, 200);
+  assert.match(await participant.text(), /非公開の下見/);
+});
+
+test("detail: unmarked public rows stay readable to anonymous viewers", async (t) => {
+  const { db, coreDb, env, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("open1", "c-open1", "公開の下見案内", "org", day(5), "{}");
+  const anon = await handleEventsV2Detail("open1", "ja", null, db, coreDb, env);
+  assert.equal(anon.status, 200);
+  assert.match(await anon.text(), /公開の下見案内/);
+});
+
+test("list: program_receiver_private rows stay out of the anonymous list", async (t) => {
+  const { db, sqlite } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, started_at, config_json) VALUES (?,?,?,?,?,?)")
+    .run("recv2", "c-recv2", "受け口の一覧外行", "org", day(5), JSON.stringify({ program_receiver_private: "1" }));
+  const anon = await (await handleEventsV2List(new URL("https://x.test/ja/community/events"), "ja", null, db)).text();
+  assert.ok(!anon.includes("受け口の一覧外行"));
+  const owner = await (await handleEventsV2List(new URL("https://x.test/ja/community/events"), "ja", memberSession("org"), db)).text();
+  assert.match(owner, /受け口の一覧外行/);
+});
+
 test("detail upcoming: meeting point, bring, flow, join button", async (t) => {
   const { db, coreDb, env } = fixture(t);
   const html = await (await handleEventsV2Detail("up2", "ja", memberSession("u9"), db, coreDb, env)).text();
