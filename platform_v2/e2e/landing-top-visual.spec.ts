@@ -31,11 +31,11 @@ function fixturePhoto(id: string): string {
 const fixtureBrandMark = svgDataUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#177b50"/><path d="M17 38c10-21 25-23 32-19-1 17-12 29-27 27 5-8 11-13 19-18-10 2-17 6-24 10z" fill="#fff"/></svg>');
 const fixtureWordmark = svgDataUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 60"><text x="2" y="45" fill="#17211b" font-family="Arial,sans-serif" font-size="48" font-weight="700">ikimon</text></svg>');
 const fixtureBrandDir = join(process.cwd(), "..", "upload_package", "public_html", "assets", "brand");
-const fixtureZukanSymbol = svgDataUrl(readFileSync(join(fixtureBrandDir, "zukan-symbol.svg"), "utf8"));
-const fixtureZukanWordmark = svgDataUrl(readFileSync(join(fixtureBrandDir, "zukan-wordmark.svg"), "utf8"));
+const fixtureZukanSymbol = svgDataUrl(readFileSync(join(fixtureBrandDir, "zukan-symbol-v2.svg"), "utf8"));
+const fixtureZukanWordmark = svgDataUrl(readFileSync(join(fixtureBrandDir, "zukan-wordmark-v2.svg"), "utf8"));
 const fixtureZukanLockup = svgDataUrl(readFileSync(join(fixtureBrandDir, "zukan-lockup.svg"), "utf8"));
-const fixtureZukanAppIcon = rasterDataUrl(join(fixtureBrandDir, "zukan-app-icon-192.png"), "image/png");
-const fixtureZukanAppIconMaskable = rasterDataUrl(join(fixtureBrandDir, "zukan-app-icon-192-maskable.png"), "image/png");
+const fixtureZukanAppIcon = rasterDataUrl(join(fixtureBrandDir, "zukan-app-icon-192-v2.png"), "image/png");
+const fixtureZukanAppIconMaskable = rasterDataUrl(join(fixtureBrandDir, "zukan-app-icon-192-maskable-v2.png"), "image/png");
 const fixtureEmptyIllustration = `data:image/webp;base64,${readFileSync(join(process.cwd(), "assets", "img", "landing", "zukan-empty-illustration.webp")).toString("base64")}`;
 
 function obs(id: string, overrides: Partial<LandingObservation> = {}): LandingObservation {
@@ -85,11 +85,11 @@ function pageHtml(lang: SiteLang, member: boolean, sparse = false): string {
   })
     .replaceAll("/assets/brand/app-icon-192.png", fixtureBrandMark)
     .replaceAll("/assets/brand/ikimon-wordmark-black.png", fixtureWordmark)
-    .replaceAll("/assets/brand/zukan-app-icon-192-maskable.png", fixtureZukanAppIconMaskable)
-    .replaceAll("/assets/brand/zukan-app-icon-192.png", fixtureZukanAppIcon)
-    .replaceAll("/assets/brand/zukan-wordmark.svg", fixtureZukanWordmark)
+    .replaceAll("/assets/brand/zukan-app-icon-192-maskable-v2.png", fixtureZukanAppIconMaskable)
+    .replaceAll("/assets/brand/zukan-app-icon-192-v2.png", fixtureZukanAppIcon)
+    .replaceAll("/assets/brand/zukan-wordmark-v2.svg", fixtureZukanWordmark)
     .replaceAll("/assets/brand/zukan-lockup.svg", fixtureZukanLockup)
-    .replaceAll("/assets/brand/zukan-symbol.svg", fixtureZukanSymbol)
+    .replaceAll("/assets/brand/zukan-symbol-v2.svg", fixtureZukanSymbol)
     .replaceAll("/assets/img/landing/zukan-empty-illustration.webp", fixtureEmptyIllustration);
 }
 
@@ -174,11 +174,11 @@ function selfPageHtml(): string {
   })
     .replaceAll("/assets/brand/app-icon-192.png", fixtureBrandMark)
     .replaceAll("/assets/brand/ikimon-wordmark-black.png", fixtureWordmark)
-    .replaceAll("/assets/brand/zukan-app-icon-192-maskable.png", fixtureZukanAppIconMaskable)
-    .replaceAll("/assets/brand/zukan-app-icon-192.png", fixtureZukanAppIcon)
-    .replaceAll("/assets/brand/zukan-wordmark.svg", fixtureZukanWordmark)
+    .replaceAll("/assets/brand/zukan-app-icon-192-maskable-v2.png", fixtureZukanAppIconMaskable)
+    .replaceAll("/assets/brand/zukan-app-icon-192-v2.png", fixtureZukanAppIcon)
+    .replaceAll("/assets/brand/zukan-wordmark-v2.svg", fixtureZukanWordmark)
     .replaceAll("/assets/brand/zukan-lockup.svg", fixtureZukanLockup)
-    .replaceAll("/assets/brand/zukan-symbol.svg", fixtureZukanSymbol);
+    .replaceAll("/assets/brand/zukan-symbol-v2.svg", fixtureZukanSymbol);
 }
 
 for (const width of [375, 390, 768, 1440]) {

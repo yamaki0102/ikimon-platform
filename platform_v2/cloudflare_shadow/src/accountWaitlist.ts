@@ -233,7 +233,7 @@ h1{font-size:23px;font-weight:900;line-height:1.5;margin-top:16px;color:#143F2E}
 </head>
 <body>
 <div class="wl-wrap">
-<header class="wl-header"><img src="/assets/brand/zukan-symbol.svg" alt=""><span class="wl-word">ZUKAN</span></header>
+<header class="wl-header"><img src="/assets/brand/zukan-symbol-v2.svg" alt=""><span class="wl-word">ZUKAN</span></header>
 <main>
 <span class="wl-state">${copy.state}</span>
 <h1>${copy.heading}</h1>

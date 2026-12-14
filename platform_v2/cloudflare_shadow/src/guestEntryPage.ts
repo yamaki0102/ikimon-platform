@@ -941,7 +941,7 @@ export async function handleGuestEntryPageRoute(
 <body>
   <main class="zg-main" data-guest-entry-page="1" data-guest-dest="${escapeHtml(key)}">
     <header class="zg-header">
-      <p class="zg-brand"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="34" height="34"><img class="zg-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20"></p>
+      <p class="zg-brand"><img src="/assets/brand/zukan-symbol-v2.svg" alt="ZUKAN" width="34" height="34"><img class="zg-wordmark" src="/assets/brand/zukan-wordmark-v2.svg" alt="" aria-hidden="true" width="93" height="20"></p>
       <p class="zg-dest-kind">${dest.kind === "event" ? (isEn ? "Observation Event" : "観察会") : (isEn ? "Place" : "場所")}</p>
       <h1 class="zg-title">${escapeHtml(destTitle)}</h1>
     </header>

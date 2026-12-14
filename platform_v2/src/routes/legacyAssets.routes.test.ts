@@ -37,8 +37,8 @@ test("ZUKAN raster brand assets are served from the canonical project asset root
   const app = buildApp();
   try {
     for (const [url, width, height] of [
-      ["/assets/brand/zukan-app-icon-192.png", 192, 192],
-      ["/assets/brand/zukan-ogp-default.png", 1200, 630],
+      ["/assets/brand/zukan-app-icon-192-v2.png", 192, 192],
+      ["/assets/brand/zukan-ogp-default-v2.png", 1200, 630],
     ] as const) {
       const response = await app.inject({ method: "GET", url });
       assert.equal(response.statusCode, 200);

@@ -130,7 +130,7 @@ test("guest top v2 renders the front page: masthead, hero from real records, fil
   const html = renderZukanTopPage(emptyEventsBaseData, v2Options);
   assert.match(html, /data-zk-front-page="v1"/);
   assert.match(html, /<style nonce="n1">/);
-  assert.match(html, /<img src="\/assets\/brand\/zukan-symbol\.svg"/);
+  assert.match(html, /<img src="\/assets\/brand\/zukan-symbol-v2\.svg"/);
   assert.match(html, /浜松市版/);
   assert.match(html, /\d{4}年\d{1,2}月\d{1,2}日（.）/);
   assert.match(html, /<h1>カワセミ<\/h1>/);
