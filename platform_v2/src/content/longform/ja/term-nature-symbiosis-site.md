@@ -23,3 +23,8 @@
 - [自然共生サイトとは？認定の対象と相談前の確認事項](https://lenrinokinoshitade.com/articles/nature-coexistence-site-eligibility/)
 
 参考: [自然共生サイト](https://policies.env.go.jp/nature/biodiversity/30by30alliance/kyousei/nintei/)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 自然共生サイトの認定を受けた場所のページです
+- [浜松市の面](/regions/jp/shizuoka/hamamatsu): 連理の木の下でのある浜松市の、記録と場所の一覧です

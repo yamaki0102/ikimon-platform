@@ -730,7 +730,7 @@ export async function getObservationEventRecap(request: Request, url: URL, env: 
     userId: auth?.userId ?? null,
     guestToken,
     isOrganizer: canManage,
-    isCheckedInParticipant: Boolean(viewer && viewer.status !== "cancelled")
+    isCheckedInParticipant: Boolean(viewer && (viewer.status === "registered" || viewer.status === "checked_in"))
   };
   const visibleObservationEvents = observationEvents.filter((event) => canViewEventRecord({
     visibility: resolveEventRecordVisibility(event.payload),

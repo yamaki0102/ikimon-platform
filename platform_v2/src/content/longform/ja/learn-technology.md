@@ -45,3 +45,8 @@ AI は候補提示、追加で見るべき特徴、次の観察の提案に使�
 - eDNA は非侵襲で有用な手法ですが、広域運用のベストプラクティスは発展途上です。
 
 参考: [GBIF occurrence data quality](https://www.gbif.org/en/data-quality-requirements-occurrences), [GBIF Darwin Core](https://docs.gbif.org/course-data-use/en/darwin-core.html), [IUCN eDNA issues brief](https://iucn.org/sites/default/files/2024-05/iucn-issues-brief-edna-final-may-2024_0.pdf)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

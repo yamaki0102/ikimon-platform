@@ -40,13 +40,20 @@ function setupDb(t: test.TestContext) {
       title TEXT NOT NULL,
       organizer_user_id TEXT NOT NULL,
       place_id TEXT,
-      started_at TEXT NOT NULL
+      started_at TEXT NOT NULL,
+      config_json TEXT NOT NULL DEFAULT '{}'
     );
     CREATE TABLE observation_event_participants (
       participant_id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'checked_in'
+    );
+    CREATE TABLE observation_event_hosts (
+      host_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      consent_status TEXT NOT NULL
     );
     CREATE TABLE places (
       place_id TEXT PRIMARY KEY,
@@ -99,6 +106,45 @@ test("F3/F4/TAKE routes render in zukanShell with primary place CTA and save-to-
   assert.match(takeHtml, /この場所の記録を見る/);
   assert.match(takeHtml, /href="\/ja\/places\/place-sanaru"/);
   assert.match(takeHtml, /data-save-to-place-btn="1"/);
+});
+
+test("take view gates unlisted events while day and album remain unchanged", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, place_id, started_at, config_json) VALUES (?, ?, ?, ?, ?, ?)").run(
+    "evt-unlisted",
+    "非公開の下見会",
+    "org-1",
+    "place-sanaru",
+    "2026-11-26T09:00:00Z",
+    JSON.stringify({ public_listed: false })
+  );
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?, ?, ?, ?)").run(
+    "part-cancel",
+    "evt-unlisted",
+    "user-cancel",
+    "cancelled"
+  );
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?, ?, ?, ?)").run(
+    "part-reg",
+    "evt-unlisted",
+    "user-reg",
+    "registered"
+  );
+
+  const anonTake = await handleEventDayAlbumTakeRoute("evt-unlisted", "take", "ja", null, db);
+  assert.equal(anonTake.status, 404);
+  assert.equal(anonTake.headers.get("cache-control"), "no-store");
+  const anonDay = await handleEventDayAlbumTakeRoute("evt-unlisted", "day", "ja", null, db);
+  assert.equal(anonDay.status, 200);
+  const anonAlbum = await handleEventDayAlbumTakeRoute("evt-unlisted", "album", "ja", null, db);
+  assert.equal(anonAlbum.status, 200);
+
+  assert.equal((await handleEventDayAlbumTakeRoute("evt-unlisted", "take", "ja", { userId: "outsider", banned: false }, db)).status, 404);
+  assert.equal((await handleEventDayAlbumTakeRoute("evt-unlisted", "take", "ja", { userId: "user-cancel", banned: false }, db)).status, 404);
+  assert.equal((await handleEventDayAlbumTakeRoute("evt-unlisted", "take", "ja", { userId: "org-1", banned: false }, db)).status, 200);
+  assert.equal((await handleEventDayAlbumTakeRoute("evt-unlisted", "take", "ja", { userId: "user-reg", banned: false }, db)).status, 200);
+
+  assert.equal((await handleEventDayAlbumTakeRoute("evt-1", "take", "ja", null, db)).status, 200);
 });
 
 test("POST /api/v1/events/:id/save-to-place enforces 401/403 and saves server-side place link", async (t) => {

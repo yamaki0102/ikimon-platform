@@ -31,3 +31,8 @@ ZUKAN で大切なのは、「自然観察をすれば健康になる」と断�
 - 自然を楽しむ行動と、地域記録が育つ関係に絞って説明します。
 
 参考: [Attention Restoration Theory systematic review](https://pubmed.ncbi.nlm.nih.gov/30130463/), [WHO One Health](https://www.who.int/health-topics/one-health)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

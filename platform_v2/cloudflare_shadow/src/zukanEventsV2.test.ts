@@ -394,6 +394,43 @@ test("detail after: summary counts, place link, rare hidden from outsiders, phot
   assert.equal((await handleEventsV2Detail("nope", "ja", null, db, coreDb, env)).status, 404);
 });
 
+test("detail past: an event-visibility record from another user needs an active participation status", async (t) => {
+  const { db, coreDb, sqlite, env } = fixture(t);
+  sqlite.prepare("INSERT INTO observation_event_live_events (live_event_id, session_id, type, actor_user_id, payload_json) VALUES (?,?, 'observation_added', ?, ?)")
+    .run("l7", "pa", "u2", JSON.stringify({ observation_id: "o7", taxon_name: "カイツブリ", observed_at: day(-20, 10), visibility: "event" }));
+  const page = async () => (await handleEventsV2Detail("pa", "ja", memberSession("u1"), db, coreDb, env)).text();
+
+  // u1's row for `pa` (p4) is 'registered', so the other user's event record is visible.
+  const registered = await page();
+  assert.match(registered, /カイツブリ/);
+  assert.match(registered, /公開された記録 4件 ・ 見つかった生きもの 4種/);
+
+  // 'cancelled' keeps the row but must not grant event-record visibility.
+  sqlite.exec("UPDATE observation_event_participants SET status = 'cancelled' WHERE participant_id = 'p4'");
+  const cancelled = await page();
+  assert.ok(!cancelled.includes("カイツブリ"));
+  assert.ok(!cancelled.includes("シラサギ"));
+  assert.match(cancelled, /公開された記録 2件 ・ 見つかった生きもの 2種/);
+});
+
+test("upcoming detail: the previous-event album respects active participation status", async (t) => {
+  const { db, coreDb, sqlite, env } = fixture(t);
+  // The previous session for `up2` is `td`. Make every `td` record event-only so
+  // the album row depends solely on the viewer's participation status.
+  sqlite.exec("UPDATE observation_event_live_events SET payload_json = json_set(payload_json, '$.visibility', 'event') WHERE session_id = 'td'");
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?,?,?,?)")
+    .run("p-viewer", "td", "u9", "cancelled");
+  const page = async () => (await handleEventsV2Detail("up2", "ja", memberSession("u9"), db, coreDb, env)).text();
+
+  // A cancelled former participant has no visible record, so no album row.
+  assert.doesNotMatch(await page(), /data-event-previous="1"/);
+
+  sqlite.exec("UPDATE observation_event_participants SET status = 'registered' WHERE participant_id = 'p-viewer'");
+  const registered = await page();
+  assert.match(registered, /data-event-previous="1"/);
+  assert.match(registered, /href="\/ja\/events\/td\/album"/);
+});
+
 test("detail en/es/pt-br chrome has no Japanese labels and scripts parse", async (t) => {
   const { db, coreDb, env } = fixture(t);
   const cases: Array<[string, SessionSnapshot | null]> = [["up2", null], ["up2", memberSession("u1")], ["td", memberSession("u1")], ["td", memberSession("u9")], ["pa", memberSession("u2")], ["pa", memberSession("u9")]];

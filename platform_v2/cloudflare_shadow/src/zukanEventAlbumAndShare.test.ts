@@ -29,7 +29,21 @@ test("F9 album gallery and F10 share sheet render in zukanShell", async (t) => {
     CREATE TABLE observation_event_sessions (
       session_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
-      started_at TEXT NOT NULL
+      organizer_user_id TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      config_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE observation_event_participants (
+      participant_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'registered'
+    );
+    CREATE TABLE observation_event_hosts (
+      host_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      consent_status TEXT NOT NULL
     );
   `);
   sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, started_at) VALUES (?, ?, ?)").run(
@@ -56,4 +70,77 @@ test("F9 album gallery and F10 share sheet render in zukanShell", async (t) => {
   assert.match(f10Html, /data-event-view="f10"/);
   assert.match(f10Html, /data-event-share-sheet="1"/);
   assert.match(f10Html, /https:\/\/ikimon\.life\/ja\/events\/evt-1\/preview/);
+});
+
+test("unlisted event share and gallery are gated to organizer, accepted host and active participants", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observation_event_sessions (
+      session_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      organizer_user_id TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      config_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE observation_event_participants (
+      participant_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'registered'
+    );
+    CREATE TABLE observation_event_hosts (
+      host_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      consent_status TEXT NOT NULL
+    );
+  `);
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)").run(
+    "evt-unlisted",
+    "非公開の下見会",
+    "org-1",
+    "2026-12-06T09:00:00Z",
+    JSON.stringify({ public_listed: false })
+  );
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?, ?, ?, ?)").run(
+    "part-reg",
+    "evt-unlisted",
+    "user-reg",
+    "registered"
+  );
+  sqlite.prepare("INSERT INTO observation_event_participants (participant_id, session_id, user_id, status) VALUES (?, ?, ?, ?)").run(
+    "part-cancel",
+    "evt-unlisted",
+    "user-cancel",
+    "cancelled"
+  );
+  sqlite.prepare("INSERT INTO observation_event_hosts (host_id, session_id, user_id, consent_status) VALUES (?, ?, ?, ?)").run(
+    "host-accepted",
+    "evt-unlisted",
+    "user-host",
+    "accepted"
+  );
+  const db = sqliteObsDb(sqlite);
+
+  const anonShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", null, db);
+  assert.equal(anonShare.status, 404);
+  assert.equal(anonShare.headers.get("cache-control"), "no-store");
+  assert.equal((await handleEventAlbumOrShareRoute("evt-unlisted", "gallery", "https://zukan.earth", "ja", null, db)).status, 404);
+
+  const outsiderShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "outsider", banned: false }, db);
+  assert.equal(outsiderShare.status, 404);
+  const cancelledShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "user-cancel", banned: false }, db);
+  assert.equal(cancelledShare.status, 404);
+  const bannedOrganizer = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "org-1", banned: true }, db);
+  assert.equal(bannedOrganizer.status, 404);
+
+  const organizerShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "org-1", banned: false }, db);
+  assert.equal(organizerShare.status, 200);
+  const participantShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "user-reg", banned: false }, db);
+  assert.equal(participantShare.status, 200);
+  const hostShare = await handleEventAlbumOrShareRoute("evt-unlisted", "share", "https://zukan.earth", "ja", { userId: "user-host", banned: false }, db);
+  assert.equal(hostShare.status, 200);
+  const participantGallery = await handleEventAlbumOrShareRoute("evt-unlisted", "gallery", "https://zukan.earth", "ja", { userId: "user-reg", banned: false }, db);
+  assert.equal(participantGallery.status, 200);
 });
