@@ -108,6 +108,10 @@ function createEstimateDb() {
       counted_at TEXT NOT NULL,
       PRIMARY KEY (cell_id, record_id)
     );
+    CREATE TABLE place_estimate_ground_state (
+      place_id TEXT PRIMARY KEY,
+      ground_updated_at TEXT NOT NULL
+    );
     CREATE TABLE backfill_state (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -932,4 +936,57 @@ test("runScheduledPlaceEstimateRecompute does not fingerprint a run with a faile
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
   assert.notEqual(cellById(sqlite, failedCellId)?.est_updated_at, failedEstimateBefore);
   assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
+});
+
+test("refreshPlaceEstimateGround upserts the place ground state timestamp", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-ground-state");
+  addBoundary(sqlite, "place-ground-state", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-ground-state", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-ground-state", "public_summary");
+  const stateRow = () =>
+    sqlite
+      .prepare("SELECT place_id, ground_updated_at FROM place_estimate_ground_state WHERE place_id = ?")
+      .get("place-ground-state") as { place_id: string; ground_updated_at: string } | undefined;
+
+  const first = await refreshPlaceEstimateGround(db, "place-ground-state", NOW_MS);
+  assert.deepEqual(first, { cells: 99, records: 1 });
+  assert.equal(stateRow()?.place_id, "place-ground-state");
+  assert.equal(stateRow()?.ground_updated_at, NOW_ISO);
+
+  const laterIso = new Date(NOW_MS + 60_000).toISOString();
+  const second = await refreshPlaceEstimateGround(db, "place-ground-state", NOW_MS + 60_000);
+  assert.deepEqual(second, { cells: 99, records: 1 });
+  assert.equal(stateRow()?.ground_updated_at, laterIso);
+  assert.equal(
+    Number(
+      (sqlite
+        .prepare("SELECT COUNT(*) AS total FROM place_estimate_ground_state WHERE place_id = ?")
+        .get("place-ground-state") as { total: number }).total,
+    ),
+    1,
+  );
+});
+
+test("runScheduledPlaceEstimateGroundRefresh selects a place whose changed record falls inside its published primary bbox", async () => {
+  const { sqlite, db } = createEstimateDb();
+  addPlace(sqlite, "place-changed");
+  addBoundary(sqlite, "place-changed", BBOX, rectanglePolygon(BBOX));
+  addObservation(sqlite, "r-changed-base", 35.6001, 139.7001, "2026-05-20T09:00:00Z");
+  addRights(sqlite, "r-changed-base", "public_summary");
+  assert.deepEqual(await refreshPlaceEstimateGround(db, "place-changed", NOW_MS), { cells: 99, records: 1 });
+  addObservation(sqlite, "r-changed-new", 35.6002, 139.7002, new Date(NOW_MS + 60_000).toISOString());
+  addRights(sqlite, "r-changed-new", "public_summary");
+
+  const farBbox = { west: 139.8, south: 35.6, east: 139.803, north: 35.603 };
+  addPlace(sqlite, "place-far");
+  addBoundary(sqlite, "place-far", farBbox, rectanglePolygon(farBbox));
+  await refreshPlaceEstimateGround(db, "place-far", NOW_MS + 120_000);
+  addObservation(sqlite, "r-far-new", 35.6002, 139.9002, new Date(NOW_MS + 180_000).toISOString());
+  addRights(sqlite, "r-far-new", "public_summary");
+
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 1);
+  assert.equal(cellById(sqlite, "pec_place-changed_0_0")?.ground_record_count, 2);
+  assert.equal(cellById(sqlite, "pec_place-far_0_0")?.ground_record_count, 0);
+  assert.equal(await runScheduledPlaceEstimateGroundRefresh({ OBS_DB: db }, 5), 0);
 });
