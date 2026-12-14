@@ -222,7 +222,7 @@ export function regionMapCardHtml(cells: readonly RegionCell[], mapHref: string,
   return `<div class="rs-rc" data-region-map="1"><div class="rs-rh">${tr(lang, copy?.title[0] ?? "この地域の地図", copy?.title[1] ?? "Map of this area")}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${tr(lang, copy?.aria[0] ?? "この地域の記録がある範囲（大まかな位置）", copy?.aria[1] ?? "Area with records in this region (approximate location)")}" preserveAspectRatio="xMidYMid meet"><rect width="${W}" height="${H}" rx="12" fill="#EDEFE7"/>${rects}</svg><p class="rs-rn">${tr(lang, copy?.note[0] ?? "記録がある範囲を、大まかに表示しています。詳しい位置情報はZUKANが保管しています。研究・保全の目的で必要な場合は「報告・要望」からお問い合わせください。", copy?.note[1] ?? "The area with records is shown roughly. ZUKAN keeps the detailed location information. If you need it for research or conservation, contact us via Report / Request.")}</p><a class="rs-all" href="${esc(mapHref)}">${tr(lang, "地図で見る", "View on map")}</a></div>`;
 }
 
-export const regionSurfaceHasContent = (d: RegionSurfaceData): boolean => d.species.length > 0 || d.placeTotal > 0 || d.eventTotal > 0 || (d.extEvents?.length ?? 0) > 0 || (d.eventShelfV2?.items.length ?? 0) > 0 || (d.jobShelf?.items.length ?? 0) > 0;
+export const regionSurfaceHasContent = (d: RegionSurfaceData): boolean => d.species.length > 0 || d.placeTotal > 0 || d.eventTotal > 0 || (d.extEvents?.length ?? 0) > 0 || (d.eventShelfV2?.items.length ?? 0) > 0 || (d.jobShelf?.items.length ?? 0) > 0 || (d.recentPhotos?.length ?? 0) > 0 || (d.cells?.length ?? 0) > 0;
 
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dateLabel = (iso: string, lang: Lang = "ja"): string => {

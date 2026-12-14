@@ -38,7 +38,7 @@ for (const e of REGION_SLUG_ENTRIES) {
 }
 
 export function resolveRegionSlugPath(segments: string[], today: string = todayIso()): RegionSlugResolution {
-  if (segments.length === 0 || segments.length > 4 || segments[0] !== "jp") return null;
+  if (segments.length === 0 || segments.length > 5 || segments[0] !== "jp") return null;
   if (segments.some((s, i) => i > 0 && RESERVED_REGION_SLUGS.includes(s))) return null;
   const path = segments.join("/");
   const list = byPath.get(path);

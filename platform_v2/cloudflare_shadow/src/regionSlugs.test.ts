@@ -86,5 +86,7 @@ test("events は予約語で、地域のURLと旧URLの規則に載る", () => {
 
 test("未知のslugはnull", () => {
   assert.equal(resolveRegionSlugPath(["jp", "shizuoka", "nowhere"], NOW), null);
+  const town = resolveRegionSlugPath(["jp", "shizuoka", "hamamatsu", "hamana", "miyakoda"], NOW);
+  assert.deepEqual(town && town.kind === "current" ? [town.label, town.code, town.level] : null, ["\u90fd\u7530\u753a", "22139-miyakoda", "city"]);
   assert.equal(resolveRegionSlugPath(["us"], NOW), null);
 });
