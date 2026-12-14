@@ -6,6 +6,7 @@ import { renderZukanErrorState, renderZukanSheet, renderZukanShellDocument } fro
 import { dayBoundsFromGroupKey, decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { ZUKAN_LIBRARY_CSS, renderLibraryEmpty, renderLibraryGroups, renderLibraryMore, renderYearPairCard } from "./zukanLibraryBlocks";
 import { FRONT_PAGE_CSS, renderFrontPageMain, type FrontPageInput, type FrontPageSlot } from "./zukanFrontPage";
+import { renderZukanFooter } from "./zukanFooter";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 function publicMediaUrl(key: string, width: 360 | 680 = 360): string {
@@ -1367,7 +1368,7 @@ export function renderZukanTopPage(
     cspNonce: options.cspNonce,
     extraCss: `${ZUKAN_LIBRARY_CSS}${TOP_PAGE_CSS}${guestTopV2 ? FRONT_PAGE_CSS : ""}`,
     bodyHtml: options.authenticated ? loggedInMain : guestTopV2 ? frontPageMain : loggedOutMain,
-    afterShellHtml: `${publishScript}${renderOtayoriFloatingButton({ lang: options.lang, pathname: `${prefix}/` })}`,
+    afterShellHtml: `${options.authenticated ? "" : renderZukanFooter(options.lang === "ja" ? "ja" : "en")}${publishScript}${renderOtayoriFloatingButton({ lang: options.lang, pathname: `${prefix}/` })}`,
     landing: !options.authenticated,
     showSearch: options.authenticated,
     showFeedbackFoot: options.authenticated,

@@ -188,6 +188,7 @@ export function renderSpeciesSurfacePage(options: {
     ? `${data.name}${sciPart}の公開記録${data.total}件${data.areas.length ? `、記録がある地域${data.areas.length}か所` : ""}。ZUKANの公開記録から集めています。`
     : `${data.name}${data.scientificName ? ` (${data.scientificName})` : ""}: ${plural(data.total, "public record", "public records")}${data.areas.length ? ` in ${plural(data.areas.length, "area", "areas")}` : ""}. Gathered from public records on ZUKAN.`;
   return shell({
+    footer: true,
     seo: { title: tr(L, `${data.name}の記録と分布 | ZUKAN`, `${data.name}: records and distribution | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: `/species/${encodeURIComponent(data.name)}`, image: data.heroUrl },
     title: data.name,
     extraCss: EXTRA_CSS,

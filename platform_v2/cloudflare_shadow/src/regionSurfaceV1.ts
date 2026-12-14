@@ -424,6 +424,7 @@ export function renderRegionSurfacePage(options: {
     ? (descParts.length ? `${data.area}の地域ページ。${descParts.join("、")}。ZUKANの公開情報から集めています。` : `${data.area}の地域ページ。ZUKANの公開情報から集めています。`)
     : (descParts.length ? `${data.area}: ${descParts.join(", ")}. Gathered from public information on ZUKAN.` : `${data.area} on ZUKAN.`);
   return shell({
+    footer: true,
     activeNav: "regions",
     seo: { title: tr(L, seoTitleJa, seoTitleEn), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: data.area,
@@ -494,6 +495,7 @@ export function renderRegionSpeciesListPage(options: {
     ? `${data.area}で記録されている生きもの${fine.length}種の一覧。ZUKANの公開記録から。`
     : `${plural(fine.length, "species", "species")} recorded in ${data.area}. From public records on ZUKAN.`;
   return shell({
+    footer: true,
     activeNav: "regions",
     seo: { title: tr(L, `${data.area}の生きもの一覧 | ZUKAN`, `Wildlife in ${data.area} | ZUKAN`), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: regionPathNoLang(data.area, "/species"), image: data.species.slice(0, 5).find((sp) => sp.photoUrl)?.photoUrl ?? null },
     title: tr(L, `${data.area}の生物`, `Wildlife in ${data.area}`),
@@ -572,6 +574,7 @@ export function renderRegionIndexPage(options: {
   </div>`;
   const description = tr(L, "ZUKANの公開記録がある地域の一覧。地域ごとの生きものと場所を見られます。", "Areas with public records on ZUKAN. Browse wildlife and places by region.");
   return shell({
+    footer: true,
     activeNav: "regions",
     seo: { title: tr(L, "地域から探す | ZUKAN", "Explore by region | ZUKAN"), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: "/regions", image: null },
     title: tr(L, "地域から探す", "Explore by region"),

@@ -358,6 +358,7 @@ export function renderTownEditionPage(options: {
     ${inviteHtml}
   </div>`;
   return shell({
+    footer: true,
     title: `${data.area} | ZUKAN`,
     seo: {
       title: `${data.area} | ZUKAN`,

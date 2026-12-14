@@ -2,7 +2,7 @@
  "GET /": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "3401d4c64294ca2ea2ac581213073057fc9e5f1cfb40c3f319c3ba0f3ab78c88"
+  "sha256": "3c66e8982be278fc925750eee92c0999c59465f6523fef9bf707480d7525fb15"
  },
  "GET /healthz": {
   "status": 200,
@@ -227,7 +227,7 @@
  "GET /en/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "38c74319318dccef00c72d6a5e673909d92eec98206ce29f29109b922212d70f"
+  "sha256": "b057c217586defe56a59a98d3b04907b1f7660e9a8ea5dbe011a77a4eba1ca35"
  },
  "GET /en/records": {
   "status": 200,
@@ -237,7 +237,7 @@
  "GET /es/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "d29ee26d10e452d612ce679ced9736b4ca7484846f894483aeb51f2568ed4e27"
+  "sha256": "c1161381443e36a1e17c5b6c9ee053191544ff8ab26f9f0443b3fb0ef44c90fa"
  },
  "GET /zh-hans/": {
   "status": 404,
