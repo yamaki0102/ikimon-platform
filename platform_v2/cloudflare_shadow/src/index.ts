@@ -5582,7 +5582,7 @@ export const worker = {
           evidenceSession
         );
         if (!evidenceData) {
-          return new Response("Not Found", { status: 404, headers: { "cache-control": "private, no-store" } });
+          return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "private, no-store" });
         }
         const expertComments = await listHumanExpertCommentsForRecord(env, evidenceData.observationId).catch(() => []);
         const response = handleObservationEvidencePage({
@@ -5604,7 +5604,7 @@ export const worker = {
           nameSession
         );
         if (!nameData) {
-          return new Response("Not Found", { status: 404, headers: { "cache-control": "private, no-store" } });
+          return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "private, no-store" });
         }
         const response = handleRecordNamePage({ lang: "ja", session: nameSession, data: nameData });
         return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
@@ -7063,7 +7063,7 @@ export const worker = {
       if (request.method === "GET" && placeFieldCardMatch?.[2]) {
         const fieldCardSession = await readCompatibleSession(request, env);
         if (fieldCardOn(env, fieldCardSession)) {
-          if (placeFieldCardMatch[1] && placeFieldCardMatch[1] !== "ja") return new Response("Not found", { status: 404 });
+          if (placeFieldCardMatch[1] && placeFieldCardMatch[1] !== "ja") return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
           const fieldCardPlace = await loadPublicPlaceProfile(env, decodeURIComponent(placeFieldCardMatch[2]));
           if (fieldCardPlace instanceof Response) return fieldCardPlace;
           const fieldCardResolved = await resolveFieldCardGroupsFromDb(env.OBS_DB, pickFieldCardRecords(fieldCardRecordsFromProfile(fieldCardPlace)));
@@ -27782,10 +27782,10 @@ async function handleFacilityPageRoute(
 ): Promise<Response> {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
   const page = await getFacilityPage(env.OBS_DB, facilityId, today).catch(() => null);
-  if (!page) return new Response("Not Found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  if (!page) return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   const cspNonce = createHtmlCspNonce();
-  const html = renderFacilityPage({ page, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
-  return new Response(request.method === "HEAD" ? null : html, {
+  const facilityHtml = renderFacilityPage({ page, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  return new Response(request.method === "HEAD" ? null : facilityHtml, {
     status: 200,
     headers: {
       ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
