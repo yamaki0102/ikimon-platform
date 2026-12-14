@@ -50,6 +50,19 @@ test("同じ親の下で同一slugの期間が重複しない・コードは同�
   }
 });
 
+test("記録のある未登録ラベル10件が英字URLへ解決される（2026-12-15追加）", () => {
+  assert.equal(regionPath("ja", "都田町"), "/ja/regions/jp/shizuoka/hamamatsu/hamana/miyakoda");
+  assert.equal(regionPath("ja", "那覇市"), "/ja/regions/jp/okinawa/naha");
+  assert.equal(regionPath("ja", "四日市市", "/species"), "/ja/regions/jp/mie/yokkaichi/species");
+  assert.equal(regionPath("ja", "南城市"), "/ja/regions/jp/okinawa/nanjo");
+  assert.equal(regionPath("ja", "本部町"), "/ja/regions/jp/okinawa/motobu");
+  assert.equal(regionPath("ja", "港区"), "/ja/regions/jp/tokyo/minato");
+  assert.equal(regionPath("ja", "京都市"), "/ja/regions/jp/kyoto/kyoto");
+  assert.equal(regionPath("ja", "長久手市"), "/ja/regions/jp/aichi/nagakute");
+  assert.equal(regionPath("ja", "成子町"), "/ja/regions/jp/shizuoka/hamamatsu/chuo/naruko");
+  assert.equal(regionPath("ja", "三組町"), "/ja/regions/jp/shizuoka/hamamatsu/chuo/mitsugumi");
+});
+
 test("リンク生成: 市は英字URL、他県ラベルは従来URL", () => {
   assert.equal(labelToSlugPath("浜松市"), "jp/shizuoka/hamamatsu");
   assert.equal(regionPath("ja", "浜松市"), "/ja/regions/jp/shizuoka/hamamatsu");
