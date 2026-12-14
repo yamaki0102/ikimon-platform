@@ -665,6 +665,10 @@ export async function handleEventsV2Detail(
   const timing = eventTiming(ev, en ? "en" : "ja");
   const phase = timing.phase;
   let joined = false;
+  // Access to a non-public event follows rally.ts: only rows with an active
+  // participation status count. Kept separate from `joined` because the
+  // display-state fields keep their existing (row-existence) semantics.
+  let activeParticipant = false;
   let checkedIn = false;
   let myName = "";
   if (userId) {
@@ -674,6 +678,7 @@ export async function handleEventsV2Detail(
         .bind(eventId, userId)
         .first<{ status: string | null; checked_in_at: string | null; display_name: string | null }>();
       joined = Boolean(p);
+      activeParticipant = p?.status === "registered" || p?.status === "checked_in";
       checkedIn = Boolean(p?.checked_in_at);
       myName = p?.display_name ?? "";
     } catch { /* optional */ }
@@ -689,7 +694,7 @@ export async function handleEventsV2Detail(
       isAcceptedHost = Boolean(host);
     } catch {}
   }
-  if (isObservationEventUnlisted({ config: ev.config ?? {} }) && !isOrganizer && !isAcceptedHost && !joined) {
+  if (isObservationEventUnlisted({ config: ev.config ?? {} }) && !isOrganizer && !isAcceptedHost && !activeParticipant) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
   const member = joined || isOrganizer;
