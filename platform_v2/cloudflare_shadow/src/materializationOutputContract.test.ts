@@ -160,3 +160,18 @@ test("staging materializer sends state, prewrite, readback, then PUT and finaliz
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("materialization set keeps both brand asset generations (old URLs keep serving)", () => {
+  const names = [
+    "zukan-app-icon-192", "zukan-app-icon-192-maskable", "zukan-app-icon-512", "zukan-app-icon-512-maskable",
+    "zukan-apple-touch-icon", "zukan-favicon-32", "zukan-lockup-en", "zukan-symbol", "zukan-wordmark", "zukan-ogp-default",
+  ];
+  for (const name of names) {
+    assert.ok(materializerSource.includes(`"/assets/brand/${name}.`), `missing current path for ${name}`);
+    assert.ok(materializerSource.includes(`"/assets/brand/${name}-v2.`), `missing -v2 path for ${name}`);
+  }
+  for (const svg of ["zukan-app-icon", "zukan-app-icon-maskable"]) {
+    assert.ok(materializerSource.includes(`"/assets/brand/${svg}.svg"`), `missing ${svg}.svg`);
+    assert.ok(materializerSource.includes(`"/assets/brand/${svg}-v2.svg"`), `missing ${svg}-v2.svg`);
+  }
+});
