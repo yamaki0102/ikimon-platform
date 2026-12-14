@@ -146,7 +146,7 @@ export async function handleLinkedAndSavedRoute(
       <a class="zt-ls-tab${tab === "linked" ? " is-active" : ""}" href="/${lang}/profile/linked-saved?tab=linked"${tab === "linked" ? ' aria-current="page"' : ""}>つないだ先 (${data.linked.length})</a>
       <a class="zt-ls-tab${tab === "saved" ? " is-active" : ""}" href="/${lang}/profile/linked-saved?tab=saved"${tab === "saved" ? ' aria-current="page"' : ""}>保存したもの (${data.saved.length})</a>
     </nav>
-    ${shownRows ? `<ul class="zt-sp-list">${shownRows}</ul>` : `<p class="zt-sp-empty">${tab === "linked" ? "つないだ先はまだありません。" : "保存したものはまだありません。場所のページの保存ボタンから残せます。"}</p>`}
+    ${shownRows ? `<ul class="zt-sp-list">${shownRows}</ul>` : `<p class="zt-sp-empty">${tab === "linked" ? "つないだ先はまだありません。" : `保存したものはまだありません。場所のページの保存ボタンから残せます。 <a href="/${lang}/regions">地域から場所を探す</a>`}</p>`}
   </section>`;
 
   const html = renderZukanCommonShell({

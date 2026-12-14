@@ -75,7 +75,7 @@ export async function handleGenrePortalRequest(request: Request, env: GenrePorta
   let html: string;
   if (!genre) {
     const genres = [...new Set(items.map((item) => item.genre).filter((value) => SLUG.test(value)))].sort();
-    const body = `<p class="lead">自然、文化、歴史、暮らしなど、関心のあるテーマから公開情報を探せます。</p>${genres.length ? `<ul class="grid">${genres.map((slug) => `<li><a class="card" href="/portal/${escapeHtml(slug)}"><h2>${escapeHtml(genreLabel(slug))}</h2><span>公開情報を見る</span></a></li>`).join("")}</ul>` : `<div class="empty"><p>公開中のジャンルは現在準備中です。</p></div>`}`;
+    const body = `<p class="lead">自然、文化、歴史、暮らしなど、関心のあるテーマから公開情報を探せます。</p>${genres.length ? `<ul class="grid">${genres.map((slug) => `<li><a class="card" href="/portal/${escapeHtml(slug)}"><h2>${escapeHtml(genreLabel(slug))}</h2><span>公開情報を見る</span></a></li>`).join("")}</ul>` : `<div class="empty"><p>公開中のジャンルは現在準備中です。</p><p><a href="/ja/">一面へ戻る</a></p></div>`}`;
     html = page({ title: "ジャンルポータル | ZUKAN", description: "ZUKANの公開情報をジャンルから探せます。", canonical: `${ORIGIN}/portal`, heading: "ジャンルから探す", breadcrumbs: [{ label: "ホーム", href: "/" }, { label: "ジャンルポータル" }], body, structuredData: [{ "@context": "https://schema.org", "@graph": [organization(), { "@type": "ItemList", itemListElement: genres.map((slug, index) => ({ "@type": "ListItem", position: index + 1, name: genreLabel(slug), url: `${ORIGIN}/portal/${slug}` })) }] }] });
   } else {
     const label = genreLabel(genre);
