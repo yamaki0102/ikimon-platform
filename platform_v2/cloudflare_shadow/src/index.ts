@@ -250,7 +250,7 @@ const RECORD_INLINE_EDIT_FLAG = "RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
 const recordInlineEditOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_INLINE_EDIT_FLAG, v.principalId, v.role); };
 const observationCorrectionOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, OBSERVATION_CORRECTION_FLAG, v.principalId, v.role); };
 import { prototypeEnabledForPrincipal, prototypeEnabledForViewer, viewAsGuest, viewerFromSession } from "./prototype-flags";
-import { INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
+import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
 import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
@@ -23578,7 +23578,7 @@ function renderD1FixedPointStationHtml(station: D1FixedPointStation): string {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escapeHtml(station.name)} | 定点ページ | ZUKAN</title>
   <style>
-    :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:rgba(15,23,42,.1); --green:#143F2E; --shell:min(1100px, calc(100% - 28px)); }
+    :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:rgba(15,23,42,.1); --green:#047857; --shell:min(1100px, calc(100% - 28px)); }
     * { box-sizing: border-box; } body { margin:0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color:var(--ink); background:#f8fafc; }
     header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px clamp(14px,3vw,32px); border-bottom:1px solid var(--line); background:#fff; }
     header a { color:inherit; text-decoration:none; font-weight:900; } main { width:var(--shell); margin:0 auto; padding:22px 0 56px; }
@@ -25733,11 +25733,58 @@ async function listSitemapSpecies(env: Env, limit = 500): Promise<string[]> {
   }
 }
 
+let sitemapRecordCache: { at: number; ids: string[] } | null = null;
+
+async function listSitemapRecords(env: Env, limit = 1000): Promise<string[]> {
+  if (sitemapRecordCache && Date.now() - sitemapRecordCache.at < 3_600_000) return sitemapRecordCache.ids;
+  try {
+    const result = await env.OBS_DB.prepare(
+      `SELECT r.observation_id AS id
+         FROM readmodel_public_observations r
+         JOIN observations o ON o.observation_id = r.observation_id
+        WHERE o.visibility = 'public' AND o.emergency_hidden = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM observation_data_rights rights
+             WHERE rights.visit_id = o.observation_id
+               AND rights.withdrawal_status IS NOT NULL
+               AND rights.withdrawal_status <> 'active')
+        ORDER BY o.observed_at DESC LIMIT ?1`
+    ).bind(limit).all<{ id?: unknown }>();
+    const ids: string[] = [];
+    for (const row of result.results ?? []) {
+      const id = typeof row.id === "string" ? row.id : "";
+      if (id) ids.push(id);
+    }
+    sitemapRecordCache = { at: Date.now(), ids };
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+async function listSitemapPeople(env: Env): Promise<string[]> {
+  try {
+    const result = await env.CORE_DB.prepare(
+      `SELECT slug FROM personal_pages WHERE published = 1 AND slug NOT LIKE 'verify-%' ORDER BY slug LIMIT 200`
+    ).all<{ slug?: unknown }>();
+    const slugs: string[] = [];
+    for (const row of result.results ?? []) {
+      const slug = typeof row.slug === "string" ? row.slug : "";
+      if (slug) slugs.push(slug);
+    }
+    return slugs;
+  } catch {
+    return [];
+  }
+}
+
 export async function withPublicPlacesInSitemap(xml: string, env: Env): Promise<string> {
   if (!xml.includes("</urlset>")) return xml;
   const places = await listFeaturedPublicPlaces(env, 50);
   const origin = seoOrigin(env);
   const locs: string[] = places.map((p) => `${origin}/ja/places/${encodeURIComponent(p.placeId)}`);
+  for (const id of await listSitemapRecords(env)) locs.push(`${origin}/ja/observations/${encodeURIComponent(id)}`);
+  for (const slug of await listSitemapPeople(env)) locs.push(`${origin}/people/${encodeURIComponent(slug)}`);
   if (regionSurfaceV1On(env, null)) {
     locs.push(`${origin}/ja/regions`);
     for (const area of await listSitemapRegions(env)) {
@@ -25751,6 +25798,7 @@ export async function withPublicPlacesInSitemap(xml: string, env: Env): Promise<
     if (regionSurfaceV1On(env, null)) {
       for (const area of await listSitemapRegions(env)) locs.push(`${origin}${regionPath("ja", area, "/invasive")}`);
     }
+    for (const row of INVASIVE_SEED_ROWS) locs.push(`${origin}/ja/invasive/${row[2]}`);
   }
   if (locs.length === 0) return xml;
   const entries = [...new Set(locs)]
@@ -27972,12 +28020,6 @@ async function handleInvasiveMapV1Route(
   } else {
     try { slug = parseInvasiveSlug(route.value); } catch { return notFound(); }
     if (!slug) return notFound();
-  }
-  if (route.kind === "species") {
-    return new Response(null, {
-      status: 301,
-      headers: { location: `/${lang}/learn/invasive-species/${encodeURIComponent(slug!)}`, "cache-control": "public, max-age=300" },
-    });
   }
   const records = await loadInvasivePublicRecords(env);
   const inRegion = route.kind === "region" ? recordsForRegion(records, area) : [];
