@@ -26133,6 +26133,7 @@ test("production original UI static assets serve materialized bytes from R2 with
     assert.equal(sitemap.status, 200);
     assert.equal(await sitemap.text(), "<urlset></urlset>");
     assert.equal(sitemap.headers.get("content-type"), "application/xml; charset=utf-8");
+    assert.equal(sitemap.headers.get("cache-control"), "public, max-age=300");
     assert.equal(sitemap.headers.get("x-ikimon-cloudflare-materialized"), "original-ui-static-asset");
 
     const appSw = await worker.fetch(new Request("https://ikimon.life/app-sw.js"), productionEnv);
