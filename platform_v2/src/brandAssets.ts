@@ -1,6 +1,6 @@
 import { normalizeExplicitPublicOrigin, PRODUCTION_PUBLIC_ORIGIN, STAGING_PUBLIC_ORIGIN } from "./services/trustedPublicOrigin.js";
 
-const OGP_DEFAULT_PATH = "/assets/brand/zukan-ogp-default.png";
+const OGP_DEFAULT_PATH = "/assets/brand/zukan-ogp-default-v2.png";
 const PUBLIC_ASSET_ORIGIN_BY_TARGET_ENV = {
   production: PRODUCTION_PUBLIC_ORIGIN,
   staging: STAGING_PUBLIC_ORIGIN,
@@ -34,15 +34,15 @@ export function zukanOgpDefaultAssetUrl(
 }
 
 export const BRAND_ASSETS = {
-  mark192: "/assets/brand/zukan-app-icon-192.png",
-  mark512: "/assets/brand/zukan-app-icon-512.png",
-  mark192Maskable: "/assets/brand/zukan-app-icon-192-maskable.png",
-  mark512Maskable: "/assets/brand/zukan-app-icon-512-maskable.png",
-  appleTouchIcon: "/assets/brand/zukan-apple-touch-icon.png",
-  favicon32: "/assets/brand/zukan-favicon-32.png",
-  wordmarkBlack: "/assets/brand/zukan-wordmark.svg",
-  mark: "/assets/brand/zukan-symbol.svg",
-  lockupEn: "/assets/brand/zukan-lockup-en.svg",
+  mark192: "/assets/brand/zukan-app-icon-192-v2.png",
+  mark512: "/assets/brand/zukan-app-icon-512-v2.png",
+  mark192Maskable: "/assets/brand/zukan-app-icon-192-maskable-v2.png",
+  mark512Maskable: "/assets/brand/zukan-app-icon-512-maskable-v2.png",
+  appleTouchIcon: "/assets/brand/zukan-apple-touch-icon-v2.png",
+  favicon32: "/assets/brand/zukan-favicon-32-v2.png",
+  wordmarkBlack: "/assets/brand/zukan-wordmark-v2.svg",
+  mark: "/assets/brand/zukan-symbol-v2.svg",
+  lockupEn: "/assets/brand/zukan-lockup-en-v2.svg",
   get ogpDefault(): string {
     return zukanOgpDefaultAssetUrl();
   },

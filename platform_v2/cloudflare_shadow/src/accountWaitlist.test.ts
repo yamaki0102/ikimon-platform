@@ -177,7 +177,7 @@ describe("accountWaitlist screens", () => {
     assert.match(html, /ウェイティングリストに登録しました/);
     assert.match(html, /wait@example\.jp/);
     assert.match(html, /エラーではありません/);
-    assert.match(html, /zukan-symbol\.svg/);
+    assert.match(html, /zukan-symbol-v2\.svg/);
     assert.doesNotMatch(html, /ログインしました|記録する/);
   });
 

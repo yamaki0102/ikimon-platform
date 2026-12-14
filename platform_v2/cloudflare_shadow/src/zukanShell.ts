@@ -217,8 +217,8 @@ export function pwaHeadTags(lang: ZukanLang): string {
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="ZUKAN">
   <link rel="manifest" href="/manifest.webmanifest?lang=${encodeURIComponent(lang)}">
-  <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/zukan-apple-touch-icon.png">
-  <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/zukan-favicon-32.png">`;
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/brand/zukan-apple-touch-icon-v2.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/zukan-favicon-32-v2.png">`;
 }
 
 export function pwaRegisterScript(nonce?: string | null): string {

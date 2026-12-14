@@ -47,7 +47,7 @@ test("dark semantic roles are explicit opt-in and preserve readable focus treatm
 });
 
 test("app header uses the official mark at its compact shell size", () => {
-  assert.match(renderAppExperienceHeader("ja", 0), /zukan-symbol\.svg" alt="" width="32" height="32"/);
+  assert.match(renderAppExperienceHeader("ja", 0), /zukan-symbol-v2\.svg" alt="" width="32" height="32"/);
 });
 
 test("member thumbnails and navigation breakpoint are not redesigned", () => {

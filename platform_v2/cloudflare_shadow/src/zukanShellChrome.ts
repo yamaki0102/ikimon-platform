@@ -135,7 +135,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   const feedbackPathname = (options.pathname ?? `${prefix}/`).split(/[?#]/)[0] || `${prefix}/`;
   const feedbackHref = esc(`${prefix}/otayori?from=${encodeURIComponent(feedbackPathname)}`);
   const feedbackLabel = isEn ? "Letters" : "おたより";
-  const logoImg = `<img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30"><img class="zt-wordmark" src="/assets/brand/zukan-wordmark.svg" alt="" aria-hidden="true" width="93" height="20">`;
+  const logoImg = `<img src="/assets/brand/zukan-symbol-v2.svg" alt="ZUKAN" width="30" height="30"><img class="zt-wordmark" src="/assets/brand/zukan-wordmark-v2.svg" alt="" aria-hidden="true" width="93" height="20">`;
   const meLabel = esc(options.displayName || (isEn ? "Me" : "自分"));
   const captureLabel = isEn ? "Capture" : "撮る";
   const items: Array<[ZukanShellNavKey, string, string, string]> = [

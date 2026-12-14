@@ -263,7 +263,7 @@ export function renderSharedAlbumPage(options: {
   const { record } = options;
   const top = options.authenticated
     ? ""
-    : `<a class="oa-logo" href="${prefix}/"><img src="/assets/brand/zukan-symbol.svg" alt="ZUKAN" width="30" height="30"></a><a class="oa-login" href="${prefix}/login">ログイン</a>`;
+    : `<a class="oa-logo" href="${prefix}/"><img src="/assets/brand/zukan-symbol-v2.svg" alt="ZUKAN" width="30" height="30"></a><a class="oa-login" href="${prefix}/login">ログイン</a>`;
   const placeHref = record.placeId ? `${prefix}/places/${encodeURIComponent(record.placeId)}` : `${prefix}/map`;
   return pageDoc(
     `${record.placeName} のアルバム`,
