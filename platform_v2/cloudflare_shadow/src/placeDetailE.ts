@@ -86,14 +86,14 @@ export function buildPlaceEDiscovery(
 const COPY = {
   ja: {
     top: "場所", records: "この場所の記録", seeAll: "すべて見る", events: "つながっているイベント", invasive: "この場所で見つかっている外来種", invConfirmed: (n: number, first: string | null) => `この場所の記録${n}件で、名前が確認されています。${first ? `最初に見つかったのは${first}です。` : ""}`, invSee: "見つかった記録を見る", invLearn: "この種について見る", cautionTitle: "見つけたときは", caution1: "持ち帰らないでください。飼うこと・運ぶことが法律で禁止されている種があります。", caution2: "駆除は自治体や専門家が行っています。写真で記録を残すことが、広がりを止める助けになります。",
-    record: "この場所で記録する", hostEvent: "ここで観察会を開く",
+    record: "この場所で記録する", hostEvent: "ここで観察会を開く", hostTitle: "観察会を開く", hostLead: "参加する人をつのるのも、当日の連絡も、ノコシルでできます。",
     emptyTitle: "この場所の記録は、まだありません", emptyBody: "最初に見つけたものを残すと、この場所の図鑑がここから始まります。",
     pendingTitle: "記録が集まり始めています", pendingBody: "公開できる記録がそろうと、ここに表示されます。",
     count: "記録", since: "記録の始まり", unavailable: "この場所の記録を読み込めませんでした。", seasonal: "いまの季節に見つかるかも", nearby: "近くの場所の記録", savedNotice: "保存した場所です。", unnamed: "名前は未確定", confirmed: "確認済み",
   },
   en: {
     top: "Place", records: "Records here", seeAll: "See all", events: "Connected events", invasive: "", invConfirmed: (_n: number, _f: string | null) => "", invSee: "", invLearn: "", cautionTitle: "", caution1: "", caution2: "",
-    record: "Record at this place", hostEvent: "Host a nature walk here",
+    record: "Record at this place", hostEvent: "Host a nature walk here", hostTitle: "Host an observation event", hostLead: "Recruiting participants and day-of messages are handled in NOCOSIL.",
     emptyTitle: "No records yet", emptyBody: "Leave the first record here and this place's guide begins. One photo is enough.",
     pendingTitle: "Records are starting to arrive", pendingBody: "They will appear here once enough can be shown.",
     count: "Records", since: "First recorded", unavailable: "Records for this place could not be loaded.", seasonal: "What you might find this season", nearby: "Records from nearby places", savedNotice: "You saved this place.", unnamed: "Not named yet", confirmed: "Confirmed",
@@ -168,6 +168,9 @@ export const PLACE_E_STYLES = `
 .gpd:has(.pe .zs-control[aria-pressed="true"]) .pe-remove{display:flex}
 .pe-remove{align-items:center;justify-content:center;min-height:44px;margin:16px auto;border:0;background:transparent;color:#143F2E;font:inherit;font-weight:700;cursor:pointer}
 .pe-host{display:flex;justify-content:center;margin:6px 0 0}.pe-host a,.pe-host a:visited{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:#143F2E;font-size:14px;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.pe-host-card{border:1px solid #E3E7E1;border-radius:16px;padding:16px;background:#fff}
+.pe-host-lead{margin:0;font-size:15px;line-height:1.7;color:#55615A}
+.pe-host-btn,.pe-host-btn:visited{display:flex;align-items:center;justify-content:center;min-height:52px;margin-top:10px;border-radius:14px;background:#143F2E;color:#fff;font-weight:700;font-size:15px;text-decoration:none}
 .pe-thumb.ph{display:flex;align-items:center;justify-content:center;color:#8a948d}
 .pe-thumb.ph svg{width:24px;height:24px}
 .gpd-attrib{padding:0 20px;font-family:"Zen Kaku Gothic New","Inter","Noto Sans JP",sans-serif;color:#55615A}
@@ -227,7 +230,7 @@ export function renderPlaceE(input: PlaceEInput): string {
     ? `<section data-pe-${kind}><div class="pe-h"><h2>${e(c[kind])}</h2></div>${items.map((item) => `<a class="pe-row" href="${e(item.href)}">${item.mediaUrl ? `<span class="pe-thumb"><img src="${e(sizedImageUrl(item.mediaUrl, 320))}" alt="" loading="lazy"></span>` : ""}<span class="tx"><strong class="t">${e(item.title)}</strong><span class="s">${e(item.detail)}</span></span>${CHEV}</a>`).join("")}</section>`
     : "";
 
-  const hostLink = input.nocosilEventHref ? `<p class="pe-host" data-pe-host-event><a href="${e(input.nocosilEventHref)}" rel="noopener">${e(c.hostEvent)}</a></p>` : "";
+  const hostLink = input.nocosilEventHref ? `<section data-pe-host-event><div class="pe-h"><h2>${e(c.hostTitle)}</h2></div><div class="pe-host-card"><p class="pe-host-lead">${e(c.hostLead)}</p><a class="pe-host-btn" href="${e(input.nocosilEventHref)}" rel="noopener">${e(c.hostEvent)}</a></div></section>` : "";
   const regionHtml = input.regionLink ? `<p class="pe-host" data-pe-region><a href="${e(input.regionLink.href)}">${e(input.regionLink.label)}</a> <a data-pe-events href="${e(`${input.regionLink.href}/events`)}">${input.lang === "ja" ? "この地域のイベント" : "Events in this region"}</a></p>` : "";
   let main: string;
   if (!input.hasRecords) {

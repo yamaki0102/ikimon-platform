@@ -1,0 +1,12 @@
+{
+  "batch": "iwata-ryuyo-20261214",
+  "retrievedAt": "2026-12-14T07:12:00Z",
+  "totalInput": 1,
+  "imported": 1,
+  "placeId": "plc_1a1d78bab204759b",
+  "bySourceKind": {
+    "osm": 1
+  },
+  "osmMatched": 1,
+  "needsCoordinateReview": 0
+}
