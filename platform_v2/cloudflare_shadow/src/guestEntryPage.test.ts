@@ -47,7 +47,8 @@ async function setupDb(t: test.TestContext) {
       session_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       organizer_user_id TEXT NOT NULL,
-      started_at TEXT NOT NULL
+      started_at TEXT NOT NULL,
+      config_json TEXT
     );
   `);
   sqlite.prepare("INSERT INTO places (place_id, canonical_name, public_profile_status) VALUES (?, ?, 'published')").run("place-sanaru", "佐鳴湖公園");
@@ -57,6 +58,13 @@ async function setupDb(t: test.TestContext) {
     "冬の野鳥観察会",
     "org-1",
     "2026-11-25T09:00:00Z"
+  );
+  sqlite.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)").run(
+    "evt-unlisted",
+    "秘密の観察会",
+    "org-1",
+    "2026-11-26T09:00:00Z",
+    JSON.stringify({ public_listed: false })
   );
   return { sqlite, db: sqliteObsDb(sqlite) };
 }
@@ -73,6 +81,47 @@ test("guest entry page returns 404 when GUEST_POSTING_ENABLED is off or target i
 
   const badKind = await handleGuestEntryPageRoute("other", "place-sanaru", "ja", new Request("https://ikimon.life/ja/guest/other/place-sanaru"), envOn);
   assert.equal(badKind.status, 404);
+});
+
+test("guest entry page gates unlisted event destinations behind an event-bound guest pass", async (t) => {
+  const { db } = await setupDb(t);
+  const env = { OBS_DB: db, GUEST_POSTING_ENABLED: "true" } as unknown as Env;
+  const guestPage = (cookie?: string) => handleGuestEntryPageRoute(
+    "event",
+    "evt-unlisted",
+    "ja",
+    new Request("https://ikimon.life/ja/guest/event/evt-unlisted", cookie ? { headers: { cookie } } : undefined),
+    env
+  );
+
+  // Public event remains reachable without a pass.
+  const publicRes = await handleGuestEntryPageRoute("event", "evt-1", "ja", new Request("https://ikimon.life/ja/guest/event/evt-1"), env);
+  assert.equal(publicRes.status, 200);
+  assert.match(await publicRes.text(), /冬の野鳥観察会/);
+
+  // Unlisted event without a pass -> 404, no title, no-store.
+  const noPass = await guestPage();
+  assert.equal(noPass.status, 404);
+  assert.equal(noPass.headers.get("cache-control"), "no-store");
+  assert.doesNotMatch(await noPass.text(), /秘密の観察会/);
+
+  // A destination-less pass does not count.
+  const destinationless = await issueGuestPass(db);
+  const destinationlessRes = await guestPage(`${GUEST_PASS_COOKIE_NAME}=${destinationless.rawToken}`);
+  assert.equal(destinationlessRes.status, 404);
+  assert.doesNotMatch(await destinationlessRes.text(), /秘密の観察会/);
+
+  // A pass bound to another event does not count.
+  const otherEventPass = await issueGuestPass(db, { destination: { kind: "event", id: "evt-1" } });
+  const otherEventRes = await guestPage(`${GUEST_PASS_COOKIE_NAME}=${otherEventPass.rawToken}`);
+  assert.equal(otherEventRes.status, 404);
+  assert.doesNotMatch(await otherEventRes.text(), /秘密の観察会/);
+
+  // A pass bound to this event destination renders the page.
+  const boundPass = await issueGuestPass(db, { destination: { kind: "event", id: "evt-unlisted" } });
+  const boundRes = await guestPage(`${GUEST_PASS_COOKIE_NAME}=${boundPass.rawToken}`);
+  assert.equal(boundRes.status, 200);
+  assert.match(await boundRes.text(), /秘密の観察会/);
 });
 
 test("guest entry page renders single place/event without issuing pass on GET, warns in-app browser, and shows handoff code panel when active", async (t) => {

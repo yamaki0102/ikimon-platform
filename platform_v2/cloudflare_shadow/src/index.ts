@@ -39,6 +39,7 @@ import {
   extractGuestIssueSourceHash,
   findActiveGuestPass,
   GuestIssueRateLimitError,
+  isGuestEventDestinationUnlisted,
   isGuestPostingEnabled,
   issueGuestPass,
   normalizeGuestDestination,
@@ -5376,6 +5377,9 @@ export const worker = {
         const destination = normalizeGuestDestination(body.destinationKind, body.destinationId);
         if (body.destinationKind !== undefined && !destination) {
           return json({ ok: false, error: "invalid_destination" }, 400, { "cache-control": "no-store" });
+        }
+        if (destination && await isGuestEventDestinationUnlisted(env.OBS_DB, destination)) {
+          return json({ ok: false, error: "event_not_found" }, 404, { "cache-control": "no-store" });
         }
         const now = Date.now();
         const sourceHash = await extractGuestIssueSourceHash(request);

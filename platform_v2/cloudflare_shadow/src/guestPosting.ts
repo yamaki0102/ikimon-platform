@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { isObservationEventUnlisted } from "./programs/rally";
 
 type D1Db = Env["OBS_DB"];
 
@@ -116,6 +117,43 @@ export async function findActiveGuestPass(db: D1Db, request: Request, now = Date
   ).bind(tokenHash).first<GuestPassRow>();
   if (!row || row.status !== "active" || row.expires_at <= now) return null;
   return row;
+}
+
+export async function isGuestPassBoundToDestination(
+  db: D1Db,
+  passId: string,
+  destination: GuestDestination
+): Promise<boolean> {
+  try {
+    const row = await db.prepare(
+      "SELECT 1 AS ok FROM guest_pass_destinations WHERE pass_id = ? AND destination_kind = ? AND destination_id = ? AND removed_at IS NULL LIMIT 1"
+    ).bind(passId, destination.kind, destination.id).first<{ ok: number }>();
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+function parseGuestEventConfig(raw: unknown): Record<string, unknown> {
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function isGuestEventDestinationUnlisted(db: D1Db, destination: GuestDestination): Promise<boolean> {
+  if (destination.kind !== "event") return false;
+  try {
+    const row = await db.prepare(
+      "SELECT config_json FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
+    ).bind(destination.id).first<{ config_json?: unknown }>();
+    if (!row) return false;
+    return isObservationEventUnlisted({ config: parseGuestEventConfig(row.config_json) });
+  } catch {
+    return false;
+  }
 }
 
 export async function extractGuestIssueSourceHash(request: Request): Promise<string> {

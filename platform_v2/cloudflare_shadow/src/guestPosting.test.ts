@@ -367,3 +367,46 @@ test("guest pass issue route returns 429 at the hourly source cap, releases the 
   t.mock.timers.setTime(t0 + GUEST_ISSUE_WINDOW_MS);
   assert.equal((await worker.fetch(request("192.0.2.1"), env)).status, 201);
 });
+
+test("guest pass issue route refuses unlisted event destinations and keeps public events and places", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(await readFile(new URL("../migrations/observations/0078_guest_posting_core.sql", import.meta.url), "utf8"));
+  sqlite.exec(await readFile(new URL("../migrations/observations/0106_guest_posting_spec_diff.sql", import.meta.url), "utf8"));
+  sqlite.exec(`
+    CREATE TABLE observation_event_sessions (
+      session_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      organizer_user_id TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      config_json TEXT
+    );
+  `);
+  sqlite.prepare(
+    "INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)"
+  ).run("evt-unlisted", "秘密の観察会", "org-1", "2026-12-01T10:00:00Z", JSON.stringify({ public_listed: false }));
+  sqlite.prepare(
+    "INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)"
+  ).run("evt-public", "公開の観察会", "org-1", "2026-12-02T10:00:00Z", JSON.stringify({}));
+  const db = sqliteObsDb(sqlite);
+  const env = { OBS_DB: db, CORE_DB: db, GUEST_POSTING_ENABLED: "true" } as unknown as Env;
+  const issue = (body: unknown, ip: string) => worker.fetch(new Request("https://ikimon.life/api/v1/guest/pass/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", "cf-connecting-ip": ip },
+    body: JSON.stringify(body),
+  }), env);
+
+  const unlisted = await issue({ destinationKind: "event", destinationId: "evt-unlisted" }, "192.0.2.10");
+  assert.equal(unlisted.status, 404);
+  const unlistedBody = await unlisted.json() as { ok: boolean; error?: string };
+  assert.equal(unlistedBody.ok, false);
+  assert.equal(typeof unlistedBody.error, "string");
+  assert.equal(unlisted.headers.get("set-cookie"), null);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM guest_passes").get() as { n: number }).n, 0);
+
+  const publicEvent = await issue({ destinationKind: "event", destinationId: "evt-public" }, "192.0.2.11");
+  assert.equal(publicEvent.status, 201);
+
+  const place = await issue({ destinationKind: "place", destinationId: "place-1" }, "192.0.2.12");
+  assert.equal(place.status, 201);
+});
