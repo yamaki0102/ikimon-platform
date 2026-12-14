@@ -30,6 +30,7 @@ import {
   resolveTaxonNamesForObservations,
   resolveUnifiedTaxonName,
 } from "./taxonNameResolver";
+import { legacyFieldRedirectTarget } from "./legacyFieldRedirects";
 import { legacyImportDisplayName, loadLegacyImportNames, type LegacyImportName } from "./legacyImportNames";
 import {
   buildClearedGuestPassCookieHeader,
@@ -3477,6 +3478,10 @@ export const worker = {
         (user, ttlSeconds) => issueSessionForAuthUser(request, env, user, ttlSeconds));
       if (journeyMint) return journeyMint;
       const nativePathname = stripPublicLangPrefix(url.pathname);
+      const legacyFieldRedirect = legacyFieldRedirectTarget(url.pathname);
+      if (legacyFieldRedirect) {
+        return new Response(null, { status: 301, headers: { location: `${legacyFieldRedirect}${url.search}`, "cache-control": "public, max-age=300" } });
+      }
       const syntheticRenriBrowserQaResponse = handleSyntheticRenriBrowserQa(
         request,
         url,
