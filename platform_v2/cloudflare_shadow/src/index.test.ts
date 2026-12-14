@@ -38475,7 +38475,7 @@ test("sitemap lists region surfaces and invasive pages when flags are on", async
   assert.doesNotMatch(xml, /\/ja\/invasive\/[a-z-]+<\/loc>/);
   assert.doesNotMatch(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA<\/loc>/);
   assert.doesNotMatch(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA\/species<\/loc>/);
-  assert.match(xml, /regions\/%E9%83%BD%E7%94%B0%E7%94%BA\/invasive<\/loc>/);
+  assert.match(xml, /\/ja\/regions\/jp\/shizuoka\/hamamatsu\/hamana\/miyakoda\/invasive<\/loc>/);
 });
 
 test("facility page route: unknown facility id returns the standard status page with a home link", async () => {
