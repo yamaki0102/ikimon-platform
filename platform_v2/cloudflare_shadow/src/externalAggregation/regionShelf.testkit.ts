@@ -4,8 +4,8 @@ const JST_MS = 9 * 3_600_000;
 export const extSeedDay = (offset: number, base: number = Date.now()): string =>
   new Date(base + JST_MS + offset * DAY_MS).toISOString().slice(0, 10);
 
-export function seedExt(sqlite: any, opts: { n?: number } = {}) {
-  const base = Date.now();
+export function seedExt(sqlite: any, opts: { n?: number; base?: number } = {}) {
+  const base = opts.base ?? Date.now();
   const day = (offset: number): string => extSeedDay(offset, base);
   sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
   sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22131','ward','22130','中央区','t')").run();

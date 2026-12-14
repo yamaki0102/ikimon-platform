@@ -231,9 +231,9 @@ test("row shows count and 新着 badge from the counter; the open row and zero o
 
 test("new-count math: only events whose first-seen is after the last view count; filters, q and topic apply the same way as the list", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite, { n: 3 });
-  sqlite.prepare("UPDATE ext_source_records SET first_seen_at='2026-11-29T00:00:00.000Z' WHERE record_id IN ('r-e-x1','r-e-x2')").run();
   const NOW = new Date("2026-11-28T03:00:00Z");
+  seedExt(sqlite, { n: 3, base: NOW.getTime() });
+  sqlite.prepare("UPDATE ext_source_records SET first_seen_at='2026-11-29T00:00:00.000Z' WHERE record_id IN ('r-e-x1','r-e-x2')").run();
   const opts = { extEventsV2: true } as const;
   const all = await loadRegionEventList(db, "浜松市", NOW, { ...opts, count: { since: "2026-11-25T00:00:00.000Z" } });
   assert.equal(all.total, 4);
