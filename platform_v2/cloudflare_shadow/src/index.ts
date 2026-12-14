@@ -250,7 +250,7 @@ const RECORD_INLINE_EDIT_FLAG = "RECORD_INLINE_EDIT_PROTOTYPE_ENABLED";
 const recordInlineEditOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, RECORD_INLINE_EDIT_FLAG, v.principalId, v.role); };
 const observationCorrectionOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, OBSERVATION_CORRECTION_FLAG, v.principalId, v.role); };
 import { prototypeEnabledForPrincipal, prototypeEnabledForViewer, viewAsGuest, viewerFromSession } from "./prototype-flags";
-import { INVASIVE_SEED_ROWS, INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
+import { INVASIVE_TAXON_GROUP, decorateInvasiveItem, filterInvasiveRows, injectMapInvasiveMarker, invasiveCellExtras, isMapHtmlPath } from "./mapInvasive";
 import { renderMapExplorerV2Document } from "../../src/ui/mapExplorerV2";
 import { renderZukanShellDocument } from "./zukanShell";
 import { renderZukanFeedbackUi } from "./zukanFeedbackUi";
@@ -25751,7 +25751,6 @@ export async function withPublicPlacesInSitemap(xml: string, env: Env): Promise<
     if (regionSurfaceV1On(env, null)) {
       for (const area of await listSitemapRegions(env)) locs.push(`${origin}${regionPath("ja", area, "/invasive")}`);
     }
-    for (const row of INVASIVE_SEED_ROWS) locs.push(`${origin}/ja/invasive/${row[2]}`);
   }
   if (locs.length === 0) return xml;
   const entries = [...new Set(locs)]
@@ -27973,6 +27972,12 @@ async function handleInvasiveMapV1Route(
   } else {
     try { slug = parseInvasiveSlug(route.value); } catch { return notFound(); }
     if (!slug) return notFound();
+  }
+  if (route.kind === "species") {
+    return new Response(null, {
+      status: 301,
+      headers: { location: `/${lang}/learn/invasive-species/${encodeURIComponent(slug!)}`, "cache-control": "public, max-age=300" },
+    });
   }
   const records = await loadInvasivePublicRecords(env);
   const inRegion = route.kind === "region" ? recordsForRegion(records, area) : [];

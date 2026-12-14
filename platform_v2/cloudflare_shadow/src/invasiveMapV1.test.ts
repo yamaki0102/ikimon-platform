@@ -84,7 +84,7 @@ test("region page lists found species, hides nothing real, and links to the spec
   const html = renderRegionInvasivePage({ area: "テスト市", records, lang: "ja", authenticated: false, cspNonce: "n0nce" });
   assert.match(html, /テスト市/);
   assert.match(html, /見つかっている種/);
-  assert.match(html, /\/ja\/invasive\/alternanthera-philoxeroides/);
+  assert.match(html, /\/ja\/learn\/invasive-species\/alternanthera-philoxeroides/);
   assert.match(html, /\/ja\/map\?taxon_group=invasive/);
   assert.match(html, /名前の確認が済んだ記録だけ/);
   assert.doesNotMatch(html, /ハクビシン/);
@@ -108,12 +108,12 @@ test("region zero state is noindex, links the nationwide list and catalog specie
   const html = renderRegionInvasivePage({ area: "ゼロ町", records: [], lang: "ja", authenticated: false, regionHref: "/ja/regions/ゼロ町" });
   assert.match(html, /<meta name="robots" content="noindex,follow"/);
   assert.match(html, /data-invasive-learn="1" href="\/ja\/learn\/invasive-species"/);
-  assert.match(html, /href="\/ja\/invasive\/[a-z-]+"/);
+  assert.match(html, /href="\/ja\/learn\/invasive-species\/[a-z-]+"/);
   assert.match(html, /href="\/ja\/record"/);
   assert.match(html, /data-region-back="1"/);
   const en = renderRegionInvasivePage({ area: "Zero", records: [], lang: "en", authenticated: false });
   assert.match(en, /nationwide list/);
-  assert.match(en, /href="\/en\/invasive\//);
+  assert.match(en, /href="\/en\/learn\/invasive-species\//);
 });
 
 test("region page escapes the area name", () => {
@@ -196,8 +196,8 @@ test("worker serves the new faces only when INVASIVE_MAP_V1_ENABLED is on", asyn
   assert.equal(unknown.status, 404);
 
   const species = await worker.fetch(new Request("https://zukan.earth/ja/invasive/alternanthera-philoxeroides"), on);
-  assert.equal(species.status, 200);
-  assert.equal(species.headers.get("x-ikimon-cloudflare-native"), "invasive-species-v1");
+  assert.equal(species.status, 301);
+  assert.equal(species.headers.get("location"), "/ja/learn/invasive-species/alternanthera-philoxeroides");
   const badSpecies = await worker.fetch(new Request("https://zukan.earth/ja/invasive/not-a-species"), on);
   assert.equal(badSpecies.status, 404);
 
