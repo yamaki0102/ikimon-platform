@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { EVENT_ICON_CAMERA, EVENT_ICON_SHARE, ZUKAN_EVENT_CSS, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead } from "./zukanEventUi";
+import { canViewUnlistedEvent } from "./zukanEventsV2";
 
 type SessionLike = {
   userId: string;
@@ -31,6 +32,9 @@ export async function handleEventDayAlbumTakeRoute(
 ): Promise<Response> {
   const event = await loadEventCore(db, eventId);
   if (!event) {
+    return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+  }
+  if (view === "take" && !(await canViewUnlistedEvent(db, eventId, event.organizerUserId, event.config, session))) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
 

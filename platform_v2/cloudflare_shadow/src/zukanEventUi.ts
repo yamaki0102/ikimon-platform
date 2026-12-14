@@ -17,6 +17,7 @@ export type EventCore = {
   organizerLabel: string | null;
   summary: string | null;
   bring: string | null;
+  config: Record<string, unknown>;
 };
 
 export type EventPhase = "upcoming" | "today" | "past";
@@ -62,6 +63,7 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
     config = {};
   }
   return {
+    config,
     placeLabel: configText(config, ["placeName", "locationName", "meetingPoint", "venueName", "venue", "siteName"]),
     organizerLabel: configText(config, ["organizerName", "hostName", "host", "issuerName", "issuer"]),
     summary: configText(config, ["summary", "description", "overview", "lead"]),
