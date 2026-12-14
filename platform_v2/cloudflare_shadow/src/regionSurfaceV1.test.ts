@@ -99,6 +99,8 @@ test("species list filters by group and shows the empty state", () => {
   assert.doesNotMatch(empty, /data-absence-note/);
   assert.doesNotMatch(empty, /data-region-chips/);
   assert.equal(regionSurfaceHasContent(sample({ species: [], recordTotal: 0 })), false);
+  assert.equal(regionSurfaceHasContent(sample({ species: [], recordTotal: 0, recentPhotos: [{ id: "r1", photoUrl: "https://x/p", label: null }] })), true);
+  assert.equal(regionSurfaceHasContent(sample({ species: [], recordTotal: 0, cells: [{ cell: "c1", count: 2 }] })), true);
 });
 
 test("worker routes regions only when REGION_SURFACE_V1_ENABLED is on; unknown areas 404", async (t) => {
