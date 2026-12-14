@@ -559,84 +559,97 @@ export async function runScheduledPlaceEstimateRecompute(
   return processed;
 }
 
-const STALE_PLACE_SQL = `SELECT b.place_id AS place_id
-   FROM place_boundaries b
-   JOIN places p
-     ON p.place_id = b.place_id
-    AND p.public_profile_status = 'published'
-  WHERE b.is_primary = 1
+// Priority 0: places whose counted record disappeared from the public readmodel
+// or became emergency hidden. CROSS JOIN fixes the driving order so the scan
+// starts from the small place_estimate_cell_records set.
+const STALE_RECORD_PLACE_SQL = `SELECT DISTINCT c.place_id AS place_id
+   FROM place_estimate_cell_records cr
+   CROSS JOIN place_estimate_cells c
+   CROSS JOIN place_boundaries b
+   CROSS JOIN places p
+  WHERE c.cell_id = cr.cell_id
+    AND b.place_id = c.place_id
+    AND b.is_primary = 1
     AND b.valid_to IS NULL
     AND b.superseded_by_boundary_id IS NULL
+    AND p.place_id = c.place_id
+    AND p.public_profile_status = 'published'
     AND (
       NOT EXISTS (
-        SELECT 1 FROM place_estimate_cells c WHERE c.place_id = b.place_id
-      )
-      OR EXISTS (
         SELECT 1
           FROM readmodel_public_observations rm
-          JOIN observations o ON o.observation_id = rm.observation_id
-         WHERE o.exact_lat BETWEEN b.bbox_south AND b.bbox_north
-           AND o.exact_lng BETWEEN b.bbox_west AND b.bbox_east
-           AND rm.updated_at > COALESCE(
-             (SELECT MAX(c2.ground_updated_at) FROM place_estimate_cells c2 WHERE c2.place_id = b.place_id),
-             ''
-           )
+         WHERE rm.observation_id = cr.record_id
       )
       OR EXISTS (
         SELECT 1
-          FROM place_estimate_cell_records cr
-          JOIN place_estimate_cells c3 ON c3.cell_id = cr.cell_id
-         WHERE c3.place_id = b.place_id
-           AND (
-             NOT EXISTS (
-               SELECT 1
-                 FROM readmodel_public_observations rm2
-                WHERE rm2.observation_id = cr.record_id
-             )
-             OR EXISTS (
-               SELECT 1
-                 FROM observations o2
-                WHERE o2.observation_id = cr.record_id
-                  AND COALESCE(o2.emergency_hidden, 0) <> 0
-             )
-           )
+          FROM observations o
+         WHERE o.observation_id = cr.record_id
+           AND COALESCE(o.emergency_hidden, 0) <> 0
       )
-    )
-  ORDER BY CASE
-    WHEN EXISTS (
+    )`;
+
+// Priority 1: published places that have a primary boundary but no cells yet.
+const MISSING_CELL_PLACE_SQL = `SELECT DISTINCT b.place_id AS place_id
+   FROM place_boundaries b
+   CROSS JOIN places p
+  WHERE p.place_id = b.place_id
+    AND p.public_profile_status = 'published'
+    AND b.is_primary = 1
+    AND b.valid_to IS NULL
+    AND b.superseded_by_boundary_id IS NULL
+    AND NOT EXISTS (
       SELECT 1
-        FROM place_estimate_cell_records cr
-        JOIN place_estimate_cells c3 ON c3.cell_id = cr.cell_id
-       WHERE c3.place_id = b.place_id
-         AND (
-           NOT EXISTS (
-             SELECT 1
-               FROM readmodel_public_observations rm2
-              WHERE rm2.observation_id = cr.record_id
-           )
-           OR EXISTS (
-             SELECT 1
-               FROM observations o2
-              WHERE o2.observation_id = cr.record_id
-                AND COALESCE(o2.emergency_hidden, 0) <> 0
-           )
-         )
-    ) THEN 0
-    ELSE 1
-  END,
-  b.place_id
-  LIMIT ?`;
+        FROM place_estimate_cells c
+       WHERE c.place_id = b.place_id
+    )`;
+
+// Priority 1: places with a readmodel observation inside their primary boundary
+// that updated after the place's last ground refresh. Driven from the change side
+// and joined to place_boundaries through idx_place_boundaries_bbox. The unary
+// plus on is_primary keeps SQLite from preferring an automatic partial index on
+// is_primary over the bbox index.
+const CHANGED_PLACE_SQL = `SELECT DISTINCT b.place_id AS place_id
+   FROM readmodel_public_observations rm
+   JOIN observations o
+     ON o.observation_id = rm.observation_id
+   CROSS JOIN place_boundaries b
+   CROSS JOIN places p
+  WHERE p.place_id = b.place_id
+    AND p.public_profile_status = 'published'
+    AND +b.is_primary = 1
+    AND b.valid_to IS NULL
+    AND b.superseded_by_boundary_id IS NULL
+    AND o.exact_lat BETWEEN b.bbox_south AND b.bbox_north
+    AND o.exact_lng BETWEEN b.bbox_west AND b.bbox_east
+    AND rm.updated_at > COALESCE(
+      (SELECT MAX(c2.ground_updated_at) FROM place_estimate_cells c2 WHERE c2.place_id = b.place_id),
+      ''
+    )`;
 
 export async function runScheduledPlaceEstimateGroundRefresh(
   env: { OBS_DB: unknown },
   limit = 3,
 ): Promise<number> {
   const db = env.OBS_DB as PlaceEstimateDb;
-  const rows = (await db.prepare(STALE_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];
+  const priorityZero = new Set<string>();
+  const priorityOne = new Set<string>();
+  const recordRows = (await db.prepare(STALE_RECORD_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
+  for (const row of recordRows) priorityZero.add(String(row.place_id));
+  const missingRows = (await db.prepare(MISSING_CELL_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
+  const changedRows = (await db.prepare(CHANGED_PLACE_SQL).all<{ place_id: string }>()).results ?? [];
+  for (const row of [...missingRows, ...changedRows]) {
+    const placeId = String(row.place_id);
+    if (!priorityZero.has(placeId)) priorityOne.add(placeId);
+  }
+  const byPlaceId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const orderedIds = [
+    ...[...priorityZero].sort(byPlaceId),
+    ...[...priorityOne].sort(byPlaceId),
+  ].slice(0, limit);
   let refreshed = 0;
-  for (const row of rows) {
+  for (const placeId of orderedIds) {
     try {
-      await refreshPlaceEstimateGround(db, String(row.place_id), Date.now());
+      await refreshPlaceEstimateGround(db, placeId, Date.now());
       refreshed += 1;
     } catch {
       continue;
