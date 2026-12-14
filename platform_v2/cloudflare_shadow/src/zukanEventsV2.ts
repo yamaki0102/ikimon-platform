@@ -697,7 +697,7 @@ export async function handleEventsV2Detail(
   if (isObservationEventUnlisted({ config: ev.config ?? {} }) && !isOrganizer && !isAcceptedHost && !activeParticipant) {
     return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   }
-  const member = joined || isOrganizer;
+  const member = activeParticipant || isOrganizer;
   const recs = phase === "upcoming" ? null : await loadEventsV2Records(db, ev, userId, member);
   const placeHref = ev.fieldId ? `${prefix}/places/${encodeURIComponent(ev.fieldId)}` : null;
 
@@ -733,7 +733,7 @@ export async function handleEventsV2Detail(
       if (userId && !prevMember) {
         try {
           const p = await db
-            .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1")
+            .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? AND status IN ('registered', 'checked_in') LIMIT 1")
             .bind(prev.sessionId, userId)
             .first<{ ok: number }>();
           prevMember = Boolean(p);
