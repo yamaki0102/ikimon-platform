@@ -23578,7 +23578,7 @@ function renderD1FixedPointStationHtml(station: D1FixedPointStation): string {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>${escapeHtml(station.name)} | 定点ページ | ZUKAN</title>
   <style>
-    :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:rgba(15,23,42,.1); --green:#047857; --shell:min(1100px, calc(100% - 28px)); }
+    :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:rgba(15,23,42,.1); --green:#143F2E; --shell:min(1100px, calc(100% - 28px)); }
     * { box-sizing: border-box; } body { margin:0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color:var(--ink); background:#f8fafc; }
     header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px clamp(14px,3vw,32px); border-bottom:1px solid var(--line); background:#fff; }
     header a { color:inherit; text-decoration:none; font-weight:900; } main { width:var(--shell); margin:0 auto; padding:22px 0 56px; }
