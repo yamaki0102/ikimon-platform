@@ -5671,7 +5671,7 @@ export const worker = {
 
       if (request.method === "GET" && url.pathname === "/api/v1/search/suggest-v2") {
         const session = await readCompatibleSession(request, env).catch(() => null);
-        if (searchV2On(env, session)) return handleSearchSuggestV2Api(url, env.OBS_DB);
+        if (searchV2On(env, session)) return handleSearchSuggestV2Api(url, env.OBS_DB, env);
       }
 
       if (request.method === "GET" && url.pathname === "/api/v1/search/suggest") {
@@ -5693,7 +5693,7 @@ export const worker = {
         const viewLang = (searchExploreMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
         const session = await readCompatibleSession(request, env).catch(() => null);
         const regionsHref = regionSurfaceV1On(env, session) ? `${viewLang === "ja" ? "/ja" : `/${viewLang}`}/regions` : null;
-        if (searchV2On(env, session)) return handleSearchExploreV2Route(url, viewLang, session, env.OBS_DB, regionsHref);
+        if (searchV2On(env, session)) return handleSearchExploreV2Route(url, viewLang, session, env.OBS_DB, regionsHref, env);
         return handleSearchExploreRoute(url, viewLang, session, env.OBS_DB, regionsHref);
       }
 
