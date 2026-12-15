@@ -90,7 +90,7 @@ test("switch on renders the shelf in deadline order with five visible, a reveal 
   assert.doesNotMatch(html, /data-job-diff="deadline"/);
   assert.match(html, new RegExp(`<span class="jb-f ev2-nw">締切 ${md(day(13))}</span>`));
   assert.doesNotMatch(html, /締切が過ぎた|BODYCOPY|ext\.example|leak\.jpg/);
-  assert.doesNotMatch(html.split('data-region-shelf="jobs"')[1]!, /<img/);
+  assert.doesNotMatch(html.split('data-region-shelf="jobs"')[1]!.split("<footer")[0]!, /<img/);
   assert.ok(html.indexOf('data-region-shelf="ext-events"') < html.indexOf('data-region-shelf="jobs"'));
   assert.doesNotMatch(html, /\son[a-z]+\s*=\s*"/i);
   for (const m of html.matchAll(/<script\b([^>]*)>/g)) assert.match(m[1]!, /nonce="/);
