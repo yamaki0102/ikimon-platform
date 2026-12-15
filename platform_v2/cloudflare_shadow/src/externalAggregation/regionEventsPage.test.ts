@@ -4,7 +4,7 @@ import { loadRegionEventList, renderRegionEventsPage } from "./regionEventsPage"
 import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
-const SEED_BASE = Date.now();
+const SEED_BASE = Date.parse("2026-12-05T03:00:00Z");
 const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
 const okDay = day(0);
 const okLabel = `${Number(okDay.slice(5, 7))}月${Number(okDay.slice(8, 10))}日（${["日", "月", "火", "水", "木", "金", "土"][new Date(`${okDay}T12:00:00Z`).getUTCDay()]}）`;
@@ -28,7 +28,7 @@ function seedMore(sqlite: any, n: number) {
 
 test("list groups by day, hides past and sourceless, no images", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   const list = await loadRegionEventList(db, "浜松市", NOW, {});
   assert.deepEqual(list.items.map((i) => i.event_id), ["e-ok"]);
   const html = renderRegionEventsPage({ list, area: "浜松市", lang: "ja", authenticated: false });
@@ -43,7 +43,7 @@ test("list groups by day, hides past and sourceless, no images", async () => {
 
 test("30 per page with next link", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   seedMore(sqlite, 40);
   const p1 = await loadRegionEventList(db, "浜松市", NOW, { page: 1 });
   assert.equal(p1.items.length, 30);
@@ -59,14 +59,8 @@ test("30 per page with next link", async () => {
 
 test("category filter uses column or record json; ward filter narrows", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   seedMore(sqlite, 12);
-  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22138','ward','22130','中央区','t')").run();
-  sqlite.prepare("UPDATE ext_places SET admin_unit_id='22138' WHERE place_id='p1'").run();
-  const w38 = await loadRegionEventList(db, "浜松市", NOW, { ward: "22138" });
-  assert.ok(w38.items.length > 0 && w38.items.every((i) => !i.venue_name?.includes("浜名")));
-  assert.equal(w38.total, 9);
-  sqlite.prepare("UPDATE ext_places SET admin_unit_id='22131' WHERE place_id='p1'").run();
   const nature = await loadRegionEventList(db, "浜松市", NOW, { cat: "かんきょう" });
   assert.equal(nature.items.length, 6);
   const course = await loadRegionEventList(db, "浜松市", NOW, { cat: "講座" });
@@ -81,9 +75,20 @@ test("category filter uses column or record json; ward filter narrows", async ()
   assert.match(renderRegionEventsPage({ list: none, area: "浜松市", lang: "ja", authenticated: false }), /この条件の行事はありません/);
 });
 
+test("ward filter follows the place's current ward", async () => {
+  const { db, sqlite } = migratedDb();
+  seedExt(sqlite, { base: SEED_BASE });
+  seedMore(sqlite, 12);
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22138','ward','22130','中央区','t')").run();
+  sqlite.prepare("UPDATE ext_places SET admin_unit_id='22138' WHERE place_id='p1'").run();
+  const w38 = await loadRegionEventList(db, "浜松市", NOW, { ward: "22138" });
+  assert.ok(w38.items.length > 0 && w38.items.every((i) => !i.venue_name?.includes("浜名")));
+  assert.equal(w38.total, 9);
+});
+
 test("english heading and missing tables render empty page", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   const list = await loadRegionEventList(db, "浜松市", NOW, {});
   assert.match(renderRegionEventsPage({ list, area: "浜松市", lang: "en", authenticated: false }), /Events in 浜松市/);
   const broken = await loadRegionEventList({ prepare: () => ({ bind: () => ({ all: async () => { throw new Error("no table"); }, first: async () => { throw new Error("no table"); } }) }) }, "浜松市", NOW, {});
@@ -93,7 +98,7 @@ test("english heading and missing tables render empty page", async () => {
 
 test("B2 loadRegionEventList supports ?f= purpose filters only when extEventsV2 is enabled", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')")
     .run("e-v2", "o1", "p1", "屋内無料子ども行事", "こそだて", "2026-11-28T10:00:00+09:00", "active", "22130");
   sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
@@ -131,7 +136,7 @@ function seedTopicEvents(sqlite: any) {
 
 test("topics v1: flag off keeps category chips and omits topic data", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   seedTopicEvents(sqlite);
   for (const opts of [{ extEventsV2: true }, { extEventsV2: true, topic: "nature" }, { topicsV1: true, topic: "nature" }, { topicsV1: false, extEventsV2: true }]) {
     const list = await loadRegionEventList(db, "浜松市", NOW, opts);
@@ -147,7 +152,7 @@ test("topics v1: flag off keeps category chips and omits topic data", async () =
 
 test("topics v1: chips use topic param with counts, nature first, filter narrows", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   seedTopicEvents(sqlite);
   const all = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
   assert.equal(all.total, 7);
@@ -177,7 +182,7 @@ test("topics v1: chips use topic param with counts, nature first, filter narrows
 
 test("free filter reports events excluded only because the fee is unstated", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   const list = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, f: "free" });
   assert.equal(list.total, 0);
   assert.equal(list.feeUnknown, 1);
