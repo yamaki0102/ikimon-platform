@@ -5,6 +5,7 @@ import { jstYearFromMs, parseLibraryV2SearchToken } from "./zukanLibraryV2";
 import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { isWeakTaxonLabel, NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import { isTestTaxonLabel } from "./zukanSearchPromptAndSuggest";
+import { listSearchPeople } from "./searchPeople";
 import {
   PLACE_SEARCH_SELECT,
   RECORD_THUMB_SQL,
@@ -34,13 +35,30 @@ export type SearchV2Parsed = {
   temporal: Array<(obs: YearMonth | null) => boolean>;
 };
 
-export type SearchV2Suggestion = { kind: "species" | "place" | "event"; label: string; href: string; meta: string };
+export type SearchV2Suggestion = { kind: "species" | "place" | "event" | "person"; label: string; href: string; meta: string };
 
 const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
 const ICON_LEAF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-13 14"/><path d="M5 19 13 11"/></svg>';
+const ICON_PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 19.5c1.2-3.2 3.8-4.8 7-4.8s5.8 1.6 7 4.8"/>';
 const ICON_SEARCH_SMALL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
 
 export const ZUKAN_SEARCH_V2_CSS = `
+.zs-axis{margin-top:26px}
+.zs-axis-head{display:flex;align-items:baseline;gap:8px;margin:0 0 4px}
+.zs-axis-head h2{font-size:19px;font-weight:800;color:#17211B;margin:0}
+.zs-axis-head .en{font-size:11px;font-weight:700;letter-spacing:.14em;color:#8A948C}
+.zs-axis-lead{margin:0 0 10px;font-size:13.5px;color:#55615A}
+.zs-mapband,.zs-mapband:visited{display:flex;align-items:center;gap:12px;background:#143F2E;color:#fff;border-radius:14px;padding:16px;text-decoration:none;margin:6px 0 10px}
+.zs-mapband .t{font-size:16.5px;font-weight:800;display:block}
+.zs-mapband .s{font-size:12.5px;opacity:.85;display:block;margin-top:2px}
+.zs-mapband .chev{margin-left:auto;font-size:22px}
+.zs-linkrow,.zs-linkrow:visited{display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 2px;border-bottom:1px solid #E3E7E1;color:#17211B;text-decoration:none}
+.zs-linkrow .tx{display:grid;gap:1px}
+.zs-linkrow .t{font-size:15.5px;font-weight:700}
+.zs-linkrow .s{font-size:12.5px;color:#55615A}
+.zs-linkrow .chev{margin-left:auto;color:#55615A;font-size:20px}
+.zs-note{margin:8px 0 0;font-size:12.5px;color:#55615A;line-height:1.7}
+
 .zs2-sug,.zs2-sug:visited{display:flex;align-items:center;gap:14px;min-height:56px;padding:8px 4px;border-bottom:1px solid #dde2dc;color:#17211B;text-decoration:none;background:none;border-left:0;border-right:0;border-top:0;width:100%;font:inherit;text-align:left;cursor:pointer}
 .zs2-sug svg{width:22px;height:22px;color:#143F2E}
 .zs2-sug .zs2-ico{flex:none;display:grid;place-items:center;width:28px}
@@ -268,15 +286,24 @@ export async function loadSearchV2Suggestions(rawQuery: string, db: Db, lang: Se
   return { suggestions, seasonLabels: parsed.seasonLabels };
 }
 
-export async function handleSearchSuggestV2Api(url: URL, db: Db): Promise<Response> {
+export async function handleSearchSuggestV2Api(url: URL, db: Db, env?: Env): Promise<Response> {
   const langParam = url.searchParams.get("lang");
   const lang: SearchV2Lang = langParam === "en" ? "en" : "ja";
-  const data = await loadSearchV2Suggestions(url.searchParams.get("q") ?? "", db, lang);
+  const q = url.searchParams.get("q") ?? "";
+  const data = await loadSearchV2Suggestions(q, db, lang);
+  if (env && q.trim()) {
+    const people = await listSearchPeople(env, q.trim());
+    const prefix = prefixOf(lang);
+    data.suggestions = [
+      ...data.suggestions,
+      ...people.map((p) => ({ kind: "person" as const, label: p.displayName, href: `${prefix}/u/${encodeURIComponent(p.userId)}`, meta: lang === "en" ? "Public page" : "公開ページ" })),
+    ];
+  }
   return json({ ok: true, ...data }, 200, { "cache-control": "no-store" });
 }
 
 function suggestionRowHtml(s: SearchV2Suggestion, tokens: string[]): string {
-  const icon = s.kind === "place" ? ICON_PIN : s.kind === "event" ? SEARCH_ICON_CALENDAR : ICON_LEAF;
+  const icon = s.kind === "place" ? ICON_PIN : s.kind === "event" ? SEARCH_ICON_CALENDAR : s.kind === "person" ? ICON_PERSON : ICON_LEAF;
   return `<li><a class="zs2-sug" href="${escapeHtml(s.href)}" data-zs2-q="${s.kind === "species" ? escapeHtml(s.label) : ""}"><span class="zs2-ico">${icon}</span><span class="zs-body"><strong>${highlightTokens(s.label, tokens)}</strong><small>${escapeHtml(s.meta)}</small></span></a></li>`;
 }
 
@@ -284,7 +311,7 @@ function searchAllRowHtml(prefix: string, q: string, isEn: boolean): string {
   return `<li><a class="zs2-sug" href="${escapeHtml(`${prefix}/search/results?q=${encodeURIComponent(q)}`)}" data-zs2-q="${escapeHtml(q)}"><span class="zs2-ico">${ICON_SEARCH_SMALL}</span><span class="zs-body"><strong>${isEn ? `Search "${escapeHtml(q)}"` : `「${escapeHtml(q)}」で探す`}</strong></span></a></li>`;
 }
 
-const SEASON_EXAMPLES_JA = ["去年の秋", "春", "夏", "冬"];
+const SEASON_EXAMPLES_JA = ["春", "夏", "秋", "冬", "去年の秋", "2年前の冬"];
 
 async function loadPopularPlaces(db: Db): Promise<PlaceSearchInfo[]> {
   const where = `WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL ORDER BY record_count DESC, p.canonical_name ASC LIMIT 5`;
@@ -313,7 +340,7 @@ const LIVE_SCRIPT = (prefix: string, isEn: boolean, lang: string): string => `<s
 var input=document.getElementById('zs-input'),live=document.getElementById('zs2-live'),idle=document.getElementById('zs2-idle');
 if(!input||!live||!idle)return;
 var P=${JSON.stringify(prefix)},EN=${isEn ? "true" : "false"},LANG=${JSON.stringify(lang)},KEY='zukan-recent-searches',timer=0,seq=0;
-var ICONS={place:${JSON.stringify(ICON_PIN)},event:${JSON.stringify(SEARCH_ICON_CALENDAR)},species:${JSON.stringify(ICON_LEAF)},all:${JSON.stringify(ICON_SEARCH_SMALL)}};
+var ICONS={place:${JSON.stringify(ICON_PIN)},event:${JSON.stringify(SEARCH_ICON_CALENDAR)},species:${JSON.stringify(ICON_LEAF)},person:${JSON.stringify(ICON_PERSON)},all:${JSON.stringify(ICON_SEARCH_SMALL)}};
 function load(){try{var v=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(v)?v.filter(function(x){return typeof x==='string'&&x;}).slice(0,6):[];}catch(e){return[];}}
 function save(q){q=(q||'').trim();if(!q)return;try{var l=load().filter(function(x){return x!==q;});l.unshift(q);localStorage.setItem(KEY,JSON.stringify(l.slice(0,6)));}catch(e){}}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
@@ -326,6 +353,8 @@ document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e
 var wrap=document.getElementById('zs2-recent'),list=document.getElementById('zs2-recent-list'),clr=document.getElementById('zs2-recent-clear');
 if(wrap&&list){var items=load();if(items.length){items.forEach(function(q){var a=el('a','zs-chip',q);a.href=P+'/search/results?q='+encodeURIComponent(q);list.appendChild(a);});wrap.hidden=false;}
 if(clr)clr.addEventListener('click',function(){try{localStorage.removeItem(KEY);}catch(e){}wrap.hidden=true;});}
+if(window.matchMedia&&matchMedia('(max-width:480px)').matches){input.placeholder=EN?'Search by word':'言葉で探す';}
+var fs=document.querySelector('[data-focus-search]');if(fs)fs.addEventListener('click',function(e){e.preventDefault();input.focus();input.scrollIntoView({block:'center'});});
 })();</script>`;
 
 export async function handleSearchExploreV2Route(
@@ -334,6 +363,7 @@ export async function handleSearchExploreV2Route(
   session: SessionLike,
   db: Db,
   regionsHref: string | null = null,
+  env?: Env,
 ): Promise<Response> {
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
   const isEn = lang === "en";
@@ -341,18 +371,22 @@ export async function handleSearchExploreV2Route(
   const authenticated = Boolean(session && !session.banned);
   const parsed = parseSearchV2Query(q);
 
-  const [suggest, popular, recentSpecies] = await Promise.all([
+  const [suggest, popular, recentSpecies, people] = await Promise.all([
     q ? loadSearchV2Suggestions(q, db, lang) : Promise.resolve({ suggestions: [] as SearchV2Suggestion[], seasonLabels: [] as string[] }),
     q ? Promise.resolve([] as PlaceSearchInfo[]) : loadPopularPlaces(db).then((r) => r.filter((p) => (p.recordCount ?? 0) > 0)),
     q || !authenticated || !session ? Promise.resolve([] as string[]) : loadRecentSpecies(db, session.userId),
+    env ? listSearchPeople(env, q || undefined) : Promise.resolve([] as Array<{ userId: string; displayName: string }>),
   ]);
+  const peopleSuggestions: SearchV2Suggestion[] = q
+    ? people.map((p) => ({ kind: "person" as const, label: p.displayName, href: `${prefix}/u/${encodeURIComponent(p.userId)}`, meta: isEn ? "Public page" : "公開ページ" }))
+    : [];
 
   const speciesChipHtml = (label: string) =>
     `<a class="zs-chip" data-zs2-q="${escapeHtml(label)}" href="${escapeHtml(`${prefix}/search/results?q=${encodeURIComponent(label)}`)}">${escapeHtml(label)}</a>`;
   const seasonChips = (isEn ? [] : SEASON_EXAMPLES_JA).map((s) => `<a class="zs-chip" data-zs2-q="${escapeHtml(s)}" href="${escapeHtml(`${prefix}/search/seasons?q=${encodeURIComponent(s)}`)}">${escapeHtml(s)}</a>`).join("");
 
   const liveInner = q
-    ? `<ul class="zs-list">${suggest.suggestions.map((s) => suggestionRowHtml(s, parsed.textTokens)).join("")}${searchAllRowHtml(prefix, q, isEn)}</ul>`
+    ? `<ul class="zs-list">${[...suggest.suggestions, ...peopleSuggestions].map((s) => suggestionRowHtml(s, parsed.textTokens)).join("")}${searchAllRowHtml(prefix, q, isEn)}</ul>`
     : "";
 
   const popularHtml = popular
@@ -373,7 +407,7 @@ export async function handleSearchExploreV2Route(
     ${renderSearchBar({
       action: `${prefix}/search/results`,
       q,
-      placeholder: isEn ? "Search species, places, events" : "祭り・川・去年の秋で探す",
+      placeholder: isEn ? "Search by word (species, places, shops)" : "言葉で探す（種の名前・場所・店の名前など）",
       label: isEn ? "Search" : "検索キーワード",
       micLabel: isEn ? "Voice search" : "音声で探す",
     })}
@@ -381,10 +415,20 @@ export async function handleSearchExploreV2Route(
     <div id="zs2-idle" style="display:grid;gap:16px"${q ? " hidden" : ""}>
       <div id="zs2-recent" hidden><div class="zs2-recent-head"><h2 class="zs-h2">${isEn ? "Recent searches" : "最近探した言葉"}</h2><button type="button" class="zs2-clear" id="zs2-recent-clear">${isEn ? "Clear" : "消す"}</button></div><div class="zs-chips" id="zs2-recent-list"></div></div>
       ${recentSpecies.length ? `<div data-search-v2="recent-species"><h2 class="zs-h2">${isEn ? "Your recent finds" : "最近記録した生きもの"}</h2><div class="zs-chips">${recentSpecies.map(speciesChipHtml).join("")}</div></div>` : ""}
-      ${seasonChips ? `<div data-search-v2="season-words"><h2 class="zs-h2">${isEn ? "By season" : "時期のことばで探す"}</h2><div class="zs-chips">${seasonChips}</div></div>` : ""}
-      ${popularHtml ? `<div><h2 class="zs-h2">${isEn ? "Places with most records" : "記録の多い場所"}</h2><ul class="zs-list">${popularHtml}</ul></div>` : ""}
-      <a class="zs-btn" href="${escapeHtml(`${prefix}/search/seasons`)}">${SEARCH_ICON_CALENDAR}${isEn ? "Search by season" : "時期で探す"}</a>
-      ${regionsHref ? `<a class="zs-chip" data-search-regions-link="1" style="justify-self:start;min-height:44px" href="${escapeHtml(regionsHref)}">${isEn ? "Explore by region" : "地域から探す"}</a>` : ""}
+      <div class="zs-axis" data-search-axis="where">
+        <div class="zs-axis-head"><h2>${isEn ? "By place" : "どこ"}</h2><span class="en">WHERE</span></div>
+        <a class="zs-mapband" href="${escapeHtml(`${prefix}/map`)}"><span><span class="t">${isEn ? "Search on the map" : "地図で探す"}</span><span class="s">${isEn ? "Records near you and at your destination" : "いまの場所の近く、旅先の記録も"}</span></span><span class="chev" aria-hidden="true">›</span></a>
+        ${regionsHref ? `<a class="zs-linkrow" data-search-regions-link="1" href="${escapeHtml(regionsHref)}"><span class="tx"><span class="t">${isEn ? "Regions" : "地域の一覧"}</span><span class="s">${isEn ? "Cities and towns, starting with Shizuoka" : "静岡県の市と町から"}</span></span><span class="chev" aria-hidden="true">›</span></a>` : ""}
+        ${popularHtml ? `<div><h2 class="zs-h2">${isEn ? "Places with most records" : "記録の多い場所"}</h2><ul class="zs-list">${popularHtml}</ul></div>` : ""}
+      </div>
+      <div class="zs-axis" data-search-axis="what">
+        <div class="zs-axis-head"><h2>${isEn ? "By thing" : "なに"}</h2><span class="en">WHAT</span></div>
+        <a class="zs-linkrow" href="#" data-focus-search="1"><span class="tx"><span class="t">${isEn ? "Search by species name" : "種の名前で探す"}</span><span class="s">${isEn ? "To the species page" : "カタバミ、アカハライモリ… 種のページへ"}</span></span><span class="chev" aria-hidden="true">›</span></a>
+        <a class="zs-linkrow" href="${escapeHtml(`${prefix}/learn`)}"><span class="tx"><span class="t">${isEn ? "Search by word meaning" : "言葉の意味から探す"}</span><span class="s">${isEn ? "Terms and learning pages" : "同定ってなに？ 用語と学びのページへ"}</span></span><span class="chev" aria-hidden="true">›</span></a>
+        <a class="zs-linkrow" href="${escapeHtml(`${prefix}/learn/invasive-species`)}"><span class="tx"><span class="t">${isEn ? "Learn about invasive species" : "外来種を知る"}</span><span class="s">${isEn ? "What to do, and where they are recorded" : "見つけたときの対応と、分布の記録"}</span></span><span class="chev" aria-hidden="true">›</span></a>
+      </div>
+      ${seasonChips ? `<div class="zs-axis" data-search-axis="when"><div class="zs-axis-head"><h2>${isEn ? "By season" : "いつ"}</h2><span class="en">WHEN</span></div><div data-search-v2="season-words"><div class="zs-chips">${seasonChips}</div></div></div>` : ""}
+      ${people.length && !q ? `<div class="zs-axis" data-search-axis="who"><div class="zs-axis-head"><h2>${isEn ? "By person" : "だれ"}</h2><span class="en">WHO</span></div><p class="zs-axis-lead">${isEn ? "Find people by name." : "記録している人を、名前で探せます。"}</p><ul class="zs-list">${people.map((p) => `<li><a class="zs2-sug" href="${escapeHtml(`${prefix}/u/${encodeURIComponent(p.userId)}`)}"><span class="zs2-ico">${ICON_PERSON}</span><span class="zs-body"><strong>${escapeHtml(p.displayName)}</strong><small>${isEn ? "Public page" : "公開ページ"}</small></span></a></li>`).join("")}</ul><p class="zs-note">${isEn ? "Only people who publish their whole page appear here. You can also search names from the search box above." : "出るのは、ページ全体を公開している人だけです。名前で探す窓は上の検索欄からも使えます。"}</p></div>` : ""}
     </div>
   </section>
   ${LIVE_SCRIPT(prefix, isEn, lang)}`;
