@@ -290,7 +290,7 @@ test("ingest and canonicalize turn job facts into ext_jobs that the shelf reads,
   const nurse = rows.find((x) => /看護師/.test(x.title));
   assert.deepEqual({ ...nurse }, { title: "会計年度任用職員(看護師)の募集", category: "職員募集", employment_type: "会計年度任用職員", deadline_at: "2027-02-26", deadline_conflict: 0, status: "active", city_unit_id: "22130" });
   assert.equal((sqlite.prepare("SELECT COUNT(*) n FROM ext_events").get() as any).n, 0);
-  const shelf = await loadRegionJobShelf(db, "浜松市", NOW, { hrefBase: "/ja/regions/jp/shizuoka/hamamatsu" });
+  const shelf = await loadRegionJobShelf(db, "浜松市", new Date("2026-11-30T03:00:00Z"), { hrefBase: "/ja/regions/jp/shizuoka/hamamatsu" });
   assert.equal(shelf.total, 2);
   assert.equal(shelf.items[0]!.place_label, "中央区");
   assert.deepEqual((await runCanonicalizeJobs(db, nowMs)).jobs, 0);

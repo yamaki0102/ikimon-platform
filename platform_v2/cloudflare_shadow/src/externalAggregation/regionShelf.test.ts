@@ -4,7 +4,7 @@ import { loadRegionEventShelfV2, loadRegionExternalEvents, renderRegionExternalS
 import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 
-const SEED_BASE = Date.now();
+const SEED_BASE = Date.parse("2026-12-05T03:00:00Z");
 const day = (offset: number): string => extSeedDay(offset, SEED_BASE);
 const fetchedDay = day(-8);
 const fetchedMd = `${Number(fetchedDay.slice(5, 7))}月${Number(fetchedDay.slice(8, 10))}日`;
@@ -12,7 +12,7 @@ const NOW = new Date("2026-11-28T03:00:00Z");
 
 test("shelf loads only sourced, current, active events of the area", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   const r = await loadRegionExternalEvents(db, "浜松市", NOW);
   assert.deepEqual(r.items.map((i) => i.event_id), ["e-ok"]);
   assert.equal(r.total, 1);
@@ -40,7 +40,7 @@ test("shelf loads only sourced, current, active events of the area", async () =>
 
 test("more than the limit shows the remainder count", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite, { n: 6 });
+  seedExt(sqlite, { n: 6, base: SEED_BASE });
   const r = await loadRegionExternalEvents(db, "浜松市", NOW);
   assert.equal(r.items.length, 5);
   assert.equal(r.total, 7);
@@ -58,7 +58,7 @@ test("missing tables or empty data give empty output", async () => {
 
 test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7 purpose chips, and attaches non-protected place photos", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   // 2026-11-28 (Sat) 12:00 JST
   const satNow = new Date("2026-11-28T03:00:00Z");
   sqlite.prepare("INSERT INTO places (place_id,canonical_name,canonical_name_normalized,locality_label,place_kind,public_profile_status,municipality) VALUES (?,?,?,?,?,?,?)")
@@ -153,7 +153,7 @@ test("B2 loadRegionEventShelfV2 merges ext_events and ZUKAN sessions, computes 7
 
 test("deep fetch: purpose filtering sees past the candidate cap", async () => {
   const { db, sqlite } = migratedDb();
-  seedExt(sqlite);
+  seedExt(sqlite, { base: SEED_BASE });
   const ins = (id: string, starts: string, fee: string | null, audience: string | null) => {
     sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,ends_at,all_day,category,fee_text,audience,status,city_unit_id,updated_at) VALUES (?,?, 'p1', ?, ?, NULL, 0, NULL, ?, ?, 'active', '22130', 'x')").run(id, "o1", `行事${id}`, starts, fee, audience);
     sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?, 'event', '{}', 'h', '2026-11-20', '2026-11-27T01:00:00Z')").run(`r-${id}`, "S1", id, `https://x/${id}`);
