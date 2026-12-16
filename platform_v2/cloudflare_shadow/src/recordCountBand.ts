@@ -7,7 +7,7 @@ export type BandQuery = (sql: string, values: unknown[]) => Promise<Array<Record
 export type BandPublicRow = { observation_id: string; public_cell: string; observed_at: string; public_area_label?: string | null; taxon_label?: string | null };
 export type BandDeps = {
   query: BandQuery;
-  publicRows: () => Promise<BandPublicRow[]>;
+  publicRows?: () => Promise<BandPublicRow[]>;
   nowMs: number;
   safeAreaLabel?: (value: unknown) => string | null;
   photoUrls?: (ids: string[]) => Promise<Map<string, string>>;
@@ -103,13 +103,37 @@ export async function eligiblePublicIds(query: BandQuery, ids: string[]): Promis
 
 type Resolved = { anchor: BandPublicRow; rows: BandPublicRow[]; seasonLabel: string; placeLabel: string };
 
+async function readmodelRows(query: BandQuery, where: string, values: unknown[]): Promise<BandPublicRow[]> {
+  const select = (labelColumn: string) =>
+    query(
+      `SELECT observation_id, public_cell, observed_at, taxon_label, ${labelColumn} AS public_area_label
+         FROM readmodel_public_observations
+        WHERE ${where}`,
+      values,
+    );
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = await select("public_area_label");
+  } catch (error) {
+    if (!(error instanceof Error) || !/no such column: public_area_label/i.test(error.message)) throw error;
+    rows = await select("NULL");
+  }
+  return rows.map((row) => ({
+    observation_id: String(row.observation_id ?? ""),
+    public_cell: String(row.public_cell ?? ""),
+    observed_at: String(row.observed_at ?? ""),
+    taxon_label: typeof row.taxon_label === "string" ? row.taxon_label : null,
+    public_area_label: typeof row.public_area_label === "string" ? row.public_area_label : null,
+  }));
+}
+
 async function resolvePlaceSeason(deps: BandDeps, recordId: string): Promise<Resolved | null> {
-  const all = await deps.publicRows();
-  const anchor = all.find((row) => row.observation_id === recordId);
+  const anchor = (await readmodelRows(deps.query, "observation_id = ? LIMIT 1", [recordId]))[0];
   if (!anchor) return null;
   const key = placeSeasonKeyOf(anchor);
   if (!key) return null;
-  const candidates = filterPlaceSeasonRows(all, anchor, deps.nowMs);
+  const sameCell = await readmodelRows(deps.query, "public_cell = ? ORDER BY observed_at DESC", [key.cell]);
+  const candidates = filterPlaceSeasonRows(sameCell, anchor, deps.nowMs);
   const ok = await eligiblePublicIds(deps.query, candidates.map((row) => row.observation_id));
   const seen = new Set<string>();
   const rows = candidates.filter((row) => {
