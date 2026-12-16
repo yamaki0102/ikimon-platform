@@ -41,12 +41,13 @@ function putEnvironment(db: DatabaseSync, occurrenceId: string, environment: Rec
   db.prepare("INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json, created_at) VALUES (?,?,?,?,?,?)")
     .run(`env-${occurrenceId}-${suffix}`, occurrenceId, 34.7, 137.7, JSON.stringify(environment), at);
 }
-const call = async (db: DatabaseSync, pathname: string, userId: string | null) => {
-  const res = await handleRecordCountBandRoute(depsOf(db), async () => (userId ? { userId } : null), pathname);
+const callWith = async (deps: BandDeps, pathname: string, userId: string | null) => {
+  const res = await handleRecordCountBandRoute(deps, async () => (userId ? { userId } : null), pathname);
   assert.ok(res);
   const text = await res.text();
   return { status: res.status, text, json: JSON.parse(text) as Record<string, any>, headers: res.headers };
 };
+const call = (db: DatabaseSync, pathname: string, userId: string | null) => callWith(depsOf(db), pathname, userId);
 const autumn = (n: number) => `2025-10-${String(n).padStart(2, "0")}T09:00:00+09:00`;
 
 function seedFour(db: DatabaseSync) {
@@ -370,6 +371,27 @@ test("place-season list prefers the confirmed taxon label over a signboard title
   assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.displayName, "カワセミ");
 });
 
+test("place-season list falls back to NULL public_area_label only when the column is missing", async () => {
+  const db = openDb();
+  seedFour(db);
+  const base = depsOf(db);
+  await assert.rejects(() => readPlaceSeasonList({
+    ...base,
+    query: async (sql, values) => {
+      if (sql.includes("public_area_label AS public_area_label")) throw new Error("boom");
+      return base.query(sql, values);
+    },
+  }, "r2"), /boom/);
+  db.exec("ALTER TABLE readmodel_public_observations DROP COLUMN public_area_label");
+  const list = await readPlaceSeasonList(depsOf(db), "r2");
+  assert.equal(list?.count, 4);
+  assert.equal(list?.placeLabel, "このあたり（およそ半径3km）");
+  const band = await call(db, "/api/v1/records/r2/count-band", "u-x");
+  assert.equal(band.json.band.kind, "public_place_season");
+  assert.equal(band.json.band.count, 4);
+  db.close();
+});
+
 test("place-season list shows the signboard title over an AI candidate", async () => {
   const db = openDb();
   seedUnnamed(db);
@@ -456,4 +478,44 @@ test("place-season list keeps a resolved name and skips the environment lookup",
   const list = await readPlaceSeasonList(deps, "o1");
   assert.equal(list?.items.find((entry) => entry.visitId === "o1")?.displayName, "アオサギ");
   assert.equal(environmentCalls.length, 0);
+});
+
+const coarseCellOf = (cell: string): string => {
+  const [lat, lng] = cell.replace(/^cell:/, "").split(",").map(Number);
+  return `cell:${(Math.round(lat! * 10) / 10).toFixed(1)},${(Math.round(lng! * 10) / 10).toFixed(1)}`;
+};
+const coarseDepsOf = (db: DatabaseSync): BandDeps => ({
+  ...depsOf(db),
+  publicRows: async () => (db.prepare("SELECT observation_id, public_cell, observed_at, taxon_label, public_area_label FROM readmodel_public_observations ORDER BY observed_at DESC").all() as unknown as BandPublicRow[]).map((row) => ({ ...row, public_cell: coarseCellOf(row.public_cell) })),
+});
+
+test("place-season does not group records whose true 1km cells differ even when the coarsened map cell matches", async () => {
+  const db = openDb();
+  put(db, { id: "c1", owner: "u-a", at: autumn(1), cell: "cell:34.71,137.73" });
+  put(db, { id: "c2", owner: "u-b", at: autumn(2), cell: "cell:34.72,137.73" });
+  put(db, { id: "c3", owner: "u-c", at: autumn(3), cell: "cell:34.73,137.74" });
+  const deps = coarseDepsOf(db);
+  for (const id of ["c1", "c2", "c3"]) {
+    assert.equal((await callWith(deps, `/api/v1/records/${id}/place-season`, null)).status, 404, id);
+    assert.equal((await callWith(deps, `/api/v1/records/${id}/count-band`, "u-x")).json.band, null, id);
+  }
+  db.close();
+});
+
+test("place-season groups and counts a sparse cell by its true 1km cell without returning the cell value", async () => {
+  const db = openDb();
+  put(db, { id: "s1", owner: "u-same", at: autumn(1), cell: "cell:34.71,137.73" });
+  put(db, { id: "s2", owner: "u-same", at: autumn(2), cell: "cell:34.71,137.73" });
+  put(db, { id: "s3", owner: "u-same", at: autumn(3), cell: "cell:34.71,137.73" });
+  put(db, { id: "s4", owner: "u-other", at: autumn(4), cell: "cell:34.72,137.73" });
+  const deps = coarseDepsOf(db);
+  const band = await callWith(deps, "/api/v1/records/s3/count-band", "u-x");
+  assert.equal(band.json.band.kind, "public_place_season");
+  assert.equal(band.json.band.count, 3);
+  const list = await callWith(deps, "/api/v1/records/s3/place-season", null);
+  assert.equal(list.json.count, 3);
+  assert.deepEqual(list.json.items.map((item: { visitId: string }) => item.visitId).sort(), ["s1", "s2", "s3"]);
+  assert.equal((await callWith(deps, "/api/v1/records/s4/place-season", null)).status, 404);
+  assert.doesNotMatch(list.text, /public_cell|cell:|34\.71|137\.73/);
+  db.close();
 });

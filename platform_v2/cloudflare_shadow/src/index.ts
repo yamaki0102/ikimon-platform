@@ -29357,7 +29357,6 @@ async function loadObservationPublicPlace(env: Env, observationId: string, visib
 function recordCountBandDeps(env: Env): BandDeps {
   return {
     query: async (sql, values) => (await env.OBS_DB.prepare(sql).bind(...(values as Array<string | number | null>)).all<Record<string, unknown>>()).results,
-    publicRows: () => queryPublicMapRows(env),
     nowMs: Date.now(),
     safeAreaLabel: normalizeSafePublicAreaLabelCandidate,
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
