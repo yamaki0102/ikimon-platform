@@ -870,16 +870,30 @@ test("title index backfill never writes unconfirmed title fields or signboard st
   const seed = sqlite.prepare(
     "INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)",
   );
-  for (const id of ["no-title", "non-string-title", "failed-board", "unreadable-board", "pending-board"]) {
+  for (const id of [
+    "no-title",
+    "non-string-title",
+    "blank-title",
+    "failed-board",
+    "unreadable-board",
+    "pending-board",
+    "ready-no-title",
+    "ready-non-string-title",
+    "ready-blank-title",
+  ]) {
     seed.run(id, "既存の題名", "既存の看板", "2026-01-01T00:00:00.000Z");
   }
   const result = await backfill.backfillRecordTitleIndex({
     objects: [
       { key: "record-title/no-title.json", raw: JSON.stringify({}) },
       { key: "record-title/non-string-title.json", raw: JSON.stringify({ title: 42 }) },
+      { key: "record-title/blank-title.json", raw: JSON.stringify({ title: "   \t " }) },
       { key: "signboard-title/failed-board.json", raw: JSON.stringify({ title: "失敗", status: "failed" }) },
       { key: "signboard-title/unreadable-board.json", raw: JSON.stringify({ title: "読めない", status: "unreadable" }) },
       { key: "signboard-title/pending-board.json", raw: JSON.stringify({ title: "未完了" }) },
+      { key: "signboard-title/ready-no-title.json", raw: JSON.stringify({ status: "ready" }) },
+      { key: "signboard-title/ready-non-string-title.json", raw: JSON.stringify({ title: 42, status: "ready" }) },
+      { key: "signboard-title/ready-blank-title.json", raw: JSON.stringify({ title: "   ", status: "ready" }) },
     ],
     db,
     updatedAt: "2026-07-01T00:00:00.000Z",
@@ -887,12 +901,44 @@ test("title index backfill never writes unconfirmed title fields or signboard st
   assert.equal(result.applied, true);
   assert.equal(result.statements, 0);
   assert.deepEqual(result.errors, []);
-  assert.deepEqual(result.prefixes["record-title/"], { target: 2, applied: 0, skipped: 2, failed: 0 });
-  assert.deepEqual(result.prefixes["signboard-title/"], { target: 3, applied: 0, skipped: 3, failed: 0 });
+  assert.deepEqual(result.prefixes["record-title/"], { target: 3, applied: 0, skipped: 3, failed: 0 });
+  assert.deepEqual(result.prefixes["signboard-title/"], { target: 6, applied: 0, skipped: 6, failed: 0 });
   const rows = readTitleIndexRows(sqlite);
-  for (const id of ["no-title", "non-string-title", "failed-board", "unreadable-board", "pending-board"]) {
+  for (const id of [
+    "no-title",
+    "non-string-title",
+    "blank-title",
+    "failed-board",
+    "unreadable-board",
+    "pending-board",
+    "ready-no-title",
+    "ready-non-string-title",
+    "ready-blank-title",
+  ]) {
     assert.deepEqual(rows[id], { custom_title: "既存の題名", signboard_title: "既存の看板" });
   }
+});
+
+test("title index backfill trims surrounding whitespace from confirmed titles", async () => {
+  const backfill = await loadTitleIndexBackfill();
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  const db = wrapSqlite(sqlite);
+  const result = await backfill.backfillRecordTitleIndex({
+    objects: [
+      { key: "record-title/trimmed.json", raw: JSON.stringify({ title: "  前後に空白の題名  " }) },
+      { key: "signboard-title/trimmed-board.json", raw: JSON.stringify({ title: "\n 空白付き看板 \t", status: "ready" }) },
+    ],
+    db,
+    updatedAt: "2026-07-01T00:00:00.000Z",
+  });
+  assert.equal(result.applied, true);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.prefixes["record-title/"], { target: 1, applied: 1, skipped: 0, failed: 0 });
+  assert.deepEqual(result.prefixes["signboard-title/"], { target: 1, applied: 1, skipped: 0, failed: 0 });
+  const rows = readTitleIndexRows(sqlite);
+  assert.deepEqual(rows["trimmed"], { custom_title: "前後に空白の題名", signboard_title: null });
+  assert.deepEqual(rows["trimmed-board"], { custom_title: null, signboard_title: "空白付き看板" });
 });
 
 test("title index backfill remote path lists R2 through Cloudflare REST per_page pagination", async () => {

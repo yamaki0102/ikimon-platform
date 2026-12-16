@@ -42,15 +42,18 @@ const objectIdFromKey = (key, prefix) => {
 export function parseRecordTitleObject(raw) {
   const parsed = parseJsonObject(raw);
   if (!parsed) return { ok: false, value: null, confirmed: false };
-  if (typeof parsed.title !== "string") return { ok: true, value: null, confirmed: false };
-  return { ok: true, value: normalizeTitle(parsed.title), confirmed: true };
+  const value = typeof parsed.title === "string" ? parsed.title.trim() : "";
+  if (!value) return { ok: true, value: null, confirmed: false };
+  return { ok: true, value, confirmed: true };
 }
 
 export function parseSignboardTitleObject(raw) {
   const parsed = parseJsonObject(raw);
   if (!parsed) return { ok: false, value: null, confirmed: false };
   if (parsed.status !== "ready") return { ok: true, value: null, confirmed: false };
-  return { ok: true, value: normalizeTitle(parsed.title), confirmed: true };
+  const value = typeof parsed.title === "string" ? parsed.title.trim() : "";
+  if (!value) return { ok: true, value: null, confirmed: false };
+  return { ok: true, value, confirmed: true };
 }
 
 const keyFromItem = (item) => {
