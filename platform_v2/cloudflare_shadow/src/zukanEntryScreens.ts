@@ -190,12 +190,28 @@ export function isValidFieldName(name: string): boolean {
   return name.length >= 1 && name.length <= 32 && !/[\u0000-\u001f\u007f]/.test(name);
 }
 
+export function isAutoAssignedFieldName(name: string): boolean {
+  return /^observer-(?:[0-9a-f]{8}|[0-9a-f]{12}|[0-9a-f]{16}|[0-9a-f]{32})(?:-(?:[2-9]|[1-9][0-9]|10[01]))?$/i.test(name);
+}
+
+function isReservedAutoAssignedFieldName(name: string): boolean {
+  return /^observer-[0-9a-f]{8,32}(?:-\d+)?$/i.test(name);
+}
+
+export function isAutoAssignedFieldNameChange(nextName: string, currentName: string): boolean {
+  const normalizedNext = normalizeFieldName(nextName);
+  return isReservedAutoAssignedFieldName(normalizedNext) && normalizedNext !== normalizeFieldName(currentName);
+}
+
 export async function checkFieldNameAvailability(
   db: D1Db,
-  rawName: unknown
+  rawName: unknown,
+  options?: { allowAutoAssigned?: boolean }
 ): Promise<{ ok: true; available: boolean; normalizedName: string } | { ok: false; available: false; error: "invalid_field_name" }> {
   const normalizedName = normalizeFieldName(rawName);
-  if (!isValidFieldName(normalizedName)) {
+  const autoAssigned = isAutoAssignedFieldName(normalizedName);
+  const reserved = isReservedAutoAssignedFieldName(normalizedName);
+  if (options?.allowAutoAssigned ? (!isValidFieldName(normalizedName) && !autoAssigned) : (!isValidFieldName(normalizedName) || reserved)) {
     return { ok: false, available: false, error: "invalid_field_name" };
   }
   try {

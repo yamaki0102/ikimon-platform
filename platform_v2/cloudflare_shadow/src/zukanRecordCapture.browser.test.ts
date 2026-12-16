@@ -650,3 +650,51 @@ browserTest("focus reticle is corner brackets, the focusing text disappears the 
     await close();
   }
 });
+
+browserTest("a stream that never delivers frames surfaces the camera error instead of a silent black preview", async () => {
+  const { page, close } = await openRecord({ frameless: true });
+  try {
+    await page.waitForFunction(() => {
+      const card = document.querySelector("[data-global-record-camera-error]") as HTMLElement | null;
+      return Boolean(card && !card.hidden);
+    }, undefined, { timeout: 12000 });
+    const body = await page.evaluate(() => document.querySelector("[data-global-record-camera-error-body]")?.textContent ?? "");
+    assert.match(body, /映像が届きませんでした/);
+    const phase = await page.evaluate(() => document.querySelector("[data-zukan-capture-stage]")?.getAttribute("data-phase"));
+    assert.notEqual(phase, "live");
+  } finally {
+    await close();
+  }
+});
+
+browserTest("a photo upload that fails once is retried automatically and the save completes", async () => {
+  const { page, api, close } = await openRecord({ uploadFailFirst: 1 });
+  try {
+    await waitPhase(page, "live");
+    await shoot(page, 1);
+    await page.click("[data-zt-save]");
+    await waitPhase(page, "saved");
+    assert.equal(api.upsert.length, 1);
+    assert.ok(api.uploads.length >= 2, "the failed upload must be retried");
+  } finally {
+    await close();
+  }
+});
+
+browserTest("submitting with no photos selected creates no record", async () => {
+  const { page, api, close } = await openRecord();
+  try {
+    await waitPhase(page, "live");
+    const saveVisible = await page.evaluate(() => {
+      const el = document.querySelector("[data-zt-save]") as HTMLElement | null;
+      if (!el) return false;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0;
+    });
+    assert.equal(saveVisible, false);
+    assert.equal(api.upsert.length, 0);
+  } finally {
+    await close();
+  }
+});

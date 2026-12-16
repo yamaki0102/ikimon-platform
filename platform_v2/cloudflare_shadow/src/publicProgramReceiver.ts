@@ -48,6 +48,7 @@ function receiverConfig(program: PublicProgram, digest: string, confirmed: boole
     description: program.description,
     conditions: program.conditions,
     ...(program.public_page ? { public_page: program.public_page } : {}),
+    ...(program.guides ? { guides: program.guides } : {}),
     public_listed: confirmed,
     program_receiver_private: !confirmed,
   };
@@ -171,7 +172,9 @@ export async function receivePublicProgram(
       },
     };
   }
-  if ([program.title, program.placeLabel, program.description, program.conditions, ...program.stations.map((station) => station.name)]
+  if ([program.title, program.placeLabel, program.description, program.conditions,
+    ...program.stations.map((station) => station.name),
+    ...(program.guides ?? []).flatMap((guide) => [guide.name, guide.intro])]
     .some(containsDiscoveryPersonalInformation)) {
     return { status: 422, body: { error: "public_program_personal_information" } };
   }

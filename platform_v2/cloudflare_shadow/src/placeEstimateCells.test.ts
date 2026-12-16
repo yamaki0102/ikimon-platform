@@ -298,6 +298,14 @@ const cellById = (sqlite: DatabaseSync, cellId: string) =>
 const storedFingerprint = (sqlite: DatabaseSync, key: string): string | undefined =>
   (sqlite.prepare("SELECT value FROM backfill_state WHERE key = ?").get(key) as { value: string } | undefined)?.value;
 
+const expireRecomputeEvaluation = (sqlite: DatabaseSync): void => {
+  sqlite
+    .prepare(
+      "INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .run("place_estimate_recompute_evaluated_at", "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z");
+};
+
 async function addStaleSatellitePlace(
   sqlite: DatabaseSync,
   db: Env["OBS_DB"],
@@ -730,6 +738,7 @@ test("runScheduledPlaceEstimateRecompute folds satellite values that landed afte
     .run(new Date(liveNow + 1000).toISOString(), cellId);
   const before = cellById(sqlite, cellId);
   assert.ok(before);
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
   const after = cellById(sqlite, cellId);
   assert.ok(after);
@@ -772,6 +781,7 @@ test("runScheduledPlaceEstimateRecompute skips a place whose estimate is newer t
         WHERE cell_id = ?`,
     )
     .run(new Date(liveNow - 1000).toISOString(), cellId);
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 0);
   const after = cellById(sqlite, cellId);
   assert.ok(after);
@@ -796,6 +806,7 @@ test("recomputePlaceEstimates leaves a place without satellite values unchanged"
 
 test("runScheduledPlaceEstimateRecompute skips the stale satellite scan when the stored fingerprint matches", async () => {
   const proof = await createStaleSatelliteGuardDb();
+  expireRecomputeEvaluation(proof.sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: proof.db }, 5), 1);
 
   const guarded = await createStaleSatelliteGuardDb();
@@ -811,6 +822,7 @@ test("runScheduledPlaceEstimateRecompute skips the stale satellite scan when the
     },
   };
 
+  expireRecomputeEvaluation(guarded.sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
   assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
 });
@@ -878,14 +890,17 @@ test("runScheduledPlaceEstimateRecompute guards the migration-applied schema whe
     },
   };
 
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 1);
   assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), true);
   assert.equal(storedFingerprint(sqlite, "place_estimate_recompute"), fingerprint);
 
   // The successful pass changed the cell inputs, so this next pass only
   // settles the fingerprint; the run after it must skip the stale scan.
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db as never }, 5), 0);
   queries.length = 0;
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
   assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
 
@@ -893,6 +908,7 @@ test("runScheduledPlaceEstimateRecompute guards the migration-applied schema whe
     .prepare("UPDATE readmodel_public_observations SET updated_at = ? WHERE observation_id = ?")
     .run(new Date().toISOString(), recordId);
   queries.length = 0;
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
   assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), true);
 });
@@ -903,6 +919,7 @@ test("runScheduledPlaceEstimateRecompute does not fingerprint a full limit batch
     await addStaleSatellitePlace(sqlite, db, placeId);
   }
 
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 2), 2);
   assert.equal(
     storedFingerprint(sqlite, "place_estimate_recompute"),
@@ -910,6 +927,7 @@ test("runScheduledPlaceEstimateRecompute does not fingerprint a full limit batch
     "a full batch may leave places behind, so the fingerprint must stay unwritten",
   );
 
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 2), 1);
   assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
 });
@@ -923,6 +941,7 @@ test("runScheduledPlaceEstimateRecompute does not fingerprint a run with a faile
   assert.ok(failedEstimateBefore);
 
   const failing = withForcedPlaceFailure(db, "place-fail-a");
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: failing }, 5), 1);
   assert.equal(
     storedFingerprint(sqlite, "place_estimate_recompute"),
@@ -933,9 +952,103 @@ test("runScheduledPlaceEstimateRecompute does not fingerprint a run with a faile
 
   // The failed place still has an estimate older than its satellite values and
   // is the only stale place, so the next run retries exactly it.
+  expireRecomputeEvaluation(sqlite);
   assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
   assert.notEqual(cellById(sqlite, failedCellId)?.est_updated_at, failedEstimateBefore);
   assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
+});
+
+test("runScheduledPlaceEstimateRecompute skips fingerprinting and recompute within 30 minutes of the last evaluation", async () => {
+  const { sqlite, db } = await createStaleSatelliteGuardDb();
+  const evaluatedAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  sqlite
+    .prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
+    .run("place_estimate_recompute_evaluated_at", evaluatedAt, evaluatedAt);
+  const queries: string[] = [];
+  const recording = {
+    prepare(query: string) {
+      queries.push(query);
+      return db.prepare(query);
+    },
+  };
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: recording as never }, 5), 0);
+  assert.equal(queries.some((query) => query.includes("HAVING MAX(c.sat_updated_at)")), false);
+  assert.equal(queries.some((query) => query.includes("COUNT(*)")), false);
+  assert.equal(storedFingerprint(sqlite, "place_estimate_recompute_evaluated_at"), evaluatedAt);
+  assert.equal(cellById(sqlite, "pec_place-satellite-guard_0_0")?.est_veg_fraction, null);
+});
+
+test("runScheduledPlaceEstimateRecompute evaluates and updates the evaluation timestamp after 30 minutes", async () => {
+  const { sqlite, db } = await createStaleSatelliteGuardDb();
+  const oldEvaluatedAt = new Date(Date.now() - 31 * 60_000).toISOString();
+  sqlite
+    .prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)")
+    .run("place_estimate_recompute_evaluated_at", oldEvaluatedAt, oldEvaluatedAt);
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: db }, 5), 1);
+  const updated = storedFingerprint(sqlite, "place_estimate_recompute_evaluated_at");
+  assert.equal(typeof updated, "string");
+  assert.notEqual(updated, oldEvaluatedAt);
+  assert.ok(Date.parse(String(updated)) >= Date.now() - 5_000);
+  assert.equal(cellById(sqlite, "pec_place-satellite-guard_0_0")?.est_veg_fraction, 0.5);
+  assert.equal(typeof storedFingerprint(sqlite, "place_estimate_recompute"), "string");
+});
+
+test("runScheduledPlaceEstimateRecompute proceeds when the evaluation state read fails", async () => {
+  const { sqlite, db } = createEstimateDb();
+  await addStaleSatellitePlace(sqlite, db, "place-state-read-fail");
+  const failing = {
+    prepare(query: string) {
+      const statement = db.prepare(query);
+      return {
+        bind(...args: unknown[]) {
+          if (query.includes("SELECT value FROM backfill_state") && args[0] === "place_estimate_recompute_evaluated_at") {
+            throw new Error("forced state read failure");
+          }
+          return statement.bind(...(args as never[]));
+        },
+        first: () => statement.first(),
+        all: () => statement.all(),
+        run: () => statement.run(),
+      };
+    },
+  } as unknown as Env["OBS_DB"];
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: failing }, 5), 1);
+  assert.equal(cellById(sqlite, "pec_place-state-read-fail_0_0")?.est_veg_fraction, 0.5);
+});
+
+test("runScheduledPlaceEstimateRecompute proceeds when the evaluation state write fails", async () => {
+  const { sqlite, db } = createEstimateDb();
+  await addStaleSatellitePlace(sqlite, db, "place-state-write-fail");
+  const failing = {
+    prepare(query: string) {
+      const statement = db.prepare(query);
+      return {
+        bind(...args: unknown[]) {
+          const bound = statement.bind(...(args as never[]));
+          return {
+            bind: (...next: unknown[]) => bound.bind(...(next as never[])),
+            first: () => bound.first(),
+            all: () => bound.all(),
+            run: async () => {
+              if (query.includes("INSERT INTO backfill_state") && args[0] === "place_estimate_recompute_evaluated_at") {
+                throw new Error("forced state write failure");
+              }
+              return bound.run();
+            },
+          };
+        },
+        first: () => statement.first(),
+        all: () => statement.all(),
+        run: () => statement.run(),
+      };
+    },
+  } as unknown as Env["OBS_DB"];
+
+  assert.equal(await runScheduledPlaceEstimateRecompute({ OBS_DB: failing }, 5), 1);
+  assert.equal(cellById(sqlite, "pec_place-state-write-fail_0_0")?.est_veg_fraction, 0.5);
 });
 
 test("refreshPlaceEstimateGround upserts the place ground state timestamp", async () => {

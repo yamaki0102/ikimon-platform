@@ -15,7 +15,7 @@ import { findYearAgoSamePlaceObservations } from "./zukanLibraryComparisonAndSel
 import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolveInviteTarget } from "./zukanInviteAndWelcome";
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
-import { checkFieldNameAvailability, getWaitlistStatusForEmail, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
+import { checkFieldNameAvailability, getWaitlistStatusForEmail, isAutoAssignedFieldName, isAutoAssignedFieldNameChange, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
 import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiting, buildWaitingEmailCookie, getWaitlistAccount, isAccountWaiting, listReleasedAccounts, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage, type WaitlistAdminNotice } from "./accountWaitlist";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
@@ -5831,6 +5831,14 @@ export const worker = {
 
       if (request.method === "POST" && url.pathname === "/api/v1/profile/settings-detail") {
         const session = await readCompatibleSession(request, env).catch(() => null);
+        const preview = await request.clone().json().catch(() => null) as { displayName?: unknown } | null;
+        if (session?.userId && typeof preview?.displayName === "string") {
+          const authUser = await getAuthUserByUserId(env, session.userId).catch(() => null);
+          const currentDisplayName = authUser?.display_name ?? session.displayName ?? "";
+          if (isAutoAssignedFieldNameChange(preview.displayName, currentDisplayName)) {
+            return json({ ok: false, error: "invalid_field_name" }, 400, { "cache-control": "no-store" });
+          }
+        }
         return handleSaveAccountSettingsDetail(request, session, env.OBS_DB, env.CORE_DB);
       }
 
@@ -12662,12 +12670,15 @@ async function updateOwnProfileNative(request: Request, env: Env): Promise<Respo
   const input = await readJson<Record<string, unknown>>(request);
   const displayName = normalizeOptionalText(input.displayName) ?? "";
   if (!displayName) return json({ ok: false, error: "displayName_required" }, 400, { "cache-control": "no-store" });
+  const existing = await getAuthUserByUserId(env, session.userId);
+  if (!existing) return json({ ok: false, error: "user_not_found" }, 404, { "cache-control": "no-store" });
+  if (isAutoAssignedFieldNameChange(displayName, existing.display_name ?? session.displayName ?? "")) {
+    return json({ ok: false, error: "invalid_field_name" }, 400, { "cache-control": "no-store" });
+  }
   const profileBio = normalizeOptionalText(input.profileBio) ?? "";
   const expertise = normalizeOptionalText(input.expertise) ?? "";
   if (profileBio.length > 500) return json({ ok: false, error: "profileBio_too_long" }, 400, { "cache-control": "no-store" });
   if (expertise.length > 120) return json({ ok: false, error: "expertise_too_long" }, 400, { "cache-control": "no-store" });
-  const existing = await getAuthUserByUserId(env, session.userId);
-  if (!existing) return json({ ok: false, error: "user_not_found" }, 404, { "cache-control": "no-store" });
   const avatar = await storeProfileAvatarIfPresent(env, session.userId, input.avatar);
   await env.CORE_DB.batch([
     env.CORE_DB.prepare("UPDATE auth_users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?").bind(displayName, session.userId),
@@ -31571,7 +31582,7 @@ async function findOrCreateAccessUser(
 
   const accessUserDigest = await sha256Hex(textToArrayBuffer(providerUserId));
   const userId = existing?.user_id ?? `user_access_${accessUserDigest.slice(0, 24)}`;
-  const displayName = existing?.display_name ?? normalizeOptionalText(identity.name) ?? email.split("@", 1)[0] ?? "ZUKAN user";
+  const displayName = existing ? existing.display_name : await resolveInitialOAuthDisplayName(userId, env);
   const roleName = existing?.role_name ?? "Observer";
   const rankLabel = existing?.rank_label ?? "観察者";
   await env.CORE_DB.batch([
@@ -31892,24 +31903,37 @@ async function getJson(url: string, accessToken: string): Promise<Record<string,
   return await response.json().catch(() => ({})) as Record<string, unknown>;
 }
 
-async function resolveInitialOAuthDisplayName(profile: OAuthProfile, email: string, userId: string, env: Env): Promise<string> {
-  const suffix = userId.replace(/^user_/, "").slice(0, 8);
-  const emailLocal = email ? normalizeFieldName(email.split("@", 1)[0] ?? "").slice(0, 32).trim() : "";
-  const profileName = normalizeFieldName(profile.name).slice(0, 32).trim();
+export async function resolveInitialOAuthDisplayName(
+  userId: string,
+  env: Env,
+  checkAvailability: typeof checkFieldNameAvailability = checkFieldNameAvailability
+): Promise<string> {
+  const suffix = userId.replace(/^user_/, "").replace(/[^0-9a-f]/gi, "").toLowerCase();
+  const base = suffix.slice(0, 8);
   const candidates = [
-    profileName,
-    emailLocal,
-    emailLocal ? `${emailLocal.slice(0, 23).trim()}-${suffix}` : "",
-    `observer-${suffix}`
+    `observer-${base}`,
+    `observer-${suffix.slice(0, 12)}`,
+    `observer-${suffix.slice(0, 16)}`
   ];
   for (const candidate of candidates) {
-    if (!candidate) continue;
-    const checked = await checkFieldNameAvailability(env.CORE_DB, candidate);
+    const checked = await checkAvailability(env.CORE_DB, candidate, { allowAutoAssigned: true });
     if (checked.ok && checked.available) {
       return checked.normalizedName;
     }
   }
-  return `observer-${suffix}`;
+  for (let index = 2; index <= 101; index += 1) {
+    const candidate = `observer-${base}-${index}`;
+    const checked = await checkAvailability(env.CORE_DB, candidate, { allowAutoAssigned: true });
+    if (checked.ok && checked.available) {
+      return checked.normalizedName;
+    }
+  }
+  const fallback = `observer-${(await sha256Hex(textToArrayBuffer(userId))).slice(0, 32)}`;
+  const checked = await checkAvailability(env.CORE_DB, fallback, { allowAutoAssigned: true });
+  if (checked.ok && checked.available) {
+    return checked.normalizedName;
+  }
+  throw new Error("display_name_unavailable");
 }
 
 async function findOrCreateOAuthUser(profile: OAuthProfile, env: Env): Promise<AuthUserRow> {
@@ -31927,7 +31951,7 @@ async function findOrCreateOAuthUser(profile: OAuthProfile, env: Env): Promise<A
 
   const userId = `user_${crypto.randomUUID()}`;
   const authEmail = email || `${userId}@users.ikimon.local`;
-  const displayName = await resolveInitialOAuthDisplayName(profile, email, userId, env);
+  const displayName = await resolveInitialOAuthDisplayName(userId, env);
   try {
     await env.CORE_DB.batch([
       env.CORE_DB.prepare("INSERT OR IGNORE INTO users (user_id) VALUES (?)").bind(userId),

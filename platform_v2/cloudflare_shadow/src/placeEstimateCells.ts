@@ -515,6 +515,8 @@ export async function recomputePlaceEstimates(
 }
 
 const PLACE_ESTIMATE_BACKFILL_KEY = "place_estimate_recompute";
+const PLACE_ESTIMATE_RECOMPUTE_EVALUATED_AT_KEY = "place_estimate_recompute_evaluated_at";
+const PLACE_ESTIMATE_RECOMPUTE_MIN_INTERVAL_MS = 30 * 60_000;
 const PLACE_ESTIMATE_INPUT_TABLES = [
   "place_boundaries",
   "places",
@@ -545,6 +547,33 @@ export async function runScheduledPlaceEstimateRecompute(
   limit = 3,
 ): Promise<number> {
   const db = env.OBS_DB as PlaceEstimateDb;
+  const nowMs = Date.now();
+  let lastEvaluatedMs: number | null = null;
+  try {
+    const row = await db
+      .prepare("SELECT value FROM backfill_state WHERE key = ?")
+      .bind(PLACE_ESTIMATE_RECOMPUTE_EVALUATED_AT_KEY)
+      .first<{ value: string }>();
+    const parsed = Date.parse(String(row?.value ?? ""));
+    lastEvaluatedMs = Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    lastEvaluatedMs = null;
+  }
+  if (lastEvaluatedMs !== null && nowMs - lastEvaluatedMs < PLACE_ESTIMATE_RECOMPUTE_MIN_INTERVAL_MS) {
+    return 0;
+  }
+  try {
+    await db
+      .prepare(
+        "INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+      )
+      .bind(
+        PLACE_ESTIMATE_RECOMPUTE_EVALUATED_AT_KEY,
+        new Date(nowMs).toISOString(),
+        new Date(nowMs).toISOString(),
+      )
+      .run();
+  } catch {}
   const guard = await backfillShouldRun(db, PLACE_ESTIMATE_BACKFILL_KEY, PLACE_ESTIMATE_INPUT_TABLES);
   if (!guard.run) return 0;
   const rows = (await db.prepare(STALE_SAT_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];

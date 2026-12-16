@@ -330,3 +330,79 @@ test("v2 program receive returns 201 and persists config_json.public_page with a
     f.sqlite.close();
   }
 });
+
+test("guides persist with the program, replay idempotently and conflict when only guides change", async () => {
+  const f = fixture();
+  try {
+    const guided: PublicProgram = {
+      ...first,
+      guides: [{ name: "竜洋の案内役", intro: "水辺の生きものを案内します" }],
+    };
+    assert.equal((await f.receive(guided)).status, 201);
+    const row = f.rows().find(item => item.session_id === first.requestId);
+    assert.ok(row);
+    assert.deepEqual(JSON.parse(String(row.config_json)).guides, guided.guides);
+    const batches = f.counts.batches;
+    const replay = await f.receive(structuredClone(guided));
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.replayed, true);
+    assert.equal(f.counts.batches, batches);
+    for (const guides of [
+      [{ name: "別の案内役", intro: "水辺の生きものを案内します" }],
+      [{ name: "竜洋の案内役", intro: "別の紹介" }],
+      [],
+    ]) {
+      const conflict = await f.receive({ ...first, guides });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.error, "public_program_idempotency_conflict");
+    }
+    assert.equal(f.rows().length, 1);
+    assert.equal(f.counts.batches, batches);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("empty guides are equivalent to omitted guides on receive and v2 accepts guides", async () => {
+  const f = fixture();
+  try {
+    const v2: PublicProgram = {
+      ...first,
+      schema: "ikimon.public-program/v2",
+      requestId: "22222222-3333-4444-8555-666666666666",
+      guides: [{ name: "案内役", intro: "紹介" }],
+    };
+    assert.equal((await f.receive(v2, true, "organizer-v2-guides")).status, 201);
+    const v2Row = f.rows().find(item => item.session_id === v2.requestId);
+    assert.ok(v2Row);
+    assert.deepEqual(JSON.parse(String(v2Row.config_json)).guides, v2.guides);
+    const created = await f.receive({ ...first, guides: [] });
+    assert.equal(created.status, 201);
+    const row = f.rows().find(item => item.session_id === first.requestId);
+    assert.ok(row);
+    assert.equal(JSON.parse(String(row.config_json)).guides, undefined);
+    const replay = await f.receive(first);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.replayed, true);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("public program rejects phone and email canaries in guides before writing", async () => {
+  const f = fixture();
+  try {
+    for (const guide of [
+      { name: "会場 090-5550-0142", intro: "" },
+      { name: "案内役", intro: "canary-leak@example.invalid" },
+    ]) {
+      const result = await f.receive({ ...first, guides: [guide] });
+      assert.equal(result.status, 422);
+      assert.equal(result.body.error, "public_program_personal_information");
+      assert.equal(f.rows().length, 0);
+      assert.equal(f.counts.batches, 0);
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});

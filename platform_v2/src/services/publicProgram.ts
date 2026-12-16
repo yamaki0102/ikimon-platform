@@ -14,6 +14,10 @@ export interface PublicProgramPublicPage {
   readonly organizer_name: string;
   readonly meeting_point: string;
 }
+export interface PublicProgramGuide {
+  readonly name: string;
+  readonly intro: string;
+}
 export interface PublicProgram {
   readonly schema: typeof PUBLIC_PROGRAM_SCHEMA | typeof PUBLIC_PROGRAM_SCHEMA_V2;
   readonly requestId: string;
@@ -27,6 +31,7 @@ export interface PublicProgram {
   readonly conditions: string;
   readonly stations: readonly { readonly id: string; readonly name: string }[];
   readonly public_page?: PublicProgramPublicPage;
+  readonly guides?: readonly PublicProgramGuide[];
 }
 export class ProgramInputError extends Error {
   constructor(readonly field: string) { super(`invalid_program_${field}`); }
@@ -49,6 +54,23 @@ function instant(value: unknown, field: string, required: boolean): string {
 function optionalText(value: unknown, field: string, max: number): string {
   if (value === undefined || value === null) return "";
   return text(value, field, max, false);
+}
+function trimmedText(value: unknown, field: string, max: number, required = false): string {
+  if (typeof value !== "string") throw new ProgramInputError(field);
+  const result = value.trim();
+  if ([...result].length > max || (required && !result)) throw new ProgramInputError(field);
+  return result;
+}
+function parseGuides(value: unknown): readonly PublicProgramGuide[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 10) throw new ProgramInputError("guides");
+  if (!value.length) return undefined;
+  return value.map((entry: unknown) => {
+    if (!object(entry)) throw new ProgramInputError("guides");
+    const name = trimmedText(entry.name, "guide_name", 40, true);
+    const intro = entry.intro === undefined ? "" : trimmedText(entry.intro, "guide_intro", 200);
+    return { name, intro };
+  });
 }
 function parsePublicPage(value: unknown): PublicProgramPublicPage {
   if (value === undefined || value === null) {
@@ -89,7 +111,7 @@ export function parsePublicProgram(value: unknown, forPublication = true): Publi
   const isV2 = value.schema === PUBLIC_PROGRAM_SCHEMA_V2;
   if (value.schema !== PUBLIC_PROGRAM_SCHEMA && !isV2) throw new ProgramInputError("schema");
   const requiredKeys = ["schema", "requestId", "profile", "title", "startsAt", "endsAt", "timezone", "placeLabel", "description", "conditions", "stations"];
-  const allowedKeys = isV2 ? [...requiredKeys, "public_page"] : requiredKeys;
+  const allowedKeys = isV2 ? [...requiredKeys, "public_page", "guides"] : [...requiredKeys, "guides"];
   if (Object.keys(value).some(key => !allowedKeys.includes(key)) || requiredKeys.some(key => !Object.hasOwn(value, key))) throw new ProgramInputError("fields");
   const requestId = text(value.requestId, "requestId", 36, true);
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(requestId)) throw new ProgramInputError("requestId");
@@ -110,10 +132,12 @@ export function parsePublicProgram(value: unknown, forPublication = true): Publi
   });
   if (value.profile !== "stamp_rally" && stations.length) throw new ProgramInputError("stations");
   if (forPublication && value.profile === "stamp_rally" && !stations.length) throw new ProgramInputError("stations");
+  const guides = parseGuides(value.guides);
   const base: PublicProgram = { schema: isV2 ? PUBLIC_PROGRAM_SCHEMA_V2 : PUBLIC_PROGRAM_SCHEMA, requestId, profile: value.profile as ProgramProfile,
     title: text(value.title, "title", 80, true), startsAt, endsAt, timezone,
     placeLabel: text(value.placeLabel, "placeLabel", 160, forPublication),
-    description: text(value.description, "description", 2000), conditions: text(value.conditions, "conditions", 1000), stations };
+    description: text(value.description, "description", 2000), conditions: text(value.conditions, "conditions", 1000), stations,
+    ...(guides ? { guides } : {}) };
   return isV2 ? { ...base, public_page: parsePublicPage(value.public_page) } : base;
 }
 export function emptyProgram(profile: ProgramProfile = "event"): PublicProgram {

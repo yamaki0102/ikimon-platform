@@ -1809,7 +1809,7 @@ type GlobalRecordEntryCopy = {
   errorTitle: string;
   errorBody: string;
   permissionBody: string;
-  startErrors: Record<"no_device" | "device_busy" | "constraints_unsupported" | "focus_unsupported" | "timeout", string>;
+  startErrors: Record<"no_device" | "device_busy" | "constraints_unsupported" | "focus_unsupported" | "timeout" | "no_frames", string>;
   focusFallbackDevice: string;
   focusFallbackStandard: string;
   retry: string;
@@ -1907,6 +1907,7 @@ function globalRecordEntryCopy(lang: SiteLang): GlobalRecordEntryCopy {
         constraints_unsupported: "このブラウザーではカメラの設定を使えません。再試行するか、写真を選んでください。",
         focus_unsupported: "このブラウザでは、接写のピントを調整できません",
         timeout: "カメラの起動を確認できませんでした。再試行するか、写真を選んでください。",
+        no_frames: "カメラから映像が届きませんでした。ほかのアプリがカメラを使っていると起きることがあります。閉じて再試行するか、写真を選んでください。",
       },
       focusFallbackDevice: "端末のカメラで撮る",
       focusFallbackStandard: "標準に戻る",
@@ -1939,6 +1940,7 @@ function globalRecordEntryCopy(lang: SiteLang): GlobalRecordEntryCopy {
         constraints_unsupported: "This browser cannot use the requested camera settings. Retry or choose a photo.",
         focus_unsupported: "This browser cannot adjust close-up focus. Use the device camera or choose a photo.",
         timeout: "The camera did not start in time. Retry or choose a photo.",
+        no_frames: "The camera started but no picture arrived. Another app may be holding the camera. Close it and retry, or choose a photo.",
       },
       focusFallbackDevice: "Take with device camera",
       focusFallbackStandard: "Back to standard",
@@ -1971,6 +1973,7 @@ function globalRecordEntryCopy(lang: SiteLang): GlobalRecordEntryCopy {
         constraints_unsupported: "Este navegador no puede usar la configuración solicitada de la cámara. Reintenta o elige una foto.",
         focus_unsupported: "Este navegador no permite ajustar el enfoque de cerca. Usa la cámara del dispositivo o elige una foto.",
         timeout: "La cámara no se inició a tiempo. Reintenta o elige una foto.",
+        no_frames: "La cámara se inició pero no llegó ninguna imagen. Otra aplicación puede estar usando la cámara. Ciérrala y reintenta, o elige una foto.",
       },
       focusFallbackDevice: "Tomar con la cámara del dispositivo",
       focusFallbackStandard: "Volver al modo estándar",
@@ -2003,6 +2006,7 @@ function globalRecordEntryCopy(lang: SiteLang): GlobalRecordEntryCopy {
         constraints_unsupported: "Este navegador não pode usar as configurações solicitadas da câmera. Tente novamente ou escolha uma foto.",
         focus_unsupported: "Este navegador não permite ajustar o foco de perto. Use a câmera do aparelho ou escolha uma foto.",
         timeout: "A câmera não iniciou a tempo. Tente novamente ou escolha uma foto.",
+        no_frames: "A câmera iniciou, mas nenhuma imagem chegou. Outro aplicativo pode estar usando a câmera. Feche-o e tente novamente, ou escolha uma foto.",
       },
       focusFallbackDevice: "Tirar com a câmera do aparelho",
       focusFallbackStandard: "Voltar ao padrão",
@@ -2194,6 +2198,7 @@ function globalRecordEntryScriptBody(configPrelude: string, sourceChoice: (key: 
   return `(function () {
 ${configPrelude}
   const CAMERA_START_TIMEOUT_MS = 10000;
+  const CAMERA_FRAME_TIMEOUT_MS = 4000;
   const REQUIRE_CLOSEUP_FOCUS = true;
   const streamHasCloseupFocusMode = (stream) => {
     const track = stream.getVideoTracks()[0];
@@ -2247,6 +2252,23 @@ ${configPrelude}
       if (timeout !== undefined) clearTimeout(timeout);
     }
   };
+  const waitForCameraFrame = async (video, stream) => {
+    const makeError = (reason) => {
+      const error = new Error(reason);
+      error.name = 'CameraStartError';
+      error.reason = reason;
+      return error;
+    };
+    if (!video) return;
+    const track = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+    const deadline = nowMs() + CAMERA_FRAME_TIMEOUT_MS;
+    for (;;) {
+      if (track && track.readyState === 'ended') throw makeError('no_frames');
+      if (video.videoWidth > 0 && video.readyState >= 2) return;
+      if (nowMs() >= deadline) throw makeError('no_frames');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
   const DB_NAME = 'ikimon-record-draft';
   window.__zukanQuickCameraBound = true;
   const STORE_NAME = 'drafts';
@@ -2270,6 +2292,8 @@ ${configPrelude}
   let latestCaptureLocationAt = 0;
   let captureLocationRequest = null;
   let photoDraftRetryDetailId = '';
+  let photoDraftPreparedUploads = [];
+  let photoDraftDeclaredSha256s = [];
   let photoDraftRetryVisitId = '';
   let photoDraftRetryHasUploadedPhoto = false;
   let photoDraftSubmitConfirmUntil = 0;
@@ -2795,6 +2819,8 @@ ${configPrelude}
       retryDetailId: photoDraftRetryDetailId,
       retryVisitId: photoDraftRetryVisitId,
       retryHasUploadedPhoto: photoDraftRetryHasUploadedPhoto,
+      preparedUploads: photoDraftPreparedUploads,
+      declaredPhotoSha256s: photoDraftDeclaredSha256s,
     };
     // Bind native selections before yielding to the write queue, then recheck
     // that same owner when persisting. A later session cannot claim these bytes.
@@ -3109,6 +3135,32 @@ ${configPrelude}
     const digest = await window.crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
   };
+  const PHOTO_UPLOAD_TIMEOUT_MS = 30000;
+  const fetchPhotoUploadWithRetry = async (url, init) => {
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, PHOTO_UPLOAD_TIMEOUT_MS) : null;
+      try {
+        const response = await fetch(url, controller ? Object.assign({}, init, { signal: controller.signal }) : init);
+        if (response.status >= 500 && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1000 : 3000));
+          continue;
+        }
+        return response;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1000 : 3000));
+          continue;
+        }
+        throw error;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    throw lastError || new Error('photo_upload_failed');
+  };
   const mapWithConcurrency = async (items, limit, worker) => {
     const results = new Array(items.length);
     let nextIndex = 0;
@@ -3297,6 +3349,8 @@ ${configPrelude}
     photoDraftRetryDetailId = '';
     photoDraftRetryVisitId = '';
     photoDraftRetryHasUploadedPhoto = false;
+    photoDraftPreparedUploads = [];
+    photoDraftDeclaredSha256s = [];
     capturedReviewMeta = null;
     resetSheetVideoTrim();
     if (photoTray) photoTray.hidden = true;
@@ -3485,6 +3539,7 @@ ${configPrelude}
     });
     capturedPhotoFiles = nextFiles;
     capturedPhotoObjectUrls = nextUrls;
+    photoDraftPreparedUploads = photoDraftPreparedUploads.filter((_, index) => keep.has(index));
     capturedReviewFile = nextFiles[0] || null;
   };
   const resetPhotoDraftAfterDirectPost = (message) => {
@@ -3495,6 +3550,8 @@ ${configPrelude}
     photoDraftRetryDetailId = '';
     photoDraftRetryVisitId = '';
     photoDraftRetryHasUploadedPhoto = false;
+    photoDraftPreparedUploads = [];
+    photoDraftDeclaredSha256s = [];
     photoPreviewPostComplete = false;
     photoPreviewOwnerKey = '';
     photoPreviewOwnerContextPromise = null;
@@ -3603,6 +3660,11 @@ ${configPrelude}
       });
       const uploads = preparedUploads.map((item) => item.upload);
       const uploadHashes = preparedUploads.map((item) => item.hash);
+      photoDraftPreparedUploads = preparedUploads.map((item) => ({ upload: item.upload, hash: item.hash }));
+      uploadHashes.forEach((hash) => {
+        if (hash && photoDraftDeclaredSha256s.indexOf(hash) < 0) photoDraftDeclaredSha256s.push(hash);
+      });
+      await queuePhotoPreviewWrite();
       sendGlobalRecordKpi('photo_prepare_ms', durationSince(prepareStartedAt), {
         fileCount: files.length,
         totalInputBytes,
@@ -3681,6 +3743,16 @@ ${configPrelude}
       if (!photoUploadTargetId) {
         photoUploadTargetId = photoDraftRetryVisitId || visitIdFromObservationTargetId(detailId);
       }
+      if (detailId && photoDraftDeclaredSha256s.length > 0) {
+        try {
+          await fetch(apiPath('/api/v1/observations/' + encodeURIComponent(detailId) + '/photo-declarations'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ client_photo_sha256s: photoDraftDeclaredSha256s.slice(0, 100) }),
+          });
+        } catch (_) {}
+      }
       const retryHadUploadedPhoto = photoDraftRetryHasUploadedPhoto;
       let completedUploads = 0;
       setStatus('写真を保存しています... 0/' + String(uploads.length));
@@ -3690,7 +3762,7 @@ ${configPrelude}
         let photoJson = {};
         const uploadStartedAt = nowMs();
         try {
-          photoResponse = await fetch(apiPath('/api/v1/observations/' + encodeURIComponent(photoUploadTargetId) + '/photos/upload'), {
+          photoResponse = await fetchPhotoUploadWithRetry(apiPath('/api/v1/observations/' + encodeURIComponent(photoUploadTargetId) + '/photos/upload'), {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             credentials: 'include',
@@ -3985,10 +4057,30 @@ ${configPrelude}
         cameraVideo.srcObject = activeStream;
         cameraVideo.muted = true;
         cameraVideo.playsInline = true;
-        await cameraVideo.play().catch(() => undefined);
+        const playPromise = cameraVideo.play().catch(() => undefined);
+        if (typeof HTMLVideoElement !== 'undefined' && cameraVideo instanceof HTMLVideoElement) {
+          try {
+            await waitForCameraFrame(cameraVideo, stream);
+          } catch (frameError) {
+            stream.getTracks().forEach((track) => track.stop());
+            if (activeStream === stream) activeStream = null;
+            throw frameError;
+          }
+        } else {
+          await playPromise;
+        }
       }
       if (requestId !== cameraRequestId || activeStream !== stream) return;
       setCameraLiveLayout(true);
+      const liveTrack = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+      if (liveTrack && typeof liveTrack.addEventListener === 'function') liveTrack.addEventListener('ended', () => {
+        if (entryDisposed || activeStream !== stream) return;
+        stopActiveStream();
+        showCameraError(false);
+        if (cameraErrorBody) cameraErrorBody.textContent = CAMERA_COPY.startErrors.no_frames || CAMERA_COPY.errorBody;
+        emitCapture('ikimon-capture-start-failed', { reason: 'no_frames', permissionDenied: false });
+        sendGlobalRecordEvent('camera_unavailable', 'camera_unavailable', { reason: 'no_frames' });
+      });
       await setupCameraZoom(stream);
       if (requestId !== cameraRequestId || activeStream !== stream) return;
       if (empty) empty.hidden = true;
@@ -4789,6 +4881,19 @@ ${configPrelude}
       photoDraftRetryDetailId = typeof draft.retryDetailId === 'string' ? draft.retryDetailId : '';
       photoDraftRetryVisitId = typeof draft.retryVisitId === 'string' ? draft.retryVisitId : '';
       photoDraftRetryHasUploadedPhoto = draft.retryHasUploadedPhoto === true;
+      photoDraftDeclaredSha256s = Array.isArray(draft.declaredPhotoSha256s)
+        ? draft.declaredPhotoSha256s.filter((hash) => typeof hash === 'string' && hash)
+        : [];
+      photoDraftPreparedUploads = [];
+      if (Array.isArray(draft.preparedUploads)) {
+        draft.files.forEach((file, index) => {
+          const entry = draft.preparedUploads[index];
+          if (entry && entry.upload && entry.upload.base64Data) {
+            photoDraftPreparedUploads[index] = entry;
+            photoWarmCache.set(file, Promise.resolve({ upload: entry.upload, hash: entry.hash || '' }));
+          }
+        });
+      }
       openSheet('photo', { keepReview: true, reviewOnly: true });
       if (empty) empty.hidden = true;
       syncPhotoDraftControls(photoDraftRetryDetailId

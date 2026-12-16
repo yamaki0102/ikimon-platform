@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "./index";
 import { SESSION_COOKIE_NAME } from "./core/shared";
 import type { Env } from "./core/env";
-import { checkFieldNameAvailability, getWaitlistStatusForEmail, renderZukanEntryScreen } from "./zukanEntryScreens";
+import { checkFieldNameAvailability, getWaitlistStatusForEmail, isAutoAssignedFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
 
 function sqliteD1(sqlite: DatabaseSync): Env["CORE_DB"] {
   return {
@@ -226,6 +226,74 @@ test("field name duplicate check inspects auth_users when users table has no dis
     ok: true,
     available: true,
     normalizedName: "カワセミ花子"
+  });
+});
+
+test("auto-assigned observer field name pattern is recognized without matching user-chosen names", () => {
+  for (const name of [
+    "observer-0123abcd",
+    "observer-0123456789ab",
+    "observer-0123456789abcdef",
+    "observer-0123456789abcdef0123456789abcdef",
+    "observer-0123abcd-2",
+    "observer-0123456789abcdef-17",
+    "observer-ABCDEF12"
+  ]) {
+    assert.equal(isAutoAssignedFieldName(name), true, name);
+  }
+  for (const name of [
+    "やまけん",
+    "かわせみ",
+    "observer",
+    "observer-0123abc",
+    "observer-0123456789abcdef0",
+    "observer-0123abcg",
+    "observer-0123abcd-",
+    "observer-0123abcd-x",
+    "observer-0123abcd-2-3",
+    "my-observer-0123abcd",
+    "observer_0123abcd"
+  ]) {
+    assert.equal(isAutoAssignedFieldName(name), false, name);
+  }
+});
+
+test("auto-assigned observer field name pattern enforces hex length and numbered suffix boundaries", () => {
+  assert.equal(isAutoAssignedFieldName("observer-0123abc"), false);
+  assert.equal(isAutoAssignedFieldName("observer-012345678"), false);
+  assert.equal(isAutoAssignedFieldName("observer-0123abcd-1"), false);
+  assert.equal(isAutoAssignedFieldName("observer-0123abcd-2"), true);
+  assert.equal(isAutoAssignedFieldName("observer-0123abcd-101"), true);
+  assert.equal(isAutoAssignedFieldName("observer-0123abcd-102"), false);
+  assert.equal(isAutoAssignedFieldName("observer-0123456789abcdef0123456789abcdef"), true);
+});
+
+test("user-chosen field names cannot take the auto-assigned observer namespace while internal resolution can", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec("CREATE TABLE auth_users (user_id TEXT PRIMARY KEY, display_name TEXT); CREATE TABLE users (user_id TEXT PRIMARY KEY)");
+  const db = sqliteD1(sqlite);
+
+  for (const name of [
+    "observer-0123abcd",
+    " observer-0123456789abcd ",
+    "observer-0123456789abcdef",
+    "observer-0123abcd-2",
+    "OBSERVER-ABCDEF12"
+  ]) {
+    assert.deepEqual(await checkFieldNameAvailability(db, name), {
+      ok: false,
+      available: false,
+      error: "invalid_field_name"
+    });
+    const internal = await checkFieldNameAvailability(db, name, { allowAutoAssigned: true });
+    assert.equal(internal.ok, true, name);
+    assert.equal(internal.ok && internal.available, true, name);
+  }
+  assert.deepEqual(await checkFieldNameAvailability(db, "かわせみ"), {
+    ok: true,
+    available: true,
+    normalizedName: "かわせみ"
   });
 });
 
