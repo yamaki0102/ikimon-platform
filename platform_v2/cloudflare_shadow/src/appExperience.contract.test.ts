@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { observationEventPageHtml, renderCloudflareRecordHtml, renderRecordsProductSection } from "./index";
-import { ZUKAN_DESIGN_FOUNDATION_STYLES, appExperienceActiveIndex, isAppExperiencePath, renderAppExperienceNavigation } from "../../src/ui/appExperience";
+import { APP_EXPERIENCE_STYLES, ZUKAN_DESIGN_FOUNDATION_STYLES, appExperienceActiveIndex, isAppExperiencePath, renderAppExperienceNavigation } from "../../src/ui/appExperience";
 
 test("shared design foundation keeps semantic visual roles and accessibility invariants", () => {
   for (const token of [
@@ -117,4 +117,8 @@ test("native capture has no fabricated coordinates and its browser script parses
   for (const match of pageHtml.matchAll(/<script\b(?![^>]*application\/json)[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(match[1]!);
   new vm.Script(assetScript);
   assert.match(pageHtml, /<script src="\/assets\/ui\/record-page\.[a-f0-9]{12}\.js" defer><\/script>/);
+});
+
+test("bottom app nav capture glyph matches the shell nav at 24px", () => {
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a\.is-capture svg\{width:24px;height:24px\}/);
 });

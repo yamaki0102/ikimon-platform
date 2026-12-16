@@ -293,7 +293,7 @@ body[data-zukan-app-experience] .site-core-nav-link.is-capture{color:#fff;backgr
 .zukan-app-nav.is-bottom a.is-capture .global-record-choice-icon{width:52px;height:52px;margin-top:-22px;border-radius:50%;background:var(--zukan-action-capture);color:#fff;border:4px solid #fff;box-shadow:0 2px 10px rgba(20,63,46,.28)}
 .zukan-app-nav.is-bottom a.is-capture,.zukan-app-nav.is-bottom a.is-capture:hover,.zukan-app-nav.is-bottom a.is-capture:active{background:none;color:var(--zukan-green);font-weight:700}
 .zukan-app-nav.is-bottom a[aria-current=page]{background:none;font-weight:700}
-.zukan-app-nav.is-bottom a:not(.is-capture) svg{width:26px;height:26px}
+.zukan-app-nav.is-bottom a:not(.is-capture) svg{width:26px;height:26px}.zukan-app-nav.is-bottom a.is-capture svg{width:24px;height:24px}
 .zukan-app-nav.is-bottom a>span:last-child{white-space:nowrap}
 .zukan-app-account.is-member{width:44px;height:44px;padding:0;border-radius:50%;background:var(--zukan-green);color:#fff}
 .zukan-app-account.is-member svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
