@@ -706,3 +706,21 @@ test("MAP_V2 place category chips: horizontal scroll CSS, omit zero-count catego
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(fetchedUrls.some((u) => u.includes("taxon_group=bird")));
 });
+
+test("monitoring range defaults off, auto-shows on selection, and suppresses the same place boundary", () => {
+  const html = renderMapExplorerV2Document({
+    lang: "ja",
+    authenticated: false,
+    basePath: "",
+    cspNonce: "nonce-test-mz",
+  });
+  // CTO ruling 2026-12-16: toggles start off; they come out when a place with a site is selected.
+  assert.match(html, /show: \{ range: false, points: false \}/);
+  assert.match(html, /function mzMaybeAutoShow\(\)/);
+  assert.match(html, /MZ\.show\.range = true;\s*\n\s*MZ\.show\.points = true;/);
+  // While a site's range is drawn, the same place's own boundary is not drawn twice.
+  assert.match(html, /function mzRangeCovers\(placeId\)/);
+  assert.match(html, /!mzRangeCovers\(p\.placeId\)/);
+  // Toggling the range re-syncs the boundary layer so the place outline returns when the range goes off.
+  assert.match(html, /mzSync\(\);\s*\n\s*syncBoundaryLayer\(\);/);
+});
