@@ -2,6 +2,7 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { listSavedItems } from "./savedItems";
+import { isAutoAssignedFieldName } from "./zukanEntryScreens";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
 
 export function maskEmail(email: string): string {
@@ -278,6 +279,7 @@ export async function handleAccountSettingsDetailRoute(
       <label class="zt-sp-field">
         <span>フィールドネーム</span>
         <input class="zt-sp-input" type="text" name="displayName" maxlength="80" value="${escapeHtml(displayName)}" />
+        ${isAutoAssignedFieldName(displayName) ? `<small class="zt-sp-lead" data-fieldname-auto-hint>${isEn ? "This is still a temporary name. Choose the name everyone will see." : "いまは仮の名前です。みんなに表示される名前を決めましょう。"}</small>` : ""}
         <small class="zt-sp-lead">ほかの人に見えるのは、この名前だけです。本名は登録しません。</small>
       </label>
       <label class="zt-sp-field">

@@ -152,3 +152,12 @@ test("notification settings carry the five kinds from the mock and persist them"
   assert.match(html, /name="notifyOrgLinkResults" checked \/>/);
   assert.match(html, /name="notifyEmail" \/>/);
 });
+
+test("edit settings page hints only while the field name is auto-assigned", async (t) => {
+  const db = setupDb(t);
+  const auto = await (await handleAccountSettingsDetailRoute("edit", "ja", { userId: "user-1", displayName: "observer-abcd1234" }, db)).text();
+  assert.match(auto, /data-fieldname-auto-hint/);
+  assert.ok(auto.includes("いまは仮の名前です。みんなに表示される名前を決めましょう。"));
+  const named = await (await handleAccountSettingsDetailRoute("edit", "ja", { userId: "user-1", displayName: "ユイ" }, db)).text();
+  assert.doesNotMatch(named, /data-fieldname-auto-hint/);
+});

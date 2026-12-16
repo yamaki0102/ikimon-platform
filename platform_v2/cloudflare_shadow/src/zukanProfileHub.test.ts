@@ -105,3 +105,17 @@ test("withdrawal confirmation names the public share of the records", () => {
   assert.match(nonePublic, /自分の記録9件とアカウントが全部消えます/);
   assert.doesNotMatch(nonePublic, /うち公開/);
 });
+
+test("profile hub shows the field-name notice only for auto-assigned names", () => {
+  const base = { bio: "", recordCount: 0, publicRecordCount: 0, savedPlaceCount: 0, joinedEventCount: 0, unreadCount: 0, records: [] };
+  for (const name of ["observer-abcd1234", "observer-0123456789abcdef", "observer-abcd1234-2", "observer-abcd1234-101"]) {
+    const html = renderProfileHub("ja", { ...base, displayName: name });
+    assert.match(html, /data-testid="fieldname-notice"/, name);
+    assert.ok(html.includes("フィールドネームを決めましょう"), name);
+    assert.ok(html.includes('href="/ja/profile/settings/edit"'), name);
+  }
+  for (const name of ["はまっこ", "まっきー", "observer-abcd1234-1", "observer-abcd1234-102", "observer-0123456789abcdef01234567", "observer-xyz"]) {
+    const html = renderProfileHub("ja", { ...base, displayName: name });
+    assert.doesNotMatch(html, /data-testid="fieldname-notice"/, name);
+  }
+});
