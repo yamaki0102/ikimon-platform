@@ -307,7 +307,7 @@ a,button{font:inherit;color:inherit}
 .zv2-tab svg{width:26px;height:26px;stroke-width:1.9}
 .zv2-tab[aria-current="page"]{color:#143F2E;font-weight:700}
 .zv2-tab[aria-current="page"] svg{stroke-width:2.2}
-.zv2-tab-cap .zv2-shutter{width:52px;height:52px;border-radius:50%;background:#143F2E;color:#fff;display:flex;align-items:center;justify-content:center;margin-top:-23px;border:4px solid #fff;box-shadow:0 2px 10px rgba(20,63,46,.28)}
+.zv2-tab-cap .zv2-shutter{width:52px;height:52px;border-radius:50%;background:#143F2E;color:#fff;display:flex;align-items:center;justify-content:center;margin-top:-24px;border:4px solid #fff;box-shadow:0 2px 10px rgba(20,63,46,.28)}
 .zv2-tab-cap .zv2-shutter svg{width:24px;height:24px}
 
 /* Desktop (>= 960px): single 372px left panel + full remaining canvas */
