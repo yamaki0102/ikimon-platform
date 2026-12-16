@@ -24,7 +24,7 @@ import {
 
 export type SearchV2Lang = "ja" | "en" | "es" | "pt-br";
 export type SearchV2Type = "all" | "places" | "events" | "records";
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 type Db = Env["OBS_DB"];
 type YearMonth = { year: number; month: number };
 
@@ -439,6 +439,7 @@ export async function handleSearchExploreV2Route(
     activeNav: "none",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
     pathname: `${prefix}/search/explore`,
   });
@@ -589,6 +590,7 @@ export async function handleSearchResultsV2Route(
     activeNav: "none",
     authenticated: Boolean(session && !session.banned),
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
     pathname: `${prefix}/search/results`,
   });

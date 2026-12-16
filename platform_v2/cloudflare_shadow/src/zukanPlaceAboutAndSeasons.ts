@@ -116,7 +116,7 @@ export async function handlePlaceAboutOrSeasonsRoute(
   placeId: string,
   tab: "about" | "seasons",
   lang: "ja" | "en" | "es" | "pt-br",
-  session: { userId: string; displayName?: string | null; banned?: boolean } | null,
+  session: { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null,
   db: ObsDbLike
 ): Promise<Response> {
   const place = await db
@@ -210,6 +210,7 @@ export async function handlePlaceAboutOrSeasonsRoute(
     activeNav: "places",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/places/${encodedPlace}/${tab}`,
   });

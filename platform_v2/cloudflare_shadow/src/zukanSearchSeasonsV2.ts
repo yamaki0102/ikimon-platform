@@ -7,7 +7,7 @@ import { RECORD_THUMB_SQL, SEARCH_ICON_CALENDAR, ZUKAN_SEARCH_CSS, renderSearchE
 
 type Db = Env["OBS_DB"];
 type YearMonth = { year: number; month: number };
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 type SeasonRow = { place_id: string; name: string; locality_label: string | null; observed_at: string; asset_id: string | null; observation_id: string; event_title: string | null };
 
 const SEASON_WORDS_JA = ["去年の秋", "春", "夏", "冬"];
@@ -152,6 +152,7 @@ export async function handleSearchSeasonsV2Route(url: URL, lang: SearchV2Lang, s
     activeNav: "none",
     authenticated: Boolean(session && !session.banned),
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
     pathname: `${prefix}/search/seasons`,
   });

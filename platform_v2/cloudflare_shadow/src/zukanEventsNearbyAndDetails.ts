@@ -16,6 +16,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -98,6 +99,7 @@ export async function handleNearbyEventsPageRoute(
     activeNav: "events",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/events/nearby`,
   });
@@ -149,6 +151,7 @@ export async function handleEventDetailsRoute(
     activeNav: "events",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/events/${encodeURIComponent(eventId)}/details`,
   });

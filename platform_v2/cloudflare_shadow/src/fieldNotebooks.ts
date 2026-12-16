@@ -39,7 +39,7 @@ export type NotebookAuditAction =
   | "safety_downgrade";
 
 export type NotebookSessionLike =
-  | (Pick<SessionSnapshot, "userId" | "banned"> & Partial<Pick<SessionSnapshot, "displayName" | "roleName" | "rankLabel">>)
+  | (Pick<SessionSnapshot, "userId" | "banned"> & Partial<Pick<SessionSnapshot, "displayName" | "roleName" | "rankLabel" | "hasAvatar">>)
   | null;
 
 export type NotebookProvenanceInput = {

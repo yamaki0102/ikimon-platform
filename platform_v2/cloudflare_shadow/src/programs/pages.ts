@@ -723,6 +723,7 @@ async function getObservationEventListPage(request: Request, env: Env): Promise<
     }).replace(`<h1>${escapeHtml(strings.listHeroHeading)}</h1>`, `<h1>${escapeHtml(listHeading)}</h1>`),
     authenticated: Boolean(auth && !auth.banned),
     displayName: auth?.displayName ?? null,
+    avatarUrl: auth?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
   });
   return html(listDocument, 200, { "cache-control": "no-store", "x-ikimon-cloudflare-native": "event-page-list" });
 }
@@ -1166,6 +1167,7 @@ async function getObservationEventSessionPage(request: Request, url: URL, env: E
       organizerSectionHtml: canManage ? renderObservationEventGuestGalleryPage(session, data, canManage) : null,
       authenticated: Boolean(auth && !auth.banned),
       displayName: auth?.displayName ?? null,
+      avatarUrl: auth?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     });
     return html(galleryDocument, 200, { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow, noarchive", "x-ikimon-cloudflare-native": "event-page-private-gallery" });
   }

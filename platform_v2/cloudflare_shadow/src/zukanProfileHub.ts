@@ -165,7 +165,7 @@ export function renderProfileHub(lang: Lang, data: ProfileHubData): string {
       </ul>
     </div>
   </section>`;
-  return renderZukanCommonShell({ lang, title: t("自分", "Me"), activeNav: "profile", authenticated: true, displayName: data.displayName, bodyHtml: body, pathname: `${p}/profile` });
+  return renderZukanCommonShell({ lang, title: t("自分", "Me"), activeNav: "profile", authenticated: true, displayName: data.displayName, avatarUrl: data.hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile` });
 }
 
 function esc1(name: string): string {
@@ -218,7 +218,7 @@ export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string
     </form>
   </section>
   <script>(()=>{const b=document.querySelector("[data-logout]");if(b)b.addEventListener("click",async()=>{b.disabled=true;try{await fetch("/api/v1/auth/session/logout",{method:"POST",credentials:"same-origin"});}catch{}location.href="${p}/";});})();</script>`;
-  return renderZukanCommonShell({ lang, title: t("ログアウト・退会", "Log out / Delete account"), activeNav: "profile", authenticated: true, displayName: opts.displayName, bodyHtml: body, pathname: `${p}/profile/settings` });
+  return renderZukanCommonShell({ lang, title: t("ログアウト・退会", "Log out / Delete account"), activeNav: "profile", authenticated: true, displayName: opts.displayName, avatarUrl: opts.hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile/settings` });
 }
 
 export type AlertItem = {
@@ -264,7 +264,7 @@ const NOTIF_CSS = `
 .zt-nt-quote{margin:0;padding:18px;border-radius:18px;background:#f4f5f0;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}
 `;
 
-export function renderNotificationsList(lang: Lang, displayName: string, alerts: AlertItem[]): string {
+export function renderNotificationsList(lang: Lang, displayName: string, alerts: AlertItem[], hasAvatar?: boolean): string {
   const p = pfx(lang);
   const en = lang !== "ja";
   const t = (ja: string, e: string): string => (en ? e : ja);
@@ -277,10 +277,10 @@ export function renderNotificationsList(lang: Lang, displayName: string, alerts:
     ${renderSubpageHeader({ title: t("通知", "Notifications"), backHref: `${p}/profile`, backLabel: t("自分に戻る", "Back to Me") })}
     ${items ? `<ul class="zt-sp-list">${items}</ul>` : `<p class="zt-sp-empty">${t("まだ通知はありません。", "No notifications yet.")}</p>`}
   </section>`;
-  return renderZukanCommonShell({ lang, title: t("通知", "Notifications"), activeNav: "profile", authenticated: true, displayName, bodyHtml: body, pathname: `${p}/profile/notifications` });
+  return renderZukanCommonShell({ lang, title: t("通知", "Notifications"), activeNav: "profile", authenticated: true, displayName, avatarUrl: hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile/notifications` });
 }
 
-export function renderNotificationDetail(lang: Lang, displayName: string, a: AlertItem, record: { id: string; title: string; observedAt: string; area: string | null; assetId: string | null } | null): string {
+export function renderNotificationDetail(lang: Lang, displayName: string, a: AlertItem, record: { id: string; title: string; observedAt: string; area: string | null; assetId: string | null } | null, hasAvatar?: boolean): string {
   const p = pfx(lang);
   const en = lang !== "ja";
   const t = (ja: string, e: string): string => (en ? e : ja);
@@ -304,5 +304,5 @@ export function renderNotificationDetail(lang: Lang, displayName: string, a: Ale
     <a class="zt-sp-secondary" href="${p}/profile/notifications">${t("通知の一覧へ", "All notifications")}</a>
   </section>
   <script>(()=>{try{fetch("/api/v1/me/alerts/read",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({ids:[${JSON.stringify(a.deliveryId)}]})}).catch(()=>{});}catch{}})();</script>`;
-  return renderZukanCommonShell({ lang, title: t("通知", "Notifications"), activeNav: "profile", authenticated: true, displayName, bodyHtml: body, pathname: `${p}/profile/notifications/${a.deliveryId}` });
+  return renderZukanCommonShell({ lang, title: t("通知", "Notifications"), activeNav: "profile", authenticated: true, displayName, avatarUrl: hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile/notifications/${a.deliveryId}` });
 }

@@ -1,7 +1,7 @@
 import type { Env, R2Bucket } from "./core/env";
 import { json } from "./core/http";
 
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 type StoredAvatar = { objectKey: string; mime: string; bytes: number; sha256: string } | null;
 
 export async function handleProfileAvatarUpload(

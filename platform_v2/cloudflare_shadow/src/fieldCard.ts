@@ -256,6 +256,7 @@ export function renderFieldCardPage(options: {
   records: FieldCardRecord[];
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
 }): string {
   const encodedPlace = encodeURIComponent(options.placeId);
   const placeHref = `/ja/places/${encodedPlace}`;
@@ -282,6 +283,7 @@ ${body}
     activeNav: "places",
     authenticated: options.authenticated,
     displayName: options.displayName ?? null,
+    avatarUrl: options.avatarUrl,
     bodyHtml,
     pathname: `/ja/places/${encodedPlace}/card`,
   });
@@ -289,7 +291,7 @@ ${body}
 
 export function fieldCardResponse(
   profile: PlaceAtlasProfile,
-  session: { userId: string; displayName?: string | null; banned?: boolean } | null,
+  session: { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null,
   resolvedGroups?: ReadonlyMap<string, FieldCardGroup>
 ): Response {
   const names = (profile.place as { multilingualNames?: Record<string, string> }).multilingualNames ?? {};
@@ -301,7 +303,7 @@ export function fieldCardResponse(
   );
   const authenticated = Boolean(session && !session.banned);
   return new Response(
-    renderFieldCardPage({ placeId: (profile.place as { canonicalPlaceId?: string | null }).canonicalPlaceId ?? "", placeName, records, authenticated, displayName: session?.displayName ?? null }),
+    renderFieldCardPage({ placeId: (profile.place as { canonicalPlaceId?: string | null }).canonicalPlaceId ?? "", placeName, records, authenticated, displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null }),
     {
       status: 200,
       headers: {

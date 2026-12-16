@@ -98,6 +98,7 @@ export function renderPlaceRecordsAndPhotosPage(options: {
   tab: "records" | "photos";
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   records: PlaceRecordItem[];
   photos: PlacePhotoItem[];
   totals?: { records: number; photos: number };
@@ -214,6 +215,7 @@ export function renderPlaceRecordsAndPhotosPage(options: {
     activeNav: "places",
     authenticated: options.authenticated,
     displayName: options.displayName ?? null,
+    avatarUrl: options.avatarUrl,
     bodyHtml,
     pathname: `${prefix}/places/${encodedPlace}/${options.tab}`,
   });
@@ -223,7 +225,7 @@ export async function handlePlaceRecordsOrPhotosRoute(
   placeId: string,
   tab: "records" | "photos",
   lang: "ja" | "en" | "es" | "pt-br",
-  session: { userId: string; displayName?: string | null; banned?: boolean } | null,
+  session: { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null,
   db: ObsDbLike,
   paging: { offset?: number; limit?: number } = {}
 ): Promise<Response> {
@@ -249,6 +251,7 @@ export async function handlePlaceRecordsOrPhotosRoute(
     tab,
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     records,
     photos,
     totals: { records: counts.records, photos: counts.photos },

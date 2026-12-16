@@ -43,6 +43,32 @@ test("settings hub: hasAvatar renders the image, otherwise the initial", () => {
   assert.match(without, /<span class="zt-ps-av" aria-hidden="true">ま<\/span>/);
 });
 
+test("profile hub document: no loader script once the avatar state is known", () => {
+  const base = { displayName: "まっきー", bio: "", recordCount: 0, publicRecordCount: 0, savedPlaceCount: 0, joinedEventCount: 0, unreadCount: 0, records: [] };
+  assert.doesNotMatch(renderProfileHub("ja", { ...base, hasAvatar: true }), /avatar\/loader\.js/);
+  assert.doesNotMatch(renderProfileHub("ja", { ...base, hasAvatar: false }), /avatar\/loader\.js/);
+  assert.doesNotMatch(renderProfileSettingsHub("ja", { displayName: "まっきー", email: null, recordCount: 0, flash: null, hasAvatar: true }), /avatar\/loader\.js/);
+});
+
+test("every authenticated shell call site passes avatarUrl (no threading omissions)", async () => {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const files = (await readdir(new URL(".", import.meta.url))).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+  const offenders: string[] = [];
+  for (const f of files) {
+    const src = await readFile(new URL(f, import.meta.url), "utf8");
+    for (const fn of ["renderZukanCommonShell({", "renderZukanShellDocument({"]) {
+      let i = src.indexOf(fn);
+      while (i !== -1) {
+        const block = src.slice(i, i + 900);
+        // Exception: the not-found renderer (zt-nf) never resolves a session, so it cannot know the avatar state.
+        if (!block.includes("avatarUrl") && !block.includes("authenticated: false") && !block.includes("zt-nf")) offenders.push(`${f}: ${fn} @${i}`);
+        i = src.indexOf(fn, i + 1);
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
 test("loader no longer targets the hub or settings avatars", () => {
   assert.doesNotMatch(PROFILE_AVATAR_LOADER_JS, /zt-ph-av/);
   assert.doesNotMatch(PROFILE_AVATAR_LOADER_JS, /zt-ps-av/);
