@@ -41,14 +41,16 @@ const objectIdFromKey = (key, prefix) => {
 
 export function parseRecordTitleObject(raw) {
   const parsed = parseJsonObject(raw);
-  if (!parsed) return { ok: false, value: null };
-  return { ok: true, value: normalizeTitle(parsed.title) };
+  if (!parsed) return { ok: false, value: null, confirmed: false };
+  if (typeof parsed.title !== "string") return { ok: true, value: null, confirmed: false };
+  return { ok: true, value: normalizeTitle(parsed.title), confirmed: true };
 }
 
 export function parseSignboardTitleObject(raw) {
   const parsed = parseJsonObject(raw);
-  if (!parsed) return { ok: false, value: null };
-  return { ok: true, value: parsed.status === "ready" ? normalizeTitle(parsed.title) : null };
+  if (!parsed) return { ok: false, value: null, confirmed: false };
+  if (parsed.status !== "ready") return { ok: true, value: null, confirmed: false };
+  return { ok: true, value: normalizeTitle(parsed.title), confirmed: true };
 }
 
 const keyFromItem = (item) => {
@@ -73,6 +75,10 @@ const rawFromItem = (item) => {
 export function parseTitleIndexObjects(objects) {
   const updates = new Map();
   const errors = [];
+  const prefixes = {
+    [RECORD_TITLE_PREFIX]: { target: 0, applied: 0, skipped: 0, failed: 0 },
+    [SIGNBOARD_TITLE_PREFIX]: { target: 0, applied: 0, skipped: 0, failed: 0 },
+  };
   const list = Array.isArray(objects) ? objects : [];
   for (const item of list) {
     const key = keyFromItem(item);
@@ -83,11 +89,20 @@ export function parseTitleIndexObjects(objects) {
     const customId = objectIdFromKey(key, RECORD_TITLE_PREFIX);
     const signboardId = objectIdFromKey(key, SIGNBOARD_TITLE_PREFIX);
     if (!customId && !signboardId) continue;
+    const prefix = customId ? RECORD_TITLE_PREFIX : SIGNBOARD_TITLE_PREFIX;
+    const stat = prefixes[prefix];
+    stat.target += 1;
+    const raw = rawFromItem(item);
     const parsed = customId
-      ? parseRecordTitleObject(rawFromItem(item))
-      : parseSignboardTitleObject(rawFromItem(item));
+      ? parseRecordTitleObject(raw)
+      : parseSignboardTitleObject(raw);
     if (!parsed.ok) {
-      errors.push({ key, reason: "invalid_json" });
+      stat.failed += 1;
+      errors.push({ key, reason: raw === null || raw === undefined ? "object_unavailable" : "invalid_json" });
+      continue;
+    }
+    if (!parsed.confirmed) {
+      stat.skipped += 1;
       continue;
     }
     const id = customId ?? signboardId;
@@ -95,8 +110,9 @@ export function parseTitleIndexObjects(objects) {
     if (customId) entry.customTitle = parsed.value;
     else entry.signboardTitle = parsed.value;
     updates.set(id, entry);
+    stat.applied += 1;
   }
-  return { updates, errors };
+  return { updates, errors, prefixes };
 }
 
 export function collectTitleIndexUpdates(objects) {
@@ -226,6 +242,7 @@ const readObjectText = async (options, key) => {
 export async function backfillRecordTitleIndex(options = {}) {
   const updatedAt = options.updatedAt ?? new Date().toISOString();
   const errors = [];
+  const readFailures = { [RECORD_TITLE_PREFIX]: 0, [SIGNBOARD_TITLE_PREFIX]: 0 };
   let objects = options.objects;
   if (!Array.isArray(objects)) {
     objects = [];
@@ -236,20 +253,30 @@ export async function backfillRecordTitleIndex(options = {}) {
           const raw = await readObjectText(options, key);
           if (raw === null || raw === undefined) {
             errors.push({ key, reason: "object_unavailable" });
+            readFailures[prefix] += 1;
             continue;
           }
           objects.push({ key, raw });
         } catch (error) {
           errors.push({ key, reason: error instanceof Error ? error.message : String(error) });
+          readFailures[prefix] += 1;
         }
       }
     }
   }
   const parsed = parseTitleIndexObjects(objects);
   errors.push(...parsed.errors);
+  const prefixes = {
+    [RECORD_TITLE_PREFIX]: { ...parsed.prefixes[RECORD_TITLE_PREFIX] },
+    [SIGNBOARD_TITLE_PREFIX]: { ...parsed.prefixes[SIGNBOARD_TITLE_PREFIX] },
+  };
+  for (const prefix of [RECORD_TITLE_PREFIX, SIGNBOARD_TITLE_PREFIX]) {
+    prefixes[prefix].target += readFailures[prefix];
+    prefixes[prefix].failed += readFailures[prefix];
+  }
   const counts = countEntries(parsed.updates);
   const sql = buildTitleIndexBackfillSql(parsed.updates, updatedAt);
-  const base = { objects: objects.length, ...counts, errors };
+  const base = { objects: objects.length, ...counts, prefixes, errors };
   if (options.db && options.apply !== false) {
     const applied = await applyTitleIndexUpdates(options.db, parsed.updates, updatedAt);
     return { ...base, applied: true, ...applied, sql };
@@ -289,8 +316,9 @@ const loadJsonc = async (file) => {
   return parseJsonc(readFileSync(file, "utf8"));
 };
 
-const cloudflareRequest = async (token, requestPath, init = {}) => {
-  const response = await fetch(`https://api.cloudflare.com/client/v4${requestPath}`, {
+const cloudflareRequest = async (token, requestPath, init = {}, fetchImpl) => {
+  const doFetch = fetchImpl ?? ((input, options) => fetch(input, options));
+  const response = await doFetch(`https://api.cloudflare.com/client/v4${requestPath}`, {
     ...init,
     headers: {
       authorization: `Bearer ${token}`,
@@ -310,6 +338,53 @@ const cloudflareRequest = async (token, requestPath, init = {}) => {
   }
   return { text, payload };
 };
+
+export function createCloudflareR2Reader({ token, accountId, bucket, fetchImpl } = {}) {
+  const doFetch = fetchImpl ?? ((input, options) => fetch(input, options));
+  const listObjects = async (prefix) => {
+    const keys = [];
+    let cursor;
+    do {
+      const query = new URLSearchParams({ prefix, per_page: "1000" });
+      if (cursor) query.set("cursor", cursor);
+      const { payload } = await cloudflareRequest(
+        token,
+        `/accounts/${accountId}/r2/buckets/${bucket}/objects?${query.toString()}`,
+        {},
+        doFetch,
+      );
+      const result = payload && typeof payload === "object" ? payload.result : undefined;
+      if (!Array.isArray(result)) throw new Error("r2_list_result_invalid");
+      for (const item of result) {
+        if (!item || typeof item !== "object" || typeof item.key !== "string" || !item.key) {
+          throw new Error("r2_list_item_invalid");
+        }
+        keys.push(item.key);
+      }
+      const info = payload.result_info;
+      if (!info || typeof info !== "object" || Array.isArray(info) || typeof info.is_truncated !== "boolean") {
+        throw new Error("r2_list_result_info_invalid");
+      }
+      if (!info.is_truncated) {
+        cursor = undefined;
+        continue;
+      }
+      if (typeof info.cursor !== "string" || !info.cursor) throw new Error("r2_list_cursor_invalid");
+      cursor = info.cursor;
+    } while (cursor);
+    return keys;
+  };
+  const getObjectText = async (key) => {
+    const response = await doFetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(key)}`,
+      { headers: { authorization: `Bearer ${token}` } },
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`r2_object_get_${response.status}:${key}`);
+    return await response.text();
+  };
+  return { listObjects, getObjectText };
+}
 
 const sqliteDb = async (file) => {
   const { DatabaseSync } = await import("node:sqlite");
@@ -335,7 +410,7 @@ const sqliteDb = async (file) => {
 };
 
 const remoteTarget = async (args) => {
-  const token = args.values.get("--api-token") ?? process.env.CLOUDFLARE_API_TOKEN;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
   const accountId = args.values.get("--account-id") ?? process.env.CLOUDFLARE_ACCOUNT_ID;
   if (!token || !accountId) throw new Error("cloudflare_credentials_required");
   const envName = args.values.get("--env") ?? "shadow";
@@ -347,35 +422,7 @@ const remoteTarget = async (args) => {
   const bucket = args.values.get("--bucket") ?? bucketEntry?.bucket_name;
   const databaseId = args.values.get("--database-id") ?? databaseEntry?.database_id;
   if (!bucket) throw new Error("r2_bucket_required");
-
-  const listObjects = async (prefix) => {
-    const keys = [];
-    let cursor;
-    do {
-      const query = new URLSearchParams({ prefix, limit: "1000" });
-      if (cursor) query.set("cursor", cursor);
-      const { payload } = await cloudflareRequest(
-        token,
-        `/accounts/${accountId}/r2/buckets/${bucket}/objects?${query.toString()}`,
-      );
-      const result = payload?.result ?? {};
-      for (const item of result.objects ?? []) {
-        if (typeof item?.key === "string") keys.push(item.key);
-      }
-      cursor = result.truncated ? result.cursor : undefined;
-    } while (cursor);
-    return keys;
-  };
-
-  const getObjectText = async (key) => {
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(key)}`,
-      { headers: { authorization: `Bearer ${token}` } },
-    );
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`r2_object_get_${response.status}:${key}`);
-    return await response.text();
-  };
+  const { listObjects, getObjectText } = createCloudflareR2Reader({ token, accountId, bucket });
 
   const db = {
     prepare(sql) {
@@ -436,6 +483,7 @@ async function main() {
   if (sqliteHandle) sqliteHandle.sqlite.close();
   if (args.values.has("--sql-out")) writeFileSync(args.values.get("--sql-out"), result.sql, "utf8");
   console.log(JSON.stringify({ ...result, sql: undefined }));
+  if (result.errors.length > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

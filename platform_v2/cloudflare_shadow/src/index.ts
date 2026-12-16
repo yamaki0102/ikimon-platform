@@ -28834,6 +28834,7 @@ async function writeSignboardTitleCache(
   } catch {
     return;
   }
+  if (status !== "ready") return;
   try {
     const customTitleObj = await env.ASSET_BUCKET?.get(`record-title/${visitId}.json`).catch(() => null) ?? null;
     const parsed = customTitleObj
