@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "./index";
+import publicPresentationEntry from "./publicPresentationEntry";
 import type { Env } from "./core/env";
 import * as flagDef from "./flags/REGION_SEASON_ENABLED";
 import { PROTOTYPE_FLAGS } from "./flags/index.generated";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
-import { computeInputFingerprint } from "./backfillGuard";
-import { pickPeakMonths, renderSeasonShelf, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runPlacePeakMonthsBackfill, PEAK_BACKFILL_LIMIT } from "./regionSeason";
+import { pickPeakMonths, renderSeasonShelf, loadRegionCalendar, loadRegionSeason, loadMonthCounts, renderRegionCalendarPage, runPlacePeakMonthsBackfill, runScheduledRegionSeasonRefresh, REGION_SEASON_REFRESH_EVALUATED_AT_KEY, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY, PEAK_BACKFILL_LIMIT } from "./regionSeason";
 import { RESERVED_REGION_SLUGS, resolveRegionSlugPath } from "./regionSlugs";
 
 const NOW = new Date("2026-11-28T03:00:00Z");
@@ -31,6 +31,59 @@ const never = async () => false;
 const peakRows = (sqlite: any, place: string) => sqlite.prepare("SELECT month, source, evidence_count FROM place_peak_months WHERE place_id = ? ORDER BY month").all(place).map((r: any) => ({ ...r }));
 const storedFingerprint = (sqlite: any, key: string): string | undefined =>
   (sqlite.prepare("SELECT value FROM backfill_state WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+const monthCountRows = (sqlite: any, area: string) =>
+  sqlite.prepare("SELECT month, record_count, updated_at FROM region_season_month_counts WHERE area_label = ? ORDER BY month").all(area).map((r: any) => ({ ...r }));
+function seedMonthCounts(sqlite: any, area: string, counts: Record<number, number>, updatedAt = NOW.toISOString()) {
+  const stmt = sqlite.prepare(
+    "INSERT INTO region_season_month_counts (area_label, month, record_count, updated_at) VALUES (?,?,?,?) ON CONFLICT(area_label, month) DO UPDATE SET record_count = excluded.record_count, updated_at = excluded.updated_at",
+  );
+  for (const [mo, n] of Object.entries(counts)) stmt.run(area, Number(mo), n, updatedAt);
+}
+const recordingDb = (db: any, queries: string[]) => ({
+  prepare(sql: string) {
+    queries.push(sql);
+    return db.prepare(sql);
+  },
+  batch(statements: any[]) {
+    return db.batch!(statements);
+  },
+});
+function stateFailingDb(db: any, shouldFail: (op: "read" | "write" | "delete", key: string) => boolean) {
+  return {
+    prepare(sql: string) {
+      const statement = db.prepare(sql);
+      return {
+        bind(...args: unknown[]) {
+          const bound = statement.bind(...(args as never[]));
+          return {
+            first: async () => {
+              if (/^SELECT value FROM backfill_state WHERE key = \?/.test(sql) && shouldFail("read", String(args[0]))) {
+                throw new Error(`forced state read failure: ${String(args[0])}`);
+              }
+              return bound.first();
+            },
+            all: () => bound.all(),
+            run: async () => {
+              if (/^INSERT INTO backfill_state/.test(sql) && shouldFail("write", String(args[0]))) {
+                throw new Error(`forced state write failure: ${String(args[0])}`);
+              }
+              if (/^DELETE FROM backfill_state/.test(sql) && shouldFail("delete", String(args[0]))) {
+                throw new Error(`forced state delete failure: ${String(args[0])}`);
+              }
+              return bound.run();
+            },
+          };
+        },
+        first: () => statement.first(),
+        all: () => statement.all(),
+        run: () => statement.run(),
+      };
+    },
+    batch(statements: any[]) {
+      return db.batch!(statements);
+    },
+  };
+}
 
 test("flag is registered in zukan_region and off by default", () => {
   assert.equal(flagDef.flag, "REGION_SEASON_ENABLED");
@@ -68,7 +121,7 @@ test("peak months backfill: off by default, records-only, never overwrites human
   assert.equal((await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never })).scanned, 0);
 });
 
-test("peak months backfill: the guard works on the production schema and skips unchanged input", async (t) => {
+test("peak months backfill: runs its comparison query every time and only writes when counts differ", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seed(sqlite);
@@ -78,61 +131,31 @@ test("peak months backfill: the guard works on the production schema and skips u
   const observationColumns = (sqlite.prepare("PRAGMA table_info(observations)").all() as Array<{ name: string }>)
     .map((column) => column.name);
   assert.equal(observationColumns.includes("updated_at"), false);
-  const tables = [
-    "readmodel_public_observations",
-    "observations",
-    "record_place_memberships",
-    "place_boundaries",
-    "places",
-    "observation_data_rights",
-    "civic_observation_contexts",
-  ] as const;
-  const fingerprint = await computeInputFingerprint(db as never, tables);
-  assert.match(fingerprint, /(^|\|)observations:rowid:/);
 
   assert.deepEqual(
     await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }),
     { scanned: 1, assigned: 1 },
   );
-  assert.equal(storedFingerprint(sqlite, "place_peak_months"), fingerprint);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
 
   const queries: string[] = [];
-  const recording = {
-    prepare(sql: string) {
-      queries.push(sql);
-      return db.prepare(sql);
-    },
-    batch(statements: any[]) {
-      return db.batch!(statements);
-    },
-  };
-
-  const skipped = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recording as never });
+  const skipped = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, queries) as never });
   assert.deepEqual(skipped, { scanned: 0, assigned: 0 });
-  assert.equal(queries.some((query) => query.includes("place_peak_months")), false);
-  assert.equal(queries.some((query) => query.includes("WITH rec")), false);
+  assert.equal(queries.some((query) => query.includes("WITH rec")), true);
+  assert.equal(queries.some((query) => /INSERT INTO place_peak_months|DELETE FROM place_peak_months/i.test(query)), false);
 
   rec(sqlite, "g-2025-11-12", "2025-11-12T10:00:00+09:00", "カモ", "pA");
-  const nextFingerprint = await computeInputFingerprint(db as never, tables);
-  assert.notEqual(nextFingerprint, fingerprint);
   queries.length = 0;
 
   assert.deepEqual(
-    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recording as never }),
+    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, queries) as never }),
     { scanned: 1, assigned: 1 },
   );
   assert.equal(queries.some((query) => query.includes("place_peak_months")), true);
-  assert.equal(storedFingerprint(sqlite, "place_peak_months"), nextFingerprint);
-
-  queries.length = 0;
-  assert.deepEqual(
-    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recording as never }),
-    { scanned: 0, assigned: 0 },
-  );
-  assert.equal(queries.some((query) => query.includes("WITH rec")), false);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
 });
 
-test("peak months backfill: a full limit batch is not fingerprinted and the remainder runs next time", async (t) => {
+test("peak months backfill: a full limit batch completes across scheduled runs without a fingerprint", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   const placeStatement = sqlite.prepare(
@@ -144,22 +167,101 @@ test("peak months backfill: a full limit batch is not fingerprinted and the rema
     rec(sqlite, `bulk-rec-${i}`, "2026-11-05T10:00:00+09:00", "カモ", id);
   }
 
-  const full = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
-  assert.equal(full.scanned, PEAK_BACKFILL_LIMIT);
-  assert.equal(
-    storedFingerprint(sqlite, "place_peak_months"),
-    undefined,
-    "a full batch may leave candidates behind, so the fingerprint must stay unwritten",
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0),
+    { areas: 1, rows: 1 },
   );
+  const processedPeaks = () =>
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM place_peak_months WHERE source = 'records' AND month = 0").get() as { n: number }).n;
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
 
-  const rest = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
-  assert.equal(rest.scanned, 1);
-  assert.equal(typeof storedFingerprint(sqlite, "place_peak_months"), "string");
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT);
+
+  const T2 = new Date(T0.getTime() + 31 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T2),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT + 1);
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
 
   assert.equal((await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never })).scanned, 0);
 });
 
-test("peak months backfill: a failed write does not record the fingerprint", async (t) => {
+test("peak months backfill: a distribution-only change in a later page is found across scheduled runs", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  const placeCount = PEAK_BACKFILL_LIMIT + 5;
+  const placeStatement = sqlite.prepare(
+    `INSERT INTO places (place_id,canonical_name,canonical_name_normalized,place_kind,public_profile_status,municipality,prefecture) VALUES (?,?,?, 'park','published',?, '静岡県')`,
+  );
+  const target = `bulk-${String(placeCount - 1).padStart(3, "0")}`;
+  for (let i = 0; i < placeCount; i += 1) {
+    const id = `bulk-${String(i).padStart(3, "0")}`;
+    placeStatement.run(id, `公園${i}`, `公園${i}`, AREA);
+    if (id === target) {
+      for (const d of ["01", "02", "03", "04"]) rec(sqlite, `later-${d}`, `2026-11-${d}T10:00:00+09:00`, "カモ", id);
+    } else {
+      rec(sqlite, `page-rec-${i}`, "2026-11-05T10:00:00+09:00", "カモ", id);
+    }
+  }
+  const processedPeaks = () =>
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM place_peak_months WHERE source = 'records' AND month = 0").get() as { n: number }).n;
+  const fullScanAt = () => storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY);
+
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0),
+    { areas: 1, rows: 1 },
+  );
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT);
+  assert.equal(fullScanAt(), undefined);
+  assert.deepEqual(peakRows(sqlite, target), []);
+
+  const T1 = new Date(T0.getTime() + 31 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(processedPeaks(), placeCount);
+  assert.equal(fullScanAt(), T1.toISOString());
+  assert.deepEqual(peakRows(sqlite, target), [{ month: 0, source: "records", evidence_count: 4 }]);
+
+  for (const d of ["01", "02"]) {
+    sqlite
+      .prepare("UPDATE readmodel_public_observations SET observed_at = ? WHERE observation_id = ?")
+      .run(`2026-04-${d}T10:00:00+09:00`, `later-${d}`);
+  }
+
+  const T2 = new Date(T1.getTime() + 24 * 60 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T2),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(fullScanAt(), T1.toISOString());
+  assert.deepEqual(peakRows(sqlite, target), [{ month: 0, source: "records", evidence_count: 4 }]);
+
+  const T3 = new Date(T2.getTime() + 31 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T3),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(fullScanAt(), T3.toISOString());
+  assert.deepEqual(peakRows(sqlite, target), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+});
+
+test("peak months backfill: a failed write is not success and retries next time", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
   seed(sqlite);
@@ -174,9 +276,101 @@ test("peak months backfill: a failed write does not record the fingerprint", asy
       throw new Error("batch failed");
     },
   };
-  const result = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: broken as never });
-  assert.equal(result.scanned, 1);
+  await assert.rejects(
+    () => runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: broken as never }),
+    /batch failed/,
+  );
   assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: broken as never }, T0),
+    /batch failed/,
+  );
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+  assert.deepEqual(monthCountRows(sqlite, AREA), []);
+  assert.deepEqual(
+    await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }),
+    { scanned: 1, assigned: 1 },
+  );
+  assert.equal(storedFingerprint(sqlite, "place_peak_months"), undefined);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+});
+
+test("peak months backfill: a membership-only change updates peaks even when the region fingerprint is unchanged", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09"]) rec(sqlite, `pm-a-${d}`, `${d}T10:00:00+09:00`, "ツバメ", "pA");
+  for (const d of ["2025-11-03", "2026-11-12"]) rec(sqlite, `pm-n-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0),
+    { areas: 1, rows: 2 },
+  );
+  assert.deepEqual(peakRows(sqlite, "pA").filter((x: any) => x.month > 0), [
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+
+  sqlite.prepare("UPDATE record_place_memberships SET place_id = 'pB' WHERE record_id = ?").run("pm-n-2026-11-12");
+  const T1 = new Date(T0.getTime() + 31 * 60_000);
+  const scheduledQueries: string[] = [];
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, scheduledQueries) as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(scheduledQueries.some((q) => /GROUP BY area, mo/i.test(q)), false);
+  assert.equal(scheduledQueries.some((q) => q.includes("region_season_month_counts")), false);
+  assert.equal(scheduledQueries.some((q) => q.includes("WITH rec")), true);
+  assert.deepEqual(peakRows(sqlite, "pA").filter((x: any) => x.month > 0), [
+    { month: 4, source: "records", evidence_count: 2 },
+  ]);
+  assert.deepEqual(peakRows(sqlite, "pA").filter((x: any) => x.month === 0), [
+    { month: 0, source: "records", evidence_count: 3 },
+  ]);
+  assert.deepEqual(peakRows(sqlite, "pB"), [
+    { month: 0, source: "records", evidence_count: 1 },
+  ]);
+});
+
+test("peak months backfill: a boundary-only change updates peaks even when the region fingerprint is unchanged", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  const at = (id: string, d: string) => {
+    rec(sqlite, id, `${d}T10:00:00+09:00`, "カモ", null);
+    sqlite.prepare("UPDATE observations SET exact_lat = ?, exact_lng = ? WHERE observation_id = ?").run(34.05, 137.05, id);
+  };
+  for (const d of ["2026-04-03", "2026-04-09", "2025-11-03", "2026-11-12"]) at(`pb-${d}`, d);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0),
+    { areas: 1, rows: 2 },
+  );
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+
+  sqlite.prepare(
+    `INSERT INTO place_boundaries (boundary_id,place_id,geometry_kind,boundary_geojson,source_type,is_primary,bbox_west,bbox_south,bbox_east,bbox_north)
+     VALUES ('bA','pA','polygon','{}','test',1,137.0,34.0,137.1,34.1)`,
+  ).run();
+  const T1 = new Date(T0.getTime() + 31 * 60_000);
+  const scheduledQueries: string[] = [];
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, scheduledQueries) as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(scheduledQueries.some((q) => /GROUP BY area, mo/i.test(q)), false);
+  assert.equal(scheduledQueries.some((q) => q.includes("WITH rec")), true);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
 });
 
 test("season shelf: only this month's places, one card per photo, gated records skipped, no shelf at 0", async (t) => {
@@ -192,6 +386,7 @@ test("season shelf: only this month's places, one card per photo, gated records 
   rec(sqlite, "rhid", "2026-11-26T09:00:00+09:00", "ひみつ2", "pA", { hidden: 1 });
   const peak = sqlite.prepare("INSERT INTO place_peak_months (place_id, month, source, evidence_count) VALUES (?,?, 'records', ?)");
   peak.run("pA", 11, 9); peak.run("pB", 11, 8); peak.run("pC", 11, 7); peak.run("pD", 11, 6); peak.run("pA", 4, 5); peak.run("pX", 11, 50);
+  seedMonthCounts(sqlite, AREA, { 11: 5 });
   const photos = photosFor({ ra1: "/m/shared.jpg", rb1: "/m/shared.jpg", ra0: "/m/a0.jpg", rc1: "/m/c1.jpg", rpriv: "/m/p.jpg", rhid: "/m/h.jpg" });
   const data = await loadRegionSeason(db as never, AREA, NOW, photos, never);
   assert.equal(data.month, 11);
@@ -226,6 +421,7 @@ test("calendar: same place this year and before becomes a pair, the rest are fin
   rec(sqlite, "apr", "2026-04-02T09:00:00+09:00", "ツバメ", "pA");
   rec(sqlite, "other", "2026-11-02T09:00:00+09:00", "他市の鳥", null, { area: "磐田市" });
   const photos = photosFor({ n1: "/m/n1.jpg", o1: "/m/o1.jpg", n2: "/m/n2.jpg", n3: "/m/n3.jpg", npriv: "/m/priv.jpg" });
+  seedMonthCounts(sqlite, AREA, { 4: 1, 11: 5 });
   const data = await loadRegionCalendar(db as never, AREA, 11, NOW, photos, never);
   assert.equal(data.pairs.length, 1);
   assert.equal(data.pairs[0]!.placeId, "pA");
@@ -265,6 +461,7 @@ test("routes: flag off changes nothing; on serves the calendar month page and th
   const mm = String(month).padStart(2, "0");
   rec(sqlite, "r1", `${year}-${mm}-02T09:00:00+09:00`, "カモ", "pA");
   rec(sqlite, "r2", `${year - 1}-${mm}-02T09:00:00+09:00`, "カモ", "pA");
+  seedMonthCounts(sqlite, AREA, { [month]: 2 });
   const base = { ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db } as unknown as Env;
   const rollouts = (state: string) => JSON.stringify({ REGION_SURFACE_V1_ENABLED: { state: "all" }, REGION_SEASON_ENABLED: { state } });
   const get = (path: string, state: string) => worker.fetch(new Request(`https://zukan.earth${path}`), { ...base, ZUKAN_FEATURE_ROLLOUTS: rollouts(state) } as unknown as Env, undefined as never);
@@ -307,6 +504,7 @@ test("records link to places by boundary box without memberships; protected reco
   at("rare-3", "2026-07-03", 34.05, 137.05, { aud: "private" });
   at("out-1", "2026-07-04", 35.0, 138.0);
   assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM record_place_memberships").get() as { n: number }).n, 0);
+  seedMonthCounts(sqlite, AREA, { 7: 1, 11: 2 });
   const r = await runPlacePeakMonthsBackfill({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never });
   assert.deepEqual([r.scanned, r.assigned], [1, 1]);
   assert.deepEqual(peakRows(sqlite, "pA"), [
@@ -358,6 +556,7 @@ test("calendar: a month with a counted record never says there are no records (c
   t.after(() => sqlite.close());
   seed(sqlite);
   rec(sqlite, "u1n", "2026-11-12T09:00:00+09:00", "", "pA");
+  seedMonthCounts(sqlite, AREA, { 11: 1 });
   const data = await loadRegionCalendar(db as never, AREA, 11, NOW, photosFor({}), never);
   assert.equal(data.monthCounts[10], 1);
   assert.equal(data.finds.length, 1);
@@ -370,4 +569,451 @@ test("calendar: a month with a counted record never says there are no records (c
   const blockedHtml = renderRegionCalendarPage({ data: blockedData, lang: "ja", authenticated: false });
   assert.doesNotMatch(blockedHtml, /この月の記録はまだありません/);
   assert.match(blockedHtml, /この月の記録は1件あります/);
+});
+
+test("month counts: read only the materialized table, at most 12 rows, no aggregate, absent area is zeros", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "mc1", "2026-11-12T09:00:00+09:00", "カモ", "pA");
+  rec(sqlite, "mc2", "2026-04-03T09:00:00+09:00", "ツバメ", "pA");
+  const queries: string[] = [];
+  const zeros = await loadMonthCounts(recordingDb(db, queries) as never, AREA);
+  assert.deepEqual(zeros, new Array(12).fill(0));
+  assert.equal(queries.length, 1);
+  assert.match(queries[0]!, /FROM region_season_month_counts/);
+  assert.equal(queries.some((q) => /readmodel_public_observations|GROUP BY|COUNT\(/i.test(q)), false);
+
+  seedMonthCounts(sqlite, AREA, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 11: 11, 12: 12 });
+  queries.length = 0;
+  const counts = await loadMonthCounts(recordingDb(db, queries) as never, AREA);
+  assert.deepEqual(counts, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0]!, /FROM region_season_month_counts/);
+  assert.equal(queries.some((q) => /readmodel_public_observations|GROUP BY|COUNT\(/i.test(q)), false);
+});
+
+test("display path: materialized counts drive the shelf and calendar without aggregate reads; missing materialization is no data", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "dp1", "2026-11-12T09:00:00+09:00", "カモ", "pA");
+  rec(sqlite, "dp2", "2025-11-10T09:00:00+09:00", "カモ", "pA");
+  rec(sqlite, "dp3", "2026-11-20T09:00:00+09:00", "カエデ", "pB");
+  rec(sqlite, "dp-other", "2026-11-02T09:00:00+09:00", "別の鳥", null, { area: "記録のない市" });
+  seedMonthCounts(sqlite, AREA, { 11: 3 });
+  sqlite.prepare("INSERT INTO place_peak_months (place_id, month, source, evidence_count) VALUES ('pA', 11, 'records', 3)").run();
+  const photos = photosFor({ dp1: "/m/dp1.jpg", dp2: "/m/dp2.jpg", dp3: "/m/dp3.jpg" });
+  const queries: string[] = [];
+  const dbRec = recordingDb(db, queries);
+  const shelf = await loadRegionSeason(dbRec as never, AREA, NOW, photos, never);
+  assert.equal(shelf.monthCounts[10], 3);
+  assert.deepEqual(shelf.cards.map((c) => c.placeId), ["pA", "pB"]);
+  assert.equal(queries.some((q) => /GROUP BY|COUNT\(/i.test(q)), false);
+  assert.equal(queries.filter((q) => q.includes("region_season_month_counts")).length, 1);
+  queries.length = 0;
+  const cal = await loadRegionCalendar(dbRec as never, AREA, 11, NOW, photos, never);
+  assert.equal(cal.monthCounts[10], 3);
+  assert.equal(cal.pairs.length, 1);
+  assert.equal(cal.pairs[0]!.placeId, "pA");
+  assert.equal(queries.some((q) => /GROUP BY|COUNT\(/i.test(q)), false);
+  assert.equal(queries.filter((q) => q.includes("region_season_month_counts")).length, 1);
+
+  queries.length = 0;
+  const missingShelf = await loadRegionSeason(dbRec as never, "記録のない市", NOW, photos, never);
+  assert.deepEqual(missingShelf.monthCounts, new Array(12).fill(0));
+  assert.equal(queries.some((q) => /GROUP BY|COUNT\(/i.test(q)), false);
+  queries.length = 0;
+  const missingCal = await loadRegionCalendar(dbRec as never, "記録のない市", 11, NOW, photos, never);
+  assert.deepEqual(missingCal.monthCounts, new Array(12).fill(0));
+  assert.deepEqual(missingCal.pairs, []);
+  assert.deepEqual(missingCal.finds, []);
+  assert.deepEqual(missingCal.nearest, []);
+  assert.equal(queries.some((q) => /GROUP BY|COUNT\(/i.test(q)), false);
+  const missingHtml = renderRegionCalendarPage({ data: missingCal, lang: "ja", authenticated: false });
+  assert.match(missingHtml, /この月の記録はまだありません/);
+});
+
+test("scheduled season refresh: materializes month counts and peaks together, skips unchanged input, updates on change", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09"]) rec(sqlite, `rs-a-${d}`, `${d}T10:00:00+09:00`, "ツバメ", "pA");
+  for (const d of ["2025-11-03", "2026-11-12"]) rec(sqlite, `rs-n-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  for (const d of ["2025-11-03", "2026-11-04", "2026-11-05"]) rec(sqlite, `rs-b-${d}`, `${d}T10:00:00+09:00`, "カエデ", "pB");
+  rec(sqlite, "rs-x", "2026-11-02T10:00:00+09:00", "他市の鳥", "pX", { area: "磐田市" });
+  rec(sqlite, "rs-priv", "2026-11-20T10:00:00+09:00", "ひみつ", "pA", { vis: "private" });
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  const T2 = new Date("2026-11-28T03:31:00.000Z");
+  const queries: string[] = [];
+  const first = await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, queries) as never }, T0);
+  assert.deepEqual(first, { areas: 2, rows: 3 });
+  assert.deepEqual(monthCountRows(sqlite, AREA), [
+    { month: 4, record_count: 2, updated_at: T0.toISOString() },
+    { month: 11, record_count: 5, updated_at: T0.toISOString() },
+  ]);
+  assert.deepEqual(monthCountRows(sqlite, "磐田市"), [
+    { month: 11, record_count: 1, updated_at: T0.toISOString() },
+  ]);
+  assert.equal(queries.some((q) => /GROUP BY area, mo/i.test(q)), true);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+
+  const unchangedQueries: string[] = [];
+  const unchanged = await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, unchangedQueries) as never }, T2);
+  assert.deepEqual(unchanged, { areas: 0, rows: 0 });
+  assert.equal(unchangedQueries.some((q) => /GROUP BY area, mo/i.test(q)), false);
+  assert.equal(unchangedQueries.some((q) => q.includes("region_season_month_counts")), false);
+  assert.equal(unchangedQueries.some((q) => q.includes("WITH rec")), true);
+  assert.equal(monthCountRows(sqlite, AREA)[1]!.updated_at, T0.toISOString());
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T2.toISOString());
+
+  rec(sqlite, "rs-new", "2026-11-20T10:00:00+09:00", "カモ", "pA");
+  const T3 = new Date(T2.getTime() + 31 * 60_000);
+  const changedQueries: string[] = [];
+  const changed = await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, changedQueries) as never }, T3);
+  assert.deepEqual(changed, { areas: 2, rows: 3 });
+  assert.equal(changedQueries.some((q) => /GROUP BY area, mo/i.test(q)), true);
+  assert.deepEqual(monthCountRows(sqlite, AREA), [
+    { month: 4, record_count: 2, updated_at: T3.toISOString() },
+    { month: 11, record_count: 6, updated_at: T3.toISOString() },
+  ]);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 5 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 3 },
+  ]);
+});
+
+test("scheduled season refresh: does not re-evaluate within 30 minutes, evaluates after", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "rr1", "2026-11-12T09:00:00+09:00", "カモ", "pA");
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0);
+  assert.deepEqual(monthCountRows(sqlite, AREA), [{ month: 11, record_count: 1, updated_at: T0.toISOString() }]);
+  rec(sqlite, "rr2", "2026-11-13T09:00:00+09:00", "カモ", "pA");
+  const early = new Date(T0.getTime() + 10 * 60_000);
+  const earlyQueries: string[] = [];
+  const skipped = await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, earlyQueries) as never }, early);
+  assert.deepEqual(skipped, { areas: 0, rows: 0 });
+  assert.equal(earlyQueries.length, 1);
+  assert.match(earlyQueries[0]!, /SELECT value FROM backfill_state WHERE key = \?/);
+  assert.deepEqual(monthCountRows(sqlite, AREA), [{ month: 11, record_count: 1, updated_at: T0.toISOString() }]);
+  assert.deepEqual(peakRows(sqlite, "pA"), [{ month: 0, source: "records", evidence_count: 1 }]);
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T0.toISOString());
+  const late = new Date(T0.getTime() + 31 * 60_000);
+  const lateQueries: string[] = [];
+  const evaluated = await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: recordingDb(db, lateQueries) as never }, late);
+  assert.deepEqual(evaluated, { areas: 1, rows: 1 });
+  assert.equal(lateQueries.some((q) => /GROUP BY area, mo/i.test(q)), true);
+  assert.deepEqual(monthCountRows(sqlite, AREA), [{ month: 11, record_count: 2, updated_at: late.toISOString() }]);
+  assert.deepEqual(peakRows(sqlite, "pA"), [{ month: 0, source: "records", evidence_count: 2 }]);
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), late.toISOString());
+});
+
+test("scheduled season refresh: an evaluation state read failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "rf1", "2026-04-03T09:00:00+09:00", "ツバメ", "pA");
+  rec(sqlite, "rf2", "2026-04-09T09:00:00+09:00", "ツバメ", "pA");
+  rec(sqlite, "rf3", "2026-11-12T09:00:00+09:00", "カモ", "pA");
+  let failRead = true;
+  const failing = stateFailingDb(db, (op, key) => failRead && op === "read" && key === REGION_SEASON_REFRESH_EVALUATED_AT_KEY);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T0),
+    /forced state read failure/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.deepEqual(monthCountRows(sqlite, AREA), []);
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+
+  failRead = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T1),
+    { areas: 1, rows: 2 },
+  );
+  assert.deepEqual(monthCountRows(sqlite, AREA), [
+    { month: 4, record_count: 2, updated_at: T1.toISOString() },
+    { month: 11, record_count: 1, updated_at: T1.toISOString() },
+  ]);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 3 },
+    { month: 4, source: "records", evidence_count: 2 },
+  ]);
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+});
+
+test("scheduled season refresh: a cursor read failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09", "2025-11-03", "2026-11-12"]) {
+    rec(sqlite, `cursor-read-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  }
+  let failRead = true;
+  const failing = stateFailingDb(db, (op, key) => failRead && op === "read" && key === PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T0),
+    /forced state read failure/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+
+  failRead = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+});
+
+test("scheduled season refresh: a cursor write failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  const placeStatement = sqlite.prepare(
+    `INSERT INTO places (place_id,canonical_name,canonical_name_normalized,place_kind,public_profile_status,municipality,prefecture) VALUES (?,?,?, 'park','published',?, '静岡県')`,
+  );
+  for (let i = 0; i < PEAK_BACKFILL_LIMIT + 1; i += 1) {
+    const id = `cursor-write-${String(i).padStart(3, "0")}`;
+    placeStatement.run(id, `公園${i}`, `公園${i}`, AREA);
+    rec(sqlite, `cursor-write-rec-${i}`, "2026-11-05T10:00:00+09:00", "カモ", id);
+  }
+  const processedPeaks = () =>
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM place_peak_months WHERE source = 'records' AND month = 0").get() as { n: number }).n;
+  let failWrite = true;
+  const failing = stateFailingDb(db, (op, key) => failWrite && op === "write" && key === PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T0),
+    /forced state write failure/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY), undefined);
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT);
+
+  failWrite = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY), `cursor-write-${String(PEAK_BACKFILL_LIMIT - 1).padStart(3, "0")}`);
+
+  const T2 = new Date(T1.getTime() + 31 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T2),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), T2.toISOString());
+  assert.equal(processedPeaks(), PEAK_BACKFILL_LIMIT + 1);
+});
+
+test("scheduled season refresh: a cursor clear failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "cursor-clear-1", "2026-11-12T10:00:00+09:00", "カモ", "pA");
+  sqlite.prepare("INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?)").run(
+    PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY,
+    "aaa",
+    "2026-11-27T03:00:00.000Z",
+  );
+  let failDelete = true;
+  const failing = stateFailingDb(db, (op, key) => failDelete && op === "delete" && key === PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T0),
+    /forced state delete failure/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), undefined);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY), "aaa");
+
+  failDelete = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), T1.toISOString());
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY), undefined);
+  assert.deepEqual(peakRows(sqlite, "pA"), [{ month: 0, source: "records", evidence_count: 1 }]);
+});
+
+test("scheduled season refresh: a full scan completion write failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "full-scan-1", "2026-11-12T10:00:00+09:00", "カモ", "pA");
+  let failWrite = true;
+  const failing = stateFailingDb(db, (op, key) => failWrite && op === "write" && key === PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY);
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T0),
+    /forced state write failure/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), undefined);
+
+  failWrite = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: failing as never }, T1),
+    { areas: 0, rows: 0 },
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), T1.toISOString());
+  assert.deepEqual(peakRows(sqlite, "pA"), [{ month: 0, source: "records", evidence_count: 1 }]);
+});
+
+test("scheduled season refresh: a month counts failure is not success and retries on the next run", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  rec(sqlite, "mf1", "2026-11-12T09:00:00+09:00", "カモ", "pA");
+  let failMonth = true;
+  const wrap = (sql: string, base: any): any => ({
+    __sql: sql,
+    bind(...args: unknown[]) {
+      return wrap(sql, base.bind(...(args as never[])));
+    },
+    first: () => base.first(),
+    all: () => base.all(),
+    run: () => base.run?.(),
+  });
+  const monthFailing = {
+    prepare(sql: string) {
+      return wrap(sql, db.prepare(sql));
+    },
+    async batch(statements: any[]) {
+      if (failMonth && statements.some((s) => String(s?.__sql ?? "").includes("region_season_month_counts"))) {
+        throw new Error("month batch failed");
+      }
+      return db.batch!(statements);
+    },
+  };
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await assert.rejects(
+    () => runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: monthFailing as never }, T0),
+    /month batch failed/,
+  );
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), undefined);
+  assert.deepEqual(monthCountRows(sqlite, AREA), []);
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+
+  failMonth = false;
+  const T1 = new Date(T0.getTime() + 5 * 60_000);
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: monthFailing as never }, T1),
+    { areas: 1, rows: 1 },
+  );
+  assert.deepEqual(monthCountRows(sqlite, AREA), [
+    { month: 11, record_count: 1, updated_at: T1.toISOString() },
+  ]);
+  assert.equal(storedFingerprint(sqlite, REGION_SEASON_REFRESH_EVALUATED_AT_KEY), T1.toISOString());
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 1 },
+  ]);
+});
+
+test("peak months backfill: a distribution-only change is picked up by the 24h full scan", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09", "2025-11-03", "2026-11-12"]) {
+    rec(sqlite, `dist-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  }
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0),
+    { areas: 1, rows: 2 },
+  );
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), T0.toISOString());
+
+  for (const d of ["2026-04-03", "2026-04-09"]) {
+    sqlite
+      .prepare("UPDATE readmodel_public_observations SET observed_at = ? WHERE observation_id = ?")
+      .run(`${d.replace("-04-", "-05-")}T10:00:00+09:00`, `dist-${d}`);
+  }
+  const T1 = new Date(T0.getTime() + 31 * 60_000);
+  await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T1);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+
+  const T2 = new Date(T0.getTime() + 24 * 60 * 60_000);
+  await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T2);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 5, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+  assert.equal(storedFingerprint(sqlite, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY), T2.toISOString());
+});
+
+test("peak months backfill: a place whose public records drop to zero has its peak rows removed", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09", "2025-11-03", "2026-11-12"]) {
+    rec(sqlite, `zero-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  }
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T0);
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
+
+  sqlite.prepare("UPDATE observations SET visibility = 'private' WHERE observation_id LIKE 'zero-%'").run();
+  const T1 = new Date(T0.getTime() + 31 * 60_000);
+  await runScheduledRegionSeasonRefresh({ PLACE_CATEGORY_BACKFILL: "on", OBS_DB: db as never }, T1);
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+});
+
+test("scheduled season refresh updates peaks without PLACE_CATEGORY_BACKFILL; manual backfill stays flag-gated", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seed(sqlite);
+  for (const d of ["2026-04-03", "2026-04-09", "2025-11-03", "2026-11-12"]) {
+    rec(sqlite, `flag-${d}`, `${d}T10:00:00+09:00`, "カモ", "pA");
+  }
+  assert.deepEqual(await runPlacePeakMonthsBackfill({ OBS_DB: db as never }), { scanned: 0, assigned: 0 });
+  assert.deepEqual(peakRows(sqlite, "pA"), []);
+
+  const T0 = new Date("2026-11-28T03:00:00.000Z");
+  assert.deepEqual(
+    await runScheduledRegionSeasonRefresh({ OBS_DB: db as never }, T0),
+    { areas: 1, rows: 2 },
+  );
+  assert.deepEqual(peakRows(sqlite, "pA"), [
+    { month: 0, source: "records", evidence_count: 4 },
+    { month: 4, source: "records", evidence_count: 2 },
+    { month: 11, source: "records", evidence_count: 2 },
+  ]);
 });
