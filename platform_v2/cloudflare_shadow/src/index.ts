@@ -707,7 +707,7 @@ import type { AlertDeliveryJob, D1Database, D1PreparedStatement, D1Value, Env, E
 import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, assertSameOriginRequest, base64ToArrayBuffer, base64UrlEncodeText, base64UrlToArrayBuffer, clampInteger, concatBytes, constantTimeStringEqual, escapeHtml, finiteNumberOrNull, formatPublicObservationDate, hmacSha256Hex, html, integerOrNull, integerOrZero, json, newId, normalizeOptionalId, normalizeOptionalText, numberOrNull, numberOrNullFromUnknown, parseCookies, randomToken, readJson, redirect303, sanitizeFileName, sanitizeIdPart, secureCookieAttribute, sha256Hex, stableJson, stringFromUnknown, stringOrNullFromUnknown, stringValue, textToArrayBuffer, uniqueNonEmpty } from "./core/http";
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
-import { loadChronicleCandidates, loadChronicleConfirmed, readPlaceChronicle, toChronicleViewItems, type ChronicleDeps } from "./placeChronicle";
+import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
@@ -28836,32 +28836,52 @@ function areaSourceLabel(source: string): string {
 const SIGNBOARD_FAILURE_RETRY_MS = 24 * 60 * 60 * 1000;
 
 async function writeSignboardTitleCache(
-  cacheKey: string,
+  visitId: string,
   title: string,
   status: "ready" | "unreadable" | "failed",
   env: Env,
 ): Promise<void> {
-  await env.ASSET_BUCKET?.put(
-    cacheKey,
-    JSON.stringify({ title, status, updatedAt: new Date().toISOString() }),
-    { httpMetadata: { contentType: "application/json; charset=utf-8" } },
-  ).catch(() => {});
+  const cacheKey = `signboard-title/${visitId}.json`;
+  try {
+    await env.ASSET_BUCKET?.put(
+      cacheKey,
+      JSON.stringify({ title, status, updatedAt: new Date().toISOString() }),
+      { httpMetadata: { contentType: "application/json; charset=utf-8" } },
+    );
+  } catch {
+    return;
+  }
+  if (status !== "ready") return;
+  try {
+    const customTitleObj = await env.ASSET_BUCKET?.get(`record-title/${visitId}.json`).catch(() => null) ?? null;
+    const parsed = customTitleObj
+      ? (await new Response(customTitleObj.body).json().catch(() => null) as { title?: unknown } | null)
+      : null;
+    const customTitle = typeof parsed?.title === "string" ? parsed.title.trim() || null : null;
+    await writeRecordTitleIndexSignboardTitle(env.OBS_DB, visitId, title, customTitle);
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: "record_title_index_write_through_failed",
+      column: "signboard_title",
+      recordId: visitId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  }
 }
 
 async function refreshLiveSignboardTitle(visitId: string, photoAssetId: string | null, env: Env): Promise<string | null> {
-  const cacheKey = `signboard-title/${visitId}.json`;
   if (!env.GEMINI_API_KEY || !photoAssetId || !env.ASSET_BUCKET) return null;
   try {
     const assetRow = await env.OBS_DB.prepare(
       `SELECT public_derivative_key, mime FROM asset_ledger WHERE asset_id = ? AND public_derivative_key IS NOT NULL LIMIT 1`,
     ).bind(photoAssetId).first<{ public_derivative_key: string; mime: string | null }>();
     if (!assetRow?.public_derivative_key) {
-      await writeSignboardTitleCache(cacheKey, "", "unreadable", env);
+      await writeSignboardTitleCache(visitId, "", "unreadable", env);
       return null;
     }
     const photoObj = await env.ASSET_BUCKET.get(assetRow.public_derivative_key);
     if (!photoObj) {
-      await writeSignboardTitleCache(cacheKey, "", "failed", env);
+      await writeSignboardTitleCache(visitId, "", "failed", env);
       return null;
     }
     const bytes = new Uint8Array(await new Response(photoObj.body).arrayBuffer());
@@ -28889,17 +28909,17 @@ async function refreshLiveSignboardTitle(visitId: string, photoAssetId: string |
       },
     );
     if (!resp.ok) {
-      await writeSignboardTitleCache(cacheKey, "", "failed", env);
+      await writeSignboardTitleCache(visitId, "", "failed", env);
       return null;
     }
     const payload = await resp.json().catch(() => null) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> } | null;
     const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     const parsed = JSON.parse(rawText) as { title?: unknown };
     const title = typeof parsed?.title === "string" ? parsed.title.replace(/[\r\n]+/g, " ").trim().slice(0, 60) : "";
-    await writeSignboardTitleCache(cacheKey, title, title ? "ready" : "unreadable", env);
+    await writeSignboardTitleCache(visitId, title, title ? "ready" : "unreadable", env);
     return title || null;
   } catch {
-    await writeSignboardTitleCache(cacheKey, "", "failed", env);
+    await writeSignboardTitleCache(visitId, "", "failed", env);
     return null;
   }
 }
@@ -29417,6 +29437,7 @@ function placeChronicleDeps(env: Env): ChronicleDeps {
     names: (items) => resolveTaxonNamesForObservations(env.OBS_DB as never, items),
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
     nowMs: () => Date.now(),
+    titleIndex: (ids) => loadRecordTitleIndex(env.OBS_DB, ids),
     recordTitles: async (id) => {
       const [customTitleObj, signboardTitle] = await Promise.all([
         env.ASSET_BUCKET?.get(`record-title/${id}.json`).catch(() => null) ?? Promise.resolve(null),
@@ -29906,11 +29927,33 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
       JSON.stringify({ title: nextTitle, updatedBy: session.userId, updatedAt: new Date().toISOString() }),
       { httpMetadata: { contentType: "application/json; charset=utf-8" } },
     );
+    try {
+      const signboardTitle = await resolveLiveSignboardTitle(recordId, null, env);
+      await writeRecordTitleIndexCustomTitle(env.OBS_DB, recordId, nextTitle, signboardTitle);
+    } catch (error) {
+      console.error(JSON.stringify({
+        message: "record_title_index_write_through_failed",
+        column: "custom_title",
+        recordId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
   if (action === "reset_title") {
     if (!owner) return json({ ok: false, error: "owner_required" }, 403, { "cache-control": "no-store" });
     await env.ASSET_BUCKET?.delete(`record-title/${recordId}.json`);
+    try {
+      const signboardTitle = await resolveLiveSignboardTitle(recordId, null, env);
+      await writeRecordTitleIndexCustomTitle(env.OBS_DB, recordId, null, signboardTitle);
+    } catch (error) {
+      console.error(JSON.stringify({
+        message: "record_title_index_write_through_failed",
+        column: "custom_title",
+        recordId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
   if (action === "rotate_media") {
