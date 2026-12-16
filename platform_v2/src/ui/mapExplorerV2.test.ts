@@ -724,3 +724,19 @@ test("monitoring range defaults off, auto-shows on selection, and suppresses the
   // Toggling the range re-syncs the boundary layer so the place outline returns when the range goes off.
   assert.match(html, /mzSync\(\);\s*\n\s*syncBoundaryLayer\(\);/);
 });
+
+test("map tab bar metrics match the shell bottom nav", () => {
+  const html = renderMapExplorerV2Document({
+    lang: "ja",
+    authenticated: false,
+    basePath: "",
+    cspNonce: "nonce-test-nav",
+  });
+  assert.match(html, /\.zv2-tabbar\{[^}]*border-top:1px solid #DDE2DC/);
+  assert.match(html, /\.zv2-tab\{[^}]*font-weight:500/);
+  assert.match(html, /\.zv2-tab svg\{width:26px;height:26px;stroke-width:1\.9\}/);
+  assert.match(html, /\.zv2-tab\[aria-current="page"\]\{color:#143F2E;font-weight:700\}/);
+  assert.match(html, /\.zv2-tab\[aria-current="page"\] svg\{stroke-width:2\.2\}/);
+  assert.match(html, /\.zv2-tab-cap \.zv2-shutter\{width:52px;height:52px;[^}]*margin-top:-23px;[^}]*border:4px solid #fff;box-shadow:0 2px 10px rgba\(20,63,46,\.28\)\}/);
+  assert.match(html, /\.zv2-tab-cap \.zv2-shutter svg\{width:24px;height:24px\}/);
+});
