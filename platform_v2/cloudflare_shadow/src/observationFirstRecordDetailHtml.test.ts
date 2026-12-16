@@ -3487,3 +3487,22 @@ test("unreadable OCR on an existing derivative keeps 24h retry suppression", asy
     globalThis.fetch = origFetch;
   }
 });
+
+test("owner record detail carries the pending-photos notice hook; non-owner does not", () => {
+  const base = {
+    title: "庭の観察",
+    observedLabel: "2026年7月22日 18:00",
+    media: [{ mediaId: "asset-1", mediaKind: "photo", url: "https://media.example/safe.jpg" }],
+    publicLocationLabel: "浜松市周辺",
+    actionNonce: "nonce-pending",
+    lang: "ja",
+  } as never;
+  const ownerHtml = renderObservationFirstRecordDetailHtml(detail, base);
+  assert.match(ownerHtml, /data-pending-photos="visit-ui-contract"/);
+  assert.match(ownerHtml, /data-pending-template="写真を送信中です（\{n\}枚）。この端末に残っています。"/);
+  assert.match(ownerHtml, /indexedDB\.open\("ikimon-record-draft", 1\)/);
+  assert.match(ownerHtml, /draft\.retryDetailId === recordId \|\| draft\.retryVisitId === recordId/);
+  const guestHtml = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, base);
+  assert.doesNotMatch(guestHtml, /data-pending-photos/);
+  assert.doesNotMatch(guestHtml, /draft\.retryDetailId === recordId/);
+});
