@@ -293,7 +293,7 @@ const fieldCardOn = (env: Env, session: Awaited<ReturnType<typeof readCompatible
 import { localizePublicLocationLabel } from "./observationDetailLinks";
 import { SPECIES_SURFACE_V1_FLAG, loadSpeciesSurfaceData, renderSpeciesSurfacePage, resolveSpeciesKey } from "./speciesSurfaceV1";
 import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts";
-import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage } from "./regionSeason";
+import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runScheduledRegionSeasonRefresh } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
 import { PLACE_FACTS_FLAG, loadPlaceFacts, recordTerrainForObservation, renderPlaceFactsHtml, runPlaceFactsBackfill } from "./placeFacts";
 import { PLACE_CATEGORIES, isPlaceCategoryId } from "./placeCategories";
@@ -7224,6 +7224,7 @@ export const worker = {
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
     ctx.waitUntil(runScheduledPlaceEstimateGroundRefresh(env).catch(() => null));
     ctx.waitUntil(runScheduledPlaceEstimateRecompute(env).catch(() => null));
+    ctx.waitUntil(runScheduledRegionSeasonRefresh(env).catch(() => null));
     ctx.waitUntil(purgeExpiredOtayoriLetters(env.CORE_DB).catch(() => 0));
     ctx.waitUntil(runScheduledOtayoriPurge(env, controller));
   },

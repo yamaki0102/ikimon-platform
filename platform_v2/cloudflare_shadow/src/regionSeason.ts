@@ -1,4 +1,4 @@
-import { backfillShouldRun, writeBackfillFingerprint } from "./backfillGuard";
+import { computeInputFingerprint } from "./backfillGuard";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { PLACE_AREA_SQL, PUBLIC_RECORD_FROM_SQL, isHigherRankName } from "./regionCounts";
 import { regionPath, regionPathNoLang } from "./regionSlugs";
@@ -15,13 +15,15 @@ export const REGION_SEASON_FLAG = "REGION_SEASON_ENABLED";
 export const PEAK_BACKFILL_LIMIT = 200;
 export const SEASON_SHELF_MAX = 3;
 
-const PLACE_PEAK_MONTHS_BACKFILL_KEY = "place_peak_months";
-const PLACE_PEAK_MONTHS_INPUT_TABLES = [
+export const REGION_SEASON_REFRESH_EVALUATED_AT_KEY = "region_season_month_counts_evaluated_at";
+export const REGION_SEASON_REFRESH_BACKFILL_KEY = "region_season_month_counts";
+export const REGION_SEASON_REFRESH_MIN_INTERVAL_MS = 30 * 60_000;
+export const PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY = "place_peak_months_full_scan_evaluated_at";
+export const PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY = "place_peak_months_full_scan_cursor";
+export const PLACE_PEAK_MONTHS_FULL_SCAN_INTERVAL_MS = 24 * 60 * 60_000;
+const REGION_SEASON_REFRESH_INPUT_TABLES = [
   "readmodel_public_observations",
   "observations",
-  "record_place_memberships",
-  "place_boundaries",
-  "places",
   "observation_data_rights",
   "civic_observation_contexts",
 ] as const;
@@ -51,25 +53,82 @@ export function pickPeakMonths(monthCounts: ReadonlyMap<number, number>): number
   return months.filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 3).map(([mo]) => mo).sort((a, b) => a - b);
 }
 
-export async function runPlacePeakMonthsBackfill(
-  env: { PLACE_CATEGORY_BACKFILL?: string; OBS_DB: SeasonDb },
+async function readStateValue(db: SeasonDb, key: string): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT value FROM backfill_state WHERE key = ?")
+    .bind(key)
+    .first<{ value: string }>();
+  return row?.value ?? null;
+}
+
+async function writeStateValue(db: SeasonDb, key: string, value: string, updatedAt: string): Promise<void> {
+  const statement = db
+    .prepare(
+      "INSERT INTO backfill_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(key, value, updatedAt);
+  if (!statement.run) throw new Error("state write failed");
+  await statement.run();
+}
+
+async function clearStateValue(db: SeasonDb, key: string): Promise<void> {
+  const statement = db.prepare("DELETE FROM backfill_state WHERE key = ?").bind(key);
+  if (!statement.run) throw new Error("state delete failed");
+  await statement.run();
+}
+
+async function readLastPeakFullScanMs(db: SeasonDb): Promise<number | null> {
+  const value = await readStateValue(db, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY);
+  const parsed = Date.parse(String(value ?? ""));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+async function writePeakFullScanAt(db: SeasonDb, evaluatedAt: string): Promise<void> {
+  await writeStateValue(db, PLACE_PEAK_MONTHS_FULL_SCAN_EVALUATED_AT_KEY, evaluatedAt, evaluatedAt);
+}
+
+async function readPeakFullScanCursor(db: SeasonDb): Promise<string | null> {
+  const value = await readStateValue(db, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY);
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+async function writePeakFullScanCursor(db: SeasonDb, cursor: string, updatedAt: string): Promise<void> {
+  await writeStateValue(db, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY, cursor, updatedAt);
+}
+
+async function clearPeakFullScanCursor(db: SeasonDb): Promise<void> {
+  await clearStateValue(db, PLACE_PEAK_MONTHS_FULL_SCAN_CURSOR_KEY);
+}
+
+async function refreshPlacePeakMonths(
+  env: { OBS_DB: SeasonDb },
+  now: Date,
 ): Promise<{ scanned: number; assigned: number }> {
   const result = { scanned: 0, assigned: 0 };
-  if (env.PLACE_CATEGORY_BACKFILL !== "on") return result;
-  const guard = await backfillShouldRun(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, PLACE_PEAK_MONTHS_INPUT_TABLES);
-  if (!guard.run) return result;
   try {
+    const lastFullScanMs = await readLastPeakFullScanMs(env.OBS_DB);
+    const fullScan =
+      lastFullScanMs === null || now.getTime() - lastFullScanMs >= PLACE_PEAK_MONTHS_FULL_SCAN_INTERVAL_MS;
+    const cursor = fullScan ? await readPeakFullScanCursor(env.OBS_DB) : null;
     const rows = (await env.OBS_DB.prepare(
       `WITH rec AS (SELECT ${PLACE_OF_RECORD} AS place_id ${SAFE_PUBLIC_FROM}),
        pm AS (SELECT place_id, COUNT(*) AS n FROM rec WHERE place_id IS NOT NULL GROUP BY place_id)
-       SELECT pm.place_id AS place_id FROM pm
-         LEFT JOIN place_peak_months s ON s.place_id = pm.place_id AND s.month = 0 AND s.source = 'records'
-        WHERE s.place_id IS NULL OR s.evidence_count < pm.n
-        ORDER BY pm.place_id LIMIT ?1`,
-    ).bind(PEAK_BACKFILL_LIMIT).all<{ place_id: string }>()).results ?? [];
+       SELECT place_id FROM (
+         SELECT pm.place_id AS place_id FROM pm
+           LEFT JOIN place_peak_months s ON s.place_id = pm.place_id AND s.month = 0 AND s.source = 'records'
+          WHERE (?2 = 1 OR s.place_id IS NULL OR s.evidence_count <> pm.n)
+            AND (?3 IS NULL OR pm.place_id > ?3)
+         UNION
+         SELECT s.place_id AS place_id FROM place_peak_months s
+          WHERE s.source = 'records' AND NOT EXISTS (SELECT 1 FROM pm WHERE pm.place_id = s.place_id)
+            AND (?3 IS NULL OR s.place_id > ?3)
+       )
+       ORDER BY place_id LIMIT ?1`,
+    ).bind(PEAK_BACKFILL_LIMIT, fullScan ? 1 : 0, cursor).all<{ place_id: string }>()).results ?? [];
     if (rows.length === 0) {
-      if (guard.fingerprint) {
-        await writeBackfillFingerprint(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
+      if (fullScan) {
+        await clearPeakFullScanCursor(env.OBS_DB);
+        await writePeakFullScanAt(env.OBS_DB, now.toISOString());
       }
       return result;
     }
@@ -84,13 +143,38 @@ export async function runPlacePeakMonthsBackfill(
       m.set(Number(c.mo), Number(c.n) || 0);
       byPlace.set(c.place_id, m);
     }
+    const stored = (await env.OBS_DB.prepare(
+      `SELECT place_id, month, evidence_count FROM place_peak_months
+        WHERE source = 'records' AND place_id IN (SELECT value FROM json_each(?1))`,
+    ).bind(JSON.stringify(ids)).all<{ place_id: string; month: number; evidence_count: number }>()).results ?? [];
+    const storedByPlace = new Map<string, Map<number, number>>();
+    for (const s of stored) {
+      const m = storedByPlace.get(s.place_id) ?? new Map<number, number>();
+      m.set(Number(s.month), Number(s.evidence_count) || 0);
+      storedByPlace.set(s.place_id, m);
+    }
     const statements: Stmt[] = [];
+    let assigned = 0;
     for (const id of ids) {
-      result.scanned += 1;
       const m = byPlace.get(id) ?? new Map<number, number>();
       const total = [...m.values()].reduce((s, n) => s + n, 0);
-      const peaks = pickPeakMonths(m);
-      if (peaks.length > 0) result.assigned += 1;
+      const peaks = total > 0 ? pickPeakMonths(m) : [];
+      const desired = new Map<number, number>();
+      if (total > 0) {
+        desired.set(0, total);
+        for (const mo of peaks) desired.set(mo, m.get(mo) ?? 0);
+      }
+      const current = storedByPlace.get(id) ?? new Map<number, number>();
+      const same = current.size === desired.size && [...desired].every(([mo, n]) => current.get(mo) === n);
+      if (same) continue;
+      result.scanned += 1;
+      if (total === 0) {
+        statements.push(env.OBS_DB.prepare(
+          "DELETE FROM place_peak_months WHERE place_id = ?1 AND source = 'records'",
+        ).bind(id));
+        continue;
+      }
+      if (peaks.length > 0) assigned += 1;
       statements.push(env.OBS_DB.prepare(
         `DELETE FROM place_peak_months WHERE place_id = ?1 AND source = 'records' AND month BETWEEN 1 AND 12 AND month NOT IN (SELECT value FROM json_each(?2))`,
       ).bind(id, JSON.stringify(peaks)));
@@ -105,16 +189,106 @@ export async function runPlacePeakMonthsBackfill(
          ON CONFLICT(place_id, month) DO UPDATE SET evidence_count = excluded.evidence_count WHERE place_peak_months.source = 'records'`,
       ).bind(id, total));
     }
-    if (env.OBS_DB.batch) await env.OBS_DB.batch(statements);
-    else for (const s of statements) await s.run?.();
-    // A full batch may leave more candidates behind, so keep the stored
-    // fingerprint stale and let the next run process the remainder.
-    if (rows.length < PEAK_BACKFILL_LIMIT && guard.fingerprint) {
-      await writeBackfillFingerprint(env.OBS_DB, PLACE_PEAK_MONTHS_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
+    if (statements.length > 0) {
+      if (env.OBS_DB.batch) await env.OBS_DB.batch(statements);
+      else for (const s of statements) await s.run?.();
     }
+    if (fullScan) {
+      if (rows.length < PEAK_BACKFILL_LIMIT) {
+        await clearPeakFullScanCursor(env.OBS_DB);
+        await writePeakFullScanAt(env.OBS_DB, now.toISOString());
+      } else {
+        await writePeakFullScanCursor(env.OBS_DB, ids[ids.length - 1]!, now.toISOString());
+      }
+    }
+    result.assigned = assigned;
   } catch (error) {
     console.error("[place-peak-months-backfill] failed", error);
+    throw error;
   }
+  return result;
+}
+
+export async function runPlacePeakMonthsBackfill(
+  env: { PLACE_CATEGORY_BACKFILL?: string; OBS_DB: SeasonDb },
+  now: Date = new Date(),
+): Promise<{ scanned: number; assigned: number }> {
+  if (env.PLACE_CATEGORY_BACKFILL !== "on") return { scanned: 0, assigned: 0 };
+  return refreshPlacePeakMonths(env, now);
+}
+
+async function runRegionSeasonMonthCountsRefresh(
+  env: { OBS_DB: SeasonDb },
+  evaluatedAt: string,
+): Promise<{ areas: number; rows: number }> {
+  const result = { areas: 0, rows: 0 };
+  const db = env.OBS_DB;
+  const fingerprint = await computeInputFingerprint(db, REGION_SEASON_REFRESH_INPUT_TABLES);
+  const storedFingerprint = await readStateValue(db, REGION_SEASON_REFRESH_BACKFILL_KEY);
+  if (storedFingerprint === fingerprint) return result;
+  try {
+    const rows = (await db.prepare(
+      `SELECT r.public_area_label AS area, ${MONTH_OF} AS mo, COUNT(*) AS n ${SAFE_PUBLIC_FROM} AND r.public_area_label IS NOT NULL GROUP BY area, mo`,
+    ).all<{ area: string; mo: number; n: number }>()).results ?? [];
+    const byArea = new Map<string, number[]>();
+    for (const r of rows) {
+      if (typeof r.area !== "string" || r.area === "") continue;
+      const mo = Number(r.mo);
+      if (!(mo >= 1 && mo <= 12)) continue;
+      const months = byArea.get(r.area) ?? new Array<number>(12).fill(0);
+      months[mo - 1] = Number(r.n) || 0;
+      byArea.set(r.area, months);
+    }
+    const existing = (await db.prepare("SELECT DISTINCT area_label FROM region_season_month_counts").all<{ area_label: string }>()).results ?? [];
+    const areas = new Set<string>([...existing.map((e) => e.area_label), ...byArea.keys()]);
+    const statements: Stmt[] = [];
+    let areaCount = 0;
+    let rowCount = 0;
+    for (const area of areas) {
+      const months = byArea.get(area) ?? new Array<number>(12).fill(0);
+      const active = months.flatMap((count, i) => (count > 0 ? [{ month: i + 1, count }] : []));
+      areaCount += 1;
+      statements.push(db.prepare(
+        "DELETE FROM region_season_month_counts WHERE area_label = ?1 AND month NOT IN (SELECT value FROM json_each(?2))",
+      ).bind(area, JSON.stringify(active.map((m) => m.month))));
+      for (const m of active) {
+        rowCount += 1;
+        statements.push(db.prepare(
+          `INSERT INTO region_season_month_counts (area_label, month, record_count, updated_at) VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT(area_label, month) DO UPDATE SET record_count = excluded.record_count, updated_at = excluded.updated_at`,
+        ).bind(area, m.month, m.count, evaluatedAt));
+      }
+    }
+    if (statements.length > 0) {
+      if (db.batch) await db.batch(statements);
+      else for (const s of statements) await s.run?.();
+    }
+    result.areas = areaCount;
+    result.rows = rowCount;
+    if (fingerprint) {
+      await writeStateValue(db, REGION_SEASON_REFRESH_BACKFILL_KEY, fingerprint, evaluatedAt);
+    }
+  } catch (error) {
+    console.error("[region-season-refresh] failed", error);
+    throw error;
+  }
+  return result;
+}
+
+export async function runScheduledRegionSeasonRefresh(
+  env: { PLACE_CATEGORY_BACKFILL?: string; OBS_DB: SeasonDb },
+  now: Date = new Date(),
+): Promise<{ areas: number; rows: number }> {
+  const db = env.OBS_DB;
+  const nowMs = now.getTime();
+  const lastEvaluatedValue = await readStateValue(db, REGION_SEASON_REFRESH_EVALUATED_AT_KEY);
+  const parsed = Date.parse(String(lastEvaluatedValue ?? ""));
+  const lastEvaluatedMs = Number.isFinite(parsed) ? parsed : null;
+  if (lastEvaluatedMs !== null && nowMs - lastEvaluatedMs < REGION_SEASON_REFRESH_MIN_INTERVAL_MS) return { areas: 0, rows: 0 };
+  const evaluatedAt = new Date(nowMs).toISOString();
+  const result = await runRegionSeasonMonthCountsRefresh(env, evaluatedAt);
+  await refreshPlacePeakMonths(env, now);
+  await writeStateValue(db, REGION_SEASON_REFRESH_EVALUATED_AT_KEY, evaluatedAt, evaluatedAt);
   return result;
 }
 
@@ -139,10 +313,13 @@ export type RegionSeasonData = { month: number; cards: SeasonCard[]; monthCounts
 
 export async function loadMonthCounts(db: SeasonDb, area: string): Promise<number[]> {
   const rows = await safeAll(() => db.prepare(
-    `SELECT ${MONTH_OF} AS mo, COUNT(*) AS n ${SAFE_PUBLIC_FROM} AND r.public_area_label = ?1 GROUP BY mo`,
-  ).bind(area).all<{ mo: number; n: number }>());
+    "SELECT month, record_count FROM region_season_month_counts WHERE area_label = ?1 AND month BETWEEN 1 AND 12",
+  ).bind(area).all<{ month: number; record_count: number }>());
   const out = new Array<number>(12).fill(0);
-  for (const r of rows) if (r.mo >= 1 && r.mo <= 12) out[r.mo - 1] = Number(r.n) || 0;
+  for (const r of rows) {
+    const mo = Number(r.month);
+    if (mo >= 1 && mo <= 12) out[mo - 1] = Number(r.record_count) || 0;
+  }
   return out;
 }
 
