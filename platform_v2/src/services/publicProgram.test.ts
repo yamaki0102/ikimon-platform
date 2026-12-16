@@ -74,7 +74,7 @@ test("rejects every missing top-level field rather than inferring public intent"
     const input = program();
     delete input[key];
     assert.throws(() => parsePublicProgram(input),
-      (error: unknown) => error instanceof ProgramInputError && error.field === "fields", key);
+      (error: unknown) => error instanceof ProgramInputError && error.field === (key === "schema" ? "schema" : "fields"), key);
   }
 });
 
@@ -85,7 +85,7 @@ for (const key of ["ownerId", "workspaceId", "role", "consent", "participants", 
 }
 
 test("requires the exact schema and a supported Program profile", () => {
-  invalid({ schema: "ikimon.public-program/v2" }, "schema");
+  invalid({ schema: "ikimon.public-program/v3" }, "schema");
   for (const profile of ["", "booking", "photo_contest", null, {}]) invalid({ profile }, "profile");
 });
 
@@ -180,4 +180,79 @@ test("normalized definitions give stable SHA-256 digests; edits and request chan
   assert.equal(await programDigest(parsePublicProgram(reordered)), first);
   assert.notEqual(await programDigest(parsePublicProgram(program({ title: "別の企画" }))), first);
   assert.notEqual(await programDigest(parsePublicProgram(program({ requestId: "12345678-1234-4123-8123-123456789abd" }))), first);
+});
+
+test("guides are optional and an empty array is equivalent to omitting them", async () => {
+  const omitted = parsePublicProgram(program());
+  const empty = parsePublicProgram(program({ guides: [] }));
+  assert.equal("guides" in omitted, false);
+  assert.deepEqual(empty, omitted);
+  assert.equal(await programDigest(empty), await programDigest(omitted));
+});
+
+test("guides normalize name and intro, preserve order and ignore unknown element keys", () => {
+  const input = program({ guides: [
+    { name: "  竜洋 花子  ", intro: "  水辺の生きものに詳しい  ", extra: "ignored" },
+    { name: "山田", unknown: 1 },
+    { name: "佐藤", intro: "" },
+  ] });
+  const before = structuredClone(input);
+  const parsed = parsePublicProgram(input);
+  assert.deepEqual(parsed.guides, [
+    { name: "竜洋 花子", intro: "水辺の生きものに詳しい" },
+    { name: "山田", intro: "" },
+    { name: "佐藤", intro: "" },
+  ]);
+  assert.deepEqual(input, before);
+});
+
+test("guides accept ten entries and code-point limits after trimming", () => {
+  const guides = Array.from({ length: 10 }, (_, index) => ({
+    name: "😀".repeat(40),
+    intro: "あ".repeat(200),
+  }));
+  const parsed = parsePublicProgram(program({ guides }));
+  assert.equal(parsed.guides?.length, 10);
+  assert.equal(parsed.guides?.[0]?.name, "😀".repeat(40));
+  assert.equal(parsed.guides?.[0]?.intro, "あ".repeat(200));
+  const spaced = parsePublicProgram(program({ guides: [{ name: "  " + "😀".repeat(40) + "  " }] }));
+  assert.equal(spaced.guides?.[0]?.name, "😀".repeat(40));
+  assert.equal(spaced.guides?.[0]?.intro, "");
+});
+
+test("guides reject non-array values and more than ten entries", () => {
+  for (const guides of [null, {}, "guide", 42, true]) invalid({ guides }, "guides");
+  const overflow = Array.from({ length: 11 }, (_, index) => ({ name: `案内役${index}` }));
+  invalid({ guides: overflow }, "guides");
+});
+
+test("guide entries reject malformed objects, names and introductions", () => {
+  for (const entry of [null, [], "guide", 42, true, undefined]) invalid({ guides: [entry] }, "guides");
+  for (const name of [undefined, null, 42, [], "", "   ", "あ".repeat(41), "😀".repeat(41)]) {
+    invalid({ guides: [{ name }] }, "guide_name");
+  }
+  for (const intro of [null, 42, [], {}, "あ".repeat(201), "😀".repeat(201)]) {
+    invalid({ guides: [{ name: "案内役", intro }] }, "guide_intro");
+  }
+});
+
+test("guides are accepted on v2 programs alongside public_page", () => {
+  const parsed = parsePublicProgram(program({
+    schema: "ikimon.public-program/v2",
+    public_page: { audience: "親子" },
+    guides: [{ name: "案内役" }],
+  }));
+  assert.equal(parsed.schema, "ikimon.public-program/v2");
+  assert.deepEqual(parsed.guides, [{ name: "案内役", intro: "" }]);
+  assert.equal(parsed.public_page?.audience, "親子");
+});
+
+test("guide content and order participate in the normalized digest", async () => {
+  const input = program({ guides: [{ name: "A" }, { name: "B" }] });
+  const first = await programDigest(parsePublicProgram(input));
+  const same = await programDigest(parsePublicProgram(program({ guides: [{ name: " A ", intro: "" }, { name: "B" }] })));
+  assert.equal(same, first);
+  assert.notEqual(await programDigest(parsePublicProgram(program({ guides: [{ name: "B" }, { name: "A" }] }))), first);
+  assert.notEqual(await programDigest(parsePublicProgram(program({ guides: [{ name: "A", intro: "changed" }, { name: "B" }] }))), first);
+  assert.notEqual(await programDigest(parsePublicProgram(program())), first);
 });
