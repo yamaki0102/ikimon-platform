@@ -12,12 +12,16 @@ import {
   pointNearPlaceAtlasGeometry,
 } from "./placeAtlasProfileNative";
 
+export type ChronicleTitleEntry = { customTitle: string | null; signboardTitle: string | null };
+
 export type ChronicleDeps = {
   candidates: (placeId: string) => Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>>;
   confirmed: (placeId: string) => Promise<Array<{ id: string; observedAt: string; publicCell: string | null }>>;
   names: (items: Array<{ observationId: string }>) => Promise<Map<string, { effectiveTaxonLabel: string | null; displayName: string; isAwaitingId: boolean }>>;
   photoUrls: (ids: string[]) => Promise<Map<string, string | null>>;
-  recordTitles: (recordId: string) => Promise<{ customTitle: string | null; signboardTitle: string | null }>;
+  recordTitles: (recordId: string) => Promise<ChronicleTitleEntry>;
+  titleIndex?: (recordIds: string[]) => Promise<Map<string, ChronicleTitleEntry>>;
+  saveTitleIndex?: (entries: Map<string, ChronicleTitleEntry>) => Promise<void>;
   nowMs: () => number;
 };
 
@@ -95,6 +99,148 @@ const normalizeDisplayName = (value: string | null | undefined): string | null =
   return !trimmed || trimmed === NEUTRAL_TAXON_FALLBACK_JA ? null : trimmed;
 };
 
+const normalizeTitle = (value: string | null | undefined): string | null => {
+  const trimmed = (value ?? "").trim();
+  return trimmed || null;
+};
+
+const INDEXED_TITLE_QUERY_LIMIT = 80;
+
+const loadTitleEntriesFromR2 = async (deps: ChronicleDeps, ids: string[]): Promise<Map<string, ChronicleTitleEntry>> => {
+  const pairs = await Promise.all(ids.map(async (id) => [id, await deps.recordTitles(id)] as const));
+  return new Map(pairs);
+};
+
+const resolveChronicleTitles = async (deps: ChronicleDeps, ids: string[]): Promise<Map<string, ChronicleTitleEntry>> => {
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return new Map();
+  if (!deps.titleIndex) return loadTitleEntriesFromR2(deps, uniqueIds);
+  let indexed: Map<string, ChronicleTitleEntry> | null = null;
+  try {
+    indexed = await deps.titleIndex(uniqueIds);
+  } catch {
+    indexed = null;
+  }
+  if (!indexed) return loadTitleEntriesFromR2(deps, uniqueIds);
+  const titleMap = new Map<string, ChronicleTitleEntry>();
+  const missing: string[] = [];
+  for (const id of uniqueIds) {
+    const entry = indexed.get(id);
+    if (entry !== undefined) titleMap.set(id, entry);
+    else missing.push(id);
+  }
+  if (missing.length === 0) return titleMap;
+  const resolved = await loadTitleEntriesFromR2(deps, missing);
+  for (const [id, entry] of resolved) titleMap.set(id, entry);
+  if (deps.saveTitleIndex) {
+    try {
+      await deps.saveTitleIndex(resolved);
+    } catch {}
+  }
+  return titleMap;
+};
+
+export async function loadRecordTitleIndex(db: Env["OBS_DB"], recordIds: string[]): Promise<Map<string, ChronicleTitleEntry>> {
+  const out = new Map<string, ChronicleTitleEntry>();
+  const ids = [...new Set(recordIds)];
+  if (ids.length === 0) return out;
+  const rows =
+    ids.length <= INDEXED_TITLE_QUERY_LIMIT
+      ? (
+          await db
+            .prepare(
+              `SELECT observation_id, custom_title, signboard_title
+                 FROM record_title_index
+                WHERE observation_id IN (${ids.map(() => "?").join(", ")})`,
+            )
+            .bind(...ids)
+            .all<{ observation_id: string; custom_title: string | null; signboard_title: string | null }>()
+        ).results ?? []
+      : (
+          await db
+            .prepare(
+              `SELECT observation_id, custom_title, signboard_title
+                 FROM record_title_index
+                WHERE observation_id IN (SELECT value FROM json_each(?))`,
+            )
+            .bind(JSON.stringify(ids))
+            .all<{ observation_id: string; custom_title: string | null; signboard_title: string | null }>()
+        ).results ?? [];
+  for (const row of rows) {
+    out.set(String(row.observation_id), {
+      customTitle: row.custom_title === null || row.custom_title === undefined ? null : String(row.custom_title),
+      signboardTitle: row.signboard_title === null || row.signboard_title === undefined ? null : String(row.signboard_title),
+    });
+  }
+  return out;
+}
+
+export async function saveRecordTitleIndex(
+  db: Env["OBS_DB"],
+  entries: Map<string, ChronicleTitleEntry>,
+  updatedAt: string = new Date().toISOString(),
+): Promise<void> {
+  if (entries.size === 0) return;
+  const payload = JSON.stringify(
+    [...entries.entries()].map(([id, entry]) => ({
+      id,
+      customTitle: normalizeTitle(entry.customTitle),
+      signboardTitle: normalizeTitle(entry.signboardTitle),
+    })),
+  );
+  await db
+    .prepare(
+      `INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at)
+       SELECT json_extract(value, '$.id'), json_extract(value, '$.customTitle'), json_extract(value, '$.signboardTitle'), ?
+         FROM json_each(?) AS entry
+        WHERE true
+       ON CONFLICT(observation_id) DO UPDATE SET
+         custom_title = excluded.custom_title,
+         signboard_title = excluded.signboard_title,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(updatedAt, payload)
+    .run();
+}
+
+export async function writeRecordTitleIndexCustomTitle(
+  db: Env["OBS_DB"],
+  observationId: string,
+  customTitle: string | null,
+  signboardTitleForInsert: string | null,
+  updatedAt: string = new Date().toISOString(),
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(observation_id) DO UPDATE SET
+         custom_title = excluded.custom_title,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(observationId, normalizeTitle(customTitle), normalizeTitle(signboardTitleForInsert), updatedAt)
+    .run();
+}
+
+export async function writeRecordTitleIndexSignboardTitle(
+  db: Env["OBS_DB"],
+  observationId: string,
+  signboardTitle: string | null,
+  customTitleForInsert: string | null,
+  updatedAt: string = new Date().toISOString(),
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(observation_id) DO UPDATE SET
+         signboard_title = excluded.signboard_title,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(observationId, normalizeTitle(customTitleForInsert), normalizeTitle(signboardTitle), updatedAt)
+    .run();
+}
+
 const dateFormTitle = (observedAt: string): string => {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(observedAt);
   return match ? `${Number(match[2])}月${Number(match[3])}日の記録` : "記録";
@@ -126,12 +272,11 @@ export async function readPlaceChronicle(
   const pageIds = new Set(page.map((row) => row.id));
   const rows = earliest !== undefined && !pageIds.has(earliest.id) ? [...page, earliest] : page;
   const ids = rows.map((row) => row.id);
-  const [nameMap, photoMap, titlePairs] = await Promise.all([
+  const [nameMap, photoMap, titleMap] = await Promise.all([
     deps.names(rows.map((row) => ({ observationId: row.id }))),
     deps.photoUrls(ids),
-    Promise.all(rows.map(async (row) => [row.id, await deps.recordTitles(row.id)] as const)),
+    resolveChronicleTitles(deps, ids),
   ]);
-  const titleMap = new Map(titlePairs);
   const items = rows.map((row): ChronicleItem => {
     const name = nameMap.get(row.id);
     const titles = titleMap.get(row.id);

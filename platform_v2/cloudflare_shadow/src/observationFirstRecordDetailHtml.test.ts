@@ -1413,6 +1413,86 @@ test("resolveLiveSignboardTitle runs OCR in waitUntil without blocking first ren
   }
 });
 
+test("resolveLiveSignboardTitle writes the resolved signboard title through to record_title_index", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  sqlite.exec("CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, public_derivative_key TEXT, mime TEXT)");
+  sqlite
+    .prepare("INSERT INTO asset_ledger (asset_id, public_derivative_key, mime) VALUES (?, ?, ?)")
+    .run("asset-1", "photo/1.webp", "image/webp");
+  sqlite
+    .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+    .run("visit-signboard", "記録の題名", null, "2026-01-01T00:00:00.000Z");
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async run() {
+          return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt;
+    },
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2]["OBS_DB"];
+  const bucket = new Map<string, string>();
+  bucket.set("photo/1.webp", "fake-bytes");
+  bucket.set("record-title/visit-signboard.json", JSON.stringify({ title: "記録の題名" }));
+  const env = {
+    GEMINI_API_KEY: "test-key",
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = bucket.get(key);
+        if (val === undefined) return null;
+        return { body: new Response(val).body, httpMetadata: { contentType: "application/json" } };
+      },
+      async put(key: string, value: string) {
+        bucket.set(key, value);
+      },
+    },
+    OBS_DB: db,
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2];
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "里山の案内板" }) }] } }] }),
+      { status: 200 },
+    )) as typeof fetch;
+  const readRow = (id: string) => {
+    const row = sqlite
+      .prepare("SELECT custom_title, signboard_title FROM record_title_index WHERE observation_id = ?")
+      .get(id) as { custom_title: string | null; signboard_title: string | null } | undefined;
+    return row ? { custom_title: row.custom_title, signboard_title: row.signboard_title } : undefined;
+  };
+  try {
+    const first = await resolveLiveSignboardTitle("visit-signboard", "asset-1", env, ctx);
+    assert.equal(first, null);
+    assert.equal(pending.length, 1);
+    await Promise.all(pending);
+    assert.deepEqual(readRow("visit-signboard"), { custom_title: "記録の題名", signboard_title: "里山の案内板" });
+    const cached = await resolveLiveSignboardTitle("visit-signboard", "asset-1", env, ctx);
+    assert.equal(cached, "里山の案内板");
+    assert.equal(pending.length, 1);
+
+    const newPending: Promise<unknown>[] = [];
+    const newCtx = { waitUntil(p: Promise<unknown>) { newPending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const firstNew = await resolveLiveSignboardTitle("visit-signboard-new", "asset-1", env, newCtx);
+    assert.equal(firstNew, null);
+    await Promise.all(newPending);
+    assert.deepEqual(readRow("visit-signboard-new"), { custom_title: null, signboard_title: "里山の案内板" });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test("record detail shows owner title edit form and role-based provenance without user names", () => {
   const withMultiProposers = {
     ...detail,

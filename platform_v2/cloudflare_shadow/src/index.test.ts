@@ -1955,6 +1955,7 @@ class FakeD1 {
   gbifJapaneseNameOverrides = new Map<number, GbifJapaneseNameOverrideTestRow>();
   gbifJapaneseNameGapCandidates = new Map<number, GbifJapaneseNameGapCandidateTestRow>();
   gbifJapaneseNameDisplayAudit = new Map<string, GbifJapaneseNameDisplayAuditTestRow>();
+  recordTitleIndex = new Map<string, { observation_id: string; custom_title: string | null; signboard_title: string | null; updated_at: string }>();
 
   prepare(query: string): FakeStatement {
     return new FakeStatement(this, query);
@@ -5333,6 +5334,36 @@ class FakeStatement {
 
     if (normalized.startsWith("INSERT INTO public_safety_gate_marks")) {
       return { meta: { changes: 1 } };
+    }
+
+    if (normalized.startsWith("INSERT INTO record_title_index") && normalized.includes("VALUES (?, ?, ?, ?)")) {
+      const id = string(v[0]);
+      const custom = v[1] === null ? null : string(v[1]);
+      const signboard = v[2] === null ? null : string(v[2]);
+      const existing = this.db.recordTitleIndex.get(id);
+      const updateCustom = normalized.includes("custom_title = excluded.custom_title");
+      const updateSignboard = normalized.includes("signboard_title = excluded.signboard_title");
+      this.db.recordTitleIndex.set(id, {
+        observation_id: id,
+        custom_title: existing ? (updateCustom ? custom : existing.custom_title) : custom,
+        signboard_title: existing ? (updateSignboard ? signboard : existing.signboard_title) : signboard,
+        updated_at: string(v[3]),
+      });
+      return { meta: { changes: 1 } };
+    }
+
+    if (normalized.startsWith("INSERT INTO record_title_index") && normalized.includes("SELECT json_extract")) {
+      const updated = string(v[0]);
+      const payload = JSON.parse(string(v[1])) as Array<{ id: string; customTitle: string | null; signboardTitle: string | null }>;
+      for (const entry of payload) {
+        this.db.recordTitleIndex.set(entry.id, {
+          observation_id: entry.id,
+          custom_title: entry.customTitle,
+          signboard_title: entry.signboardTitle,
+          updated_at: updated,
+        });
+      }
+      return { meta: { changes: payload.length } };
     }
 
     if (normalized === "DELETE FROM sessions WHERE user_id = ?" || normalized === "DELETE FROM user_language_preferences WHERE user_id = ?") {
@@ -8757,6 +8788,22 @@ class FakeStatement {
           asset_count: row.asset_count
         }));
       return { results: rows as T[] };
+    }
+
+    if (normalized.startsWith("SELECT observation_id, custom_title, signboard_title FROM record_title_index WHERE observation_id IN")) {
+      let ids: string[] = [];
+      if (normalized.includes("json_each(?)")) {
+        try {
+          ids = JSON.parse(string(v[0])) as string[];
+        } catch {
+          ids = [];
+        }
+      } else {
+        ids = v.map((item) => string(item));
+      }
+      const wanted = new Set(ids);
+      const results = [...this.db.recordTitleIndex.values()].filter((row) => wanted.has(row.observation_id));
+      return { results: results as T[] };
     }
 
     throw new Error(`Unhandled SQL all: ${this.query}`);
@@ -16130,7 +16177,7 @@ test("Cloudflare public visibility transition emits an area-watch delivery after
 });
 
 test("record title round-trip saves to record-title/${recordId}.json and renders updated title on reload", async () => {
-  const { env: baseEnv } = createEnv();
+  const { env: baseEnv, obs } = createEnv();
   const env = { ...baseEnv, OBSERVATION_DUAL_WRITE_MODE: "on", OBSERVATION_READ_CUTOVER_MODE: "on" };
   const recordId = "title-roundtrip-record";
   const ownerId = "title-roundtrip-owner";
@@ -16163,6 +16210,12 @@ test("record title round-trip saves to record-title/${recordId}.json and renders
     })
   }), baseEnv);
   assert.equal(upsert.status, 201);
+  obs.recordTitleIndex.set(recordId, {
+    observation_id: recordId,
+    custom_title: null,
+    signboard_title: "既存の看板",
+    updated_at: "2026-01-01T00:00:00.000Z"
+  });
 
   const saveRes = await worker.fetch(new Request(`https://shadow.test/api/v1/records/${recordId}/observation-actions`, {
     method: "POST",
@@ -16183,6 +16236,26 @@ test("record title round-trip saves to record-title/${recordId}.json and renders
   assert.ok(storedTitle);
   const storedJson = JSON.parse(await new Response(storedTitle.body).text()) as { title?: string };
   assert.equal(storedJson.title, "ヤツデの葉の観察");
+  assert.equal(obs.recordTitleIndex.get(recordId)?.custom_title, "ヤツデの葉の観察");
+  assert.equal(obs.recordTitleIndex.get(recordId)?.signboard_title, "既存の看板");
+
+  const resetRes = await worker.fetch(new Request(`https://shadow.test/api/v1/records/${recordId}/observation-actions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      origin: "https://shadow.test",
+      cookie
+    },
+    body: new URLSearchParams({
+      action: "reset_title",
+      operation_id: "title-roundtrip-op-2",
+      return_lang: "ja"
+    })
+  }), env);
+  assert.equal(resetRes.status, 303);
+  assert.equal(await env.ASSET_BUCKET.get(`record-title/${recordId}.json`), null);
+  assert.equal(obs.recordTitleIndex.get(recordId)?.custom_title, null);
+  assert.equal(obs.recordTitleIndex.get(recordId)?.signboard_title, "既存の看板");
 });
 
 function facePrivacyAsset(assetId: string, recordId: string, ownerId: string, facePrivacy: string): AssetRow {

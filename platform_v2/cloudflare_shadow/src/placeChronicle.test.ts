@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import {
   loadChronicleCandidates,
   loadChronicleConfirmed,
+  loadRecordTitleIndex,
   readPlaceChronicle,
+  saveRecordTitleIndex,
   toChronicleViewItems,
+  writeRecordTitleIndexCustomTitle,
+  writeRecordTitleIndexSignboardTitle,
   type ChronicleDeps,
   type ChronicleItem,
 } from "./placeChronicle";
@@ -567,4 +572,165 @@ test("first discovery skips a withheld earlier record and lands on the next elig
       ["r2", true],
     ],
   );
+});
+
+test("chronicle title resolution reads the index and falls back to R2 only for unindexed ids", async () => {
+  const r2Calls: string[] = [];
+  const saved = new Map<string, { customTitle: string | null; signboardTitle: string | null }>();
+  const names = new Map<string, Name>([
+    ["withCustom", { effectiveTaxonLabel: "アオサギ", displayName: "アオサギ", isAwaitingId: false }],
+    ["withoutTitle", { effectiveTaxonLabel: null, displayName: "ヒヨドリ", isAwaitingId: false }],
+    ["fromR2", { effectiveTaxonLabel: null, displayName: NEUTRAL_TAXON_FALLBACK_JA, isAwaitingId: true }],
+    ["emptyR2", { effectiveTaxonLabel: null, displayName: "", isAwaitingId: true }],
+  ]);
+  const rows = [
+    { id: "withCustom", observedAt: "2026-04-04T09:00:00+09:00" },
+    { id: "withoutTitle", observedAt: "2026-04-03T09:00:00+09:00" },
+    { id: "fromR2", observedAt: "2026-04-02T09:00:00+09:00" },
+    { id: "emptyR2", observedAt: "2026-04-01T09:00:00+09:00" },
+  ];
+  const r2: Record<string, { customTitle: string | null; signboardTitle: string | null }> = {
+    withCustom: { customTitle: "索引の題名", signboardTitle: null },
+    withoutTitle: { customTitle: null, signboardTitle: null },
+    fromR2: { customTitle: "R2の題名", signboardTitle: null },
+    emptyR2: { customTitle: null, signboardTitle: null },
+  };
+  const indexed = await readPlaceChronicle(
+    makeDeps(rows, [], {
+      names: async () => names,
+      recordTitles: async (id) => {
+        r2Calls.push(id);
+        return r2[id] ?? { customTitle: null, signboardTitle: null };
+      },
+      titleIndex: async () =>
+        new Map([
+          ["withCustom", { customTitle: "索引の題名", signboardTitle: null }],
+          ["withoutTitle", { customTitle: null, signboardTitle: null }],
+        ]),
+      saveTitleIndex: async (entries) => {
+        for (const [id, entry] of entries) saved.set(id, entry);
+      },
+    }),
+    "place-1",
+  );
+  const legacy = await readPlaceChronicle(
+    makeDeps(rows, [], {
+      names: async () => names,
+      recordTitles: async (id) => r2[id] ?? { customTitle: null, signboardTitle: null },
+    }),
+    "place-1",
+  );
+  const indexedTitles = new Map(indexed.items.map((item) => [item.recordId, item.title]));
+  const legacyTitles = new Map(legacy.items.map((item) => [item.recordId, item.title]));
+  assert.deepEqual(indexedTitles, legacyTitles);
+  assert.equal(indexedTitles.get("withCustom"), "索引の題名");
+  assert.equal(indexedTitles.get("withoutTitle"), "ヒヨドリ");
+  assert.equal(indexedTitles.get("fromR2"), "R2の題名");
+  assert.equal(indexedTitles.get("emptyR2"), "4月1日の記録");
+  assert.deepEqual(r2Calls, ["fromR2", "emptyR2"]);
+  assert.deepEqual([...saved.keys()].sort(), ["emptyR2", "fromR2"]);
+  assert.deepEqual(saved.get("fromR2"), { customTitle: "R2の題名", signboardTitle: null });
+  assert.deepEqual(saved.get("emptyR2"), { customTitle: null, signboardTitle: null });
+});
+
+test("chronicle resolves titles for many candidates with one indexed D1 query and writes back misses", async () => {
+  const { sqlite } = createChronicleDb();
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  const baseDb = wrapSqlite(sqlite);
+  let indexSelects = 0;
+  const countedDb = {
+    prepare(query: string) {
+      if (/^\s*SELECT\b/i.test(query) && /FROM record_title_index/i.test(query)) indexSelects += 1;
+      return baseDb.prepare(query);
+    },
+  } as unknown as Env["OBS_DB"];
+  const insertIndex = sqlite.prepare(
+    "INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)",
+  );
+  const rows: Row[] = [];
+  for (let i = 0; i < 120; i += 1) {
+    const id = `r${String(i).padStart(3, "0")}`;
+    rows.push({ id, observedAt: `2026-03-${String((i % 28) + 1).padStart(2, "0")}T09:00:00+09:00` });
+    if (i < 110) insertIndex.run(id, i % 2 === 0 ? `題名${i}` : null, null, "2026-01-01T00:00:00.000Z");
+  }
+  const r2Calls: string[] = [];
+  let saveCalls = 0;
+  const deps = makeDeps(rows, [], {
+    recordTitles: async (id) => {
+      r2Calls.push(id);
+      return { customTitle: `R2題名${id}`, signboardTitle: null };
+    },
+    titleIndex: (ids) => loadRecordTitleIndex(countedDb, ids),
+    saveTitleIndex: async (entries) => {
+      saveCalls += 1;
+      await saveRecordTitleIndex(countedDb, entries);
+    },
+  });
+  const first = await readPlaceChronicle(deps, "place-1", 200);
+  assert.equal(first.items.length, 120);
+  assert.equal(indexSelects, 1);
+  assert.equal(r2Calls.length, 10);
+  assert.equal(saveCalls, 1);
+  const stored = sqlite.prepare("SELECT COUNT(*) AS n FROM record_title_index").get() as { n: number };
+  assert.equal(stored.n, 120);
+  const fallbackRow = sqlite.prepare("SELECT custom_title FROM record_title_index WHERE observation_id = ?").get("r119") as {
+    custom_title: string | null;
+  };
+  assert.equal(fallbackRow.custom_title, "R2題名r119");
+  const titles = new Map(first.items.map((item) => [item.recordId, item.title]));
+  assert.equal(titles.get("r000"), "題名0");
+  assert.equal(titles.get("r119"), "R2題名r119");
+  const second = await readPlaceChronicle(deps, "place-1", 200);
+  assert.equal(second.items.length, 120);
+  assert.equal(indexSelects, 2);
+  assert.equal(saveCalls, 1);
+  assert.equal(r2Calls.length, 10);
+  assert.deepEqual(new Map(second.items.map((item) => [item.recordId, item.title])), titles);
+});
+
+test("title index write-through updates only the target column and preserves the other", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  const db = wrapSqlite(sqlite);
+  sqlite
+    .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+    .run("r1", "旧題名", "既存の看板", "2026-01-01T00:00:00.000Z");
+  const read = (id: string) => {
+    const row = sqlite
+      .prepare("SELECT custom_title, signboard_title, updated_at FROM record_title_index WHERE observation_id = ?")
+      .get(id) as { custom_title: string | null; signboard_title: string | null; updated_at: string } | undefined;
+    return row
+      ? { custom_title: row.custom_title, signboard_title: row.signboard_title, updated_at: row.updated_at }
+      : undefined;
+  };
+  await writeRecordTitleIndexCustomTitle(db, "r1", "新題名", null, "2026-02-01T00:00:00.000Z");
+  assert.deepEqual(read("r1"), {
+    custom_title: "新題名",
+    signboard_title: "既存の看板",
+    updated_at: "2026-02-01T00:00:00.000Z",
+  });
+  await writeRecordTitleIndexCustomTitle(db, "r1", null, null, "2026-03-01T00:00:00.000Z");
+  assert.deepEqual(read("r1"), {
+    custom_title: null,
+    signboard_title: "既存の看板",
+    updated_at: "2026-03-01T00:00:00.000Z",
+  });
+  await writeRecordTitleIndexSignboardTitle(db, "r1", "新しい看板", null, "2026-04-01T00:00:00.000Z");
+  assert.deepEqual(read("r1"), {
+    custom_title: null,
+    signboard_title: "新しい看板",
+    updated_at: "2026-04-01T00:00:00.000Z",
+  });
+  await writeRecordTitleIndexSignboardTitle(db, "r2", "看板だけ", "R2の題名", "2026-05-01T00:00:00.000Z");
+  assert.deepEqual(read("r2"), {
+    custom_title: "R2の題名",
+    signboard_title: "看板だけ",
+    updated_at: "2026-05-01T00:00:00.000Z",
+  });
+  await writeRecordTitleIndexCustomTitle(db, "r3", "題名だけ", "看板側", "2026-06-01T00:00:00.000Z");
+  assert.deepEqual(read("r3"), {
+    custom_title: "題名だけ",
+    signboard_title: "看板側",
+    updated_at: "2026-06-01T00:00:00.000Z",
+  });
 });
