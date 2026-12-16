@@ -6849,7 +6849,7 @@ export const worker = {
 
       const photoUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/photos\/upload$/);
       if (request.method === "POST" && photoUploadMatch?.[1]) {
-        return uploadLegacyCompatiblePhoto(decodeURIComponent(photoUploadMatch[1]), request, env);
+        return uploadLegacyCompatiblePhoto(decodeURIComponent(photoUploadMatch[1]), request, env, ctx);
       }
 
       const photoDeclarationsMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/photo-declarations$/);
@@ -28887,7 +28887,6 @@ async function refreshLiveSignboardTitle(visitId: string, photoAssetId: string |
       `SELECT public_derivative_key, mime FROM asset_ledger WHERE asset_id = ? AND public_derivative_key IS NOT NULL LIMIT 1`,
     ).bind(photoAssetId).first<{ public_derivative_key: string; mime: string | null }>();
     if (!assetRow?.public_derivative_key) {
-      await writeSignboardTitleCache(visitId, "", "unreadable", env);
       return null;
     }
     const photoObj = await env.ASSET_BUCKET.get(assetRow.public_derivative_key);
@@ -28935,31 +28934,84 @@ async function refreshLiveSignboardTitle(visitId: string, photoAssetId: string |
   }
 }
 
+async function readSignboardTitleCache(visitId: string, env: Env): Promise<{ title: string | null; retryBlocked: boolean }> {
+  try {
+    const cached = await env.ASSET_BUCKET?.get(`signboard-title/${visitId}.json`);
+    if (!cached) return { title: null, retryBlocked: false };
+    const parsed = await new Response(cached.body).json().catch(() => null) as { title?: unknown; updatedAt?: unknown } | null;
+    const cachedTitle = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+    if (cachedTitle) return { title: cachedTitle, retryBlocked: true };
+    const updatedMs = typeof parsed?.updatedAt === "string" ? Date.parse(parsed.updatedAt) : Number.NaN;
+    return {
+      title: null,
+      retryBlocked: Number.isFinite(updatedMs) && Date.now() - updatedMs < SIGNBOARD_FAILURE_RETRY_MS,
+    };
+  } catch {
+    return { title: null, retryBlocked: false };
+  }
+}
+
+async function readIndexedSignboardTitle(visitId: string, env: Env): Promise<string | null> {
+  try {
+    const indexed = await loadRecordTitleIndex(env.OBS_DB, [visitId]);
+    const indexedTitle = indexed.get(visitId)?.signboardTitle;
+    const trimmed = typeof indexedTitle === "string" ? indexedTitle.trim() : "";
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveLiveSignboardTitleReadOnly(visitId: string, env: Env): Promise<string | null> {
+  const indexedTitle = await readIndexedSignboardTitle(visitId, env);
+  if (indexedTitle) return indexedTitle;
+  const cache = await readSignboardTitleCache(visitId, env);
+  return cache.title;
+}
+
+async function refreshLiveSignboardTitleIfUnresolved(visitId: string, photoAssetId: string | null, env: Env): Promise<void> {
+  if (await readIndexedSignboardTitle(visitId, env)) return;
+  const cache = await readSignboardTitleCache(visitId, env);
+  if (cache.title || cache.retryBlocked) return;
+  if (!env.GEMINI_API_KEY || !photoAssetId || !env.ASSET_BUCKET) return;
+  await refreshLiveSignboardTitle(visitId, photoAssetId, env);
+}
+
+async function selectSignboardPhotoAssetId(observationId: string, env: Env): Promise<string | null> {
+  try {
+    const row = await env.OBS_DB.prepare(
+      `SELECT asset_id FROM asset_ledger
+        WHERE observation_id = ? AND mime LIKE 'image/%' AND public_derivative_key IS NOT NULL
+        ORDER BY COALESCE(public_ready_at, public_derivative_verified_at, uploaded_at, '') DESC
+        LIMIT 1`
+    ).bind(observationId).first<{ asset_id: string | null }>();
+    if (typeof row?.asset_id === "string" && row.asset_id.trim()) return row.asset_id.trim();
+  } catch {
+  }
+  return null;
+}
+
+async function refreshSignboardTitleForReadyPhoto(observationId: string, env: Env): Promise<void> {
+  if (!env.GEMINI_API_KEY || !env.ASSET_BUCKET) return;
+  const signboardAssetId = await selectSignboardPhotoAssetId(observationId, env);
+  if (!signboardAssetId) return;
+  await refreshLiveSignboardTitleIfUnresolved(observationId, signboardAssetId, env);
+}
+
 export async function resolveLiveSignboardTitle(
   visitId: string,
   photoAssetId: string | null,
   env: Env,
   ctx?: ExecutionContext,
 ): Promise<string | null> {
-  const cacheKey = `signboard-title/${visitId}.json`;
-  try {
-    const cached = await env.ASSET_BUCKET?.get(cacheKey);
-    if (cached) {
-      const parsed = await new Response(cached.body).json().catch(() => null) as { title?: unknown; updatedAt?: unknown } | null;
-      const cachedTitle = typeof parsed?.title === "string" ? parsed.title.trim() : "";
-      if (cachedTitle) return cachedTitle;
-      const updatedMs = typeof parsed?.updatedAt === "string" ? Date.parse(parsed.updatedAt) : Number.NaN;
-      if (Number.isFinite(updatedMs) && Date.now() - updatedMs < SIGNBOARD_FAILURE_RETRY_MS) {
-        return null;
-      }
-    }
-    if (ctx && env.GEMINI_API_KEY && photoAssetId && env.ASSET_BUCKET) {
-      ctx.waitUntil(refreshLiveSignboardTitle(visitId, photoAssetId, env));
-    }
-    return null;
-  } catch {
-    return null;
+  if (!ctx) return resolveLiveSignboardTitleReadOnly(visitId, env);
+  const cache = await readSignboardTitleCache(visitId, env);
+  if (cache.title) return cache.title;
+  if (cache.retryBlocked) return null;
+  if (env.GEMINI_API_KEY && photoAssetId && env.ASSET_BUCKET) {
+    ctx.waitUntil(refreshLiveSignboardTitle(visitId, photoAssetId, env));
   }
+  return null;
 }
 
 function publicDetailAllowsAiNote(
@@ -29145,7 +29197,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
       const [signboardTitle, customTitleObj, recordUsages, expertComments, correctionHistory, observationComments, countBand, recordPageReading] = await Promise.all([
         isSignboardRecord(observationFirst.detail, signboardPresentationProbe)
           && !extractSignboardQuote(observationFirst.detail, signboardPresentationProbe)
-          ? resolveLiveSignboardTitle(detail.visitId, detail.photoAssets[0]?.assetId ?? null, env, ctx)
+          ? resolveLiveSignboardTitleReadOnly(detail.visitId, env)
           : Promise.resolve(null),
         env.ASSET_BUCKET?.get(`record-title/${detail.visitId}.json`).catch(() => null) ?? Promise.resolve(null),
         listNocosilOutcomeUsagesForRecord(env, detail.visitId),
@@ -34376,7 +34428,7 @@ async function runScheduledObservationEventQuests(env: Env): Promise<void> {
   }
 }
 
-async function uploadLegacyCompatiblePhoto(observationId: string, request: Request, env: Env): Promise<Response> {
+async function uploadLegacyCompatiblePhoto(observationId: string, request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   assertNonEmpty(observationId, "observationId");
   const productionSession = env.ENVIRONMENT === "production"
     ? await readCompatibleSession(request, env)
@@ -34615,6 +34667,9 @@ async function uploadLegacyCompatiblePhoto(observationId: string, request: Reque
     { outboxId: outboxReadModelId, topic: "readmodel.refresh", targetId: observationId },
     { outboxId: outboxAiId, topic: "observation.reassess", targetId: observationId }
   ]);
+  if (ctx && env.GEMINI_API_KEY && env.ASSET_BUCKET) {
+    ctx.waitUntil(refreshSignboardTitleForReadyPhoto(observationId, env));
+  }
 
   return json({
     ok: true,
@@ -39659,6 +39714,7 @@ async function markUploadedAssetsPublicReady(observationId: string, env: Env): P
       asset.asset_id
     ).run();
   }
+  await refreshSignboardTitleForReadyPhoto(observationId, env);
 }
 
 function rollbackLedgerInsert(env: Env, input: {
