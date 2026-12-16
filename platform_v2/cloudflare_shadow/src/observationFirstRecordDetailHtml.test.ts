@@ -6,7 +6,7 @@ import test from "node:test";
 import type { ObservationFirstRecordDetail } from "./cloudflareObservationReadModel";
 import type { OwnerPublicationReturn } from "../../src/services/publicationSyndication";
 import { isObservationDetectionEvidence, renderObservationFirstRecordDetailHtml, resolveObservationFirstDetectionState } from "./observationFirstRecordDetailHtml";
-import worker, { resolveLiveSignboardTitle } from "./index";
+import worker, { resolveLiveSignboardTitle, resolveLiveSignboardTitleReadOnly } from "./index";
 import { sha256Hex, textToArrayBuffer } from "./core/http";
 import { OBSERVATION_PHOTO_MAX_BYTES } from "./observationPhotoLimits";
 import { publicObservationAiFeedback } from "./publicObservationAiPresentation";
@@ -1605,7 +1605,7 @@ test("resolveLiveSignboardTitle only writes the index for ready signboard result
 
     await run("visit-unreadable-asset", "asset-missing");
     assert.deepEqual(readRow("visit-unreadable-asset"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
-    assert.equal(JSON.parse(bucket.get("signboard-title/visit-unreadable-asset.json") ?? "{}").status, "unreadable");
+    assert.equal(bucket.has("signboard-title/visit-unreadable-asset.json"), false);
 
     await run("visit-failed-http");
     assert.deepEqual(readRow("visit-failed-http"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
@@ -2810,16 +2810,20 @@ const applyReplaceMigrations = (db: DatabaseSync, dir: string, only?: string[]) 
 function replaceDbShim(db: DatabaseSync) {
   return {
     prepare(sql: string) {
+      const make = (values: unknown[]) => {
+        const params = values as Array<string | number | null>;
+        return {
+          sql,
+          values: params,
+          first: async () => db.prepare(sql).get(...params) ?? null,
+          all: async () => ({ results: db.prepare(sql).all(...params) }),
+          run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...params).changes) } }),
+        };
+      };
       return {
+        ...make([]),
         bind(...values: unknown[]) {
-          const params = values as Array<string | number | null>;
-          return {
-            sql,
-            values: params,
-            first: async () => db.prepare(sql).get(...params) ?? null,
-            all: async () => ({ results: db.prepare(sql).all(...params) }),
-            run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...params).changes) } }),
-          };
+          return make(values);
         },
       };
     },
@@ -3065,4 +3069,421 @@ test("fourway band is absent without fourway data", () => {
   });
   assert.doesNotMatch(rendered, /class="of-fourway"/);
   assert.doesNotMatch(rendered, /class="of-another-era"/);
+});
+
+test("resolveLiveSignboardTitleReadOnly returns confirmed index or cache titles without OCR or writes", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  let writes = 0;
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async all<T>() {
+          return { results: sqlite.prepare(query).all(...(values as never[])) as T[] };
+        },
+        async run() {
+          writes += 1;
+          return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt;
+    },
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2]["OBS_DB"];
+  const bucket = new Map<string, string>();
+  const putCalls: string[] = [];
+  const env = {
+    GEMINI_API_KEY: "test-key",
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = bucket.get(key);
+        if (val === undefined) return null;
+        return { body: new Response(val).body, httpMetadata: { contentType: "application/json" } };
+      },
+      async put(key: string, value: string) {
+        putCalls.push(key);
+        bucket.set(key, value);
+      },
+    },
+    OBS_DB: db,
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2];
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "OCRした看板" }) }] } }] }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  try {
+    assert.equal(await resolveLiveSignboardTitleReadOnly("visit-readonly-none", env), null);
+    assert.equal(await resolveLiveSignboardTitle("visit-readonly-none", "asset-1", env), null);
+    assert.equal(fetchCalls, 0);
+    assert.equal(putCalls.length, 0);
+    assert.equal(writes, 0);
+    assert.equal(bucket.has("signboard-title/visit-readonly-none.json"), false);
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM record_title_index").get() as { n: number }).n, 0);
+
+    sqlite
+      .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run("visit-readonly-index", "記録の題名", "索引の看板", "2026-01-01T00:00:00.000Z");
+    assert.equal(await resolveLiveSignboardTitleReadOnly("visit-readonly-index", env), "索引の看板");
+    assert.equal(await resolveLiveSignboardTitle("visit-readonly-index", "asset-1", env), "索引の看板");
+
+    bucket.set("signboard-title/visit-readonly-cache.json", JSON.stringify({ title: "キャッシュの看板", status: "ready", updatedAt: "2026-01-01T00:00:00.000Z" }));
+    assert.equal(await resolveLiveSignboardTitleReadOnly("visit-readonly-cache", env), "キャッシュの看板");
+
+    bucket.set("signboard-title/visit-readonly-both.json", JSON.stringify({ title: "キャッシュ側の看板", status: "ready", updatedAt: "2026-01-01T00:00:00.000Z" }));
+    sqlite
+      .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run("visit-readonly-both", null, "索引優先の看板", "2026-01-01T00:00:00.000Z");
+    assert.equal(await resolveLiveSignboardTitleReadOnly("visit-readonly-both", env), "索引優先の看板");
+
+    bucket.set("signboard-title/visit-readonly-failed.json", JSON.stringify({ title: "", status: "failed", updatedAt: new Date().toISOString() }));
+    assert.equal(await resolveLiveSignboardTitleReadOnly("visit-readonly-failed", env), null);
+    assert.equal(fetchCalls, 0);
+    assert.equal(putCalls.length, 0);
+    assert.equal(writes, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+async function setupSignboardUploadEnv() {
+  const obs = new DatabaseSync(":memory:");
+  obs.exec("PRAGMA foreign_keys = ON;");
+  applyReplaceMigrations(obs, "observations");
+  const core = new DatabaseSync(":memory:");
+  applyReplaceMigrations(core, "core", ["0002", "0003"]);
+  const bucket = new ReplaceBucket();
+  const puts: string[] = [];
+  const originalPut = bucket.put.bind(bucket);
+  bucket.put = async (key, value, options) => {
+    puts.push(key);
+    await originalPut(key, value, options);
+  };
+  const env = {
+    OBS_DB: replaceDbShim(obs),
+    CORE_DB: replaceDbShim(core),
+    ASSET_BUCKET: bucket,
+    IMAGES: replaceImages(),
+    ENVIRONMENT: "shadow",
+    GEMINI_API_KEY: "test-key",
+  } as never;
+  const seedRecord = async (recordId: string, assetId: string) => {
+    obs.prepare(
+      "INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, taxon_label, note) VALUES (?, ?, 'owner-1', '2026-11-20T00:00:00Z', 'cell-1', 'public', '駅前の案内板', '案内板の記録')"
+    ).run(recordId, `draft-${recordId}`);
+    obs.prepare(
+      `INSERT INTO asset_ledger (
+         asset_id, draft_id, observation_id, owner_user_id, object_key, sha256, mime, bytes,
+         visibility, processing_state, public_derivative_key, public_derivative_sha256,
+         public_derivative_verified_at, public_derivative_metadata_json, exif_scrub_state,
+         public_ready_at, uploaded_at, partition_month
+       ) VALUES (?, ?, ?, 'owner-1', ?, 'sha', 'image/jpeg', 10, 'public', 'uploaded', ?, 'sha-pub', '2026-11-20T00:00:00Z', '{"contentType":"image/webp","scannedContainer":"webp","gpsExifPresent":false}', 'scrubbed', '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z', '2026-11')`
+    ).run(assetId, `draft-${recordId}`, recordId, `original/${assetId}.jpg`, `derived/${assetId}.webp`);
+    await originalPut(`derived/${assetId}.webp`, REPLACE_WEBP, { httpMetadata: { contentType: "image/webp" } });
+  };
+  const upload = async (recordId: string) => {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } };
+    const response = await worker.fetch(new Request(`https://shadow.test/api/v1/observations/${recordId}/photos/upload`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ filename: "photo.jpg", mimeType: "image/jpeg", base64Data: REPLACE_JPEG.toString("base64") }),
+    }), env, ctx as never);
+    return { response, pending };
+  };
+  return { obs, bucket, env, puts, seedRecord, upload, originalPut };
+}
+
+test("photo upload triggers signboard OCR only for unresolved records and skips confirmed titles", async () => {
+  const { obs, bucket, env, puts, seedRecord, upload, originalPut } = await setupSignboardUploadEnv();
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "里山の案内板" }) }] } }] }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  const readIndexRow = (id: string) => {
+    const row = obs.prepare("SELECT custom_title, signboard_title FROM record_title_index WHERE observation_id = ?").get(id) as
+      | { custom_title: string | null; signboard_title: string | null }
+      | undefined;
+    return row ? { custom_title: row.custom_title, signboard_title: row.signboard_title } : undefined;
+  };
+  const signboardPuts = () => puts.filter((key) => key.startsWith("signboard-title/"));
+  try {
+    await seedRecord("upload-signboard-unresolved", "asset-ready-unresolved");
+    puts.length = 0;
+    const first = await upload("upload-signboard-unresolved");
+    assert.equal(first.response.status, 200, await first.response.clone().text());
+    assert.equal(first.pending.length, 1);
+    await Promise.all(first.pending);
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(signboardPuts(), ["signboard-title/upload-signboard-unresolved.json"]);
+    assert.deepEqual(readIndexRow("upload-signboard-unresolved"), { custom_title: null, signboard_title: "里山の案内板" });
+    const storedCache = bucket.objects.get("signboard-title/upload-signboard-unresolved.json");
+    assert.ok(storedCache);
+    assert.equal(new TextDecoder().decode(storedCache.body).includes("\"status\":\"ready\""), true);
+    assert.equal(JSON.parse(new TextDecoder().decode(storedCache.body)).title, "里山の案内板");
+
+    await seedRecord("upload-signboard-indexed", "asset-ready-indexed");
+    obs.prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run("upload-signboard-indexed", "確定した題名", "確定した看板", "2026-01-01T00:00:00.000Z");
+    puts.length = 0;
+    const indexed = await upload("upload-signboard-indexed");
+    assert.equal(indexed.response.status, 200, await indexed.response.clone().text());
+    await Promise.all(indexed.pending);
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(signboardPuts(), []);
+    assert.equal(bucket.objects.has("signboard-title/upload-signboard-indexed.json"), false);
+    assert.deepEqual(readIndexRow("upload-signboard-indexed"), { custom_title: "確定した題名", signboard_title: "確定した看板" });
+
+    await seedRecord("upload-signboard-cached", "asset-ready-cached");
+    await originalPut(
+      "signboard-title/upload-signboard-cached.json",
+      JSON.stringify({ title: "キャッシュ確定の看板", status: "ready", updatedAt: "2026-01-01T00:00:00.000Z" }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+    puts.length = 0;
+    const cached = await upload("upload-signboard-cached");
+    assert.equal(cached.response.status, 200, await cached.response.clone().text());
+    await Promise.all(cached.pending);
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(signboardPuts(), []);
+    assert.equal(readIndexRow("upload-signboard-cached"), undefined);
+    const cachedRaw = bucket.objects.get("signboard-title/upload-signboard-cached.json");
+    assert.equal(JSON.parse(new TextDecoder().decode(cachedRaw!.body)).title, "キャッシュ確定の看板");
+
+    await seedRecord("upload-signboard-failed-cache", "asset-ready-failed");
+    await originalPut(
+      "signboard-title/upload-signboard-failed-cache.json",
+      JSON.stringify({ title: "", status: "failed", updatedAt: new Date().toISOString() }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+    puts.length = 0;
+    const failed = await upload("upload-signboard-failed-cache");
+    assert.equal(failed.response.status, 200, await failed.response.clone().text());
+    await Promise.all(failed.pending);
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(signboardPuts(), []);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("record detail reads signboard titles read-only without OCR or writes", async () => {
+  const obs = new DatabaseSync(":memory:");
+  obs.exec("PRAGMA foreign_keys = ON;");
+  applyReplaceMigrations(obs, "observations");
+  const core = new DatabaseSync(":memory:");
+  applyReplaceMigrations(core, "core");
+  const recordId = "detail-readonly-signboard";
+  obs.prepare(
+    "INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, taxon_label, note) VALUES (?, 'draft-detail-readonly', 'owner-detail', '2026-11-20T00:00:00Z', 'cell-detail', 'public', '駅前の案内板', '案内板の記録')"
+  ).run(recordId);
+  obs.prepare(
+    "INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label) VALUES (?, 'cell-detail', '2026-11-20T00:00:00Z', '駅前の案内板')"
+  ).run(recordId);
+  const bucket = new ReplaceBucket();
+  const puts: string[] = [];
+  const originalPut = bucket.put.bind(bucket);
+  bucket.put = async (key, value, options) => {
+    puts.push(key);
+    await originalPut(key, value, options);
+  };
+  const env = {
+    OBS_DB: replaceDbShim(obs),
+    CORE_DB: replaceDbShim(core),
+    ASSET_BUCKET: bucket,
+    ENVIRONMENT: "shadow",
+    GEMINI_API_KEY: "test-key",
+    OBSERVATION_READ_CUTOVER_MODE: "on",
+  } as never;
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "OCRした看板" }) }] } }] }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  const fetchDetail = async () => {
+    const pending: Promise<unknown>[] = [];
+    const response = await worker.fetch(
+      new Request(`https://shadow.test/ja/observations/${recordId}`),
+      env,
+      { waitUntil(p: Promise<unknown>) { pending.push(p); } } as never,
+    );
+    await Promise.all(pending);
+    return { response, html: await response.text() };
+  };
+  try {
+    const initial = await fetchDetail();
+    assert.equal(initial.response.status, 200, initial.html);
+    assert.equal(initial.response.headers.get("x-ikimon-record-reader"), "observation-first/v1");
+    assert.match(initial.html, /まちの記録/);
+    assert.equal(fetchCalls, 0);
+    assert.equal(puts.length, 0);
+    assert.equal((obs.prepare("SELECT COUNT(*) AS n FROM record_title_index").get() as { n: number }).n, 0);
+
+    obs.prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run(recordId, null, "索引の看板", "2026-01-01T00:00:00.000Z");
+    const indexed = await fetchDetail();
+    assert.equal(indexed.response.status, 200, indexed.html);
+    assert.match(indexed.html, /索引の看板/);
+    assert.equal(fetchCalls, 0);
+    assert.equal(puts.length, 0);
+
+    obs.prepare("UPDATE record_title_index SET signboard_title = NULL WHERE observation_id = ?").run(recordId);
+    await originalPut(
+      `signboard-title/${recordId}.json`,
+      JSON.stringify({ title: "キャッシュの看板", status: "ready", updatedAt: "2026-01-01T00:00:00.000Z" }),
+      { httpMetadata: { contentType: "application/json" } },
+    );
+    puts.length = 0;
+    const cached = await fetchDetail();
+    assert.equal(cached.response.status, 200, cached.html);
+    assert.match(cached.html, /キャッシュの看板/);
+    assert.equal(fetchCalls, 0);
+    assert.equal(puts.length, 0);
+    assert.equal(
+      (obs.prepare("SELECT signboard_title FROM record_title_index WHERE observation_id = ?").get(recordId) as { signboard_title: string | null }).signboard_title,
+      null,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("photo upload before derivative writes nothing and OCR runs after derivative generation", async () => {
+  const { obs, bucket, env, puts, upload } = await setupSignboardUploadEnv();
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "初回OCRの看板" }) }] } }] }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  const recordId = "upload-signboard-first";
+  const signboardPuts = () => puts.filter((key) => key.startsWith("signboard-title/"));
+  try {
+    obs.prepare(
+      "INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, taxon_label, note) VALUES (?, ?, 'owner-1', '2026-11-20T00:00:00Z', 'cell-1', 'public', '駅前の案内板', '案内板の記録')"
+    ).run(recordId, `draft-${recordId}`);
+    puts.length = 0;
+    const uploaded = await upload(recordId);
+    assert.equal(uploaded.response.status, 200, await uploaded.response.clone().text());
+    await Promise.all(uploaded.pending);
+    assert.equal(fetchCalls, 0);
+    assert.deepEqual(signboardPuts(), []);
+    assert.equal(bucket.objects.has(`signboard-title/${recordId}.json`), false);
+    assert.equal(
+      (obs.prepare("SELECT COUNT(*) AS n FROM record_title_index WHERE observation_id = ?").get(recordId) as { n: number }).n,
+      0,
+    );
+    const beforeDerivative = obs.prepare(
+      "SELECT asset_id, public_derivative_key FROM asset_ledger WHERE observation_id = ? ORDER BY uploaded_at DESC LIMIT 1"
+    ).get(recordId) as { asset_id: string; public_derivative_key: string | null } | undefined;
+    assert.ok(beforeDerivative);
+    assert.equal(beforeDerivative.public_derivative_key, null);
+
+    await worker.queue({ messages: [{ body: { outboxId: "manual-media-first", topic: "media.process", targetId: recordId } }] }, env);
+    assert.equal(fetchCalls, 1);
+    const afterDerivative = obs.prepare(
+      "SELECT public_derivative_key FROM asset_ledger WHERE asset_id = ?"
+    ).get(beforeDerivative.asset_id) as { public_derivative_key: string | null };
+    assert.ok(afterDerivative.public_derivative_key);
+    assert.equal(bucket.objects.has(afterDerivative.public_derivative_key!), true);
+    const storedCache = bucket.objects.get(`signboard-title/${recordId}.json`);
+    assert.ok(storedCache);
+    const cached = JSON.parse(new TextDecoder().decode(storedCache.body)) as { title: string; status: string };
+    assert.equal(cached.status, "ready");
+    assert.equal(cached.title, "初回OCRの看板");
+    const indexed = obs.prepare(
+      "SELECT custom_title, signboard_title FROM record_title_index WHERE observation_id = ?"
+    ).get(recordId) as { custom_title: string | null; signboard_title: string | null };
+    assert.equal(indexed.custom_title, null);
+    assert.equal(indexed.signboard_title, "初回OCRの看板");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("unreadable OCR on an existing derivative keeps 24h retry suppression", async () => {
+  const bucket = new Map<string, string>();
+  const env = {
+    GEMINI_API_KEY: "test-key",
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = bucket.get(key);
+        if (val === undefined) return null;
+        return { body: new Response(val).body, httpMetadata: { contentType: "application/json" } };
+      },
+      async put(key: string, value: string) {
+        bucket.set(key, value);
+      },
+    },
+    OBS_DB: {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async first() {
+                return { public_derivative_key: "photo/unreadable.webp", mime: "image/webp" };
+              },
+            };
+          },
+        };
+      },
+    },
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2];
+  bucket.set("photo/unreadable.webp", "fake-bytes");
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "" }) }] } }] }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  const visitId = "visit-unreadable-suppressed";
+  try {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const first = await resolveLiveSignboardTitle(visitId, "asset-unreadable", env, ctx);
+    assert.equal(first, null);
+    assert.equal(pending.length, 1);
+    await Promise.all(pending);
+    assert.equal(fetchCalls, 1);
+    const cachedRaw = bucket.get(`signboard-title/${visitId}.json`);
+    assert.ok(cachedRaw);
+    const cached = JSON.parse(cachedRaw) as { status: string; updatedAt: string };
+    assert.equal(cached.status, "unreadable");
+
+    const secondPending: Promise<unknown>[] = [];
+    const secondCtx = { waitUntil(p: Promise<unknown>) { secondPending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const second = await resolveLiveSignboardTitle(visitId, "asset-unreadable", env, secondCtx);
+    assert.equal(second, null);
+    assert.equal(secondPending.length, 0);
+    assert.equal(fetchCalls, 1);
+    assert.equal(JSON.parse(bucket.get(`signboard-title/${visitId}.json`)!).updatedAt, cached.updatedAt);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
