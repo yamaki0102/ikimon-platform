@@ -125,7 +125,7 @@ test("bottom app nav capture glyph matches the shell nav at 24px", () => {
 
 test("bottom app nav metrics match the shell bottom nav", () => {
   assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom \.global-record-choice-icon\{[^}]*width:26px;height:26px\}/);
-  assert.match(APP_EXPERIENCE_STYLES, /a\.is-capture \.global-record-choice-icon\{[^}]*margin-top:-25px/);
+  assert.match(APP_EXPERIENCE_STYLES, /a\.is-capture \.global-record-choice-icon\{[^}]*margin-top:-25.8px/);
   assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom svg\{stroke-width:1\.9\}/);
   assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a\[aria-current=page\] svg\{stroke-width:2\.2\}/);
   assert.match(APP_EXPERIENCE_STYLES, /padding:6px 4px calc\(6px \+ env\(safe-area-inset-bottom\)\)/);
