@@ -8,7 +8,6 @@ import {
   loadChronicleConfirmed,
   loadRecordTitleIndex,
   readPlaceChronicle,
-  saveRecordTitleIndex,
   toChronicleViewItems,
   writeRecordTitleIndexCustomTitle,
   writeRecordTitleIndexSignboardTitle,
@@ -574,29 +573,25 @@ test("first discovery skips a withheld earlier record and lands on the next elig
   );
 });
 
-test("chronicle title resolution reads the index and falls back to R2 only for unindexed ids", async () => {
+test("chronicle title resolution uses the index only and treats missing ids as untitled without calling R2", async () => {
   const r2Calls: string[] = [];
-  const saved = new Map<string, { customTitle: string | null; signboardTitle: string | null }>();
+  let saveCalls = 0;
   const names = new Map<string, Name>([
     ["withCustom", { effectiveTaxonLabel: "アオサギ", displayName: "アオサギ", isAwaitingId: false }],
     ["withoutTitle", { effectiveTaxonLabel: null, displayName: "ヒヨドリ", isAwaitingId: false }],
-    ["fromR2", { effectiveTaxonLabel: null, displayName: NEUTRAL_TAXON_FALLBACK_JA, isAwaitingId: true }],
-    ["emptyR2", { effectiveTaxonLabel: null, displayName: "", isAwaitingId: true }],
+    ["missingFromIndex", { effectiveTaxonLabel: null, displayName: NEUTRAL_TAXON_FALLBACK_JA, isAwaitingId: true }],
   ]);
   const rows = [
     { id: "withCustom", observedAt: "2026-04-04T09:00:00+09:00" },
     { id: "withoutTitle", observedAt: "2026-04-03T09:00:00+09:00" },
-    { id: "fromR2", observedAt: "2026-04-02T09:00:00+09:00" },
-    { id: "emptyR2", observedAt: "2026-04-01T09:00:00+09:00" },
+    { id: "missingFromIndex", observedAt: "2026-04-02T09:00:00+09:00" },
   ];
   const r2: Record<string, { customTitle: string | null; signboardTitle: string | null }> = {
-    withCustom: { customTitle: "索引の題名", signboardTitle: null },
+    withCustom: { customTitle: "R2の題名", signboardTitle: null },
     withoutTitle: { customTitle: null, signboardTitle: null },
-    fromR2: { customTitle: "R2の題名", signboardTitle: null },
-    emptyR2: { customTitle: null, signboardTitle: null },
+    missingFromIndex: { customTitle: "R2の題名", signboardTitle: null },
   };
-  const indexed = await readPlaceChronicle(
-    makeDeps(rows, [], {
+  const deps = makeDeps(rows, [], {
       names: async () => names,
       recordTitles: async (id) => {
         r2Calls.push(id);
@@ -607,33 +602,55 @@ test("chronicle title resolution reads the index and falls back to R2 only for u
           ["withCustom", { customTitle: "索引の題名", signboardTitle: null }],
           ["withoutTitle", { customTitle: null, signboardTitle: null }],
         ]),
-      saveTitleIndex: async (entries) => {
-        for (const [id, entry] of entries) saved.set(id, entry);
-      },
-    }),
-    "place-1",
-  );
-  const legacy = await readPlaceChronicle(
-    makeDeps(rows, [], {
-      names: async () => names,
-      recordTitles: async (id) => r2[id] ?? { customTitle: null, signboardTitle: null },
-    }),
-    "place-1",
-  );
+  });
+  (deps as ChronicleDeps & { saveTitleIndex?: (entries: Map<string, unknown>) => Promise<void> }).saveTitleIndex = async () => {
+    saveCalls += 1;
+  };
+  const indexed = await readPlaceChronicle(deps, "place-1");
   const indexedTitles = new Map(indexed.items.map((item) => [item.recordId, item.title]));
-  const legacyTitles = new Map(legacy.items.map((item) => [item.recordId, item.title]));
-  assert.deepEqual(indexedTitles, legacyTitles);
   assert.equal(indexedTitles.get("withCustom"), "索引の題名");
   assert.equal(indexedTitles.get("withoutTitle"), "ヒヨドリ");
-  assert.equal(indexedTitles.get("fromR2"), "R2の題名");
-  assert.equal(indexedTitles.get("emptyR2"), "4月1日の記録");
-  assert.deepEqual(r2Calls, ["fromR2", "emptyR2"]);
-  assert.deepEqual([...saved.keys()].sort(), ["emptyR2", "fromR2"]);
-  assert.deepEqual(saved.get("fromR2"), { customTitle: "R2の題名", signboardTitle: null });
-  assert.deepEqual(saved.get("emptyR2"), { customTitle: null, signboardTitle: null });
+  assert.equal(indexedTitles.get("missingFromIndex"), "4月2日の記録");
+  assert.deepEqual(r2Calls, []);
+  assert.equal(saveCalls, 0);
 });
 
-test("chronicle resolves titles for many candidates with one indexed D1 query and writes back misses", async () => {
+test("chronicle falls back to R2 for display when the index read throws and never writes the index", async () => {
+  const r2Calls: string[] = [];
+  let saveCalls = 0;
+  const deps = makeDeps(
+    [
+      { id: "r1", observedAt: "2026-04-02T09:00:00+09:00" },
+      { id: "r2", observedAt: "2026-04-01T09:00:00+09:00" },
+    ],
+    [],
+    {
+      names: async () =>
+        new Map<string, Name>([
+          ["r1", { effectiveTaxonLabel: null, displayName: NEUTRAL_TAXON_FALLBACK_JA, isAwaitingId: true }],
+          ["r2", { effectiveTaxonLabel: null, displayName: NEUTRAL_TAXON_FALLBACK_JA, isAwaitingId: true }],
+        ]),
+      titleIndex: async () => {
+        throw new Error("d1 unavailable");
+      },
+      recordTitles: async (id) => {
+        r2Calls.push(id);
+        return { customTitle: `R2題名${id}`, signboardTitle: null };
+      },
+    },
+  );
+  (deps as ChronicleDeps & { saveTitleIndex?: (entries: Map<string, unknown>) => Promise<void> }).saveTitleIndex = async () => {
+    saveCalls += 1;
+  };
+  const result = await readPlaceChronicle(deps, "place-1");
+  const titles = new Map(result.items.map((item) => [item.recordId, item.title]));
+  assert.equal(titles.get("r1"), "R2題名r1");
+  assert.equal(titles.get("r2"), "R2題名r2");
+  assert.deepEqual(r2Calls, ["r1", "r2"]);
+  assert.equal(saveCalls, 0);
+});
+
+test("chronicle resolves titles for many candidates with one indexed D1 query and no write-back", async () => {
   const { sqlite } = createChronicleDb();
   sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
   const baseDb = wrapSqlite(sqlite);
@@ -654,37 +671,31 @@ test("chronicle resolves titles for many candidates with one indexed D1 query an
     if (i < 110) insertIndex.run(id, i % 2 === 0 ? `題名${i}` : null, null, "2026-01-01T00:00:00.000Z");
   }
   const r2Calls: string[] = [];
-  let saveCalls = 0;
   const deps = makeDeps(rows, [], {
     recordTitles: async (id) => {
       r2Calls.push(id);
       return { customTitle: `R2題名${id}`, signboardTitle: null };
     },
     titleIndex: (ids) => loadRecordTitleIndex(countedDb, ids),
-    saveTitleIndex: async (entries) => {
-      saveCalls += 1;
-      await saveRecordTitleIndex(countedDb, entries);
-    },
   });
   const first = await readPlaceChronicle(deps, "place-1", 200);
   assert.equal(first.items.length, 120);
   assert.equal(indexSelects, 1);
-  assert.equal(r2Calls.length, 10);
-  assert.equal(saveCalls, 1);
+  assert.equal(r2Calls.length, 0);
   const stored = sqlite.prepare("SELECT COUNT(*) AS n FROM record_title_index").get() as { n: number };
-  assert.equal(stored.n, 120);
-  const fallbackRow = sqlite.prepare("SELECT custom_title FROM record_title_index WHERE observation_id = ?").get("r119") as {
-    custom_title: string | null;
-  };
-  assert.equal(fallbackRow.custom_title, "R2題名r119");
+  assert.equal(stored.n, 110);
+  const missingRow = sqlite.prepare("SELECT custom_title FROM record_title_index WHERE observation_id = ?").get("r119") as
+    | { custom_title: string | null }
+    | undefined;
+  assert.equal(missingRow, undefined);
   const titles = new Map(first.items.map((item) => [item.recordId, item.title]));
   assert.equal(titles.get("r000"), "題名0");
-  assert.equal(titles.get("r119"), "R2題名r119");
+  assert.equal(titles.get("r119"), "3月8日の記録");
   const second = await readPlaceChronicle(deps, "place-1", 200);
   assert.equal(second.items.length, 120);
   assert.equal(indexSelects, 2);
-  assert.equal(saveCalls, 1);
-  assert.equal(r2Calls.length, 10);
+  assert.equal(r2Calls.length, 0);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM record_title_index").get() as { n: number }).n, 110);
   assert.deepEqual(new Map(second.items.map((item) => [item.recordId, item.title])), titles);
 });
 
@@ -732,5 +743,96 @@ test("title index write-through updates only the target column and preserves the
     custom_title: "題名だけ",
     signboard_title: "看板側",
     updated_at: "2026-06-01T00:00:00.000Z",
+  });
+});
+
+const loadTitleIndexBackfill = async () => {
+  const url = new URL("../scripts/backfill-record-title-index.mjs", import.meta.url).href;
+  return (await import(url)) as {
+    backfillRecordTitleIndex: (options: {
+      objects?: Array<{ key: string; raw: string }>;
+      db?: Env["OBS_DB"];
+      updatedAt?: string;
+    }) => Promise<{ applied: boolean; statements: number; errors: Array<{ key: string; reason: string }> }>;
+  };
+};
+
+const readTitleIndexRows = (sqlite: DatabaseSync) => {
+  const rows = sqlite
+    .prepare("SELECT observation_id, custom_title, signboard_title FROM record_title_index ORDER BY observation_id")
+    .all() as Array<{
+    observation_id: string;
+    custom_title: string | null;
+    signboard_title: string | null;
+  }>;
+  return Object.fromEntries(
+    rows.map((row) => [row.observation_id, { custom_title: row.custom_title, signboard_title: row.signboard_title }]),
+  );
+};
+
+test("title index backfill fills each column from its own source and is rerunnable", async () => {
+  const backfill = await loadTitleIndexBackfill();
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  const db = wrapSqlite(sqlite);
+  const objects = [
+    { key: "record-title/custom-only.json", raw: JSON.stringify({ title: "記録の題名" }) },
+    { key: "signboard-title/signboard-only.json", raw: JSON.stringify({ title: "看板の題名", status: "ready" }) },
+    { key: "record-title/both.json", raw: JSON.stringify({ title: "両方の記録" }) },
+    { key: "signboard-title/both.json", raw: JSON.stringify({ title: "両方の看板", status: "ready" }) },
+    { key: "signboard-title/not-ready.json", raw: JSON.stringify({ title: "未完了の看板", status: "failed" }) },
+    { key: "record-title/invalid.json", raw: "{broken" },
+  ];
+  const first = await backfill.backfillRecordTitleIndex({ objects, db, updatedAt: "2026-07-01T00:00:00.000Z" });
+  assert.equal(first.applied, true);
+  assert.ok(first.errors.some((error) => error.key === "record-title/invalid.json" && error.reason === "invalid_json"));
+  const firstRows = readTitleIndexRows(sqlite);
+  assert.deepEqual(firstRows["custom-only"], { custom_title: "記録の題名", signboard_title: null });
+  assert.deepEqual(firstRows["signboard-only"], { custom_title: null, signboard_title: "看板の題名" });
+  assert.deepEqual(firstRows["both"], { custom_title: "両方の記録", signboard_title: "両方の看板" });
+  assert.deepEqual(firstRows["not-ready"], { custom_title: null, signboard_title: null });
+  assert.equal(firstRows["invalid"], undefined);
+  const second = await backfill.backfillRecordTitleIndex({ objects, db, updatedAt: "2026-07-02T00:00:00.000Z" });
+  assert.equal(second.applied, true);
+  assert.equal(second.statements, first.statements);
+  assert.deepEqual(readTitleIndexRows(sqlite), firstRows);
+});
+
+test("title index backfill updates only its own column on existing rows and preserves the other", async () => {
+  const backfill = await loadTitleIndexBackfill();
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  const db = wrapSqlite(sqlite);
+  sqlite
+    .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+    .run("existing", "既存の題名", "既存の看板", "2026-01-01T00:00:00.000Z");
+  const customObject = [{ key: "record-title/existing.json", raw: JSON.stringify({ title: "更新した題名" }) }];
+  await backfill.backfillRecordTitleIndex({ objects: customObject, db, updatedAt: "2026-07-01T00:00:00.000Z" });
+  assert.deepEqual(readTitleIndexRows(sqlite)["existing"], {
+    custom_title: "更新した題名",
+    signboard_title: "既存の看板",
+  });
+  await backfill.backfillRecordTitleIndex({ objects: customObject, db, updatedAt: "2026-07-02T00:00:00.000Z" });
+  assert.deepEqual(readTitleIndexRows(sqlite)["existing"], {
+    custom_title: "更新した題名",
+    signboard_title: "既存の看板",
+  });
+  await backfill.backfillRecordTitleIndex({
+    objects: [{ key: "signboard-title/existing.json", raw: JSON.stringify({ title: "更新した看板", status: "ready" }) }],
+    db,
+    updatedAt: "2026-07-03T00:00:00.000Z",
+  });
+  assert.deepEqual(readTitleIndexRows(sqlite)["existing"], {
+    custom_title: "更新した題名",
+    signboard_title: "更新した看板",
+  });
+  await backfill.backfillRecordTitleIndex({
+    objects: [{ key: "signboard-title/existing.json", raw: JSON.stringify({ title: "無効", status: "unreadable" }) }],
+    db,
+    updatedAt: "2026-07-04T00:00:00.000Z",
+  });
+  assert.deepEqual(readTitleIndexRows(sqlite)["existing"], {
+    custom_title: "更新した題名",
+    signboard_title: null,
   });
 });

@@ -5352,20 +5352,6 @@ class FakeStatement {
       return { meta: { changes: 1 } };
     }
 
-    if (normalized.startsWith("INSERT INTO record_title_index") && normalized.includes("SELECT json_extract")) {
-      const updated = string(v[0]);
-      const payload = JSON.parse(string(v[1])) as Array<{ id: string; customTitle: string | null; signboardTitle: string | null }>;
-      for (const entry of payload) {
-        this.db.recordTitleIndex.set(entry.id, {
-          observation_id: entry.id,
-          custom_title: entry.customTitle,
-          signboard_title: entry.signboardTitle,
-          updated_at: updated,
-        });
-      }
-      return { meta: { changes: payload.length } };
-    }
-
     if (normalized === "DELETE FROM sessions WHERE user_id = ?" || normalized === "DELETE FROM user_language_preferences WHERE user_id = ?") {
       return { meta: { changes: 0 } };
     }

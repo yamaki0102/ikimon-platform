@@ -21,7 +21,6 @@ export type ChronicleDeps = {
   photoUrls: (ids: string[]) => Promise<Map<string, string | null>>;
   recordTitles: (recordId: string) => Promise<ChronicleTitleEntry>;
   titleIndex?: (recordIds: string[]) => Promise<Map<string, ChronicleTitleEntry>>;
-  saveTitleIndex?: (entries: Map<string, ChronicleTitleEntry>) => Promise<void>;
   nowMs: () => number;
 };
 
@@ -115,27 +114,17 @@ const resolveChronicleTitles = async (deps: ChronicleDeps, ids: string[]): Promi
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 0) return new Map();
   if (!deps.titleIndex) return loadTitleEntriesFromR2(deps, uniqueIds);
-  let indexed: Map<string, ChronicleTitleEntry> | null = null;
+  let indexed: Map<string, ChronicleTitleEntry>;
   try {
     indexed = await deps.titleIndex(uniqueIds);
   } catch {
-    indexed = null;
+    return loadTitleEntriesFromR2(deps, uniqueIds);
   }
-  if (!indexed) return loadTitleEntriesFromR2(deps, uniqueIds);
+  if (!(indexed instanceof Map)) return loadTitleEntriesFromR2(deps, uniqueIds);
   const titleMap = new Map<string, ChronicleTitleEntry>();
-  const missing: string[] = [];
   for (const id of uniqueIds) {
     const entry = indexed.get(id);
     if (entry !== undefined) titleMap.set(id, entry);
-    else missing.push(id);
-  }
-  if (missing.length === 0) return titleMap;
-  const resolved = await loadTitleEntriesFromR2(deps, missing);
-  for (const [id, entry] of resolved) titleMap.set(id, entry);
-  if (deps.saveTitleIndex) {
-    try {
-      await deps.saveTitleIndex(resolved);
-    } catch {}
   }
   return titleMap;
 };
@@ -173,34 +162,6 @@ export async function loadRecordTitleIndex(db: Env["OBS_DB"], recordIds: string[
     });
   }
   return out;
-}
-
-export async function saveRecordTitleIndex(
-  db: Env["OBS_DB"],
-  entries: Map<string, ChronicleTitleEntry>,
-  updatedAt: string = new Date().toISOString(),
-): Promise<void> {
-  if (entries.size === 0) return;
-  const payload = JSON.stringify(
-    [...entries.entries()].map(([id, entry]) => ({
-      id,
-      customTitle: normalizeTitle(entry.customTitle),
-      signboardTitle: normalizeTitle(entry.signboardTitle),
-    })),
-  );
-  await db
-    .prepare(
-      `INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at)
-       SELECT json_extract(value, '$.id'), json_extract(value, '$.customTitle'), json_extract(value, '$.signboardTitle'), ?
-         FROM json_each(?) AS entry
-        WHERE true
-       ON CONFLICT(observation_id) DO UPDATE SET
-         custom_title = excluded.custom_title,
-         signboard_title = excluded.signboard_title,
-         updated_at = excluded.updated_at`,
-    )
-    .bind(updatedAt, payload)
-    .run();
 }
 
 export async function writeRecordTitleIndexCustomTitle(

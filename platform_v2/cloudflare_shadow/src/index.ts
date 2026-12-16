@@ -707,7 +707,7 @@ import type { AlertDeliveryJob, D1Database, D1PreparedStatement, D1Value, Env, E
 import { HttpError, arrayBufferToBase64Url, arrayBufferToText, assertNonEmpty, assertSameOriginRequest, base64ToArrayBuffer, base64UrlEncodeText, base64UrlToArrayBuffer, clampInteger, concatBytes, constantTimeStringEqual, escapeHtml, finiteNumberOrNull, formatPublicObservationDate, hmacSha256Hex, html, integerOrNull, integerOrZero, json, newId, normalizeOptionalId, normalizeOptionalText, numberOrNull, numberOrNullFromUnknown, parseCookies, randomToken, readJson, redirect303, sanitizeFileName, sanitizeIdPart, secureCookieAttribute, sha256Hex, stableJson, stringFromUnknown, stringOrNullFromUnknown, stringValue, textToArrayBuffer, uniqueNonEmpty } from "./core/http";
 import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_BYTES, PUBLIC_MAP_PLACEHOLDER_PHOTO_WIDTH, SESSION_COOKIE_NAME, applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isFieldManagerRole, isMunicipalWalkMapAdminRole, isSafeFieldId, isSafePublicDerivedImageKey, jsonArray, jsonObject, langQueryToUrlSegment, presentablePublicPhotoSql, publicAreaApproxPolygon, publicLangFromPath, readCompatibleSession, readSessionTokenFromCookie, roundPublicEventCoordinate, safeRedirectPath, stringArray, stripPublicLangPrefix, type FieldManagerRole, type PublicDetailAssetRow, type SessionSnapshot } from "./core/shared";
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
-import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, saveRecordTitleIndex, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
+import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
@@ -28841,7 +28841,14 @@ async function writeSignboardTitleCache(
       : null;
     const customTitle = typeof parsed?.title === "string" ? parsed.title.trim() || null : null;
     await writeRecordTitleIndexSignboardTitle(env.OBS_DB, visitId, title, customTitle);
-  } catch {}
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: "record_title_index_write_through_failed",
+      column: "signboard_title",
+      recordId: visitId,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  }
 }
 
 async function refreshLiveSignboardTitle(visitId: string, photoAssetId: string | null, env: Env): Promise<string | null> {
@@ -29414,7 +29421,6 @@ function placeChronicleDeps(env: Env): ChronicleDeps {
     photoUrls: (ids) => queryPublicMapPhotoUrls(env, ids),
     nowMs: () => Date.now(),
     titleIndex: (ids) => loadRecordTitleIndex(env.OBS_DB, ids),
-    saveTitleIndex: (entries) => saveRecordTitleIndex(env.OBS_DB, entries),
     recordTitles: async (id) => {
       const [customTitleObj, signboardTitle] = await Promise.all([
         env.ASSET_BUCKET?.get(`record-title/${id}.json`).catch(() => null) ?? Promise.resolve(null),
@@ -29907,7 +29913,14 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
     try {
       const signboardTitle = await resolveLiveSignboardTitle(recordId, null, env);
       await writeRecordTitleIndexCustomTitle(env.OBS_DB, recordId, nextTitle, signboardTitle);
-    } catch {}
+    } catch (error) {
+      console.error(JSON.stringify({
+        message: "record_title_index_write_through_failed",
+        column: "custom_title",
+        recordId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
   if (action === "reset_title") {
@@ -29916,7 +29929,14 @@ async function handleObservationFirstRecordAction(recordId: string, request: Req
     try {
       const signboardTitle = await resolveLiveSignboardTitle(recordId, null, env);
       await writeRecordTitleIndexCustomTitle(env.OBS_DB, recordId, null, signboardTitle);
-    } catch {}
+    } catch (error) {
+      console.error(JSON.stringify({
+        message: "record_title_index_write_through_failed",
+        column: "custom_title",
+        recordId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
     return new Response(null, { status: 303, headers: { location: `/${returnLang}/observations/${encodeURIComponent(recordId)}?action=updated`, "cache-control": "no-store" } });
   }
   if (action === "rotate_media") {

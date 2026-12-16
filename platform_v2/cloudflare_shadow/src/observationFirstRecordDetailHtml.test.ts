@@ -1488,6 +1488,17 @@ test("resolveLiveSignboardTitle writes the resolved signboard title through to r
     assert.equal(firstNew, null);
     await Promise.all(newPending);
     assert.deepEqual(readRow("visit-signboard-new"), { custom_title: null, signboard_title: "里山の案内板" });
+
+    sqlite
+      .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run("visit-bad-custom", "既存の題名", null, "2026-01-01T00:00:00.000Z");
+    bucket.set("record-title/visit-bad-custom.json", "{broken");
+    const badPending: Promise<unknown>[] = [];
+    const badCtx = { waitUntil(p: Promise<unknown>) { badPending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const firstBad = await resolveLiveSignboardTitle("visit-bad-custom", "asset-1", env, badCtx);
+    assert.equal(firstBad, null);
+    await Promise.all(badPending);
+    assert.deepEqual(readRow("visit-bad-custom"), { custom_title: "既存の題名", signboard_title: "里山の案内板" });
   } finally {
     globalThis.fetch = origFetch;
   }
