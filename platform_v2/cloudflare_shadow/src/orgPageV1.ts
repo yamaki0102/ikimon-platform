@@ -95,6 +95,7 @@ export async function loadOrgPageV1Data(
     photoLoader: (ids: readonly string[]) => Promise<Map<string, string>>;
     isProtected?: (observationId: string) => Promise<boolean>;
     lang?: Lang;
+    now?: Date;
   },
 ): Promise<OrgPageData | null> {
   const lang = deps.lang ?? "ja";
@@ -261,7 +262,7 @@ export async function loadOrgPageV1Data(
         AND ${jobSourcedAt(`?${allPlaceIds.length + 1}`)}
       ORDER BY COALESCE(j.deadline_at, j.updated_at) DESC, j.job_id DESC
       LIMIT 40`,
-  ).bind(...allPlaceIds, jstDay(new Date())).all<{
+  ).bind(...allPlaceIds, jstDay(deps.now ?? new Date())).all<{
     job_id: string;
     title: string;
     employment_type: string | null;
