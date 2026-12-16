@@ -18,7 +18,8 @@ import {
 import { renderSiteDocument } from "../../src/ui/siteShell";
 import { RYUYO_FIELD_ID } from "./areaEncyclopediaNative";
 import { safeRedirectPath } from "./core/shared";
-import { buildObservationDetail, exchangeOAuthCode, renderRecordsProductSection, runScheduledPublicReadmodelReconcile, withPublicPlacesInSitemap, worker } from "./index";
+import { buildObservationDetail, exchangeOAuthCode, renderRecordsProductSection, resolveInitialOAuthDisplayName, runScheduledPublicReadmodelReconcile, withPublicPlacesInSitemap, worker } from "./index";
+import { isAutoAssignedFieldName } from "./zukanEntryScreens";
 import publicPresentationEntry from "./publicPresentationEntry";
 import { recordPageScriptAsset } from "./recordPageScriptAsset";
 import { renderObservationFirstRecordDetailHtml } from "./observationFirstRecordDetailHtml";
@@ -2450,6 +2451,18 @@ class FakeStatement {
       return {};
     }
 
+    if (normalized.startsWith("UPDATE auth_sessions SET display_name")) {
+      const row = [...this.db.authSessions.values()].find((candidate) => candidate.user_id === string(v[1]));
+      if (row) row.display_name = string(v[0]);
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
+    if (normalized.startsWith("UPDATE user_profiles SET display_name")) {
+      const row = this.db.userProfiles.get(string(v[1]));
+      if (row) row.display_name = string(v[0]);
+      return { meta: { changes: row ? 1 : 0 } };
+    }
+
     if (normalized.startsWith("UPDATE auth_users SET last_login_at")) {
       const userId = string(v[0]);
       const row = [...this.db.authUsers.values()].find((candidate) => candidate.user_id === userId);
@@ -2497,6 +2510,20 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("INSERT INTO user_profiles")) {
+      if (v.length === 3) {
+        const existing = this.db.userProfiles.get(string(v[0]));
+        this.db.userProfiles.set(string(v[0]), {
+          user_id: string(v[0]),
+          display_name: string(v[1]),
+          profile_bio: string(v[2]),
+          expertise: existing?.expertise ?? "",
+          avatar_object_key: existing?.avatar_object_key ?? null,
+          avatar_mime: existing?.avatar_mime ?? null,
+          avatar_bytes: existing?.avatar_bytes ?? null,
+          avatar_sha256: existing?.avatar_sha256 ?? null
+        });
+        return {};
+      }
       this.db.userProfiles.set(string(v[0]), {
         user_id: string(v[0]),
         display_name: string(v[1]),
@@ -2508,6 +2535,14 @@ class FakeStatement {
         avatar_sha256: nullableString(v[7])
       });
       return {};
+    }
+
+    if (normalized.startsWith("CREATE TABLE IF NOT EXISTS user_account_settings")) {
+      return { meta: { changes: 0 } };
+    }
+
+    if (normalized.startsWith("INSERT INTO user_account_settings")) {
+      return { meta: { changes: 1 } };
     }
 
     if (normalized.startsWith("INSERT INTO profile_write_audit")) {
@@ -14311,7 +14346,8 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and a wai
   assert.ok(createdOAuth);
   assert.equal(createdAuthUser.user_id, createdOAuth.user_id);
   assert.equal(core.users.has(createdAuthUser.user_id), true);
-  assert.equal(createdAuthUser.display_name, "Fresh Observer");
+  assert.equal(isAutoAssignedFieldName(createdAuthUser.display_name), true);
+  assert.match(createdAuthUser.display_name, /^observer-[0-9a-f]{8}$/);
   assert.equal(createdAuthUser.role_name, "Observer");
   assert.equal(createdAuthUser.banned, 0);
   assert.equal(createdAuthUser.password_hash, null);
@@ -14358,7 +14394,265 @@ test("first-time OAuth login creates users, auth_users, oauth_accounts and a wai
   });
   assert.equal(collisionCallback.status, 303);
   assert.equal(collisionCallback.headers.get("location"), "/ja/waitlist?from=oauth");
-  assert.equal(core.authUsers.get("fallback-name@example.test")?.display_name, "fallback-name");
+  const collisionUser = core.authUsers.get("fallback-name@example.test");
+  assert.ok(collisionUser);
+  assert.equal(isAutoAssignedFieldName(collisionUser.display_name), true);
+  assert.match(collisionUser.display_name, /^observer-[0-9a-f]{8}$/);
+});
+
+test("first-time OAuth initial field name is an observer pseudonym regardless of profile name and email", async () => {
+  const { env, core } = createEnv();
+  const profiles = [
+    { provider: "google" as const, id: "pseudonym-google-real-name", email: "real-name.local@example.test", name: "山田 太郎", verified: true },
+    { provider: "google" as const, id: "pseudonym-google-empty-name", email: "taro@example.test", name: "", verified: true },
+    { provider: "google" as const, id: "pseudonym-google-symbols", email: "symbols@example.test", name: "!!@@##$$", verified: true },
+    { provider: "twitter" as const, id: "pseudonym-twitter-real-name", email: null, name: "X 本名 太郎" },
+    { provider: "twitter" as const, id: "pseudonym-twitter-empty-name", email: null, name: "" }
+  ];
+  for (const profile of profiles) {
+    const callback = await runOAuthCallback(env, profile);
+    assert.equal(callback.status, 303);
+    assert.equal(callback.headers.get("location"), "/ja/waitlist?from=oauth");
+    const oauthAccount = core.oauthAccounts.get(`${profile.provider}:${profile.id}`);
+    assert.ok(oauthAccount);
+    assert.equal(isAutoAssignedFieldName(oauthAccount.display_name), true, oauthAccount.display_name);
+    assert.match(oauthAccount.display_name, /^observer-[0-9a-f]{8}$/);
+    assert.doesNotMatch(oauthAccount.display_name, /real-name|taro|山田|太郎|symbols/i);
+  }
+});
+
+test("initial OAuth field name advances to longer suffixes and numbered fallbacks when taken", async () => {
+  const userId = "user_0123456789abcdef0123456789abcdef";
+  const cases = [
+    { taken: ["observer-01234567"], expected: "observer-0123456789ab" },
+    { taken: ["observer-01234567", "observer-0123456789ab"], expected: "observer-0123456789abcdef" },
+    { taken: ["observer-01234567", "observer-0123456789ab", "observer-0123456789abcdef"], expected: "observer-01234567-2" },
+    { taken: ["observer-01234567", "observer-0123456789ab", "observer-0123456789abcdef", "observer-01234567-2", "observer-01234567-3"], expected: "observer-01234567-4" }
+  ];
+  for (const [index, entry] of cases.entries()) {
+    const { env, core } = createEnv();
+    for (const [takenIndex, displayName] of entry.taken.entries()) {
+      const email = `taken-${index}-${takenIndex}@example.test`;
+      core.authUsers.set(email, {
+        user_id: `taken-${index}-${takenIndex}`,
+        email,
+        password_hash: null,
+        display_name: displayName,
+        role_name: "Observer",
+        rank_label: "観察者",
+        banned: 0,
+        last_login_at: null
+      });
+    }
+    assert.equal(await resolveInitialOAuthDisplayName(userId, env), entry.expected);
+  }
+});
+
+test("initial OAuth display name resolution stops after 100 numbered candidates and fails closed", async () => {
+  const { env } = createEnv();
+  const userId = "user_0123456789abcdef0123456789abcdef";
+  const expectedFallback = `observer-${createHash("sha256").update(userId).digest("hex").slice(0, 32)}`;
+  const checked: string[] = [];
+  const rejectAll = (async (_db: unknown, rawName: unknown) => {
+    checked.push(String(rawName));
+    return { ok: false, available: false, error: "invalid_field_name" } as const;
+  }) as Parameters<typeof resolveInitialOAuthDisplayName>[2];
+  await assert.rejects(
+    resolveInitialOAuthDisplayName(userId, env, rejectAll),
+    /display_name_unavailable/
+  );
+  assert.equal(checked.length, 104);
+  assert.deepEqual(checked.slice(0, 3), [
+    "observer-01234567",
+    "observer-0123456789ab",
+    "observer-0123456789abcdef"
+  ]);
+  assert.equal(checked[3], "observer-01234567-2");
+  assert.equal(checked[102], "observer-01234567-101");
+  assert.equal(checked[103], expectedFallback);
+
+  let fallbackCalls = 0;
+  const fallbackAvailable = (async (_db: unknown, rawName: unknown) => {
+    fallbackCalls += 1;
+    return {
+      ok: true,
+      available: fallbackCalls === 104,
+      normalizedName: String(rawName)
+    } as const;
+  }) as Parameters<typeof resolveInitialOAuthDisplayName>[2];
+  assert.equal(
+    await resolveInitialOAuthDisplayName(userId, env, fallbackAvailable),
+    expectedFallback
+  );
+  assert.equal(fallbackCalls, 104);
+});
+
+test("initial OAuth display name resolves an Access-shaped userId to the hashed fallback when all normal candidates are taken", async () => {
+  const { env, core } = createEnv();
+  const userId = "user_access_0123456789abcdef01234567";
+  const suffix = userId.replace(/^user_/, "").replace(/[^0-9a-f]/gi, "").toLowerCase();
+  const normalCandidates = [
+    `observer-${suffix.slice(0, 8)}`,
+    `observer-${suffix.slice(0, 12)}`,
+    `observer-${suffix.slice(0, 16)}`
+  ];
+  for (let index = 2; index <= 101; index += 1) {
+    normalCandidates.push(`observer-${suffix.slice(0, 8)}-${index}`);
+  }
+  for (const [index, displayName] of normalCandidates.entries()) {
+    const email = `access-taken-${index}@example.test`;
+    core.authUsers.set(email, {
+      user_id: `access-taken-${index}`,
+      email,
+      password_hash: null,
+      display_name: displayName,
+      role_name: "Observer",
+      rank_label: "観察者",
+      banned: 0,
+      last_login_at: null
+    });
+  }
+  const expected = `observer-${createHash("sha256").update(userId).digest("hex").slice(0, 32)}`;
+  const resolved = await resolveInitialOAuthDisplayName(userId, env);
+  assert.equal(resolved, expected);
+  assert.match(resolved, /^observer-[0-9a-f]{32}$/);
+});
+
+test("user-selected registration and profile updates reject observer pseudonyms", async () => {
+  const { env, core } = createEnv();
+  for (const fieldName of ["observer-0123abcd", " observer-0123456789abcd ", "observer-0123abcd-2"]) {
+    const register = await worker.fetch(new Request("https://shadow.test/api/v1/auth/register", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://shadow.test",
+        "sec-fetch-site": "same-origin",
+        "cf-connecting-ip": `198.51.100.${fieldName.length}`
+      },
+      body: JSON.stringify({
+        fieldName,
+        email: `reserved-${fieldName.length}@example.test`,
+        password: "valid-password"
+      })
+    }), env);
+    assert.equal(register.status, 400);
+    assert.deepEqual(await register.json(), { ok: false, error: "invalid_field_name" });
+  }
+
+  core.authUsers.set("profile-reserved@example.test", {
+    user_id: "profile-reserved",
+    email: "profile-reserved@example.test",
+    password_hash: null,
+    display_name: "既存の名前",
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0,
+    last_login_at: null
+  } as AuthUserRow);
+  const token = "profile-reserved-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  core.authSessions.set(tokenHash, {
+    token_hash: tokenHash,
+    user_id: "profile-reserved",
+    display_name: "既存の名前",
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0,
+    expires_at: "2099-01-01T00:00:00.000Z",
+    last_used_at: null
+  });
+  const profile = await worker.fetch(new Request("https://shadow.test/api/v1/profile/me", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      cookie: `ikimon_v2_session=${token}`
+    },
+    body: JSON.stringify({ displayName: "observer-0123abcd", profileBio: "bio" })
+  }), env);
+  assert.equal(profile.status, 400);
+  assert.deepEqual(await profile.json(), { ok: false, error: "invalid_field_name" });
+  const settings = await worker.fetch(new Request("https://shadow.test/api/v1/profile/settings-detail", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      cookie: `ikimon_v2_session=${token}`
+    },
+    body: JSON.stringify({ section: "profile", displayName: "observer-0123abcd", bio: "bio" })
+  }), env);
+  assert.equal(settings.status, 400);
+  assert.deepEqual(await settings.json(), { ok: false, error: "invalid_field_name" });
+  assert.equal(core.authUsers.get("profile-reserved@example.test")?.display_name, "既存の名前");
+});
+
+test("users with auto-assigned display names can save profiles unchanged and cannot change to a pseudonym pattern", async () => {
+  const { env, core } = createEnv();
+  const email = "pseudonym-profile@example.test";
+  core.authUsers.set(email, {
+    user_id: "pseudonym-profile-user",
+    email,
+    password_hash: null,
+    display_name: "observer-0123abcd",
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0,
+    last_login_at: null
+  } as AuthUserRow);
+  const token = "pseudonym-profile-session-token";
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  core.authSessions.set(tokenHash, {
+    token_hash: tokenHash,
+    user_id: "pseudonym-profile-user",
+    display_name: "observer-0123abcd",
+    role_name: "Observer",
+    rank_label: "観察者",
+    banned: 0,
+    expires_at: "2099-01-01T00:00:00.000Z",
+    last_used_at: null
+  });
+  const headers = { "content-type": "application/json", cookie: `ikimon_v2_session=${token}` };
+  const profileUnchanged = await worker.fetch(new Request("https://shadow.test/api/v1/profile/me", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ displayName: "observer-0123abcd", profileBio: "bio" })
+  }), env);
+  assert.equal(profileUnchanged.status, 200);
+  assert.deepEqual(await profileUnchanged.json(), {
+    ok: true,
+    user: {
+      userId: "pseudonym-profile-user",
+      displayName: "observer-0123abcd",
+      rankLabel: "観察者",
+      profileBio: "bio",
+      expertise: "",
+      avatarUrl: null
+    },
+    compatibility: { attempted: false, succeeded: false }
+  });
+  const settingsUnchanged = await worker.fetch(new Request("https://shadow.test/api/v1/profile/settings-detail", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ section: "profile", displayName: "observer-0123abcd", bio: "bio2" })
+  }), env);
+  assert.equal(settingsUnchanged.status, 200);
+  assert.deepEqual(await settingsUnchanged.json(), { ok: true, section: "profile", saved: true });
+  assert.equal(core.userProfiles.get("pseudonym-profile-user")?.profile_bio, "bio2");
+  for (const displayName of ["observer-0123456789ab", "observer-0123456789abcd"]) {
+    const profileChanged = await worker.fetch(new Request("https://shadow.test/api/v1/profile/me", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ displayName, profileBio: "bio" })
+    }), env);
+    assert.equal(profileChanged.status, 400);
+    assert.deepEqual(await profileChanged.json(), { ok: false, error: "invalid_field_name" });
+    const settingsChanged = await worker.fetch(new Request("https://shadow.test/api/v1/profile/settings-detail", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ section: "profile", displayName, bio: "bio" })
+    }), env);
+    assert.equal(settingsChanged.status, 400);
+    assert.deepEqual(await settingsChanged.json(), { ok: false, error: "invalid_field_name" });
+  }
+  assert.equal(core.authUsers.get(email)?.display_name, "observer-0123abcd");
 });
 
 test("waitlist pages show the waiting screen, waitlist submit returns 410, and admin summary remains accessible", async () => {
@@ -14979,7 +15273,9 @@ test("real sqlite registration flow persists users, auth_users, oauth_accounts a
   assert.equal(oauthRow.password_hash, null);
   assert.equal(oauthRow.role_name, "Observer");
   assert.equal(oauthRow.banned, 0);
-  assert.equal(oauthRow.display_name, "sqlite-google");
+  assert.equal(isAutoAssignedFieldName(oauthRow.display_name), true);
+  assert.match(oauthRow.display_name, /^observer-[0-9a-f]{8}$/);
+  assert.notEqual(oauthRow.display_name, "sqlite-google");
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM oauth_accounts WHERE user_id = ?").get(oauthRow.user_id)?.n, 1);
 
   const twitterFirst = await runOAuthCallback(env, {
@@ -32088,7 +32384,11 @@ test("staging Access identity creates one invited ZUKAN session without OAuth se
   assert.match(response.headers.get("set-cookie") ?? "", /^ikimon_v2_session=.*HttpOnly; SameSite=Lax; Secure;/);
   assert.equal(core.authSessions.size, 1);
   const linked = core.oauthAccounts.get("cloudflare-access:access-user-1");
+  assert.ok(linked);
   assert.equal(linked?.provider_email, "invited@example.test");
+  assert.equal(isAutoAssignedFieldName(linked.display_name), true);
+  assert.match(linked.display_name, /^observer-[0-9a-f]{8}$/);
+  assert.doesNotMatch(linked.display_name, /invited/i);
   assert.equal(core.users.has(linked?.user_id ?? ""), true);
 });
 
@@ -32116,7 +32416,9 @@ test("staging Access identity links only an existing verified Google user", asyn
     headers: { accept: "text/html" }
   }), stagingEnv, stagingAccessContext({ email: "existing@example.test", name: "Existing User", user_uuid: "access-existing-1" }));
   assert.equal(response.status, 303);
-  assert.equal(core.oauthAccounts.get("cloudflare-access:access-existing-1")?.user_id, "existing-user");
+  const linked = core.oauthAccounts.get("cloudflare-access:access-existing-1");
+  assert.equal(linked?.user_id, "existing-user");
+  assert.equal(linked?.display_name, "Existing User");
   assert.equal(core.authSessions.size, 1);
 });
 
