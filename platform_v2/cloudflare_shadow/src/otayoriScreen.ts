@@ -37,6 +37,7 @@ export interface OtayoriScreenRenderInput {
   lang: OtayoriScreenLang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   fromContext: OtayoriFromContext | null;
   initialView: OtayoriScreenView;
   threads: OtayoriUserThreadView[];
@@ -304,7 +305,7 @@ export async function loadOtayoriScreenData(input: {
   env: Env;
   url: URL;
   lang: OtayoriScreenLang;
-  session: { userId: string; displayName?: string | null; banned?: boolean } | null;
+  session: { userId: string; displayName?: string | null; hasAvatar?: boolean; banned?: boolean } | null;
 }): Promise<OtayoriScreenRenderInput> {
   const authenticated = Boolean(input.session?.userId && !input.session.banned);
   const fromContext = await resolveOtayoriFromContext(input.url.searchParams.get("from"), input.env.OBS_DB, input.lang);
@@ -407,6 +408,7 @@ export async function loadOtayoriScreenData(input: {
     lang: input.lang,
     authenticated,
     displayName: authenticated ? (input.session?.displayName ?? null) : null,
+    avatarUrl: authenticated && input.session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     fromContext,
     initialView,
     threads,
@@ -1316,6 +1318,7 @@ export function renderOtayoriScreenPage(input: OtayoriScreenRenderInput): string
     activeNav: "profile",
     authenticated: input.authenticated,
     displayName: input.displayName,
+    avatarUrl: input.avatarUrl,
     pathname: basePath,
     nonce: input.nonce,
   });

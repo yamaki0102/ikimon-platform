@@ -19,6 +19,7 @@ export function renderRegionPlacesPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
   subfilterEnabled?: boolean;
@@ -67,6 +68,7 @@ export function renderRegionPlacesPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: self,
     body,
     cspNonce: options.cspNonce,

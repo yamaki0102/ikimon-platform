@@ -93,6 +93,7 @@ test("injectStateSplitHome overrides identify entry only for preview viewers wit
 test("worker.fetch enforces preview_ident_count rules against real session and DB count without writing", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,display_name TEXT,role_name TEXT,rank_label TEXT,banned INTEGER,expires_at TEXT,last_used_at TEXT)");
+  sqlite.exec("CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,display_name TEXT,avatar_object_key TEXT)");
   sqlite.exec("CREATE TABLE observations(observation_id TEXT PRIMARY KEY,owner_user_id TEXT,observed_at TEXT,taxon_label TEXT,public_area_label TEXT,public_cell TEXT,exact_lat REAL,exact_lng REAL,location_accuracy_m REAL,note TEXT,visibility TEXT,emergency_hidden INTEGER DEFAULT 0,ai_candidate_label TEXT,ai_assessment_status TEXT,ai_request_status TEXT)");
   sqlite.exec("CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, asset_count INTEGER NOT NULL DEFAULT 0);");
   sqlite.exec("CREATE TABLE asset_ledger(asset_id TEXT PRIMARY KEY,observation_id TEXT,exif_scrub_state TEXT,public_derivative_key TEXT,uploaded_at TEXT)");

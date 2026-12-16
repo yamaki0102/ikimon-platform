@@ -577,6 +577,7 @@ export function renderLibraryV2Page(options: {
   lang: "ja" | "en" | "es" | "pt-br";
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   searchQuery?: string;
   sort?: LibrarySort;
   nextCursor?: string | null;
@@ -594,6 +595,7 @@ export function renderLibraryV2Page(options: {
     activeNav: "library",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     searchAction: `${prefix}/library`,
     searchQuery: options.searchQuery,
     searchHidden: sort === "old" ? { sort: "old" } : undefined,
@@ -818,7 +820,8 @@ ${pwaHeadTags(options.lang)}
 
 export function renderLibraryV2VisitDetailPage(
   visit: LibraryV2Visit,
-  options: { lang: "ja" | "en" | "es" | "pt-br"; displayName?: string | null; cspNonce?: string | null },
+  options: { lang: "ja" | "en" | "es" | "pt-br"; displayName?: string | null;
+  avatarUrl?: string | null; cspNonce?: string | null },
 ): string {
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
   const nonceAttr = options.cspNonce ? ` nonce="${esc(options.cspNonce)}"` : "";
@@ -827,6 +830,7 @@ export function renderLibraryV2VisitDetailPage(
     activeNav: "library",
     authenticated: true,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `${prefix}/library/group`,
     homeHref: `${prefix}/library`,
     nonce: options.cspNonce ?? undefined,

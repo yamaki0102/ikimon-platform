@@ -117,6 +117,7 @@ export function renderFacilityPage(options: {
   page: FacilityPage;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string {
@@ -191,6 +192,7 @@ export function renderFacilityPage(options: {
     lang: "ja",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `/ja/facilities/${f.facilityId}`,
     body,
     cspNonce: options.cspNonce,

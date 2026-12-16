@@ -29,6 +29,7 @@ export function renderParcelLedgerPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string {
@@ -69,6 +70,7 @@ export function renderParcelLedgerPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: parcelPath(L, parcel.pid),
     body,
     cspNonce: options.cspNonce,

@@ -106,6 +106,7 @@ export type ZukanChromeOptions = {
   activeNav: ZukanShellNavKey;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   searchAction?: string;
   searchQuery?: string;
   searchHidden?: Record<string, string>;
@@ -132,6 +133,9 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
   const homeLabel = options.authenticated ? (isEn ? "Library" : "ライブラリ") : (isEn ? "Home" : "ホーム");
   const cur = (key: ZukanShellNavKey) => (options.activeNav === key ? ' aria-current="page"' : "");
   const initial = esc(Array.from(options.displayName || (isEn ? "Me" : "自分"))[0] ?? "");
+  const avatarSpan = options.avatarUrl
+    ? `<span class="zt-avatar zt-avatar-img" style="background-image:url(&quot;${esc(options.avatarUrl)}&quot;);background-size:cover;background-position:center" aria-hidden="true"></span>`
+    : `<span class="zt-avatar" aria-hidden="true">${initial}</span>`;
   const feedbackPathname = (options.pathname ?? `${prefix}/`).split(/[?#]/)[0] || `${prefix}/`;
   const feedbackHref = esc(`${prefix}/otayori?from=${encodeURIComponent(feedbackPathname)}`);
   const feedbackLabel = isEn ? "Letters" : "おたより";
@@ -151,11 +155,11 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
       ${items.map(sideItem).join("\n      ")}
       <a class="zt-nav-item zt-nav-feedback" data-zukan-otayori-sidebar="1" href="${feedbackHref}">${feedbackLabel}</a>
       ${options.authenticated ? `<a class="zt-nav-item zt-nav-notices" href="${esc(`${prefix}/notices`)}">${ZUKAN_SHELL_ICONS.bell}<span>${isEn ? "Notices" : "お知らせ"}</span></a>` : ""}
-      ${options.authenticated ? `<a class="zt-side-me" href="${esc(`${prefix}/profile`)}"><span class="zt-avatar" aria-hidden="true">${initial}</span><span>${meLabel}</span></a>` : ""}
+      ${options.authenticated ? `<a class="zt-side-me" href="${esc(`${prefix}/profile`)}">${avatarSpan}<span>${meLabel}</span></a>` : ""}
     </aside>`;
   const topbarHtml = options.authenticated
     ? `<header class="zt-topbar zt-topbar-member">
-        <a class="zt-me" href="${esc(`${prefix}/profile`)}"><span class="zt-avatar" aria-hidden="true">${initial}</span><span class="zt-me-name">${meLabel}</span></a>
+        <a class="zt-me" href="${esc(`${prefix}/profile`)}">${avatarSpan}<span class="zt-me-name">${meLabel}</span></a>
         <a class="zt-icon-btn" href="${esc(`${prefix}/notices`)}" aria-label="${isEn ? "Notices" : "お知らせ"}">${ZUKAN_SHELL_ICONS.bell}</a>
       </header>`
     : `<header class="zt-topbar">
@@ -172,7 +176,7 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     <a class="zt-nav-item" href="${esc(items[2]![1])}"${cur("places")}>${items[2]![3]}<span>${esc(items[2]![2])}</span></a>
     <a class="zt-nav-item" href="${esc(items[3]![1])}"${cur("regions")}>${items[3]![3]}<span>${esc(items[3]![2])}</span></a>
   </nav>`;
-  const avatarScriptHtml = options.authenticated
+  const avatarScriptHtml = options.authenticated && options.avatarUrl === undefined
     ? `<script src="/api/v1/profile/avatar/loader.js" defer></script>`
     : "";
   const feedbackFootHtml = `<p class="zt-feedback-foot"><a data-zukan-otayori-menu="1" href="${feedbackHref}">${feedbackLabel}</a></p>`;

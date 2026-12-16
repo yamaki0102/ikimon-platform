@@ -52,6 +52,7 @@ export function renderExtJobDetailPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
   saveHtml?: string | null;
@@ -120,6 +121,7 @@ export function renderExtJobDetailPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `${base}/jobs/${encodeURIComponent(d.job_id)}`,
     body,
     cspNonce: options.cspNonce,

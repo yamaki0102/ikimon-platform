@@ -231,6 +231,7 @@ export function renderZukanShellDocument(options: {
   activeNav: ZukanShellNavKey;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   searchAction?: string;
   searchQuery?: string;
   pathname?: string;
@@ -251,6 +252,7 @@ export function renderZukanShellDocument(options: {
     activeNav: options.activeNav,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     searchAction: options.showSearch ? (options.searchAction ?? `${prefix}/`) : undefined,
     searchQuery: options.searchQuery,
     pathname: options.pathname ?? `${prefix}/`,

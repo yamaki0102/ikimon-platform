@@ -26,6 +26,7 @@ type HubRecord = { id: string; title: string; observedAt: string; visibility: st
 
 export type ProfileHubData = {
   displayName: string;
+  hasAvatar?: boolean;
   bio: string;
   recordCount: number;
   publicRecordCount: number;
@@ -52,7 +53,7 @@ export async function loadProfileHubData(
     env.CORE_DB.prepare("SELECT COUNT(*) AS n FROM user_saved_items WHERE user_id = ? AND state = 'saved' AND object_kind = 'place'").bind(uid).first<{ n: number }>().catch(() => null),
     env.CORE_DB.prepare("SELECT COUNT(*) AS n FROM alert_deliveries WHERE user_id = ? AND acknowledged_at IS NULL").bind(uid).first<{ n: number }>().catch(() => null),
     env.OBS_DB.prepare("SELECT bio, display_name FROM user_account_settings WHERE user_id = ?").bind(uid).first<{ bio: string | null; display_name?: string | null }>().catch(() => null),
-    env.CORE_DB.prepare("SELECT profile_bio FROM user_profiles WHERE user_id = ?").bind(uid).first<{ profile_bio: string | null }>().catch(() => null),
+    env.CORE_DB.prepare("SELECT profile_bio, avatar_object_key FROM user_profiles WHERE user_id = ?").bind(uid).first<{ profile_bio: string | null; avatar_object_key: string | null }>().catch(() => null),
     env.OBS_DB
       .prepare(
         `SELECT o.observation_id AS id, o.taxon_label AS title, o.observed_at AS observed_at, o.visibility AS visibility, o.public_area_label AS area,
@@ -67,6 +68,7 @@ export async function loadProfileHubData(
   const importNames = await resolveWeakLabels(env.OBS_DB, recs.map((r) => ({ id: r.id, label: r.title })));
   return {
     displayName: (bioRow?.display_name || "").trim() || session.displayName || uid,
+    hasAvatar: Boolean(coreBio?.avatar_object_key),
     bio: (bioRow?.bio || coreBio?.profile_bio || "").trim(),
     recordCount: num(recordCount),
     publicRecordCount: num(publicRecordCount),
@@ -144,7 +146,7 @@ export function renderProfileHub(lang: Lang, data: ProfileHubData): string {
   const body = `<style>${ZUKAN_SUBPAGE_CSS}${HUB_CSS}</style>
   <section class="zt-ph" data-testid="self-control-hub" data-profile-view="i1">
     <div class="zt-ph-main">
-      <div class="zt-ph-id"><span class="zt-ph-av" aria-hidden="true">${escapeHtml(initial)}</span><div><h1 data-testid="profile-heading">${escapeHtml(data.displayName)}</h1>${data.bio ? `<p class="zt-ph-bio">${escapeHtml(data.bio)}</p>` : ""}</div></div>
+      <div class="zt-ph-id">${data.hasAvatar ? `<span class="zt-ph-av" style="background-image:url(&quot;/api/v1/profile/avatar/me&quot;);background-size:cover;background-position:center" aria-hidden="true"></span>` : `<span class="zt-ph-av" aria-hidden="true">${escapeHtml(initial)}</span>`}<div><h1 data-testid="profile-heading">${escapeHtml(data.displayName)}</h1>${data.bio ? `<p class="zt-ph-bio">${escapeHtml(data.bio)}</p>` : ""}</div></div>
       <dl class="zt-ph-stats">
         <div><dd>${data.recordCount}</dd><dt>${t("自分の記録", "My records")}</dt></div>
         <div><dd>${data.savedPlaceCount}</dd><dt>${t("保存した場所", "Saved places")}</dt></div>
@@ -170,7 +172,7 @@ function esc1(name: string): string {
   return Array.from(name.trim())[0] ?? "自";
 }
 
-export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string; email: string | null; recordCount: number; publicRecordCount?: number; flash: string | null }): string {
+export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string; email: string | null; recordCount: number; publicRecordCount?: number; flash: string | null; hasAvatar?: boolean }): string {
   const p = pfx(lang);
   const en = lang !== "ja";
   const t = (ja: string, e: string): string => (en ? e : ja);
@@ -193,7 +195,7 @@ export function renderProfileSettingsHub(lang: Lang, opts: { displayName: string
 </style>
   <section class="zt-sp" data-profile-view="i12" data-testid="profile-settings">
     ${renderSubpageHeader({ title: t("ログアウト・退会", "Log out / Delete account"), backHref: `${p}/profile`, backLabel: t("自分に戻る", "Back to Me") })}
-    <div class="zt-ps-id"><span class="zt-ps-av" aria-hidden="true">${escapeHtml(esc1(opts.displayName))}</span><div><strong>${escapeHtml(opts.displayName)}</strong>${opts.email ? `<small>${escapeHtml(opts.email)}</small>` : ""}</div></div>
+    <div class="zt-ps-id">${opts.hasAvatar ? `<span class="zt-ps-av" style="background-image:url(&quot;/api/v1/profile/avatar/me&quot;);background-size:cover;background-position:center" aria-hidden="true"></span>` : `<span class="zt-ps-av" aria-hidden="true">${escapeHtml(esc1(opts.displayName))}</span>`}<div><strong>${escapeHtml(opts.displayName)}</strong>${opts.email ? `<small>${escapeHtml(opts.email)}</small>` : ""}</div></div>
     ${opts.flash ? `<p class="zt-sp-lead" role="status">${t("保存しました。", "Saved.")}</p>` : ""}
     <ul class="zt-sp-list">
       ${plain(`${p}/profile/settings/edit`, t("プロフィール", "Profile"), t("名前と自己紹介", "Name and bio"))}

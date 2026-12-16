@@ -373,6 +373,7 @@ export function shell(options: {
   lang: "ja" | "en" | "es" | "pt-br";
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   pathname: string;
   body: string;
   cspNonce?: string | null;
@@ -387,6 +388,7 @@ export function shell(options: {
     activeNav: options.activeNav ?? "places",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: options.pathname,
     homeHref: options.authenticated ? `${prefix}/library` : `${prefix}/`,
     nonce: options.cspNonce ?? undefined,
@@ -420,6 +422,7 @@ export function renderRegionInvasivePage(options: {
   lang: "ja" | "en" | "es" | "pt-br";
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   regionHref?: string | null;
   origin?: string;
@@ -481,6 +484,7 @@ export function renderRegionInvasivePage(options: {
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: regionPath(options.lang, options.area, "/invasive"),
     body,
     cspNonce: options.cspNonce,
@@ -508,6 +512,7 @@ export function renderInvasiveSpeciesPage(options: {
   lang: "ja" | "en" | "es" | "pt-br";
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string | null {
@@ -571,6 +576,7 @@ export function renderInvasiveSpeciesPage(options: {
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `${prefix}/invasive/${options.slug}`,
     body,
     cspNonce: options.cspNonce,

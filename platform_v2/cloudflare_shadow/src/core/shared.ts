@@ -11,6 +11,7 @@ export interface SessionSnapshot {
   rankLabel: string | null;
   banned: boolean;
   expiresAt: string;
+  hasAvatar?: boolean;
 }
 
 export type FieldManagerRole = "owner" | "steward" | "viewer_exact";
@@ -222,11 +223,7 @@ export async function readCompatibleSession(request: Request, env: Env, touch = 
   const rawToken = readSessionTokenFromCookie(request.headers.get("cookie"));
   if (!rawToken) return null;
   const tokenHash = await sha256Hex(textToArrayBuffer(rawToken));
-  const session = await env.CORE_DB.prepare(
-    `SELECT token_hash, user_id, display_name, role_name, rank_label, banned, expires_at
-     FROM auth_sessions
-     WHERE token_hash = ? AND expires_at > ? AND role_name <> ?`
-  ).bind(tokenHash, new Date().toISOString(), MUNICIPAL_INBOX_ROLE).first<{
+  type SessionRow = {
     token_hash: string;
     user_id: string;
     display_name: string;
@@ -234,7 +231,25 @@ export async function readCompatibleSession(request: Request, env: Env, touch = 
     rank_label: string | null;
     banned: number;
     expires_at: string;
-  }>();
+    has_avatar?: number;
+  };
+  const nowIso = new Date().toISOString();
+  let session: SessionRow | null;
+  try {
+    session = await env.CORE_DB.prepare(
+      `SELECT s.token_hash, s.user_id, s.display_name, s.role_name, s.rank_label, s.banned, s.expires_at,
+              CASE WHEN p.avatar_object_key IS NOT NULL THEN 1 ELSE 0 END AS has_avatar
+       FROM auth_sessions s
+       LEFT JOIN user_profiles p ON p.user_id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ? AND s.role_name <> ?`
+    ).bind(tokenHash, nowIso, MUNICIPAL_INBOX_ROLE).first<SessionRow>();
+  } catch {
+    session = await env.CORE_DB.prepare(
+      `SELECT token_hash, user_id, display_name, role_name, rank_label, banned, expires_at
+       FROM auth_sessions
+       WHERE token_hash = ? AND expires_at > ? AND role_name <> ?`
+    ).bind(tokenHash, nowIso, MUNICIPAL_INBOX_ROLE).first<SessionRow>().catch(() => null);
+  }
   if (!session) return null;
   if (touch) await env.CORE_DB.prepare(
     "UPDATE auth_sessions SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?"
@@ -246,7 +261,8 @@ export async function readCompatibleSession(request: Request, env: Env, touch = 
     roleName: session.role_name,
     rankLabel: session.rank_label,
     banned: Boolean(session.banned),
-    expiresAt: session.expires_at
+    expiresAt: session.expires_at,
+    hasAvatar: session.has_avatar === 1
   };
 }
 

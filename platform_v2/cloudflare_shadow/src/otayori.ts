@@ -153,6 +153,7 @@ export function renderOtayoriPage(options: {
   deleted?: boolean;
   error?: string | null;
   displayName?: string | null;
+  avatarUrl?: string | null;
 }): string {
   const lang = options.lang === "ja" ? "ja" : "en";
   const chromeLang = options.lang === "es" || options.lang === "pt-br" || options.lang === "en" ? options.lang : "ja";
@@ -162,6 +163,7 @@ export function renderOtayoriPage(options: {
     activeNav: "profile",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `/${chromeLang}/otayori`,
   });
   const statusHtml = options.sent
