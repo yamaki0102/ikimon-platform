@@ -10,6 +10,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 type SeasonalRecordRow = {
@@ -156,6 +157,7 @@ export async function handleSearchSeasonsRoute(
     activeNav: "places",
     authenticated: Boolean(session?.userId),
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
   });
   return new Response(html, {

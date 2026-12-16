@@ -129,6 +129,7 @@ function renderShell(options: {
     activeNav: options.activeNav,
     authenticated,
     displayName: authenticated ? options.session?.displayName ?? null : null,
+    avatarUrl: authenticated && options.session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: `<style>${ZUKAN_EVENT_CSS}${NOTEBOOK_CSS}</style>${options.bodyHtml}`,
     pathname: options.pathname,
   });

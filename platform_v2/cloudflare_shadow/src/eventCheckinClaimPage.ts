@@ -117,6 +117,7 @@ export function handleEventCheckinClaimPage(lang: "ja" | "en", session: SessionS
     activeNav: "events",
     authenticated,
     displayName: authenticated ? session?.displayName ?? null : null,
+    avatarUrl: authenticated && session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: `<style>${ZUKAN_EVENT_CSS}</style><style>${CLAIM_CSS}</style>
       <div class="ze"><section class="ze-claim"><h1>${title}</h1>${authenticated ? form : login}</section></div>`,
   }), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": cacheControl } });

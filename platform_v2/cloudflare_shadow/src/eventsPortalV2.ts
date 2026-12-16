@@ -24,7 +24,7 @@ import type { SavedDatabase } from "./savedItems";
 export const EVENTS_PORTAL_V2_FLAG = "EVENTS_PORTAL_V2_ENABLED";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 
 export const PORTAL_HOME_AREA = "浜松市";
 export const PORTAL_NEIGHBORS: Record<string, readonly { name: string; minutes: number }[]> = {
@@ -509,6 +509,7 @@ export async function handleEventsPortalV2(input: {
     activeNav: "events",
     authenticated: Boolean(input.session && !input.session.banned),
     displayName: input.session?.displayName ?? null,
+    avatarUrl: input.session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: renderEventsPortalBody({ lang: input.lang, data, view, f, q, extDetail: input.extDetail, nonce, now, ...(savedView ? { saved: savedView } : {}) }),
     pathname: `${prefix}/community/events`,
     extraCss: EVENTS_PORTAL_V2_CSS + (savedView?.css ?? ""),

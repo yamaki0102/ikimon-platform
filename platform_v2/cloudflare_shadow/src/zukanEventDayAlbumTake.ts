@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 async function ensureEventPlaceSavesTable(db: Env["OBS_DB"]): Promise<void> {
@@ -139,6 +140,7 @@ export async function handleEventDayAlbumTakeRoute(
     activeNav: "events",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: `<style>${ZUKAN_EVENT_CSS}</style>${viewHtml}`,
     pathname: `${prefix}/events/${encodeURIComponent(eventId)}/${view}`,
   });

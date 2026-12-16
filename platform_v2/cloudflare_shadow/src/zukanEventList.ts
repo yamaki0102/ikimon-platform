@@ -37,6 +37,7 @@ export function renderZukanEventListDocument(options: {
   bodyHtml: string;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
 }): string {
   const prefix = options.lang === "ja" ? "/ja" : `/${options.lang}`;
   return renderZukanCommonShell({
@@ -45,6 +46,7 @@ export function renderZukanEventListDocument(options: {
     activeNav: "events",
     authenticated: options.authenticated,
     displayName: options.displayName ?? null,
+    avatarUrl: options.avatarUrl,
     bodyHtml: `<style>${OBSERVATION_EVENT_LIST_STYLES}${LIST_SKIN}</style><div class="zl" data-event-view="f5-list">${options.bodyHtml}</div>`,
     pathname: `${prefix}/community/events`,
   });

@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 async function ensureProfileVisibilityTable(db: Env["OBS_DB"]): Promise<void> {
@@ -76,6 +77,7 @@ export async function handleProfilePublicSettingsRoute(
     activeNav: "profile",
     authenticated: true,
     displayName: session.displayName ?? null,
+    avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/profile/public-settings`,
   });
@@ -191,6 +193,7 @@ export async function handlePublicUserProfileRoute(
     activeNav: "profile",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/u/${encodeURIComponent(targetUserId)}`,
   });

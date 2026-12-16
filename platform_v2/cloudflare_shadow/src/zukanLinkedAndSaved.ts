@@ -7,6 +7,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 type LinkedRow = {
@@ -155,6 +156,7 @@ export async function handleLinkedAndSavedRoute(
     activeNav: "profile",
     authenticated: true,
     displayName: session.displayName ?? null,
+    avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
   });
   return new Response(html, {

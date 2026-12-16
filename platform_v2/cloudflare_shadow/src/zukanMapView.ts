@@ -78,6 +78,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 function parseOptionalCoordParam(url: URL, key: string): number | null {
@@ -790,6 +791,7 @@ export async function handleMapExploreRoute(
     activeNav: "places",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/map/explore`,
   });

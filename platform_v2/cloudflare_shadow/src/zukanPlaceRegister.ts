@@ -527,6 +527,7 @@ export function renderPlaceRegisterPage(session: SessionSnapshot, recent: Recent
     activeNav: "places",
     authenticated: true,
     displayName: session.displayName ?? null,
+    avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: "/ja/admin/places/new",
   });

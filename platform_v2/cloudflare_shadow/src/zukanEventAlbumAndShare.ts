@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 export async function handleEventAlbumOrShareRoute(
@@ -85,6 +86,7 @@ export async function handleEventAlbumOrShareRoute(
     activeNav: "events",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/events/${encodeURIComponent(eventId)}/${view}`,
   });
@@ -108,6 +110,7 @@ export function renderEventGalleryDocument(options: {
   organizerSectionHtml: string | null;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
 }): string {
   const { lang, pathPrefix: p, event } = options;
   const id = encodeURIComponent(event.sessionId);
@@ -138,6 +141,7 @@ export function renderEventGalleryDocument(options: {
     activeNav: "events",
     authenticated: options.authenticated,
     displayName: options.displayName ?? null,
+    avatarUrl: options.avatarUrl,
     bodyHtml,
     pathname: `${p}/events/${id}/gallery`,
   });

@@ -59,7 +59,7 @@ function dateOnly(headerLabel: string): string {
 
 export function renderLibraryGroupDetailPage(
   group: TopLibraryGroup,
-  options: { lang: Lang; displayName?: string | null },
+  options: { lang: Lang; displayName?: string | null; avatarUrl?: string | null },
 ): string {
   const isEn = options.lang === "en";
   const prefix = `/${options.lang}`;
@@ -101,6 +101,7 @@ export function renderLibraryGroupDetailPage(
     activeNav: "library",
     authenticated: true,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     bodyHtml: body,
     pathname: `${prefix}/library/group`,
     extraCss: ZUKAN_LIBRARY_DETAIL_CSS,
@@ -116,7 +117,7 @@ function lastDayLabel(iso: string | undefined, isEn: boolean): string {
 
 export function renderLibraryYearAgoListPage(
   pairs: TopOneYearPair[],
-  options: { lang: Lang; displayName?: string | null },
+  options: { lang: Lang; displayName?: string | null; avatarUrl?: string | null },
 ): string {
   const isEn = options.lang === "en";
   const prefix = `/${options.lang}`;
@@ -143,6 +144,7 @@ export function renderLibraryYearAgoListPage(
     activeNav: "library",
     authenticated: true,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     bodyHtml: body,
     pathname: `${prefix}/library/year-ago`,
     extraCss: ZUKAN_LIBRARY_DETAIL_CSS,
@@ -151,7 +153,7 @@ export function renderLibraryYearAgoListPage(
 
 export async function handleLibraryDetailRoute(
   env: Env,
-  session: { userId: string; displayName?: string | null; banned?: boolean } | null,
+  session: { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null,
   lang: Lang,
   nativePathname: string,
   searchParams: URLSearchParams,

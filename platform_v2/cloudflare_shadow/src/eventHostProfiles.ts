@@ -11,7 +11,7 @@ import { json, newId } from "./core/http";
 
 type CoreDb = Env["CORE_DB"];
 type ObsDb = Env["OBS_DB"];
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 const MAX_HOSTS = 20;

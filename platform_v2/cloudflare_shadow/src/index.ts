@@ -5779,11 +5779,11 @@ export const worker = {
         const noStore = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
         const who = session.displayName || session.userId;
         if (!notificationsMatch[2]) {
-          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts), { status: 200, headers: noStore });
+          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts, session.hasAvatar), { status: 200, headers: noStore });
         }
         const found = alerts.find((a) => a.deliveryId === decodeURIComponent(notificationsMatch[2]!));
         if (!found) {
-          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts), { status: 404, headers: noStore });
+          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts, session.hasAvatar), { status: 404, headers: noStore });
         }
         const rec = found.occurrenceId
           ? await env.OBS_DB.prepare(
@@ -5793,7 +5793,7 @@ export const worker = {
             ).bind(found.occurrenceId, session.userId).first<{ id: string; title: string | null; observedAt: string; area: string | null; assetId: string | null }>().catch(() => null)
           : null;
         return new Response(
-          request.method === "HEAD" ? null : renderNotificationDetail(viewLang, who, found, rec ? { ...rec, title: (rec.title ?? "").trim() || (viewLang !== "ja" ? "Unnamed record" : "名前なしの記録") } : null),
+          request.method === "HEAD" ? null : renderNotificationDetail(viewLang, who, found, rec ? { ...rec, title: (rec.title ?? "").trim() || (viewLang !== "ja" ? "Unnamed record" : "名前なしの記録") } : null, session.hasAvatar),
           { status: 200, headers: noStore }
         );
       }

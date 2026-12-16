@@ -319,6 +319,7 @@ export function handleRecordNamePage(options: {
       activeNav: "library",
       authenticated,
       displayName: authenticated ? options.session?.displayName ?? null : null,
+      avatarUrl: options.session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
       pathname: `${prefix}/observations/${encodeURIComponent(options.data.recordId)}/name`,
       bodyHtml,
     }),

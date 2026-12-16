@@ -364,6 +364,7 @@ export async function handleAccountSettingsDetailRoute(
     activeNav: "profile",
     authenticated: true,
     displayName: session.displayName ?? null,
+    avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
   });
   return new Response(html, {

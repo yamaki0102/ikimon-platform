@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 type SuggestionItem = {
@@ -147,6 +148,7 @@ export async function handleSearchExploreRoute(
     activeNav: "library",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/search/explore`,
   });

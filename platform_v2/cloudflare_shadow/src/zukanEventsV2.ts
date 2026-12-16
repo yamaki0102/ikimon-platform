@@ -13,7 +13,7 @@ import { isObservationEventQaFixture, isObservationEventUnlisted } from "./progr
 import { mapObservationEventSession, type ObservationEventSessionD1Row } from "./programs/runtime";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
-type SessionLike = { userId: string; displayName?: string | null; banned?: boolean } | null;
+type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 
 export type EventsV2ScheduleItem = { time: string; title: string };
 
@@ -408,6 +408,7 @@ function shell(options: { lang: Lang; title: string; session: SessionLike; bodyH
     activeNav: "events",
     authenticated: Boolean(options.session && !options.session.banned),
     displayName: options.session?.displayName ?? null,
+    avatarUrl: options.session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: `<style>${ZUKAN_EVENT_CSS}${V2_CSS}</style>${options.bodyHtml}`,
     pathname: options.pathname,
   });

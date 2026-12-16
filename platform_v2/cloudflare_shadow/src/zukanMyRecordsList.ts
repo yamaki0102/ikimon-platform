@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 type MyRecordRow = {
@@ -223,6 +224,7 @@ export async function handleMyRecordsRoute(
     activeNav: "profile",
     authenticated: true,
     displayName: session.displayName ?? null,
+    avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml: body,
   });
   return new Response(html, {

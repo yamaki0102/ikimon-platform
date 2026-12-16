@@ -8,6 +8,7 @@ type SessionLike = {
   userId: string;
   displayName?: string | null;
   banned?: boolean;
+  hasAvatar?: boolean;
 } | null;
 
 const MAX_PARTY_SIZE = 20;
@@ -268,6 +269,7 @@ export async function handleEventConfirmOrJoinedRoute(
     activeNav: "events",
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     bodyHtml,
     pathname: `${prefix}/events/${encodeURIComponent(eventId)}/${view}`,
   });
