@@ -44,6 +44,11 @@ export async function loadUserLibrarySnapshot(env: Env, userId: string, nowMs: n
     if (watermark === null || watermark !== row.watermark) return null;
     const parsed = JSON.parse(row.payload_json) as { visits?: unknown; nextCursor?: unknown } | null;
     if (!parsed || !Array.isArray(parsed.visits)) return null;
+    for (const visit of parsed.visits) {
+      if (!visit || typeof visit !== "object") return null;
+      const v = visit as { photos?: unknown; videos?: unknown; audios?: unknown };
+      if (!Array.isArray(v.photos) || !Array.isArray(v.videos) || !Array.isArray(v.audios)) return null;
+    }
     return {
       visits: parsed.visits as LibraryV2Visit[],
       nextCursor: typeof parsed.nextCursor === "string" ? parsed.nextCursor : null,
@@ -54,11 +59,18 @@ export async function loadUserLibrarySnapshot(env: Env, userId: string, nowMs: n
   }
 }
 
-export async function storeUserLibrarySnapshot(env: Env, userId: string, data: LibraryV2Data, nowMs: number): Promise<void> {
+export async function storeUserLibrarySnapshot(
+  env: Env,
+  userId: string,
+  data: LibraryV2Data,
+  nowMs: number,
+  expectedWatermark?: string,
+): Promise<void> {
   if (data.loadError) return;
   try {
     const watermark = await computeLibraryWatermark(env, userId);
     if (watermark === null) return;
+    if (expectedWatermark !== undefined && watermark !== expectedWatermark) return;
     const payload = JSON.stringify({ visits: data.visits, nextCursor: data.nextCursor });
     await env.OBS_DB.prepare(
       `INSERT INTO user_library_snapshots (user_id, view_key, payload_json, watermark, built_at)
@@ -85,12 +97,16 @@ export async function getLibraryDataForHome(
   options: { limit?: number; before?: string | null; nowMs?: number; sort?: string | null } = {},
   loadLive: LiveLoader = loadUserLibraryV2Data,
 ): Promise<LibraryV2Data> {
-  const eligible = !searchQuery.trim() && (options.sort ?? "new") === "new" && !options.before;
+  const eligible =
+    !searchQuery.trim() && (options.sort ?? "new") === "new" && !options.before && (options.limit ?? 60) === 60;
   if (!eligible) return loadLive(env, userId, searchQuery, options);
   const nowMs = options.nowMs ?? Date.now();
   const snapshot = await loadUserLibrarySnapshot(env, userId, nowMs);
   if (snapshot) return snapshot;
+  const watermarkBefore = await computeLibraryWatermark(env, userId);
   const live = await loadLive(env, userId, searchQuery, options);
-  if (!live.loadError) await storeUserLibrarySnapshot(env, userId, live, nowMs);
+  if (!live.loadError) {
+    await storeUserLibrarySnapshot(env, userId, live, nowMs, watermarkBefore ?? undefined);
+  }
   return live;
 }

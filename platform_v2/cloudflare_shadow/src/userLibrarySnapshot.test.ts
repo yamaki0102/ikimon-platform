@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Env } from "./core/env";
 import { migratedDb } from "./externalAggregation/sqliteDb.testkit";
-import { getLibraryDataForHome, type LibraryV2Data } from "./userLibrarySnapshot";
+import { getLibraryDataForHome, storeUserLibrarySnapshot, type LibraryV2Data } from "./userLibrarySnapshot";
 
 const NOW = Date.parse("2026-12-16T00:00:00.000Z");
 
@@ -101,6 +101,43 @@ test("search query, non-default sort, and cursor requests always go live and nev
   assert.equal(calls(), 3);
   const stored = sqlite.prepare("SELECT COUNT(*) AS n FROM user_library_snapshots").get() as { n: number };
   assert.equal(stored.n, 0);
+});
+
+test("store is skipped when the watermark moved during the live load", async (t) => {
+  const { sqlite, db } = migratedDb();
+  t.after(() => sqlite.close());
+  const env = { OBS_DB: db } as unknown as Env;
+
+  await storeUserLibrarySnapshot(env, "user-a", sampleData, NOW, "some-other-watermark");
+  const stored = sqlite.prepare("SELECT COUNT(*) AS n FROM user_library_snapshots").get() as { n: number };
+  assert.equal(stored.n, 0);
+});
+
+test("a non-default limit goes live and never stores", async (t) => {
+  const { sqlite, db } = migratedDb();
+  t.after(() => sqlite.close());
+  const env = { OBS_DB: db } as unknown as Env;
+  const { live, calls } = makeLive(sampleData);
+
+  await getLibraryDataForHome(env, "user-a", "", { sort: "new", limit: 200, nowMs: NOW }, live);
+  assert.equal(calls(), 1);
+  const stored = sqlite.prepare("SELECT COUNT(*) AS n FROM user_library_snapshots").get() as { n: number };
+  assert.equal(stored.n, 0);
+});
+
+test("a malformed visit element in the payload falls back to live", async (t) => {
+  const { sqlite, db } = migratedDb();
+  t.after(() => sqlite.close());
+  const env = { OBS_DB: db } as unknown as Env;
+  const { live, calls } = makeLive(sampleData);
+
+  await getLibraryDataForHome(env, "user-a", "", { sort: "new", nowMs: NOW }, live);
+  sqlite
+    .prepare("UPDATE user_library_snapshots SET payload_json = ? WHERE user_id = 'user-a'")
+    .run(JSON.stringify({ visits: [{ visitKey: "broken" }], nextCursor: null }));
+  const result = await getLibraryDataForHome(env, "user-a", "", { sort: "new", nowMs: NOW + 60_000 }, live);
+  assert.equal(calls(), 2);
+  assert.equal(result.visits[0]?.visitKey, "v1");
 });
 
 test("loadError results are returned but never stored", async (t) => {
