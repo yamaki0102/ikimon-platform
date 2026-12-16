@@ -702,7 +702,7 @@ export async function handleMapPlacesBoundsApi(
     places = places.filter((p) => p.placeCategories.includes(placeCategoryFilter));
   }
 
-  const boundaries = await loadPlaceBoundaries(db, places.map((p) => p.placeId)).catch(() => new Map());
+  const boundaries = await loadPlaceBoundaries(db, places.map((p) => p.placeId), { excludeProvisional: true }).catch(() => new Map());
   const cleanPlaces = places.map(({ _stats, ...rest }) => {
     const boundary = boundaries.get(rest.placeId);
     return boundary ? { ...rest, boundary } : rest;

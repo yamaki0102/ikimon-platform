@@ -40,17 +40,18 @@ export type PlaceBoundarySource = {
 
 export type PlaceBoundaryEntry = { geometry: PlaceBoundaryGeometry; source: PlaceBoundarySource };
 
-export async function loadPlaceBoundaryEntries(db: Env["OBS_DB"], placeIds: string[]): Promise<Map<string, PlaceBoundaryEntry>> {
+export async function loadPlaceBoundaryEntries(db: Env["OBS_DB"], placeIds: string[], options?: { excludeProvisional?: boolean }): Promise<Map<string, PlaceBoundaryEntry>> {
   const out = new Map<string, PlaceBoundaryEntry>();
   const ids = Array.from(new Set(placeIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, MAX_IDS);
   if (ids.length === 0) return out;
   try {
     const marks0 = ids.map(() => "?").join(",");
+    const provisionalClause = options?.excludeProvisional ? " AND boundary_kind <> 'provisional'" : "";
     const canon = await db.prepare(
       `SELECT place_id, boundary_geojson, source_type, precision_kind
          FROM place_boundaries
         WHERE place_id IN (${marks0}) AND valid_to IS NULL AND superseded_by_boundary_id IS NULL
-          AND geometry_kind IN ('Polygon','MultiPolygon')
+          AND geometry_kind IN ('Polygon','MultiPolygon')${provisionalClause}
         ORDER BY is_primary DESC, COALESCE(confidence, 0) DESC, boundary_version DESC, boundary_id`,
     ).bind(...ids).all<{ place_id: string; boundary_geojson: string; source_type: string | null; precision_kind: string | null }>();
     for (const row of canon.results ?? []) {
@@ -84,8 +85,8 @@ export async function loadPlaceBoundaryEntries(db: Env["OBS_DB"], placeIds: stri
   return out;
 }
 
-export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[]): Promise<Map<string, PlaceBoundaryGeometry>> {
-  const entries = await loadPlaceBoundaryEntries(db, placeIds);
+export async function loadPlaceBoundaries(db: Env["OBS_DB"], placeIds: string[], options?: { excludeProvisional?: boolean }): Promise<Map<string, PlaceBoundaryGeometry>> {
+  const entries = await loadPlaceBoundaryEntries(db, placeIds, options);
   return new Map([...entries].map(([id, entry]) => [id, entry.geometry]));
 }
 
