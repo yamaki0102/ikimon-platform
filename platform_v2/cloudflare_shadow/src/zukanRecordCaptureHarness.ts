@@ -91,6 +91,8 @@ export async function openRecord(options: {
   reducedMotion?: "reduce" | "no-preference";
   saveFails?: boolean;
   focusDelay?: number;
+  frameless?: boolean;
+  uploadFailFirst?: number;
   geo?: "granted" | "denied" | "hang";
 } = {}): Promise<{ page: Page; context: BrowserContext; api: ApiLog; close: () => Promise<void> }> {
   const width = options.width ?? 390;
@@ -105,6 +107,7 @@ export async function openRecord(options: {
   await context.addInitScript("window.__name = (fn) => fn;");
   await context.addInitScript(`window.__camPortrait = ${width < 700}; window.__camDelay = ${options.focusDelay ?? 0};`);
   await context.addInitScript(FAKE_CAMERA);
+  if (options.frameless) await context.addInitScript("navigator.mediaDevices.getUserMedia = async () => new MediaStream();");
   await context.addInitScript(`window.__geoMode = ${JSON.stringify(options.geo ?? "denied")};`);
   await context.addInitScript(FAKE_GEO);
   await context.addInitScript(`window.__camCaps = ${JSON.stringify(options.caps ?? FULL_CAPS)}; window.__camDeny = ${JSON.stringify(options.deny ?? null)};`);
@@ -132,6 +135,10 @@ export async function openRecord(options: {
     }
     if (/\/api\/v1\/observations\/[^/]+\/photos\/upload$/.test(url.pathname)) {
       api.uploads.push({ path: url.pathname, body: { position: Number(url.searchParams.get("position") ?? 0), mediaRole: url.searchParams.get("mediaRole") ?? "" } });
+      if (api.uploads.length <= (options.uploadFailFirst ?? 0)) {
+        await route.abort("connectionreset");
+        return;
+      }
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
       return;
     }

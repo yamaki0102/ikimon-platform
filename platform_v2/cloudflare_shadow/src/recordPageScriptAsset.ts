@@ -497,6 +497,32 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       }
       return bytes;
     }
+    const PHOTO_UPLOAD_TIMEOUT_MS = 30000;
+    async function fetchPhotoWithRetry(url, init) {
+      let lastError = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, PHOTO_UPLOAD_TIMEOUT_MS) : null;
+        try {
+          const response = await fetch(url, controller ? Object.assign({}, init, { signal: controller.signal }) : init);
+          if (response.status >= 500 && attempt < 2) {
+            await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1000 : 3000));
+            continue;
+          }
+          return response;
+        } catch (error) {
+          lastError = error;
+          if (attempt < 2) {
+            await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 1000 : 3000));
+            continue;
+          }
+          throw error;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+      throw lastError || new Error("photo_upload_failed");
+    }
     function preparedUploadBinaryBody(upload, fallbackFile) {
       const blob = upload && upload.blob;
       if (blob && ((typeof Blob === "function" && blob instanceof Blob) || blob instanceof Uint8Array || blob instanceof ArrayBuffer || typeof blob.arrayBuffer === "function")) {
@@ -630,7 +656,7 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
               mediaRole: index === 0 ? "primary" : "context",
               position: String(index)
             });
-            const photoResponse = await fetch("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload?" + uploadParams.toString(), {
+            const photoResponse = await fetchPhotoWithRetry("/api/v1/observations/" + encodeURIComponent(visitId) + "/photos/upload?" + uploadParams.toString(), {
               method: "POST",
               credentials: "same-origin",
               headers: {
