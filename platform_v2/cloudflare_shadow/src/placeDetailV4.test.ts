@@ -406,11 +406,11 @@ test("v4 fixed point: series renders chips newest first with the approximation n
 test("v4 estimate map: veg cells shade by confidence and fade, ground cells stay quiet, empty renders nothing", () => {
   const html = renderPlaceV4(baseInput({ estimateMap: {
     cells: [
-      { row: 0, col: 0, veg: true, confidence: 1, fade: 0 },
-      { row: 0, col: 1, veg: true, confidence: 0.9, fade: 1 },
-      { row: 0, col: 2, veg: false, confidence: 0, fade: 0 },
+      { row: 0, col: 0, veg: true, hasEstimate: true, confidence: 1, fade: 0 },
+      { row: 0, col: 1, veg: true, hasEstimate: true, confidence: 0.9, fade: 1 },
+      { row: 0, col: 2, veg: false, hasEstimate: true, confidence: 0, fade: 0 },
     ],
-    summary: { cellCount: 3, vegetationFraction: 0.66, groundCellCount: 1 },
+    summary: { cellCount: 3, estimatedCellCount: 3, vegetationFraction: 0.66, groundCellCount: 1 },
   } }));
   assert.match(html, /data-pv4-section="estimate"/);
   assert.match(html, /fill="#143F2E" fill-opacity="1\.00"/);
@@ -419,7 +419,25 @@ test("v4 estimate map: veg cells shade by confidence and fade, ground cells stay
   assert.match(html, /緑があると推定されるのは2マス/);
   assert.match(html, /うち1マスは現地の記録で確かめられています/);
   assert.match(html, /現地で撮ると色が戻ります/);
-  const empty = renderPlaceV4(baseInput({ estimateMap: { cells: [], summary: { cellCount: 0, vegetationFraction: 0, groundCellCount: 0 } } }));
+  const noData = renderPlaceV4(baseInput({ estimateMap: {
+    cells: [
+      { row: 0, col: 0, veg: false, hasEstimate: false, confidence: 0, fade: 0 },
+      { row: 0, col: 1, veg: false, hasEstimate: false, confidence: 0, fade: 0 },
+    ],
+    summary: { cellCount: 2, estimatedCellCount: 0, vegetationFraction: 0, groundCellCount: 0 },
+  } }));
+  assert.match(noData, /まだ推計データがありません/);
+  assert.doesNotMatch(noData, /緑があると推定されるのは0マス/);
+  const partial = renderPlaceV4(baseInput({ estimateMap: {
+    cells: [
+      { row: 0, col: 0, veg: true, hasEstimate: true, confidence: 1, fade: 0 },
+      { row: 0, col: 1, veg: false, hasEstimate: false, confidence: 0, fade: 0 },
+    ],
+    summary: { cellCount: 2, estimatedCellCount: 1, vegetationFraction: 0.5, groundCellCount: 0 },
+  } }));
+  assert.match(partial, /推計できているのは1マス/);
+  assert.match(partial, /stroke="#B9C2B9"/);
+  const empty = renderPlaceV4(baseInput({ estimateMap: { cells: [], summary: { cellCount: 0, estimatedCellCount: 0, vegetationFraction: 0, groundCellCount: 0 } } }));
   assert.doesNotMatch(empty, /data-pv4-section="estimate"/);
 });
 

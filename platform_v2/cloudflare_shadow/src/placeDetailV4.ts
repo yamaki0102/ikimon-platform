@@ -16,8 +16,8 @@ export type PlaceV4FixedPointFrame = {
 };
 
 export type PlaceV4EstimateMap = {
-  cells: Array<{ row: number; col: number; veg: boolean; confidence: number; fade: number }>;
-  summary: { cellCount: number; vegetationFraction: number; groundCellCount: number };
+  cells: Array<{ row: number; col: number; veg: boolean; hasEstimate: boolean; confidence: number; fade: number }>;
+  summary: { cellCount: number; estimatedCellCount: number; vegetationFraction: number; groundCellCount: number };
 };
 
 export type PlaceV4ChronicleItem = {
@@ -222,16 +222,21 @@ export function renderPlaceV4(input: PlaceV4Input): string {
   const estimate = input.estimateMap && input.estimateMap.cells.length > 0
     ? section("estimate", "緑の推計マップ", (() => {
         const cells = input.estimateMap!.cells;
+        const estimated = input.estimateMap!.summary.estimatedCellCount;
+        if (estimated === 0) {
+          return `<div class="pv4-panel"><p class="pv4-p">まだ推計データがありません。現地で記録がたまると、ここに緑の推計が出てきます。</p></div>`;
+        }
         const cols = Math.max(...cells.map((c) => c.col)) + 1;
         const rows = Math.max(...cells.map((c) => c.row)) + 1;
         const rects = cells.map((c) => {
+          if (!c.hasEstimate) return `<rect x="${c.col + 0.04}" y="${c.row + 0.04}" width="0.92" height="0.92" rx="0.1" fill="none" stroke="#B9C2B9" stroke-width="0.03"/>`;
           if (!c.veg) return `<rect x="${c.col + 0.04}" y="${c.row + 0.04}" width="0.92" height="0.92" rx="0.1" fill="#DDE2DC" fill-opacity="0.55"/>`;
           const strength = Math.max(0.08, Math.min(1, c.confidence * (1 - 0.75 * c.fade)));
           return `<rect x="${c.col + 0.04}" y="${c.row + 0.04}" width="0.92" height="0.92" rx="0.1" fill="#143F2E" fill-opacity="${strength.toFixed(2)}"/>`;
         }).join("");
         const vegCount = cells.filter((c) => c.veg).length;
         const ground = input.estimateMap!.summary.groundCellCount;
-        return `<div class="pv4-panel"><svg class="pv4-est-svg" viewBox="0 0 ${cols} ${rows}" role="img" aria-label="緑の推計マップ">${rects}</svg><p class="pv4-est-sum">全${cells.length}マスのうち、緑があると推定されるのは${vegCount}マス${ground > 0 ? `。うち${ground}マスは現地の記録で確かめられています` : ""}。</p><p class="pv4-est-cap">色の濃さは推計の確かさ。色が褪せた区画は、記録が古くなった場所です。現地で撮ると色が戻ります。</p></div>`;
+        return `<div class="pv4-panel"><svg class="pv4-est-svg" viewBox="0 0 ${cols} ${rows}" role="img" aria-label="緑の推計マップ">${rects}</svg><p class="pv4-est-sum">全${cells.length}マスのうち、推計できているのは${estimated}マス。そのうち緑があると推定されるのは${vegCount}マス${ground > 0 ? `。うち${ground}マスは現地の記録で確かめられています` : ""}。</p><p class="pv4-est-cap">色の濃さは推計の確かさ。色が褪せた区画は、記録が古くなった場所です。現地で撮ると色が戻ります。枠だけのマスは、まだ推計データがありません。</p></div>`;
       })())
     : "";
 
