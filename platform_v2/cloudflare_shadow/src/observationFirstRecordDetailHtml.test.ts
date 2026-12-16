@@ -1413,6 +1413,213 @@ test("resolveLiveSignboardTitle runs OCR in waitUntil without blocking first ren
   }
 });
 
+test("resolveLiveSignboardTitle writes the resolved signboard title through to record_title_index", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  sqlite.exec("CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, public_derivative_key TEXT, mime TEXT)");
+  sqlite
+    .prepare("INSERT INTO asset_ledger (asset_id, public_derivative_key, mime) VALUES (?, ?, ?)")
+    .run("asset-1", "photo/1.webp", "image/webp");
+  sqlite
+    .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+    .run("visit-signboard", "記録の題名", null, "2026-01-01T00:00:00.000Z");
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async run() {
+          return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt;
+    },
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2]["OBS_DB"];
+  const bucket = new Map<string, string>();
+  bucket.set("photo/1.webp", "fake-bytes");
+  bucket.set("record-title/visit-signboard.json", JSON.stringify({ title: "記録の題名" }));
+  const env = {
+    GEMINI_API_KEY: "test-key",
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = bucket.get(key);
+        if (val === undefined) return null;
+        return { body: new Response(val).body, httpMetadata: { contentType: "application/json" } };
+      },
+      async put(key: string, value: string) {
+        bucket.set(key, value);
+      },
+    },
+    OBS_DB: db,
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2];
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "里山の案内板" }) }] } }] }),
+      { status: 200 },
+    )) as typeof fetch;
+  const readRow = (id: string) => {
+    const row = sqlite
+      .prepare("SELECT custom_title, signboard_title FROM record_title_index WHERE observation_id = ?")
+      .get(id) as { custom_title: string | null; signboard_title: string | null } | undefined;
+    return row ? { custom_title: row.custom_title, signboard_title: row.signboard_title } : undefined;
+  };
+  try {
+    const first = await resolveLiveSignboardTitle("visit-signboard", "asset-1", env, ctx);
+    assert.equal(first, null);
+    assert.equal(pending.length, 1);
+    await Promise.all(pending);
+    assert.deepEqual(readRow("visit-signboard"), { custom_title: "記録の題名", signboard_title: "里山の案内板" });
+    const cached = await resolveLiveSignboardTitle("visit-signboard", "asset-1", env, ctx);
+    assert.equal(cached, "里山の案内板");
+    assert.equal(pending.length, 1);
+
+    const newPending: Promise<unknown>[] = [];
+    const newCtx = { waitUntil(p: Promise<unknown>) { newPending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const firstNew = await resolveLiveSignboardTitle("visit-signboard-new", "asset-1", env, newCtx);
+    assert.equal(firstNew, null);
+    await Promise.all(newPending);
+    assert.deepEqual(readRow("visit-signboard-new"), { custom_title: null, signboard_title: "里山の案内板" });
+
+    sqlite
+      .prepare("INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)")
+      .run("visit-bad-custom", "既存の題名", null, "2026-01-01T00:00:00.000Z");
+    bucket.set("record-title/visit-bad-custom.json", "{broken");
+    const badPending: Promise<unknown>[] = [];
+    const badCtx = { waitUntil(p: Promise<unknown>) { badPending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const firstBad = await resolveLiveSignboardTitle("visit-bad-custom", "asset-1", env, badCtx);
+    assert.equal(firstBad, null);
+    await Promise.all(badPending);
+    assert.deepEqual(readRow("visit-bad-custom"), { custom_title: "既存の題名", signboard_title: "里山の案内板" });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("resolveLiveSignboardTitle only writes the index for ready signboard results and preserves confirmed values otherwise", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("../migrations/observations/0142_record_title_index.sql", import.meta.url), "utf8"));
+  sqlite.exec("CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, public_derivative_key TEXT, mime TEXT)");
+  sqlite
+    .prepare("INSERT INTO asset_ledger (asset_id, public_derivative_key, mime) VALUES (?, ?, ?)")
+    .run("asset-1", "photo/1.webp", "image/webp");
+  sqlite
+    .prepare("INSERT INTO asset_ledger (asset_id, public_derivative_key, mime) VALUES (?, ?, ?)")
+    .run("asset-missing", null, "image/webp");
+  const insertRow = sqlite.prepare(
+    "INSERT INTO record_title_index (observation_id, custom_title, signboard_title, updated_at) VALUES (?, ?, ?, ?)",
+  );
+  for (const id of ["visit-ready", "visit-unreadable", "visit-unreadable-asset", "visit-failed-http", "visit-failed-exception"]) {
+    insertRow.run(id, "記録の題名", "既存の看板", "2026-01-01T00:00:00.000Z");
+  }
+  const db = {
+    prepare(query: string) {
+      let values: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          values = args;
+          return stmt;
+        },
+        async first<T>() {
+          return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+        async run() {
+          return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } };
+        },
+      };
+      return stmt;
+    },
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2]["OBS_DB"];
+  const bucket = new Map<string, string>();
+  bucket.set("photo/1.webp", "fake-bytes");
+  bucket.set("record-title/visit-ready.json", JSON.stringify({ title: "記録の題名" }));
+  const env = {
+    GEMINI_API_KEY: "test-key",
+    ASSET_BUCKET: {
+      async get(key: string) {
+        const val = bucket.get(key);
+        if (val === undefined) return null;
+        return { body: new Response(val).body, httpMetadata: { contentType: "application/json" } };
+      },
+      async put(key: string, value: string) {
+        bucket.set(key, value);
+      },
+    },
+    OBS_DB: db,
+  } as unknown as Parameters<typeof resolveLiveSignboardTitle>[2];
+  const readRow = (id: string) => {
+    const row = sqlite
+      .prepare("SELECT custom_title, signboard_title FROM record_title_index WHERE observation_id = ?")
+      .get(id) as { custom_title: string | null; signboard_title: string | null } | undefined;
+    return row ? { custom_title: row.custom_title, signboard_title: row.signboard_title } : undefined;
+  };
+  const responses: Array<() => Response> = [
+    () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "里山の案内板" }) }] } }] }),
+        { status: 200 },
+      ),
+    () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: "" }) }] } }] }),
+        { status: 200 },
+      ),
+    () => new Response("upstream error", { status: 500 }),
+    () =>
+      new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: "not-json" }] } }] }),
+        { status: 200 },
+      ),
+  ];
+  let fetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    const next = responses[fetchCalls];
+    fetchCalls += 1;
+    if (!next) throw new Error("unexpected_fetch");
+    return next();
+  }) as typeof fetch;
+  const run = async (id: string, assetId = "asset-1") => {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as unknown as Parameters<typeof resolveLiveSignboardTitle>[3];
+    const first = await resolveLiveSignboardTitle(id, assetId, env, ctx);
+    assert.equal(first, null);
+    await Promise.all(pending);
+  };
+  try {
+    await run("visit-ready");
+    assert.deepEqual(readRow("visit-ready"), { custom_title: "記録の題名", signboard_title: "里山の案内板" });
+    assert.equal(JSON.parse(bucket.get("signboard-title/visit-ready.json") ?? "{}").status, "ready");
+
+    await run("visit-unreadable");
+    assert.deepEqual(readRow("visit-unreadable"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
+    assert.equal(JSON.parse(bucket.get("signboard-title/visit-unreadable.json") ?? "{}").status, "unreadable");
+
+    await run("visit-unreadable-asset", "asset-missing");
+    assert.deepEqual(readRow("visit-unreadable-asset"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
+    assert.equal(JSON.parse(bucket.get("signboard-title/visit-unreadable-asset.json") ?? "{}").status, "unreadable");
+
+    await run("visit-failed-http");
+    assert.deepEqual(readRow("visit-failed-http"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
+    assert.equal(JSON.parse(bucket.get("signboard-title/visit-failed-http.json") ?? "{}").status, "failed");
+
+    await run("visit-failed-exception");
+    assert.deepEqual(readRow("visit-failed-exception"), { custom_title: "記録の題名", signboard_title: "既存の看板" });
+    assert.equal(JSON.parse(bucket.get("signboard-title/visit-failed-exception.json") ?? "{}").status, "failed");
+    assert.equal(fetchCalls, 4);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test("record detail shows owner title edit form and role-based provenance without user names", () => {
   const withMultiProposers = {
     ...detail,
