@@ -112,6 +112,31 @@ function seedIdempotency(obsSqlite: DatabaseSync, observationId: string, photoHa
   ).run(`submission-${observationId}`, OWNER_ID, observationId, "fingerprint", JSON.stringify({ client_photo_sha256s: photoHashes }));
 }
 
+function seedIdempotencyRow(
+  obsSqlite: DatabaseSync,
+  row: {
+    submissionId: string;
+    observationId: string;
+    userId: string;
+    writeStatus: string;
+    photoHashes: string[];
+    createdAt: string;
+  }
+) {
+  obsSqlite.prepare(
+    `INSERT INTO observation_write_idempotency
+       (client_submission_id, user_id, visit_id, request_fingerprint, write_status, source_payload, created_at)
+     VALUES (?, ?, ?, 'fingerprint', ?, ?, ?)`
+  ).run(
+    row.submissionId,
+    row.userId,
+    row.observationId,
+    row.writeStatus,
+    JSON.stringify({ client_photo_sha256s: row.photoHashes }),
+    row.createdAt
+  );
+}
+
 function seedAsset(obsSqlite: DatabaseSync, observationId: string, hash: string) {
   obsSqlite.prepare(
     `INSERT INTO asset_ledger
@@ -253,4 +278,95 @@ test("loadPhotoArrival without any declaration has no missing photos", async (t)
 
   const nothing = await loadPhotoArrival(env, "record-without-declaration");
   assert.deepEqual(nothing, { declared: [], arrived: [], missing: [] });
+});
+
+test("loadPhotoArrival fallback only adopts the latest succeeded row for the current owner", async (t) => {
+  const { env, obsSqlite } = createPhotoDeclarationEnv();
+  t.after(() => obsSqlite.close());
+  const older = photoHash("fallback-older");
+  const newer = photoHash("fallback-newer");
+  const inProgress = photoHash("fallback-in-progress");
+  const otherOwner = photoHash("fallback-other-owner");
+  seedIdempotencyRow(obsSqlite, {
+    submissionId: "submission-newer",
+    observationId: OBSERVATION_ID,
+    userId: OWNER_ID,
+    writeStatus: "succeeded",
+    photoHashes: [newer],
+    createdAt: "2026-12-16T02:00:00.000Z",
+  });
+  seedIdempotencyRow(obsSqlite, {
+    submissionId: "submission-older",
+    observationId: OBSERVATION_ID,
+    userId: OWNER_ID,
+    writeStatus: "succeeded",
+    photoHashes: [older],
+    createdAt: "2026-12-16T00:00:00.000Z",
+  });
+  seedIdempotencyRow(obsSqlite, {
+    submissionId: "submission-in-progress",
+    observationId: OBSERVATION_ID,
+    userId: OWNER_ID,
+    writeStatus: "in_progress",
+    photoHashes: [inProgress],
+    createdAt: "2026-12-16T04:00:00.000Z",
+  });
+  seedIdempotencyRow(obsSqlite, {
+    submissionId: "submission-other-owner",
+    observationId: OBSERVATION_ID,
+    userId: OTHER_ID,
+    writeStatus: "succeeded",
+    photoHashes: [otherOwner],
+    createdAt: "2026-12-16T05:00:00.000Z",
+  });
+  seedAsset(obsSqlite, OBSERVATION_ID, newer);
+
+  const result = await loadPhotoArrival(env, OBSERVATION_ID);
+  assert.deepEqual(result.declared, [newer]);
+  assert.deepEqual(result.arrived, [newer]);
+  assert.deepEqual(result.missing, []);
+});
+
+test("loadPhotoArrival ignores a dedicated declaration owned by a different user", async (t) => {
+  const { env, obsSqlite } = createPhotoDeclarationEnv();
+  t.after(() => obsSqlite.close());
+  const fallback = photoHash("owner-fallback");
+  const formerOwner = photoHash("former-owner-declaration");
+  seedIdempotency(obsSqlite, OBSERVATION_ID, [fallback]);
+  obsSqlite.prepare(
+    "INSERT INTO observation_photo_declarations (observation_id, owner_user_id, sha256s_json, updated_at) VALUES (?, ?, ?, ?)"
+  ).run(OBSERVATION_ID, OTHER_ID, JSON.stringify([formerOwner]), "2026-12-16T01:00:00.000Z");
+
+  const withFallback = await loadPhotoArrival(env, OBSERVATION_ID);
+  assert.deepEqual(withFallback.declared, [fallback]);
+  assert.deepEqual(withFallback.missing, [fallback]);
+
+  obsSqlite.prepare("DELETE FROM observation_write_idempotency WHERE visit_id = ?").run(OBSERVATION_ID);
+  const withoutFallback = await loadPhotoArrival(env, OBSERVATION_ID);
+  assert.deepEqual(withoutFallback.declared, []);
+  assert.deepEqual(withoutFallback.missing, []);
+});
+
+test("malformed percent-encoded observation id returns 404 without storing", async (t) => {
+  const { env, obsSqlite } = createPhotoDeclarationEnv();
+  t.after(() => obsSqlite.close());
+  for (const rawId of ["%", "%E0%A4%A"]) {
+    const response = await worker.fetch(new Request(
+      `https://zukan.earth/api/v1/observations/${rawId}/photo-declarations`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `ikimon_v2_session=${OWNER_TOKEN}`,
+        },
+        body: JSON.stringify({ client_photo_sha256s: [photoHash("malformed-id")] }),
+      }
+    ), env);
+    assert.equal(response.status, 404, `expected 404 for ${rawId}`);
+    assert.deepEqual(await response.json(), { ok: false, error: "not_found" });
+  }
+  const count = obsSqlite.prepare(
+    "SELECT COUNT(*) AS count FROM observation_photo_declarations"
+  ).get() as { count: number };
+  assert.equal(count.count, 0);
 });

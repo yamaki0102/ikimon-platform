@@ -88,16 +88,25 @@ export async function handlePhotoDeclarationsRequest(
 }
 
 export async function loadPhotoArrival(env: Env, observationId: string): Promise<PhotoArrival> {
+  const observation = await env.OBS_DB.prepare(
+    "SELECT owner_user_id FROM observations WHERE observation_id = ? LIMIT 1"
+  ).bind(observationId).first<{ owner_user_id: string }>();
+  if (!observation) {
+    return { declared: [], arrived: [], missing: [] };
+  }
+  const ownerUserId = observation.owner_user_id;
   const declaration = await env.OBS_DB.prepare(
-    "SELECT sha256s_json FROM observation_photo_declarations WHERE observation_id = ? LIMIT 1"
-  ).bind(observationId).first<{ sha256s_json: string | null }>();
+    "SELECT sha256s_json, owner_user_id FROM observation_photo_declarations WHERE observation_id = ? LIMIT 1"
+  ).bind(observationId).first<{ sha256s_json: string | null; owner_user_id: string }>();
   let declared: string[];
-  if (declaration) {
+  if (declaration && declaration.owner_user_id === ownerUserId) {
     declared = uniqueStrings(parseJson(declaration.sha256s_json));
   } else {
     const idempotency = await env.OBS_DB.prepare(
-      "SELECT source_payload FROM observation_write_idempotency WHERE visit_id = ? LIMIT 1"
-    ).bind(observationId).first<{ source_payload: string | null }>().catch(() => null);
+      `SELECT source_payload FROM observation_write_idempotency
+       WHERE visit_id = ? AND user_id = ? AND write_status = 'succeeded'
+       ORDER BY created_at DESC LIMIT 1`
+    ).bind(observationId, ownerUserId).first<{ source_payload: string | null }>();
     const sourcePayload = asRecord(parseJson(idempotency?.source_payload));
     declared = uniqueStrings(sourcePayload?.client_photo_sha256s);
   }

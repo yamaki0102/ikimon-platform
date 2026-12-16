@@ -6844,7 +6844,13 @@ export const worker = {
 
       const photoDeclarationsMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/photo-declarations$/);
       if (request.method === "POST" && photoDeclarationsMatch?.[1]) {
-        return handlePhotoDeclarationsRequest(request, env, decodeURIComponent(photoDeclarationsMatch[1]));
+        let photoDeclarationsObservationId: string;
+        try {
+          photoDeclarationsObservationId = decodeURIComponent(photoDeclarationsMatch[1]);
+        } catch {
+          return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        }
+        return handlePhotoDeclarationsRequest(request, env, photoDeclarationsObservationId);
       }
 
       const audioUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/audio\/upload$/);
