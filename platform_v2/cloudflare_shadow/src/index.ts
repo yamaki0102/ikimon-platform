@@ -740,6 +740,7 @@ import {
 } from "./environmentRecordMulti";
 import { handleRecordProposalRoute, submitReadingProposal, type ProposalDb, type ProposalDeps } from "./recordProposals";
 import { handleGbifConsentRoute } from "./gbifConsent";
+import { handlePhotoDeclarationsRequest } from "./photoDeclarations";
 import { gbifDbFromD1 } from "./gbifDb";
 import { runMonthlyGbifEditionBuild, runScheduledMonthlyGbifEdition } from "./gbifEditionRunner";
 import { handleObservationEventApi, handlePublicProgramReceiverApi } from "./programs/api";
@@ -6841,6 +6842,17 @@ export const worker = {
       const photoUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/photos\/upload$/);
       if (request.method === "POST" && photoUploadMatch?.[1]) {
         return uploadLegacyCompatiblePhoto(decodeURIComponent(photoUploadMatch[1]), request, env);
+      }
+
+      const photoDeclarationsMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/photo-declarations$/);
+      if (request.method === "POST" && photoDeclarationsMatch?.[1]) {
+        let photoDeclarationsObservationId: string;
+        try {
+          photoDeclarationsObservationId = decodeURIComponent(photoDeclarationsMatch[1]);
+        } catch {
+          return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        }
+        return handlePhotoDeclarationsRequest(request, env, photoDeclarationsObservationId);
       }
 
       const audioUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/audio\/upload$/);
