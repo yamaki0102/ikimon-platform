@@ -964,6 +964,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     var zero = list.filter(function (p) { return rcOf(p) === 0; });
     var sel = state.selectedId ? state.places.find(function (p) { return p.placeId === state.selectedId; }) || null : null;
 
+    if (typeof mzMaybeAutoShow === 'function') mzMaybeAutoShow();
     if (invLegendEl) invLegendEl.hidden = state.taxonGroup !== 'invasive';
     renderPlaceTabList(rec, zero);
 
@@ -1046,19 +1047,29 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       .catch(function () {});
   }
 
+  function mzRangeCovers(placeId) {
+    if (typeof MZ === 'undefined' || !MZ || !MZ.show || !MZ.show.range) return false;
+    return (MZ.sites || []).some(function (s) { return s.siteId === placeId; });
+  }
+
+  function syncBoundaryLayer() {
+    if (!state.map || typeof MZ === 'undefined' || !MZ || !MZ.lastPlaces) return;
+    var bndSrc = state.map.getSource('zv2-bnd');
+    if (!bndSrc) return;
+    bndSrc.setData({
+      type: 'FeatureCollection',
+      features: MZ.lastPlaces.filter(function (p) { return p && p.boundary && !mzRangeCovers(p.placeId); }).map(function (p) {
+        return { type: 'Feature', geometry: p.boundary, properties: { placeId: p.placeId } };
+      })
+    });
+  }
+
   function syncMapData(rec, zero, sel) {
     syncSelectedMarker(sel);
     syncInvLayers();
     if (!state.map) return;
-    var bndSrc = state.map.getSource('zv2-bnd');
-    if (bndSrc) {
-      bndSrc.setData({
-        type: 'FeatureCollection',
-        features: rec.concat(zero).filter(function (p) { return p && p.boundary; }).map(function (p) {
-          return { type: 'Feature', geometry: p.boundary, properties: { placeId: p.placeId } };
-        })
-      });
-    }
+    if (typeof MZ !== 'undefined' && MZ) MZ.lastPlaces = rec.concat(zero);
+    syncBoundaryLayer();
     var recSrc = state.map.getSource('zv2-recorded');
     if (recSrc) {
       recSrc.setData({
@@ -1498,7 +1509,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
 
   ${MONITORING_GUIDE_CLIENT_JS}
 
-  var MZ = { sites: [], show: { range: true, points: true }, sel: null, loaded: false };
+  var MZ = { sites: [], show: { range: false, points: false }, sel: null, loaded: false, autoSiteId: null, lastPlaces: null };
 
   function mzData() {
     var range = [], pts = [];
@@ -1597,8 +1608,24 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         if (k === 'points' && !MZ.show.points) mzClose();
         mzRenderChips();
         mzSync();
+        syncBoundaryLayer();
       });
     });
+  }
+
+  function mzMaybeAutoShow() {
+    var selId = state.selectedId || '';
+    if (!selId) { MZ.autoSiteId = null; return; }
+    var site = null;
+    for (var i = 0; i < MZ.sites.length; i++) if (MZ.sites[i].siteId === selId) { site = MZ.sites[i]; break; }
+    if (!site) { MZ.autoSiteId = null; return; }
+    if (MZ.autoSiteId === site.siteId) return;
+    MZ.autoSiteId = site.siteId;
+    MZ.show.range = true;
+    MZ.show.points = true;
+    mzRenderChips();
+    mzSync();
+    syncBoundaryLayer();
   }
 
   function mzFindPoint(siteId, pid) {
@@ -1665,6 +1692,8 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         mzAddLayers();
         mzRenderChips();
         mzSync();
+        syncBoundaryLayer();
+        mzMaybeAutoShow();
       })
       .catch(function () {});
   }
