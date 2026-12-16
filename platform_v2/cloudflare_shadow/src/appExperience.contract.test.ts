@@ -122,3 +122,13 @@ test("native capture has no fabricated coordinates and its browser script parses
 test("bottom app nav capture glyph matches the shell nav at 24px", () => {
   assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a\.is-capture svg\{width:24px;height:24px\}/);
 });
+
+test("bottom app nav metrics match the shell bottom nav", () => {
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom \.global-record-choice-icon\{[^}]*width:26px;height:26px\}/);
+  assert.match(APP_EXPERIENCE_STYLES, /a\.is-capture \.global-record-choice-icon\{[^}]*margin-top:-26.6px/);
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom svg\{stroke-width:1\.9\}/);
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a\[aria-current=page\] svg\{stroke-width:2\.2\}/);
+  assert.match(APP_EXPERIENCE_STYLES, /padding:6px 4px calc\(6px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a\{color:#55615A\}/);
+  assert.match(APP_EXPERIENCE_STYLES, /\.zukan-app-nav\.is-bottom a,\.zukan-app-nav\.is-bottom \.global-record-choice\{[^}]*font-size:12px[^}]*line-height:1\.2/);
+});

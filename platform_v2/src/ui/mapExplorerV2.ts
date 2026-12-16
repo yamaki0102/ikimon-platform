@@ -301,12 +301,14 @@ a,button{font:inherit;color:inherit}
 .zv2-zerobox{background:#F7F7F3;border-radius:14px;padding:14px;margin-top:12px;font-size:14px;line-height:1.65;color:#17211B}
 
 /* Mobile bottom nav */
-.zv2-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;background:#fff;border-top:1px solid #E4E9E4;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
-.zv2-tab{min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;text-decoration:none;color:#55615A;font-size:12px;line-height:1.2;font-weight:600;padding:4px 1px;white-space:nowrap}
+.zv2-tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;background:#fff;border-top:1px solid #DDE2DC;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+.zv2-tab{min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;text-decoration:none;color:#55615A;font-size:12px;line-height:1.2;font-weight:500;padding:4px 2px;white-space:nowrap}
 .zv2-tab span{white-space:nowrap}
-.zv2-tab svg{width:24px;height:24px}
-.zv2-tab[aria-current="page"]{color:#143F2E;font-weight:800}
-.zv2-tab-cap .zv2-shutter{width:46px;height:46px;border-radius:50%;background:#143F2E;color:#fff;display:flex;align-items:center;justify-content:center;margin-top:-18px;border:3px solid #fff;box-shadow:0 2px 8px rgba(9,25,16,.28)}
+.zv2-tab svg{width:26px;height:26px;stroke-width:1.9}
+.zv2-tab[aria-current="page"]{color:#143F2E;font-weight:700}
+.zv2-tab[aria-current="page"] svg{stroke-width:2.2}
+.zv2-tab-cap .zv2-shutter{width:52px;height:52px;border-radius:50%;background:#143F2E;color:#fff;display:flex;align-items:center;justify-content:center;margin-top:-24px;border:4px solid #fff;box-shadow:0 2px 10px rgba(20,63,46,.28)}
+.zv2-tab-cap .zv2-shutter svg{width:24px;height:24px}
 
 /* Desktop (>= 960px): single 372px left panel + full remaining canvas */
 @media(min-width:960px){
