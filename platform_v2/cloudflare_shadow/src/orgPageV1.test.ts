@@ -195,6 +195,7 @@ test("orgPageV1 resolves renri, reads parent+child places, deduplicates photos, 
       ["obs4", "/derived/distinct.webp"],
     ]),
     isProtected: async (id) => id === "obs3",
+    now: new Date("2026-12-10T00:00:00+09:00"),
   });
 
   assert.ok(data);
