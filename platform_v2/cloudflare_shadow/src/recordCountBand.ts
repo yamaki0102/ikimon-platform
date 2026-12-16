@@ -132,7 +132,7 @@ async function resolvePlaceSeason(deps: BandDeps, recordId: string): Promise<Res
   if (!anchor) return null;
   const key = placeSeasonKeyOf(anchor);
   if (!key) return null;
-  const sameCell = await readmodelRows(deps.query, "public_cell = ? ORDER BY observed_at DESC", [key.cell]);
+  const sameCell = await readmodelRows(deps.query, "public_cell = ? ORDER BY observed_at DESC LIMIT 5000", [key.cell]);
   const candidates = filterPlaceSeasonRows(sameCell, anchor, deps.nowMs);
   const ok = await eligiblePublicIds(deps.query, candidates.map((row) => row.observation_id));
   const seen = new Set<string>();

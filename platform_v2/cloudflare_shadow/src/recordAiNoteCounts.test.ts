@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { buildObservationAiDualWritePlan, guardObservationAiMutation } from "./cloudflareObservationAiDualWrite.js";
 import { generateAndStoreAiNote, loadVisibleAiNote } from "./recordAiNoteService.js";
-import { readPlaceSeasonCountFacts, type BandDeps, type BandPublicRow } from "./recordCountBand.js";
+import { readPlaceSeasonCountFacts, type BandDeps } from "./recordCountBand.js";
 
 const RECORD = "record-1";
 const migration = (name: string) => readFileSync(path.join(process.cwd(), "migrations", "observations", name), "utf8");
@@ -147,7 +147,6 @@ function put(db: DatabaseSync, id: string, day: number, visibility = "public", o
 }
 const depsOf = (db: DatabaseSync): BandDeps => ({
   query: async (sql, values) => db.prepare(sql).all(...(values as Array<string | number | null>)) as Array<Record<string, unknown>>,
-  publicRows: async () => db.prepare("SELECT observation_id, public_cell, observed_at, taxon_label, public_area_label FROM readmodel_public_observations").all() as unknown as BandPublicRow[],
   nowMs: Date.parse("2026-11-25T12:00:00+09:00"),
 });
 
@@ -163,7 +162,7 @@ test("the count fact needs 3+ public records from 2+ posters on 2+ dates, and is
   put(db, "r-private", 5, "private");
   assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r1"), [{ id: "count:place-season", label: COUNT_LABEL, count: 4 }]);
   assert.deepEqual(await readPlaceSeasonCountFacts(depsOf(db), "r-private"), []);
-  assert.deepEqual(await readPlaceSeasonCountFacts({ ...depsOf(db), publicRows: async () => { throw new Error("boom"); } }, "r1"), []);
+  assert.deepEqual(await readPlaceSeasonCountFacts({ ...depsOf(db), query: async () => { throw new Error("boom"); } }, "r1"), []);
   db.close();
 });
 

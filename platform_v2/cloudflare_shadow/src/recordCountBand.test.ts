@@ -371,6 +371,27 @@ test("place-season list prefers the confirmed taxon label over a signboard title
   assert.equal(list?.items.find((entry) => entry.visitId === "n1")?.displayName, "カワセミ");
 });
 
+test("place-season list falls back to NULL public_area_label only when the column is missing", async () => {
+  const db = openDb();
+  seedFour(db);
+  const base = depsOf(db);
+  await assert.rejects(() => readPlaceSeasonList({
+    ...base,
+    query: async (sql, values) => {
+      if (sql.includes("public_area_label AS public_area_label")) throw new Error("boom");
+      return base.query(sql, values);
+    },
+  }, "r2"), /boom/);
+  db.exec("ALTER TABLE readmodel_public_observations DROP COLUMN public_area_label");
+  const list = await readPlaceSeasonList(depsOf(db), "r2");
+  assert.equal(list?.count, 4);
+  assert.equal(list?.placeLabel, "このあたり（およそ半径3km）");
+  const band = await call(db, "/api/v1/records/r2/count-band", "u-x");
+  assert.equal(band.json.band.kind, "public_place_season");
+  assert.equal(band.json.band.count, 4);
+  db.close();
+});
+
 test("place-season list shows the signboard title over an AI candidate", async () => {
   const db = openDb();
   seedUnnamed(db);
