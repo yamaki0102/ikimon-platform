@@ -30,13 +30,14 @@ export type PlaceEstimateMapViewCell = {
   row: number;
   col: number;
   veg: boolean;
+  hasEstimate: boolean;
   confidence: number;
   fade: number;
 };
 
 export type PlaceEstimateMapView = {
   cells: PlaceEstimateMapViewCell[];
-  summary: { cellCount: number; vegetationFraction: number; groundCellCount: number };
+  summary: { cellCount: number; estimatedCellCount: number; vegetationFraction: number; groundCellCount: number };
 };
 
 export const ESTIMATE_MAP_VEG_THRESHOLD = 0.3;
@@ -47,11 +48,13 @@ export function toEstimateMapView(map: PlaceEstimateMap): PlaceEstimateMapView {
       row: cell.row,
       col: cell.col,
       veg: cell.vegFraction !== null && cell.vegFraction >= ESTIMATE_MAP_VEG_THRESHOLD,
+      hasEstimate: cell.vegFraction !== null,
       confidence: cell.confidence ?? 0,
       fade: round3(1 - cell.fadeAlpha),
     })),
     summary: {
       cellCount: map.summary.cellCount,
+      estimatedCellCount: map.cells.filter((cell) => cell.vegFraction !== null).length,
       vegetationFraction: map.summary.vegetationFraction ?? 0,
       groundCellCount: map.summary.groundVegetationCellCount,
     },

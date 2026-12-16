@@ -304,11 +304,12 @@ test("toEstimateMapView converts fractions and alpha into the screen contract", 
   assert.ok(map);
   const view = toEstimateMapView(map);
   assert.deepEqual(view.cells, [
-    { row: 0, col: 0, veg: true, confidence: 0.8, fade: 0 },
-    { row: 0, col: 1, veg: false, confidence: 0, fade: 0.7 },
-    { row: 0, col: 2, veg: false, confidence: 0.4, fade: 0.7 },
-    { row: 0, col: 3, veg: false, confidence: 0.4, fade: 0 },
+    { row: 0, col: 0, veg: true, hasEstimate: true, confidence: 0.8, fade: 0 },
+    { row: 0, col: 1, veg: false, hasEstimate: true, confidence: 0, fade: 0.7 },
+    { row: 0, col: 2, veg: false, hasEstimate: false, confidence: 0.4, fade: 0.7 },
+    { row: 0, col: 3, veg: false, hasEstimate: true, confidence: 0.4, fade: 0 },
   ]);
+  assert.equal(view.summary.estimatedCellCount, 3);
   assert.equal(map.summary.groundCellCount, 2);
   assert.equal(map.summary.groundVegetationCellCount, 1);
   assert.equal(view.summary.cellCount, 4);
