@@ -64,6 +64,7 @@ export type IdentifyV3WorkspaceData = {
   view: IdentifyV3View;
   lang: Lang;
   displayName: string;
+  avatarUrl?: string | null;
   skills: IdentifySkillDeclaration[];
   autoGrown: Array<{ taxonNodeKey: string; label: string; reasonText: string; grantsAuthority: false }>;
   promotionSuggestions: Array<{ taxonNodeKey: string; label: string; confirmedCount: number }>;
@@ -277,7 +278,7 @@ function computeStatusFromVotes(
 export async function loadIdentifyV3WorkspaceData(
   env: Env,
   userId: string,
-  options: { view?: IdentifyV3View; lang?: Lang; displayName?: string; cursor?: string | null; q?: string | null; site?: string | null; cspNonce?: string } = {},
+  options: { view?: IdentifyV3View; lang?: Lang; displayName?: string; avatarUrl?: string | null; cursor?: string | null; q?: string | null; site?: string | null; cspNonce?: string } = {},
 ): Promise<IdentifyV3WorkspaceData> {
   const view: IdentifyV3View = options.view ?? "feed";
   const lang: Lang = options.lang ?? "ja";
@@ -556,6 +557,7 @@ export async function loadIdentifyV3WorkspaceData(
     view,
     lang,
     displayName,
+    avatarUrl: options.avatarUrl ?? null,
     skills,
     autoGrown,
     promotionSuggestions,
@@ -1172,6 +1174,7 @@ export function renderIdentifyV3Page(data: IdentifyV3WorkspaceData): string {
     activeNav: "none",
     authenticated: true,
     displayName: data.displayName,
+    avatarUrl: data.avatarUrl ?? null,
     pathname: `${prefix}/identify`,
     homeHref: `${prefix}/library`,
     nonce: data.cspNonce,

@@ -14,6 +14,7 @@ export function renderZukanCommonShell(options: {
   activeNav: ZukanShellNavKey;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   searchAction?: string;
   searchQuery?: string;
   bodyHtml: string;
@@ -54,6 +55,7 @@ export function renderZukanLibraryPage(
     lang: "ja" | "en" | "es" | "pt-br";
     authenticated: boolean;
     displayName?: string | null;
+  avatarUrl?: string | null;
     searchQuery?: string;
     noticeHtml?: string;
     continuation?: boolean;
@@ -84,6 +86,7 @@ export function renderZukanLibraryPage(
     activeNav: "library",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     searchAction: `${prefix}/library`,
     searchQuery: options.searchQuery,
     bodyHtml,

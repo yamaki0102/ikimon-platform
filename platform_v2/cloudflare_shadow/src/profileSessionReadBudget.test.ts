@@ -9,6 +9,7 @@ import worker from "./index";
 function fixture(headerActions = true) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("CREATE TABLE auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,display_name TEXT,role_name TEXT,rank_label TEXT,banned INTEGER,expires_at TEXT,last_used_at TEXT)");
+  sqlite.exec("CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,avatar_object_key TEXT)");
   for (const [user, banned, expires] of [
     ["one", 0, "2099-01-01T00:00:00.000Z"],
     ["two", 0, "2099-01-01T00:00:00.000Z"],

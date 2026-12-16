@@ -27,7 +27,8 @@ export const FOOD_CSS = `
 
 const SURVEY_DATE = "2026年12月10日";
 
-export function renderFoodIndex(lang: ZukanLang, opts: { authenticated?: boolean; displayName?: string | null; cspNonce?: string | null }): string {
+export function renderFoodIndex(lang: ZukanLang, opts: { authenticated?: boolean; displayName?: string | null;
+  avatarUrl?: string | null; cspNonce?: string | null }): string {
   const wards = new Map<string, typeof FOOD_DISTRICTS>();
   for (const d of FOOD_DISTRICTS) {
     const key = d.ward || "浜松市（区が特定できない店）";
@@ -49,10 +50,11 @@ export function renderFoodIndex(lang: ZukanLang, opts: { authenticated?: boolean
 <p class="zf-meta">${SURVEY_DATE}調査。店名・住所の母集団は静岡県の新規食品衛生台帳、メニューは各店の公開情報から確認した事実です。データそのものは<a class="zf-link" href="/ja/food/data">データ公開ページ</a>からダウンロードできます。</p>
 ${sections}
 </main>`;
-  return renderZukanShellDocument({ lang, activeNav: "regions", authenticated: Boolean(opts.authenticated), displayName: opts.displayName ?? null, pathname: "/food", title: "浜松の食の地図", cspNonce: opts.cspNonce ?? undefined, extraCss: FOOD_CSS, bodyHtml: body });
+  return renderZukanShellDocument({ lang, activeNav: "regions", authenticated: Boolean(opts.authenticated), displayName: opts.displayName ?? null, avatarUrl: opts.avatarUrl ?? null, pathname: "/food", title: "浜松の食の地図", cspNonce: opts.cspNonce ?? undefined, extraCss: FOOD_CSS, bodyHtml: body });
 }
 
-export function renderFoodDataPage(lang: ZukanLang, opts: { authenticated?: boolean; displayName?: string | null; cspNonce?: string | null }): string {
+export function renderFoodDataPage(lang: ZukanLang, opts: { authenticated?: boolean; displayName?: string | null;
+  avatarUrl?: string | null; cspNonce?: string | null }): string {
   const body = `<main class="zf-main">
 <h1>浜松市飲食店メニューデータ</h1>
 <p class="zf-lead">${SURVEY_DATE}に調査した、浜松市内の飲食店 2,397店（営業中 2,293店／閉店 98店／移転 6店）のデータです。各店について、公式サイト等の公開情報から確認できたメニューの事実（代表メニュー最大3品の品名・価格、構成・注文方式の有無など）を記録しています。価格・メニューは調査時点のもので、現在の内容と異なる場合があります。</p>
@@ -71,5 +73,5 @@ export function renderFoodDataPage(lang: ZukanLang, opts: { authenticated?: bool
 <h2 class="zf-sec">修正の依頼</h2>
 <p>掲載内容に誤りがある場合は、画面下部の「報告・要望」からお知らせください。掲載店ご本人からの申し出を優先して確認します。</p>
 </main>`;
-  return renderZukanShellDocument({ lang, activeNav: "regions", authenticated: Boolean(opts.authenticated), displayName: opts.displayName ?? null, pathname: "/food/data", title: "浜松市飲食店メニューデータ", cspNonce: opts.cspNonce ?? undefined, extraCss: FOOD_CSS, bodyHtml: body });
+  return renderZukanShellDocument({ lang, activeNav: "regions", authenticated: Boolean(opts.authenticated), displayName: opts.displayName ?? null, avatarUrl: opts.avatarUrl ?? null, pathname: "/food/data", title: "浜松市飲食店メニューデータ", cspNonce: opts.cspNonce ?? undefined, extraCss: FOOD_CSS, bodyHtml: body });
 }

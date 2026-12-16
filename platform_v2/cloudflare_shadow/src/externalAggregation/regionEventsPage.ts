@@ -303,6 +303,7 @@ export function renderRegionEventsPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
   extEventsV2?: boolean;
@@ -402,6 +403,7 @@ export function renderRegionEventsPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: self,
     body,
     cspNonce: options.cspNonce,

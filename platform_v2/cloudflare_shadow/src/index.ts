@@ -3689,14 +3689,14 @@ export const worker = {
       if (request.method === "GET" && nativePathname === "/food") {
         const session = await readCompatibleSession(request, env).catch(() => null);
         const nonce = createHtmlCspNonce();
-        const body = renderFoodIndex("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, cspNonce: nonce });
+        const body = renderFoodIndex("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce: nonce });
         return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
       }
 
       if (request.method === "GET" && nativePathname === "/food/data") {
         const session = await readCompatibleSession(request, env).catch(() => null);
         const nonce = createHtmlCspNonce();
-        const body = renderFoodDataPage("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, cspNonce: nonce });
+        const body = renderFoodDataPage("ja", { authenticated: Boolean(session), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce: nonce });
         return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
       }
 
@@ -5203,6 +5203,7 @@ export const worker = {
                 lang,
                 authenticated: true,
                 displayName: session.displayName,
+                avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
                 searchQuery,
                 sort: librarySort,
                 nextCursor: v2.nextCursor,
@@ -5222,7 +5223,7 @@ export const worker = {
         }
         const data = await loadZukanTopPageData(env, session && !session.banned ? session.userId : null, searchQuery, lang === "en" ? "en" : "ja", { before });
         const noticeHtml = before ? "" : await loadLibraryNoticeHtml(request, env, session, `/${lang}`).catch(() => "");
-        return html(renderZukanLibraryPage(data, { lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, searchQuery, noticeHtml, continuation: Boolean(before) }), 200, { "cache-control": "private, no-store" });
+        return html(renderZukanLibraryPage(data, { lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, searchQuery, noticeHtml, continuation: Boolean(before) }), 200, { "cache-control": "private, no-store" });
       }
 
       if ((request.method === "GET" || request.method === "HEAD") && (nativePathname === "/library/group" || nativePathname === "/library/year-ago")) {
@@ -5237,7 +5238,7 @@ export const worker = {
             ?? null;
           if (visit) {
             const cspNonce = createHtmlCspNonce();
-            const body = request.method === "HEAD" ? null : renderLibraryV2VisitDetailPage(visit, { lang, displayName: session.displayName, cspNonce });
+            const body = request.method === "HEAD" ? null : renderLibraryV2VisitDetailPage(visit, { lang, displayName: session.displayName, avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce });
             return new Response(body, {
               status: 200,
               headers: {
@@ -5271,6 +5272,7 @@ export const worker = {
             view,
             lang,
             displayName: session.displayName,
+            avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
             cursor: url.searchParams.get("cursor"),
             q: url.searchParams.get("q"),
             site: url.searchParams.get("site"),
@@ -24979,6 +24981,7 @@ async function getNativeZukanTopHtmlIfAvailable(
           lang,
           authenticated: true,
           displayName: session.displayName,
+          avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
           searchQuery,
           sort: librarySort,
           nextCursor: v2.nextCursor,
@@ -25002,6 +25005,7 @@ async function getNativeZukanTopHtmlIfAvailable(
     lang,
     authenticated,
     displayName: session?.displayName ?? null,
+    avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     searchQuery,
     cspNonce,
     ...(guestTopV2 ? { guestTopV2: true } : {})
@@ -25479,7 +25483,7 @@ async function getSessionAwareProfileHtml(request: Request, url: URL, env: Env):
     let hubHtml: string;
     if (settings) {
       const authUser = await getAuthUserByUserId(env, session.userId).catch(() => null);
-      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, publicRecordCount: hubData.publicRecordCount, flash: url.searchParams.get("saved") });
+      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, publicRecordCount: hubData.publicRecordCount, flash: url.searchParams.get("saved"), hasAvatar: hubData.hasAvatar });
     } else {
       hubHtml = renderProfileHub(hubLang, hubData);
     }
@@ -25916,6 +25920,7 @@ async function getNativeRecordsProductHtml(request: Request, url: URL, env: Env)
       activeNav: "library",
       authenticated: Boolean(session && !session.banned),
       displayName: session?.displayName,
+      avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
       pathname: `${prefix}/records`,
       homeHref: `${prefix}/library`,
       title: lang === "ja" ? "みんなの記録 - ZUKAN" : "Public records - ZUKAN",
@@ -27555,7 +27560,7 @@ async function handleRegionIndexRoute(
   const lang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
   const items = await loadRegionIndex(env.OBS_DB, normalizeSafePublicAreaLabelCandidate);
   const cspNonce = createHtmlCspNonce();
-  const page = renderRegionIndexPage({ items, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderRegionIndexPage({ items, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27596,7 +27601,7 @@ async function handleRegionSurfaceRoute(
   const useEdition = !speciesList && regionEditionOn(env, session);
   let page: string;
   if (speciesList) {
-    page = renderRegionSpeciesListPage({ data, group: parseGroupFilter(url.searchParams.get("group")), lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
+    page = renderRegionSpeciesListPage({ data, group: parseGroupFilter(url.searchParams.get("group")), lang, authenticated, displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
   } else if (useEdition) {
     const now = new Date();
     const edition = await loadTownEditionData(env.OBS_DB, area, (ids) => queryPublicMapPhotoUrls(env, ids), data.recordTotal, now);
@@ -27610,9 +27615,9 @@ async function handleRegionSurfaceRoute(
       eventCount: Math.max(data.eventTotal, data.extEventTotal ?? 0, data.eventShelfV2?.total ?? 0),
       now,
     });
-    page = renderTownEditionPage({ data, edition, composition, lang, authenticated, displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), now });
+    page = renderTownEditionPage({ data, edition, composition, lang, authenticated, displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), now });
   } else {
-    page = renderRegionSurfacePage({ data, lang, authenticated, displayName: session?.displayName ?? null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
+    page = renderRegionSurfacePage({ data, lang, authenticated, displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, invasiveAvailable, speciesSurface, origin: seoOrigin(env) });
   }
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
@@ -27648,7 +27653,7 @@ async function handleOrgPageV1Route(
     data,
     lang,
     authenticated: Boolean(session && !session.banned),
-    displayName: session?.displayName ?? null,
+    displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
     cspNonce,
     origin: seoOrigin(env),
   });
@@ -27684,7 +27689,7 @@ async function handleRegionTownRoute(
   });
   if (!townPageHasContent(data)) return notFound();
   const cspNonce = createHtmlCspNonce();
-  const page = renderTownPage({ data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderTownPage({ data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27709,7 +27714,7 @@ async function handleRegionCalendarRoute(
   const data = await loadRegionCalendar(env.OBS_DB, area, month, new Date(), (ids) => queryPublicMapPhotoUrls(env, ids), async (id) => (await publicSafetyGateForObservation(id, env)).blocked);
   if (!data.monthCounts.some((n) => n > 0)) return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
   const cspNonce = createHtmlCspNonce();
-  const page = renderRegionCalendarPage({ data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderRegionCalendarPage({ data, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27732,7 +27737,7 @@ async function handleParcelLedgerRoute(request: Request, url: URL, env: Env, pid
   const records = await recordsInParcel({ PLACE_DB: env.PLACE_DB, OBS_DB: env.OBS_DB }, pid, { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), blocked: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   const outsideRecords = await recordsOutsideParcels({ PLACE_DB: env.PLACE_DB, OBS_DB: env.OBS_DB }, pid, { photoLoader: (ids) => queryPublicMapPhotoUrls(env, ids), blocked: async (id) => (await publicSafetyGateForObservation(id, env)).blocked });
   const cspNonce = createHtmlCspNonce();
-  const page = renderParcelLedgerPage({ parcel, records, outsideRecords, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderParcelLedgerPage({ parcel, records, outsideRecords, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27782,7 +27787,7 @@ async function handleRegionPlacesRoute(
     subfilterEnabled ? { sub: url.searchParams.get("sub"), includeSubfilters: true } : undefined,
   );
   const cspNonce = createHtmlCspNonce();
-  const page = renderRegionPlacesPage({ list, area, cat, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), subfilterEnabled });
+  const page = renderRegionPlacesPage({ list, area, cat, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), subfilterEnabled });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27810,7 +27815,7 @@ async function handleRegionEventsRoute(
     ? await buildSavedFilterView(env.CORE_DB, session, { lang, area, nonce: cspNonce, params: { ...normalizeFilterParams((k) => url.searchParams.get(k)), ...(list.cat ? { cat: list.cat } : { cat: undefined }), ...(list.ward ? { ward: list.ward } : { ward: undefined }), ...(list.f ? { f: list.f } : { f: undefined }) },
       ...(v2 ? { count: async (ref: { area: string }, p: ReturnType<typeof normalizeFilterParams>, since: string | null) => { const l = await loadRegionEventList(env.OBS_DB, ref.area, new Date(), { cat: p.cat ?? null, ward: p.ward ?? null, f: p.f ?? null, q: p.q ?? null, extEventsV2: true, count: { since }, ...(eventsTopicsV1On(env, session) ? { topicsV1: true, topic: p.topic ?? null } : {}) }); return { total: l.total, newCount: l.newCount ?? 0 }; } } : {}) })
     : undefined;
-  const page = renderRegionEventsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), extEventsV2: v2, ...(savedFilters ? { savedFilters } : {}) });
+  const page = renderRegionEventsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), extEventsV2: v2, ...(savedFilters ? { savedFilters } : {}) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27830,7 +27835,7 @@ async function handleJobsAboutRoute(
   lang: "ja" | "en" | "es" | "pt-br",
 ): Promise<Response> {
   const cspNonce = createHtmlCspNonce();
-  const page = renderJobsAboutPage({ lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const page = renderJobsAboutPage({ lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27853,7 +27858,7 @@ async function handleFacilityPageRoute(
   const page = await getFacilityPage(env.OBS_DB, facilityId, today).catch(() => null);
   if (!page) return html(bareStatusPage("Not found", "The page you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   const cspNonce = createHtmlCspNonce();
-  const facilityHtml = renderFacilityPage({ page, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env) });
+  const facilityHtml = renderFacilityPage({ page, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env) });
   return new Response(request.method === "HEAD" ? null : facilityHtml, {
     status: 200,
     headers: {
@@ -27885,7 +27890,7 @@ async function handleRegionJobsRoute(
   if (level === "pref") {
     const list = await loadPrefectureJobList(env.OBS_DB, area, new Date(), { hrefFor: (cityName: string) => regionPath(lang, cityName), filter: jobFilter });
     const cities = list.cities.map((c) => ({ name: c.name, count: c.count, href: `${regionPath(lang, c.name)}/jobs` }));
-    const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), scope: "pref", cities, filter: { groups: list.groups, applied: list.applied } });
+    const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), scope: "pref", cities, filter: { groups: list.groups, applied: list.applied } });
     return new Response(request.method === "HEAD" ? null : page, {
       status: 200,
       headers: {
@@ -27900,7 +27905,7 @@ async function handleRegionJobsRoute(
   const list = await loadRegionJobList(env.OBS_DB, area, new Date(), { hrefBase: regionPath(lang, area), filter: jobFilter });
   const prefRow = await env.OBS_DB.prepare("SELECT p.name_ja AS name FROM admin_units c JOIN admin_units p ON p.level='pref' AND substr(c.code, 1, 2) = p.code WHERE c.level='city' AND c.name_ja=?1 LIMIT 1").bind(area).first<{ name: string }>().catch(() => null);
   const prefLink = prefRow?.name ? { href: `${regionPath(lang, prefRow.name)}/jobs`, label: lang === "ja" ? `${prefRow.name}の募集をすべて見る` : `All openings in ${prefRow.name}` } : null;
-  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), prefLink, filter: { groups: list.groups, wards: list.wards, applied: list.applied } });
+  const page = renderRegionJobsPage({ list, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), prefLink, filter: { groups: list.groups, wards: list.wards, applied: list.applied } });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27932,7 +27937,7 @@ async function handleRegionJobDetailRoute(
     jobSaveHtml = renderSavedControl({ kind: "job", objectId: jobId, path: `${regionPathNoLang(area)}/jobs/${jobId}`, title: detail.title }, lang, current);
     jobSaveScript = savedItemsScriptBody(lang);
   }
-  const page = renderExtJobDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), saveHtml: jobSaveHtml, saveScript: jobSaveScript });
+  const page = renderExtJobDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), saveHtml: jobSaveHtml, saveScript: jobSaveScript });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {
@@ -27964,7 +27969,7 @@ async function handleRegionEventDetailRoute(
     eventSaveHtml = renderSavedControl({ kind: "event", objectId: eventId, path: `${regionPathNoLang(area, "/events")}/${eventId}`, title: detail.title }, lang, current);
     eventSaveScript = savedItemsScriptBody(lang);
   }
-  const page = renderExtEventDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce, origin: seoOrigin(env), saveHtml: eventSaveHtml, saveScript: eventSaveScript });
+  const page = renderExtEventDetailPage({ detail, area, lang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce, origin: seoOrigin(env), saveHtml: eventSaveHtml, saveScript: eventSaveScript });
   return new Response(request.method === "HEAD" ? null : page, {
     status: 200,
     headers: {

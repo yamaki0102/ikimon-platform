@@ -255,6 +255,7 @@ export function renderTownEditionPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
   now: Date;
@@ -370,6 +371,7 @@ export function renderTownEditionPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName ?? null,
+    avatarUrl: options.avatarUrl ?? null,
     pathname: base,
     body,
     cspNonce: options.cspNonce ?? null,

@@ -343,6 +343,7 @@ export function renderRegionCalendarPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string {
@@ -389,6 +390,7 @@ export function renderRegionCalendarPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: self,
     body,
     cspNonce: options.cspNonce,

@@ -438,6 +438,7 @@ export function renderOrgPageV1(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string {
@@ -527,6 +528,7 @@ export function renderOrgPageV1(options: {
     lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: pagePath,
     body,
     cspNonce: options.cspNonce,

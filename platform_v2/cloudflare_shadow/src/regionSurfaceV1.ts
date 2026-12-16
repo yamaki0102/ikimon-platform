@@ -303,6 +303,7 @@ export function renderRegionSurfacePage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   invasiveAvailable?: boolean;
   speciesSurface?: boolean;
@@ -432,6 +433,7 @@ export function renderRegionSurfacePage(options: {
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: base,
     body,
     cspNonce: options.cspNonce,
@@ -452,6 +454,7 @@ export function renderRegionSpeciesListPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   invasiveAvailable?: boolean;
   speciesSurface?: boolean;
@@ -503,6 +506,7 @@ export function renderRegionSpeciesListPage(options: {
     lang: options.lang,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `${base}/species`,
     body,
     cspNonce: options.cspNonce,
@@ -551,6 +555,7 @@ export function renderRegionIndexPage(options: {
   lang: Lang;
   authenticated: boolean;
   displayName?: string | null;
+  avatarUrl?: string | null;
   cspNonce?: string | null;
   origin?: string;
 }): string {
@@ -582,6 +587,7 @@ export function renderRegionIndexPage(options: {
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     pathname: `${prefix}/regions`,
     body,
     cspNonce: options.cspNonce,

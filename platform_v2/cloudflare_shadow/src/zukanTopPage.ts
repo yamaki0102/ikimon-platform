@@ -1170,6 +1170,7 @@ export function renderZukanTopPage(
     lang: ZukanTopLang;
     authenticated: boolean;
     displayName?: string | null;
+  avatarUrl?: string | null;
     searchQuery?: string;
     cspNonce?: string;
     guestTopV2?: boolean;
@@ -1361,6 +1362,7 @@ export function renderZukanTopPage(
     activeNav: "library",
     authenticated: options.authenticated,
     displayName: options.displayName,
+    avatarUrl: options.avatarUrl,
     searchAction: options.authenticated ? `${prefix}/` : undefined,
     searchQuery: options.searchQuery,
     pathname: `${prefix}/`,
