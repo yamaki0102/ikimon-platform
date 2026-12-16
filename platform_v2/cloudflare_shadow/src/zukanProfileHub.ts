@@ -4,6 +4,7 @@ import { resolveWeakLabels } from "./legacyImportNames";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
+import { isAutoAssignedFieldName } from "./zukanEntryScreens";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 const pfx = (lang: Lang): string => (lang === "ja" ? "/ja" : `/${lang}`);
@@ -143,9 +144,13 @@ export function renderProfileHub(lang: Lang, data: ProfileHubData): string {
   const menu = (to: string, title: string, meta: string, badge = "") =>
     `<li><a class="zt-ph-row" href="${escapeHtml(to)}"><span class="zt-sp-body"><strong>${escapeHtml(title)}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${badge}${CHEV}</a></li>`;
   const badge = data.unreadCount > 0 ? `<span class="zt-ph-badge" aria-label="${en ? `${data.unreadCount} unread` : `未読 ${data.unreadCount}件`}">${data.unreadCount > 99 ? "99+" : data.unreadCount}</span>` : "";
+  const nameNotice = isAutoAssignedFieldName(data.displayName)
+    ? `<div class="zt-ph-name-notice" data-testid="fieldname-notice" style="margin:0 0 20px;padding:18px;border:1px solid #dde2dc;border-radius:16px;background:#fff;display:grid;gap:8px"><strong style="font-size:1.0625rem">${t("フィールドネームを決めましょう", "Choose your field name")}</strong><p style="margin:0;color:#55615a;line-height:1.7">${t("いまは仮の名前で表示されています。記録やコメントに付く、みんなに見える名前です。", "You are shown with a temporary name. This is the name everyone sees on your records and comments.")}</p><a class="zt-ph-more" href="${p}/profile/settings/edit">${t("名前を決める", "Choose a name")}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a></div>`
+    : "";
   const body = `<style>${ZUKAN_SUBPAGE_CSS}${HUB_CSS}</style>
   <section class="zt-ph" data-testid="self-control-hub" data-profile-view="i1">
     <div class="zt-ph-main">
+      ${nameNotice}
       <div class="zt-ph-id">${data.hasAvatar ? `<span class="zt-ph-av" style="background-image:url(&quot;/api/v1/profile/avatar/me&quot;);background-size:cover;background-position:center" aria-hidden="true"></span>` : `<span class="zt-ph-av" aria-hidden="true">${escapeHtml(initial)}</span>`}<div><h1 data-testid="profile-heading">${escapeHtml(data.displayName)}</h1>${data.bio ? `<p class="zt-ph-bio">${escapeHtml(data.bio)}</p>` : ""}</div></div>
       <dl class="zt-ph-stats">
         <div><dd>${data.recordCount}</dd><dt>${t("自分の記録", "My records")}</dt></div>
