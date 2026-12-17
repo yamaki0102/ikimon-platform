@@ -68,6 +68,7 @@ function makeEnv(failVerify = false) {
   for (const file of files) {
     db.exec(readFileSync(new URL(file, dir), "utf8"));
   }
+  db.exec("PRAGMA foreign_keys = ON");
   const bucket = makeBucket(failVerify);
   const env = { OBS_DB: wrapSqlite(db), ASSET_BUCKET: bucket } as unknown as Env;
   return { db, env, bucket };
@@ -85,6 +86,31 @@ function seedNative(db: DatabaseSync, bucket: ReturnType<typeof makeBucket>) {
   db.prepare(`INSERT INTO place_estimate_ground_state (place_id, ground_updated_at) VALUES (?, '2026-12-01T00:00:00Z')`).run(PLACE);
   db.prepare(`INSERT INTO place_estimate_cell_records (cell_id, record_id, counted_at) VALUES (?, ?, '2026-12-01T00:00:00Z')`).run(PLACE + ":1", REC);
   db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, confirmed_at) VALUES (?, ?, 'masked', '2026-12-01T00:00:00Z')`).run(REC, PLACE);
+  const occ0 = "occ:" + REC + ":0";
+  const occ1 = "occ:" + REC + ":1";
+  db.prepare(`INSERT INTO observation_reactions (reaction_id, occurrence_id, user_id, reaction_type) VALUES ('or-1', ?, ?, 'like')`).run(occ0, OWNER);
+  db.prepare(`INSERT INTO observation_ai_review_targets (occurrence_id) VALUES (?)`).run(occ0);
+  db.prepare(`INSERT INTO observation_record_ai_reviews (review_id, occurrence_id, actor_user_id, review_state) VALUES ('rev-1', ?, 'user_admin', 'done')`).run(occ1);
+  db.prepare(`INSERT INTO observation_specialist_reviews (review_id, occurrence_id, actor_user_id, lane, decision, review_class) VALUES ('sr-1', ?, 'user_admin', 'default', 'approve', 'specialist_review')`).run(occ0);
+  db.prepare(`INSERT INTO reference_sources (source_id, title) VALUES ('src-1', 'ref')`).run();
+  db.prepare(`INSERT INTO reference_identification_selections (selection_id, occurrence_id, source_id, selected_by_user_id) VALUES ('ris-1', ?, 'src-1', 'user_owner')`).run(occ0);
+  db.prepare(`INSERT INTO guide_records (guide_record_id, session_id, occurrence_id, lat, lng) VALUES ('gr-1', 'gs-1', ?, 34.7, 137.7)`).run(occ0);
+  db.prepare(`INSERT INTO guide_interactions (guide_record_id, interaction_type) VALUES ('gr-1', 'tap')`).run();
+  db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type) VALUES (?, 'cloudflare_d1', ?, ?, 'sk-1', 'owner', 'organism')`).run(REC, REC, OWNER);
+  db.prepare(`INSERT INTO environment_assessments (assessment_id, observation_id, record_id, record_runtime, source_kind, assessment_kind, source_key) VALUES ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', ?, ?, 'cloudflare_d1', 'ai', 'scene', 'sk-1')`).run(REC, REC);
+  db.prepare(`INSERT INTO environment_assessment_media (link_id, assessment_id, media_source_runtime, media_id, source_key) VALUES ('bbbbbbbb-cccc-dddd-eeee-ffffffffffff', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'obs', 'm-1', 'sk-1')`).run();
+  db.prepare(`INSERT INTO record_reading_items (item_id, record_id, kind, slot, source_key, observation_id) VALUES ('cccccccc-dddd-eeee-ffff-000000000000', ?, 'organism', 'organism', 'sk-1', ?)`).run(REC, REC);
+  db.prepare(`INSERT INTO record_reading_revisions (revision_id, item_id, seq, action, actor_kind, actor_id, request_id) VALUES ('dddddddd-eeee-ffff-0000-111111111111', 'cccccccc-dddd-eeee-ffff-000000000000', 1, 'set', 'owner', 'user_owner', 'rq-1')`).run();
+  db.prepare(`INSERT INTO record_reading_revision_voids (revision_id, item_id, reason) VALUES ('dddddddd-eeee-ffff-0000-111111111111', 'cccccccc-dddd-eeee-ffff-000000000000', 'operator')`).run();
+  db.prepare(`INSERT INTO biosecurity_guest_sessions (owner_hash, expires_at, created_at) VALUES ('h', '2027-01-01T00:00:00Z', '2026-12-01T00:00:00Z')`).run();
+  db.prepare(`INSERT INTO biosecurity_record_contexts (record_id, draft_id, owner_hash, profile_id, profile_version, signal, is_minor, idempotency_key, request_digest, reserved_bytes, selected_count, persistence, created_at, expires_at) VALUES (?, 'd1', 'h', 'p1', 1, 'sig', 0, 'ik-1', 'rd-1', 0, 1, 'saved', '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z')`).run(REC);
+  db.prepare(`INSERT INTO biosecurity_shares (share_id, record_id, municipality_code, purpose, fields_json, guardian_consent, owner_hash, idempotency_key, request_digest, status, created_at) VALUES ('bs-1', ?, 'm1', 'invasive_response', '{}', 0, 'h', 'ik-1', 'rd-1', 'available', '2026-12-01T00:00:00Z')`).run(REC);
+  db.prepare(`INSERT INTO biosecurity_share_events (event_id, share_id, event_type, actor_id, version, created_at) VALUES ('bse-1', 'bs-1', 'consented', 'user_owner', 1, '2026-12-01T00:00:00Z')`).run();
+  db.prepare(`INSERT INTO fieldscan_audio_segments (segment_id, session_id, visit_id, recorded_at) VALUES ('fs-1', 'sess-1', ?, '2026-11-01T00:00:00Z')`).run(REC);
+  db.prepare(`INSERT INTO fieldscan_audio_detections (detection_id, segment_id, detected_taxon) VALUES ('fad-1', 'fs-1', 'bird')`).run();
+  db.prepare(`INSERT INTO place_memory_entries (entry_id, visit_id, occurrence_id, user_id, cell_id) VALUES ('pm-1', ?, ?, ?, 'cell')`).run(REC, occ0, OWNER);
+  db.prepare(`INSERT INTO place_memory_likes (entry_id, user_id) VALUES ('pm-1', ?)`).run(OWNER);
+  db.prepare(`INSERT INTO asset_display_rotation (asset_id, updated_at) VALUES ('a1', '2026-12-01T00:00:00Z')`).run();
 }
 
 function count(db: DatabaseSync, sql: string, ...args: unknown[]): number {
@@ -118,6 +144,19 @@ test("owner deletes own record end to end", async () => {
   assert.equal(tomb.reason_category, "user_request");
   const epoch = db.prepare(`SELECT value FROM backfill_state WHERE key = 'place_v4_public_epoch'`).get() as { value: string };
   assert.equal(epoch.value, "1");
+  for (const table of [
+    "observation_reactions", "observation_ai_review_targets", "observation_record_ai_reviews",
+    "observation_specialist_reviews", "reference_identification_selections", "guide_records",
+    "guide_interactions", "environment_assessments", "environment_assessment_media",
+    "record_reading_items", "record_reading_revisions", "record_reading_revision_voids",
+    "biosecurity_record_contexts", "biosecurity_shares", "biosecurity_share_events",
+    "fieldscan_audio_segments", "fieldscan_audio_detections", "place_memory_entries",
+    "place_memory_likes", "asset_display_rotation", "asset_ledger",
+  ]) {
+    assert.equal(count(db, `SELECT COUNT(*) AS n FROM ${table}`), 0, table);
+  }
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_previews WHERE record_id = ?`, REC), 0);
+  assert.equal(await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null), null);
 });
 
 test("other user cannot preview or delete", async () => {
