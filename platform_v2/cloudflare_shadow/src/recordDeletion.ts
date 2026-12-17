@@ -36,12 +36,9 @@ export const CASCADE_BY_OBSERVATION_ID: readonly string[] = [
   "candidate_action_requests",
   "field_notebook_observation_links",
   "guest_event_observation_shares",
-  "identification_queue_entries",
   "management_candidate_confirmations",
   "observation_admin_assignment",
-  "observation_ai_suggestions",
   "observation_detail_edit_events",
-  "observation_lifecycle_events",
   "observation_photo_declarations",
   "observation_place_facts",
   "observation_place_sensitive_pairs",
@@ -49,11 +46,17 @@ export const CASCADE_BY_OBSERVATION_ID: readonly string[] = [
   "owner_area_label_cache",
   "public_safety_gate_marks",
   "readmodel_public_observations",
-  "record_observation_media",
-  "record_observation_source_map",
   "record_title_index",
   "shop_photo_perks",
   "video_upload_requests",
+];
+
+export const CASCADE_BY_FOUNDATION_ID: readonly string[] = [
+  "identification_queue_entries",
+  "observation_ai_suggestions",
+  "observation_lifecycle_events",
+  "record_observation_media",
+  "record_observation_source_map",
 ];
 
 export const CASCADE_BY_RECORD_ID: readonly string[] = [
@@ -137,8 +140,8 @@ async function runDeleteBatch(db: Db, stmts: DeleteStmt[]): Promise<void> {
 
 async function foundationIds(db: Db, recordId: string): Promise<string[]> {
   const rows = await db.prepare(
-    `SELECT observation_id FROM record_observations WHERE record_id = ? OR observation_id = ?`,
-  ).bind(recordId, recordId).all<{ observation_id: string }>();
+    `SELECT observation_id FROM record_observations WHERE record_id = ?`,
+  ).bind(recordId).all<{ observation_id: string }>();
   return (rows.results ?? []).map((r) => String(r.observation_id)).filter((id) => id !== recordId);
 }
 
@@ -203,9 +206,8 @@ export async function previewRecordDeletion(
   const db = env.OBS_DB;
   const resolved = await resolveRecord(db, recordId);
   if (!resolved || !canDelete(resolved, actor)) return null;
-  const keySet = [recordId, ...(await foundationIds(db, recordId))];
   const [photos, places, readmodelRow, visitRow] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) AS n FROM asset_ledger WHERE observation_id IN (${inList(keySet)})`).bind(...keySet).first<{ n: number }>(),
+    db.prepare(`SELECT COUNT(*) AS n FROM asset_ledger WHERE observation_id = ?`).bind(recordId).first<{ n: number }>(),
     db.prepare(`SELECT COUNT(*) AS n FROM record_place_memberships WHERE record_id = ?`).bind(recordId).first<{ n: number }>(),
     db.prepare(`SELECT observation_id FROM readmodel_public_observations WHERE observation_id = ?`).bind(recordId).first<{ observation_id: string }>(),
     resolved.kind === "imported"
@@ -255,41 +257,48 @@ export async function executeRecordDeletion(
   if (Date.parse(preview.expires_at) <= Date.now()) return null;
   if (preview.nonce_hash !== (await sha256Hex(nonce))) return null;
 
-  const keySet = [recordId, ...(await foundationIds(db, recordId))];
+  try {
+    await sweepPendingAssetCleanups(env, 50);
+  } catch {
+  }
+
+  const legacyKeys = [recordId];
+  const foundationKeys = await foundationIds(db, recordId);
+  const fndOrNone = foundationKeys.length > 0 ? foundationKeys : [""];
   const placeRows = await db.prepare(
-    `SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ place_id: string }>();
+    `SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?`,
+  ).bind(recordId).all<{ place_id: string }>();
   const placeIds = (placeRows.results ?? []).map((r) => String(r.place_id));
   const guideRows = await db.prepare(
     `SELECT guide_record_id FROM guide_records WHERE ${OCCURRENCE_MATCH}`,
   ).bind(...occurrenceBinds(recordId)).all<{ guide_record_id: string }>();
   const guideRecordIds = (guideRows.results ?? []).map((r) => String(r.guide_record_id));
   const assetRows = await db.prepare(
-    `SELECT asset_id, object_key, public_derivative_key FROM asset_ledger WHERE observation_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ asset_id: string; object_key: string | null; public_derivative_key: string | null }>();
+    `SELECT asset_id, object_key, public_derivative_key FROM asset_ledger WHERE observation_id = ?`,
+  ).bind(recordId).all<{ asset_id: string; object_key: string | null; public_derivative_key: string | null }>();
   const assetIds = (assetRows.results ?? []).map((r) => String(r.asset_id));
   const objectKeys = Array.from(new Set(
     (assetRows.results ?? []).flatMap((r) => [r.object_key, r.public_derivative_key]).filter((k): k is string => typeof k === "string" && k.length > 0),
   ));
   const assessmentRows = await db.prepare(
-    `SELECT assessment_id FROM environment_assessments WHERE observation_id IN (${inList(keySet)}) OR record_id IN (${inList(keySet)})`,
-  ).bind(...keySet, ...keySet).all<{ assessment_id: string }>();
+    `SELECT assessment_id FROM environment_assessments WHERE observation_id IN (${inList(fndOrNone)}) OR record_id = ?`,
+  ).bind(...fndOrNone, recordId).all<{ assessment_id: string }>();
   const assessmentIds = (assessmentRows.results ?? []).map((r) => String(r.assessment_id));
   const readingRows = await db.prepare(
-    `SELECT item_id FROM record_reading_items WHERE observation_id IN (${inList(keySet)}) OR record_id IN (${inList(keySet)})`,
-  ).bind(...keySet, ...keySet).all<{ item_id: string }>();
+    `SELECT item_id FROM record_reading_items WHERE observation_id IN (${inList(fndOrNone)}) OR record_id = ?`,
+  ).bind(...fndOrNone, recordId).all<{ item_id: string }>();
   const readingItemIds = (readingRows.results ?? []).map((r) => String(r.item_id));
   const shareRows = await db.prepare(
-    `SELECT share_id FROM biosecurity_shares WHERE record_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ share_id: string }>();
+    `SELECT share_id FROM biosecurity_shares WHERE record_id = ?`,
+  ).bind(recordId).all<{ share_id: string }>();
   const shareIds = (shareRows.results ?? []).map((r) => String(r.share_id));
   const segmentRows = await db.prepare(
-    `SELECT segment_id FROM fieldscan_audio_segments WHERE visit_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ segment_id: string }>();
+    `SELECT segment_id FROM fieldscan_audio_segments WHERE visit_id = ?`,
+  ).bind(recordId).all<{ segment_id: string }>();
   const segmentIds = (segmentRows.results ?? []).map((r) => String(r.segment_id));
   const memoryRows = await db.prepare(
-    `SELECT entry_id FROM place_memory_entries WHERE visit_id IN (${inList(keySet)}) OR ${OCCURRENCE_MATCH}`,
-  ).bind(...keySet, ...occurrenceBinds(recordId)).all<{ entry_id: string }>();
+    `SELECT entry_id FROM place_memory_entries WHERE visit_id = ? OR ${OCCURRENCE_MATCH}`,
+  ).bind(recordId, ...occurrenceBinds(recordId)).all<{ entry_id: string }>();
   const memoryEntryIds = (memoryRows.results ?? []).map((r) => String(r.entry_id));
   const revisionIdsByItem = new Map<string, string[]>();
   for (const itemId of readingItemIds) {
@@ -299,22 +308,28 @@ export async function executeRecordDeletion(
     revisionIdsByItem.set(itemId, (revisionRows.results ?? []).map((r) => String(r.revision_id)));
   }
   const claimRows = await db.prepare(
-    `SELECT identification_id, supersedes_identification_id FROM observation_identification_claims WHERE observation_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ identification_id: string; supersedes_identification_id: string | null }>();
+    `SELECT identification_id, supersedes_identification_id FROM observation_identification_claims WHERE observation_id IN (${inList(foundationKeys)})`,
+  ).bind(...foundationKeys).all<{ identification_id: string; supersedes_identification_id: string | null }>();
   const claimOrder = chainDeletionOrder(
     (claimRows.results ?? []).map((r) => ({ id: String(r.identification_id), supersedes: r.supersedes_identification_id ?? null })),
   );
   const projectionRows = await db.prepare(
-    `SELECT projection_id, supersedes_projection_id FROM occurrence_projection_versions WHERE observation_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ projection_id: string; supersedes_projection_id: string | null }>();
+    `SELECT projection_id, supersedes_projection_id FROM occurrence_projection_versions WHERE observation_id IN (${inList(foundationKeys)})`,
+  ).bind(...foundationKeys).all<{ projection_id: string; supersedes_projection_id: string | null }>();
   const projectionOrder = chainDeletionOrder(
     (projectionRows.results ?? []).map((r) => ({ id: String(r.projection_id), supersedes: r.supersedes_projection_id ?? null })),
   );
   const consentRows = await db.prepare(
-    `SELECT consent_id, supersedes_id FROM gbif_consent_events WHERE record_id IN (${inList(keySet)})`,
-  ).bind(...keySet).all<{ consent_id: string; supersedes_id: string | null }>();
+    `SELECT consent_id, supersedes_id FROM gbif_consent_events WHERE record_id = ?`,
+  ).bind(recordId).all<{ consent_id: string; supersedes_id: string | null }>();
   const consentOrder = chainDeletionOrder(
     (consentRows.results ?? []).map((r) => ({ id: String(r.consent_id), supersedes: r.supersedes_id ?? null })),
+  );
+  const foundationRowRows = await db.prepare(
+    `SELECT observation_id, superseded_by_observation_id FROM record_observations WHERE record_id = ?`,
+  ).bind(recordId).all<{ observation_id: string; superseded_by_observation_id: string | null }>();
+  const foundationRowOrder = chainDeletionOrder(
+    (foundationRowRows.results ?? []).map((r) => ({ id: String(r.observation_id), supersedes: r.superseded_by_observation_id ?? null })),
   );
 
   const stmts: DeleteStmt[] = [];
@@ -350,10 +365,21 @@ export async function executeRecordDeletion(
     `DELETE FROM guide_unlocks WHERE source_visit_id = ? OR source_occurrence_id = ? OR (substr(source_occurrence_id, 1, length(?) + 5) = 'occ:' || ? || ':' AND substr(source_occurrence_id, length(?) + 6) <> '' AND substr(source_occurrence_id, length(?) + 6) NOT GLOB '*[^0-9]*')`,
     recordId, recordId, recordId, recordId, recordId, recordId,
   );
-  del(`DELETE FROM stewardship_actions WHERE linked_visit_id IN (${inList(keySet)})`, ...keySet);
-  del(`UPDATE record_observations SET accepted_identification_id = NULL WHERE observation_id IN (${inList(keySet)}) AND accepted_identification_id IS NOT NULL`, ...keySet);
+  del(`DELETE FROM stewardship_actions WHERE linked_visit_id = ?`, recordId);
+  for (const key of objectKeys) {
+    del(`INSERT OR IGNORE INTO record_delete_pending_assets (record_id, object_key, created_at) VALUES (?, ?, ?)`, recordId, key, new Date().toISOString());
+  }
+  if (claimOrder.length > 0) {
+    del(`UPDATE observation_identification_claims SET supersedes_identification_id = NULL WHERE identification_id IN (${inList(claimOrder)})`, ...claimOrder);
+  }
+  if (projectionOrder.length > 0) {
+    del(`UPDATE occurrence_projection_versions SET supersedes_projection_id = NULL WHERE projection_id IN (${inList(projectionOrder)})`, ...projectionOrder);
+  }
   for (const projectionId of projectionOrder) {
     del(`DELETE FROM occurrence_projection_versions WHERE projection_id = ?`, projectionId);
+  }
+  if (foundationKeys.length > 0) {
+    del(`UPDATE record_observations SET accepted_identification_id = NULL WHERE observation_id IN (${inList(foundationKeys)}) AND accepted_identification_id IS NOT NULL`, ...foundationKeys);
   }
   for (const claimId of claimOrder) {
     del(`DELETE FROM observation_identification_claims WHERE identification_id = ?`, claimId);
@@ -361,16 +387,23 @@ export async function executeRecordDeletion(
   for (const consentId of consentOrder) {
     del(`DELETE FROM gbif_consent_events WHERE consent_id = ?`, consentId);
   }
+  if (foundationKeys.length > 0) {
+    for (const table of CASCADE_BY_FOUNDATION_ID) {
+      del(`DELETE FROM ${table} WHERE observation_id IN (${inList(foundationKeys)})`, ...foundationKeys);
+    }
+  }
   for (const table of CASCADE_BY_OBSERVATION_ID) {
-    del(`DELETE FROM ${table} WHERE observation_id IN (${inList(keySet)})`, ...keySet);
+    del(`DELETE FROM ${table} WHERE observation_id = ?`, recordId);
   }
   for (const table of CASCADE_BY_RECORD_ID) {
     if (table === "gbif_consent_events") continue;
-    del(`DELETE FROM ${table} WHERE record_id IN (${inList(keySet)})`, ...keySet);
+    del(`DELETE FROM ${table} WHERE record_id = ?`, recordId);
   }
   for (const table of CASCADE_BY_VISIT_ID) {
-    del(`DELETE FROM ${table} WHERE visit_id IN (${inList(keySet)})`, ...keySet);
+    if (table === "place_memory_entries") continue;
+    del(`DELETE FROM ${table} WHERE visit_id = ?`, recordId);
   }
+  del(`DELETE FROM place_memory_entries WHERE visit_id = ?`, recordId);
   for (const itemId of readingItemIds) {
     del(`DELETE FROM record_reading_revision_voids WHERE item_id = ?`, itemId);
     for (const revisionId of revisionIdsByItem.get(itemId) ?? []) {
@@ -378,7 +411,19 @@ export async function executeRecordDeletion(
     }
   }
   for (const { table, keys } of CASCADE_BY_DUAL_KEYS) {
-    del(`DELETE FROM ${table} WHERE ${keys[0]} IN (${inList(keySet)}) OR ${keys[1]} IN (${inList(keySet)})`, ...keySet, ...keySet);
+    if (table === "record_observations") continue;
+    const firstKeys = keys[0] === "observation_id" && table !== "legacy_asset_import_ledger" && table !== "legacy_stream_inventory" ? foundationKeys : legacyKeys;
+    if (firstKeys.length === 0) {
+      del(`DELETE FROM ${table} WHERE ${keys[1]} = ?`, recordId);
+    } else {
+      del(`DELETE FROM ${table} WHERE ${keys[0]} IN (${inList(firstKeys)}) OR ${keys[1]} = ?`, ...firstKeys, recordId);
+    }
+  }
+  if (foundationRowOrder.length > 0) {
+    del(`UPDATE record_observations SET lifecycle_status = 'excluded', excluded_reason = 'record_delete', superseded_by_observation_id = NULL WHERE observation_id IN (${inList(foundationRowOrder)}) AND superseded_by_observation_id IS NOT NULL`, ...foundationRowOrder);
+    for (const foundationId of foundationRowOrder) {
+      del(`DELETE FROM record_observations WHERE observation_id = ?`, foundationId);
+    }
   }
   for (const table of CASCADE_BY_OCCURRENCE_ID) {
     del(`DELETE FROM ${table} WHERE ${OCCURRENCE_MATCH}`, ...occurrenceBinds(recordId));
@@ -413,8 +458,28 @@ export async function executeRecordDeletion(
       const head = await bucket.head(key);
       if (head !== null) throw new Error("record_delete_asset_cleanup_failed");
     }
+    await db.prepare(`DELETE FROM record_delete_pending_assets WHERE record_id = ?`).bind(recordId).run();
   }
   return { recordId, photoCount: objectKeys.length, placeCount: placeIds.length };
+}
+
+export async function sweepPendingAssetCleanups(env: Env, limit: number): Promise<number> {
+  const db = env.OBS_DB;
+  const bucket = env.ASSET_BUCKET;
+  if (!bucket) return 0;
+  const rows = await db.prepare(
+    `SELECT record_id, object_key FROM record_delete_pending_assets ORDER BY created_at ASC LIMIT ?`,
+  ).bind(limit).all<{ record_id: string; object_key: string }>();
+  let cleared = 0;
+  for (const row of rows.results ?? []) {
+    await bucket.delete(row.object_key);
+    const head = await bucket.head(row.object_key);
+    if (head === null) {
+      await db.prepare(`DELETE FROM record_delete_pending_assets WHERE record_id = ? AND object_key = ?`).bind(row.record_id, row.object_key).run();
+      cleared += 1;
+    }
+  }
+  return cleared;
 }
 
 export async function isRecordTombstoned(db: Db, sourceKey: string): Promise<boolean> {

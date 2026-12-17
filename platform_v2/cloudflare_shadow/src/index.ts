@@ -37522,7 +37522,15 @@ async function deleteCompatibleObservation(observationId: string, request: Reque
   const body = await request.json().catch(() => null) as { nonce?: unknown; reasonCategory?: unknown } | null;
   const nonce = typeof body?.nonce === "string" ? body.nonce : "";
   const reasonCategory = typeof body?.reasonCategory === "string" ? body.reasonCategory as "personal_info" | "rights" | "safety" : null;
-  const result = await executeRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" }, nonce, reasonCategory);
+  let result;
+  try {
+    result = await executeRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" }, nonce, reasonCategory);
+  } catch (error) {
+    if (error instanceof Error && error.message === "record_delete_asset_cleanup_failed") {
+      return json({ ok: true, deleted: true, assetCleanup: "pending" });
+    }
+    throw error;
+  }
   if (!result) {
     return json({ ok: false, error: "not_found" }, 404);
   }

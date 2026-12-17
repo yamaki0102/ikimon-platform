@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Env } from "./core/env";
 import {
   CASCADE_BY_DUAL_KEYS,
+  CASCADE_BY_FOUNDATION_ID,
   CASCADE_BY_OBSERVATION_ID,
   CASCADE_BY_OCCURRENCE_ID,
   CASCADE_BY_RECORD_ID,
@@ -12,6 +13,7 @@ import {
   GUIDE_CHILD_TABLES,
   executeRecordDeletion,
   isRecordTombstoned,
+  sweepPendingAssetCleanups,
   previewRecordDeletion,
 } from "./recordDeletion";
 
@@ -66,10 +68,11 @@ function wrapSqlite(db: DatabaseSync): Env["OBS_DB"] {
 
 function makeBucket(failVerify = false) {
   const store = new Map<string, { size: number }>();
-  return {
+  const bucket = {
     store,
+    failVerify,
     async delete(key: string) {
-      if (!failVerify) store.delete(key);
+      if (!bucket.failVerify) store.delete(key);
     },
     async head(key: string) {
       return store.has(key) ? { key, size: store.get(key)?.size ?? 0 } : null;
@@ -81,6 +84,7 @@ function makeBucket(failVerify = false) {
       store.set(key, { size: 1 });
     },
   };
+  return bucket;
 }
 
 function makeEnv(failVerify = false) {
@@ -120,10 +124,11 @@ function seedNative(db: DatabaseSync, bucket: ReturnType<typeof makeBucket>) {
   db.prepare(`INSERT INTO guide_interactions (guide_record_id, interaction_type) VALUES ('gr-1', 'tap')`).run();
   db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type) VALUES (?, 'cloudflare_d1', ?, ?, 'sk-1', 'owner', 'organism')`).run(FOUND, REC, OWNER);
   db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id, decided_by_actor_kind, decided_by_actor_id, decided_at) VALUES ('11111111-aaaa-4bbb-8ccc-dddddddddddd', ?, 'owner', 'sp', 'sk-1', 'accepted', 'user_owner', 'owner', 'user_owner', '2026-12-01T00:00:00Z')`).run(FOUND);
+  db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type, lifecycle_status, superseded_by_observation_id) VALUES ('88888888-9999-4aaa-8bbb-cccccccccccc', 'cloudflare_d1', ?, ?, 'sk-1-old', 'owner', 'organism', 'superseded', ?)`).run(REC, OWNER, FOUND);
   db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id, supersedes_identification_id) VALUES ('44444444-dddd-4eee-8fff-000000000000', ?, 'owner', 'sp2', 'sk-2', 'candidate', 'user_owner', '11111111-aaaa-4bbb-8ccc-dddddddddddd')`).run(FOUND);
-  db.prepare(`UPDATE record_observations SET accepted_identification_id = '11111111-aaaa-4bbb-8ccc-dddddddddddd', reviewed_by_actor_kind = 'owner', reviewed_by_actor_id = 'user_owner', reviewed_at = '2026-12-01T00:00:00Z' WHERE observation_id = ?`).run(FOUND);
+  db.prepare(`UPDATE record_observations SET accepted_identification_id = '11111111-aaaa-4bbb-8ccc-dddddddddddd', reviewed_by_actor_kind = 'owner', reviewed_by_actor_id = 'user_owner', reviewed_at = '2026-12-01T00:00:00Z', assertion_status = 'human_asserted', lifecycle_status = 'active', verification_status = 'verified' WHERE observation_id = ?`).run(FOUND);
   db.prepare(`INSERT INTO observation_lifecycle_events (event_id, observation_id, event_kind, actor_kind, source_key, actor_id) VALUES ('22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee', ?, 'created', 'owner', 'sk-1', 'user_owner')`).run(FOUND);
-  db.prepare(`INSERT INTO occurrence_projection_versions (projection_id, observation_id, projection_version, basis_of_record, occurrence_status, projection_rule_version, source_digest, consent_event_id) VALUES ('33333333-cccc-4ddd-8eee-ffffffffffff', ?, 1, 'obs', 'present', 'v1', 'dg', '22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee')`).run(FOUND);
+  db.prepare(`INSERT INTO occurrence_projection_versions (projection_id, observation_id, projection_version, basis_of_record, occurrence_status, projection_rule_version, source_digest, consent_event_id, projection_state, accepted_identification_id, human_provenance_actor_kind, human_provenance_actor_id, activated_at, rights_decision_json, privacy_decision_json, quality_decision_json) VALUES ('33333333-cccc-4ddd-8eee-ffffffffffff', ?, 1, 'obs', 'present', 'v1', 'dg', '22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'active', '11111111-aaaa-4bbb-8ccc-dddddddddddd', 'owner', 'user_owner', '2026-12-01T00:00:00Z', '{"decision":"allow","rule_version":"v1"}', '{"decision":"generalized","rule_version":"v1"}', '{"decision":"eligible","rule_version":"v1"}')`).run(FOUND);
   db.prepare(`INSERT INTO occurrence_projection_versions (projection_id, observation_id, projection_version, basis_of_record, occurrence_status, projection_rule_version, source_digest, supersedes_projection_id) VALUES ('55555555-eeee-4fff-8000-111111111111', ?, 2, 'obs', 'present', 'v1', 'dg2', '33333333-cccc-4ddd-8eee-ffffffffffff')`).run(FOUND);
   db.prepare(`INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json) VALUES ('envrec_x', ?, 34.7, 137.7, '{}')`).run("occ:" + REC + ":0");
   db.prepare(`INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json) VALUES ('envrec_ai_y', ?, 34.7, 137.7, '{}')`).run(REC);
@@ -271,6 +276,11 @@ test("asset cleanup failure surfaces after the database commit, tombstone in pla
   );
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, REC), 0);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_tombstones WHERE record_id = ?`, REC), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_pending_assets WHERE record_id = ?`, REC), 2);
+  bucket.failVerify = false;
+  const cleared = await sweepPendingAssetCleanups(env, 50);
+  assert.equal(cleared, 2);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_pending_assets WHERE record_id = ?`, REC), 0);
 });
 
 test("batch failure leaves database and bucket untouched", async () => {
@@ -334,7 +344,7 @@ const EXPLICIT_HANDLED = [
   "asset_display_rotation", "legacy_r2_import_ledger", "guide_session_public_summary",
   "guide_unlocks", "stewardship_actions", "occurrence_projection_versions",
   "observation_identification_claims", "observation_environment_records",
-  "gbif_occurrence_ids", "record_tombstones", "record_delete_previews",
+  "gbif_occurrence_ids", "record_tombstones", "record_delete_previews", "record_delete_pending_assets",
   "place_estimate_ground_state", "observations", "production_import_visits",
 ];
 
@@ -355,7 +365,7 @@ const GUARD_EXCLUDED: Record<string, string> = {
 test("schema completeness guard: every record-referencing table is handled or excluded with a reason", () => {
   const { db } = makeEnv();
   const handled = new Set<string>([
-    ...CASCADE_BY_OBSERVATION_ID, ...CASCADE_BY_RECORD_ID, ...CASCADE_BY_VISIT_ID,
+    ...CASCADE_BY_OBSERVATION_ID, ...CASCADE_BY_FOUNDATION_ID, ...CASCADE_BY_RECORD_ID, ...CASCADE_BY_VISIT_ID,
     ...CASCADE_BY_DUAL_KEYS.map((d) => d.table), ...CASCADE_BY_OCCURRENCE_ID,
     ...GUIDE_CHILD_TABLES, ...EXPLICIT_HANDLED,
   ]);
@@ -375,4 +385,43 @@ test("schema completeness guard: every record-referencing table is handled or ex
     if (cols.some((c) => refCols.has(c.name))) missing.push(name);
   }
   assert.deepEqual(missing, []);
+});
+
+test("foundation id colliding with another record's legacy id does not over-delete", async () => {
+  const { db, env, bucket } = makeEnv();
+  const A = "aaaaaaaa-0000-4000-8000-000000000001";
+  const FA = "bbbbbbbb-0000-4000-8000-000000000002";
+  const FB = "cccccccc-0000-4000-8000-000000000003";
+  const seed = (legacy: string, foundation: string, draft: string) => {
+    db.prepare(`INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, processing_state, emergency_hidden) VALUES (?, ?, ?, '2026-11-01T00:00:00Z', 'cell', 'public', 'accepted', 0)`).run(legacy, draft, OWNER);
+    db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type) VALUES (?, 'cloudflare_d1', ?, ?, 'sk-x', 'owner', 'organism')`).run(foundation, legacy, OWNER);
+    db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id) VALUES (?, ?, 'owner', 'sp', 'sk-x', 'candidate', 'user_owner')`).run(crypto.randomUUID(), foundation);
+  };
+  seed(A, FA, "dA");
+  seed(FA, FB, "dB");
+  const preview = await previewRecordDeletion(env, FA, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, FA, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, FA), 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_observations WHERE record_id = ?`, FA), 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, A), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_observations WHERE record_id = ?`, A), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_identification_claims WHERE observation_id = ?`, FA), 1);
+  void bucket;
+});
+
+test("supersedes cycle still deletes", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  const X = "12121212-3434-4565-8787-909090909090";
+  const Y = "34343434-5656-4787-9090-121212121212";
+  db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id) VALUES (?, ?, 'owner', 'cx', 'sk-cx', 'candidate', 'user_owner')`).run(X, FOUND);
+  db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id, supersedes_identification_id) VALUES (?, ?, 'owner', 'cy', 'sk-cy', 'candidate', 'user_owner', ?)`).run(Y, FOUND, X);
+  db.prepare(`UPDATE observation_identification_claims SET supersedes_identification_id = ? WHERE identification_id = ?`).run(Y, X);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_identification_claims WHERE observation_id = ?`, FOUND), 0);
 });

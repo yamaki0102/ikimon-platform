@@ -15,3 +15,10 @@ CREATE TABLE record_delete_previews (
   expires_at TEXT NOT NULL,
   PRIMARY KEY (record_id, actor_user_id)
 );
+
+CREATE TABLE IF NOT EXISTS record_delete_pending_assets (
+  record_id TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (record_id, object_key)
+);
