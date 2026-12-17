@@ -1421,6 +1421,7 @@ function renderPageDocument(basePath: string, lang: SiteLang, currentPath: strin
       ${isCommunityProductPage ? renderCommunityProductActions(basePath, lang) : renderGatewayGrid(basePath, lang, meta, page.path)}
     </div>`,
     footerNote: meta.footerNote ?? getShortCopy<string>(lang, "shared", "footerNotes.public"),
+    siteFooter: true,
   });
 }
 

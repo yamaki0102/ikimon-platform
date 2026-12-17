@@ -66,6 +66,9 @@ export type SiteShellOptions = {
   /** Skip the global site footer. Immersive surfaces also suppress it
    *  automatically so primary circulation stays in the header/side menu. */
   hideFooter?: boolean;
+  /** Render the shared public site footer (same composition as the Worker
+   *  faces' zukanFooter). Opt-in: only public document pages pass this. */
+  siteFooter?: boolean;
   minimalChrome?: boolean;
   /** State-aware home header. Both safe shells are emitted so the Cloudflare materialized runtime can switch without JS. */
   homeChrome?: "guest" | "member";
@@ -970,6 +973,68 @@ function operatorStatement(lang: SiteLang): string {
 
 function isLegalOperatorPath(currentPath: string): boolean {
   return /^\/(?:(?:ja|en|es|pt-br)\/)?(?:privacy|terms)\/?$/i.test(normalizePathname(currentPath));
+}
+
+const SITE_FOOTER_STYLES = `
+.zkf{background:#fff;border-top:1px solid #E3E7E1;margin-top:40px}
+.zkf-in{max-width:720px;margin:0 auto;padding:28px 20px 36px}
+.zkf-brand{display:flex;align-items:center;gap:10px}
+.zkf-brand img{width:34px;height:34px;display:block}
+.zkf-catch{font-size:15px;font-weight:800;color:#17211B}
+.zkf-cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px}
+.zkf-cols h3{font-size:14px;font-weight:800;color:#55615A;margin:0 0 10px;letter-spacing:.04em}
+.zkf-cols a{display:block;color:#17211B;font-size:14.5px;font-weight:600;text-decoration:none;padding:6px 0}
+.zkf-sign{margin-top:26px;padding-top:16px;border-top:1px solid #EDF0EA;font-size:14px;color:#55615A}
+@media(min-width:768px){.zkf-cols{grid-template-columns:1fr 1fr 1fr}}
+`;
+
+function siteFooterHtml(lang: SiteLang): string {
+  const copy = {
+    ja: {
+      prefix: "ja", catch: "みんなでつくる、地域の図鑑。",
+      cols: [
+        { h: "案内", links: [["ZUKANについて", "/about"], ["使い方", "/guide"], ["よくある質問", "/faq"], ["取り組みと実績", "/impact"], ["事例", "/cases"]] },
+        { h: "事業者・団体の方へ", links: [["事業者向けの案内", "/for-business"], ["体験プログラム", "/community/events"], ["外来種の報告", "/biosecurity/inbox"]] },
+        { h: "助けと決まり", links: [["報告・要望", "/contact"], ["お問い合わせ", "/contact"], ["利用規約", "/terms"], ["プライバシー", "/privacy"]] },
+      ],
+      sign: "IKIMON株式会社",
+    },
+    en: {
+      prefix: "en", catch: "A field guide we build together.",
+      cols: [
+        { h: "About", links: [["About ZUKAN", "/about"], ["How to use", "/guide"], ["FAQ", "/faq"], ["Initiatives and results", "/impact"], ["Case studies", "/cases"]] },
+        { h: "For organizations", links: [["For businesses and groups", "/for-business"], ["Experience programs", "/community/events"], ["Report an invasive species", "/biosecurity/inbox"]] },
+        { h: "Help and rules", links: [["Reports and requests", "/contact"], ["Contact", "/contact"], ["Terms", "/terms"], ["Privacy", "/privacy"]] },
+      ],
+      sign: "IKIMON Inc.",
+    },
+    es: {
+      prefix: "es", catch: "Una guía de campo que creamos juntos.",
+      cols: [
+        { h: "Información", links: [["Sobre ZUKAN", "/about"], ["Cómo usar", "/guide"], ["Preguntas frecuentes", "/faq"], ["Iniciativas y resultados", "/impact"], ["Casos", "/cases"]] },
+        { h: "Para organizaciones", links: [["Para empresas y grupos", "/for-business"], ["Programas de experiencias", "/community/events"], ["Reportar una especie invasora", "/biosecurity/inbox"]] },
+        { h: "Ayuda y normas", links: [["Informes y solicitudes", "/contact"], ["Contacto", "/contact"], ["Términos", "/terms"], ["Privacidad", "/privacy"]] },
+      ],
+      sign: "IKIMON Inc.",
+    },
+    "pt-BR": {
+      prefix: "pt-br", catch: "Um guia de campo que criamos juntos.",
+      cols: [
+        { h: "Sobre", links: [["Sobre a ZUKAN", "/about"], ["Como usar", "/guide"], ["Perguntas frequentes", "/faq"], ["Iniciativas e resultados", "/impact"], ["Casos", "/cases"]] },
+        { h: "Para organizações", links: [["Para empresas e grupos", "/for-business"], ["Programas de experiência", "/community/events"], ["Relatar uma espécie invasora", "/biosecurity/inbox"]] },
+        { h: "Ajuda e regras", links: [["Relatos e solicitações", "/contact"], ["Contato", "/contact"], ["Termos", "/terms"], ["Privacidade", "/privacy"]] },
+      ],
+      sign: "IKIMON Inc.",
+    },
+  }[lang];
+  const cols = copy.cols.map((col) => `<div><h3>${escapeHtml(col.h)}</h3>\n${col.links.map(([label, path]) => `<a class="zkf-link" href="/${copy.prefix}${path}">${escapeHtml(label)}</a>`).join("")}\n</div>`).join("\n");
+  return `<footer class="zkf"><style>${SITE_FOOTER_STYLES}</style><div class="zkf-in">
+<div class="zkf-brand"><img src="/assets/brand/zukan-symbol-v2.svg" alt=""><span class="zkf-catch">${escapeHtml(copy.catch)}</span></div>
+<div class="zkf-cols">
+${cols}
+</div>
+<div class="zkf-sign"><span>${escapeHtml(copy.sign)}</span></div>
+</div></footer>`;
 }
 
 function footer(basePath: string, lang: SiteLang, _footerNote?: string): string {
@@ -8205,7 +8270,7 @@ ${alternateLinks}
       ${options.publicContextHtml ?? ""}
       ${options.body}
     </main>
-    ${shouldRenderFooter ? footer(options.basePath, lang, options.footerNote) : isLegalOperatorPath(currentPath) ? `<footer class="site-footer-legal"><p class="footer-operator">${escapeHtml(operatorStatement(lang))}</p></footer>` : ""}
+    ${options.siteFooter && !options.hideFooter ? siteFooterHtml(lang) : shouldRenderFooter ? footer(options.basePath, lang, options.footerNote) : isLegalOperatorPath(currentPath) ? `<footer class="site-footer-legal"><p class="footer-operator">${escapeHtml(operatorStatement(lang))}</p></footer>` : ""}
     ${globalRecordNav}
   </div>
   ${legacyServiceWorkerCleanupScript}
