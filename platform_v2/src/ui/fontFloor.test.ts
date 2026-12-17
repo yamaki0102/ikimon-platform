@@ -6,7 +6,12 @@ import { dirname, join } from "node:path";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const FILES = ["siteShell.ts", "frontendFoundation.ts", "appExperience.ts", "landingHomeState.ts", "mapExplorer.ts", "guideFlow.ts", "observationEventStyles.ts", "observationEventList.ts", "observationFieldList.ts", "../routes/personalLibrary.ts", "../routes/monitoringBusiness.ts", "../routes/guideRead.ts", "../../cloudflare_shadow/src/index.ts"];
-const ALLOW: string[] = [];
+const ALLOW: string[] = [
+  // 下部ナビのラベルだけは例外とする。12px はナビ統一（系統Aの実測値への全画面統一）で
+  // 受け入れ済みの確定値で、アイコンが主役でラベルが補助の場所はこの床の狙いと性質が違う。
+  // それ以外の場所では 14px の床をそのまま維持する（2026-12-17 CTO判定）。
+  ".zukan-app-nav.is-bottom a",
+];
 
 test("shared CSS has no font-size below 14px", () => {
   const bad: string[] = [];
