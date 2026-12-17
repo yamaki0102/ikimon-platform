@@ -321,6 +321,7 @@ export function renderTownEditionPage(options: {
     <li><a href="${esc(`${base}/species`)}">${tr(L, "地域の種一覧", "Species in this area")}</a><span>${tr(L, "この地域で記録された生きもの", "Wildlife recorded here")}</span></li>
     <li><a href="${esc(`${base}/invasive`)}">${tr(L, "外来種の記録", "Invasive species")}</a><span>${tr(L, "地域の外来種の資料", "Reference material")}</span></li>
     <li><a href="${esc(`${prefix}/regions`)}">${tr(L, "地域から探す", "Explore by region")}</a><span>${tr(L, "ほかの地域の地方版へ", "Other local editions")}</span></li>
+    ${base.endsWith("/hamamatsu") ? `<li><a href="${esc(`${prefix}/food`)}">${tr(L, "浜松の食の地図", "Hamamatsu food map")}</a><span>${tr(L, "地区ごとの飲食店とメニュー", "Restaurants and menus by district")}</span></li>` : ""}
     ${townLinks}
   </ul></div></section>`;
 

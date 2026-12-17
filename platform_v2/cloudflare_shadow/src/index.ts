@@ -3693,6 +3693,28 @@ export const worker = {
         return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
       }
 
+      const foodDistrictMatch = nativePathname.match(/^\/food\/(?!data$|store\/)(.+)$/);
+      if (request.method === "GET" && foodDistrictMatch?.[1]) {
+        const town = decodeURIComponent(foodDistrictMatch[1]);
+        if (foodTownExists(town)) {
+          const session = await readCompatibleSession(request, env).catch(() => null);
+          const nonce = createHtmlCspNonce();
+          const body = renderFoodDistrict("ja", town, { authenticated: Boolean(session), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce: nonce });
+          return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
+        }
+      }
+
+      const foodStoreMatch = nativePathname.match(/^\/food\/store\/([A-Za-z0-9_-]+)$/);
+      if (request.method === "GET" && foodStoreMatch?.[1]) {
+        const store = foodStoreById(foodStoreMatch[1]);
+        if (store) {
+          const session = await readCompatibleSession(request, env).catch(() => null);
+          const nonce = createHtmlCspNonce();
+          const body = renderFoodStore("ja", store, { authenticated: Boolean(session), displayName: session?.displayName ?? null, avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null, cspNonce: nonce });
+          return html(body, 200, { ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"), "cache-control": "private, no-store" });
+        }
+      }
+
       if (request.method === "GET" && nativePathname === "/food/data") {
         const session = await readCompatibleSession(request, env).catch(() => null);
         const nonce = createHtmlCspNonce();
@@ -43099,4 +43121,4 @@ async function handleUpdateOtayoriStatusRequest(request: Request, env: Env, lett
   ).bind(nextStatus, replyText, repliedAt, now, letterId).run();
   return json({ ok: true, letterId, status: nextStatus, notifyUser }, 200, { "cache-control": "no-store" });
 }
-import { renderFoodDataPage, renderFoodIndex } from "./zukanFoodPages";
+import { renderFoodDataPage, renderFoodDistrict, renderFoodIndex, renderFoodStore, foodStoreById, foodTownExists } from "./zukanFoodPages";
