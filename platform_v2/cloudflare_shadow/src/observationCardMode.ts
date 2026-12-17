@@ -12,6 +12,7 @@ import {
 } from "./geminiObservationBatch";
 import { FEATURE_TERMS, PLACE_SLOTS, PLACE_TERMS } from "./recordReading";
 import { LOOKALIKE_PROMPT, LOOKALIKE_STORE_PREFIX, MEASURE_VERSION, measuredBand, normalizeLookalike, readLookalike, readScene, sceneQuestions, subjectQuestions, type DecideMany, type LookalikeCard, type LookalikeMeasure, type SceneMeasure } from "./observationCardMeasure";
+import { readSceneFindings, sceneFindingQuestions } from "./sceneFindings";
 import { bytesToBase64, cropRgb, decodePngRgb, encodePngRgb, tileRects, wideRect, type PixelRect } from "./observationCardPng";
 
 export const CARD_ID_MODEL = "gemini-3.1-flash-lite";
@@ -58,6 +59,7 @@ export type CardStats = {
   cardsUsed: number;
   cardsCreated: number;
   measure?: { version: string; scene: SceneMeasure | null; lookalike: LookalikeMeasure | null; subjectP: number[]; error: string | null };
+  findings?: import("./sceneFindings").SceneFindings | null;
 };
 
 const RECORD_CLASSES: GeminiRecordClass[] = ["organism", "person", "food", "environment", "object", "document", "mixed", "unknown"];
@@ -529,7 +531,14 @@ export async function runObservationCardPipeline(input: CardInput, deps: CardDep
     });
     if (measured.card) measureStats.lookalike = readLookalike(measured.card, measured.answers);
   } else if (lead) stats.secondCheck = typeof second === "number" ? applyDecisionCheck(lead, second) : applySecondCheck(lead, second);
-  await scenePromise;
+  const scene = await scenePromise;
+  if (measure) {
+    try {
+      const kind = scene?.kind === "scene" ? "wide" : scene?.kind === "none" ? "none" : "close";
+      const answers = await measure(input.images, sceneFindingQuestions(kind));
+      stats.findings = readSceneFindings(answers, kind, new Date().toISOString());
+    } catch { stats.findings = null; }
+  }
   if (!isNonOrganism) subjects.push(...found.slice(0, Math.max(0, 8 - subjects.length)));
   stats.subjects = subjects.length;
   const habitatType = str(id.habitat_type);

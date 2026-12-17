@@ -83,7 +83,135 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         savedLinks.appendChild(anchor);
       }
       savedLinks.hidden = false;
+      showFourBeats(visitId);
     }
+
+    // ---- Experience unit 1: four beats after save + sensitive-place guard ----
+    let beatsStartedFor = "";
+    function beatsPanel() {
+      let panel = document.getElementById("record-beats");
+      if (!panel && savedLinks && savedLinks.parentElement) {
+        panel = document.createElement("section");
+        panel.id = "record-beats";
+        panel.className = "record-beats";
+        savedLinks.parentElement.insertBefore(panel, savedLinks.nextSibling);
+      }
+      return panel;
+    }
+    function fillBeat3(text) {
+      const slot = document.getElementById("record-beat3-slot");
+      if (!slot || slot.dataset.filled) return;
+      slot.dataset.filled = "1";
+      const p = document.createElement("p");
+      p.className = "rb-beat rb-beat3";
+      p.textContent = text;
+      slot.appendChild(p);
+      requestAnimationFrame(() => slot.classList.add("is-in"));
+    }
+    function renderBeats(beats) {
+      const panel = beatsPanel();
+      if (!panel) return;
+      const isEn = recordPrefix === "/en";
+      panel.textContent = "";
+      const list = document.createElement("div");
+      const addBeat = (text) => { const p = document.createElement("p"); p.className = "rb-beat"; p.textContent = text; list.appendChild(p); };
+      const dateText = beats.observedDate ? String(beats.observedDate).slice(0, 10).replace(/-/g, "/") : "";
+      addBeat(beats.placeName
+        ? (isEn ? "Saved at " + beats.placeName + " — " + dateText + "." : beats.placeName + "に残しました。" + dateText + "の記録です。")
+        : (isEn ? "Saved — " + dateText + "." : "残しました。" + dateText + "の記録です。"));
+      if (beats.beat2) addBeat(beats.beat2.text);
+      const slot = document.createElement("div");
+      slot.className = "rb-beat3-slot";
+      slot.id = "record-beat3-slot";
+      list.appendChild(slot);
+      if (beats.beat3) fillBeat3(beats.beat3.text);
+      else if (!beats.beat3Pending) slot.classList.add("is-gone");
+      const nav = document.createElement("div");
+      nav.className = "rb-nav";
+      if (beats.pastRecordHref) {
+        const a = document.createElement("a");
+        a.href = recordPrefix + beats.pastRecordHref;
+        a.textContent = isEn ? "See this place last year" : "去年の同じ場所を見る";
+        nav.appendChild(a);
+      }
+      const again = document.createElement("a");
+      again.href = location.pathname + location.search;
+      again.textContent = isEn ? "Take another" : "もう一枚撮る";
+      nav.appendChild(again);
+      list.appendChild(nav);
+      panel.appendChild(list);
+      const tl = document.createElement("p");
+      tl.className = "rb-timeline";
+      if (beats.timeline && beats.timeline.years && beats.timeline.years.length) {
+        tl.textContent = beats.timeline.years.map((y) => y.year + (isEn ? ": " : "年 ") + y.count + (isEn ? "" : "件")).join(isEn ? " · " : " ・ ");
+        panel.appendChild(tl);
+      } else if (beats.placeId) {
+        tl.textContent = isEn ? "This record joined the place's timeline." : "この場所の時間軸に載りました。";
+        panel.appendChild(tl);
+      }
+    }
+    async function loadBeats(visitId, attempt) {
+      try {
+        const res = await fetch("/api/v1/observations/" + encodeURIComponent(visitId) + "/beats", { credentials: "same-origin" });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!data || !data.beats) return;
+        if (attempt === 0) renderBeats(data.beats);
+        else if (data.beats.beat3) fillBeat3(data.beats.beat3.text);
+        if (!data.beats.beat3) {
+          if (data.beats.beat3Pending && attempt < 2) {
+            window.setTimeout(() => loadBeats(visitId, attempt + 1), attempt === 0 ? 2000 : 2500);
+          } else {
+            const slot = document.getElementById("record-beat3-slot");
+            if (slot && !slot.dataset.filled) slot.classList.add("is-gone");
+          }
+        }
+      } catch { /* the beats face is additive; stay silent on failure */ }
+    }
+    function showFourBeats(visitId) {
+      if (!visitId || beatsStartedFor === visitId) return;
+      beatsStartedFor = visitId;
+      loadBeats(visitId, 0);
+    }
+    let guardPlaceId = "";
+    function showSensitiveGuard() {
+      let band = document.getElementById("record-sensitive-guard");
+      if (!band) {
+        band = document.createElement("div");
+        band.id = "record-sensitive-guard";
+        band.className = "record-sensitive-guard";
+        const text = document.createElement("p");
+        text.textContent = recordPrefix === "/en"
+          ? "Rare species have been recorded here before. Photos are welcome as they are — when published, the exact location stays protected."
+          : "この場所では、以前に希少な種が記録されています。撮影はそのままで大丈夫です。公開のとき、場所が分かりすぎないよう守られます。";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = recordPrefix === "/en" ? "Got it" : "わかった";
+        btn.addEventListener("click", () => { band.hidden = true; });
+        band.appendChild(text);
+        band.appendChild(btn);
+        if (submitPanel && submitPanel.parentElement) submitPanel.parentElement.insertBefore(band, submitPanel);
+        else if (form) form.insertBefore(band, form.firstChild);
+      }
+      band.hidden = false;
+    }
+    async function checkSensitiveGuard(placeId) {
+      const band = document.getElementById("record-sensitive-guard");
+      if (!placeId) { if (band) band.hidden = true; return; }
+      if (placeId === guardPlaceId) return;
+      guardPlaceId = placeId;
+      try {
+        const res = await fetch("/api/v1/places/" + encodeURIComponent(placeId) + "/sensitive-flag", { credentials: "same-origin" });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data && data.hasSensitive) showSensitiveGuard();
+        else { const b = document.getElementById("record-sensitive-guard"); if (b) b.hidden = true; }
+      } catch { /* the guard is additive; stay silent on failure */ }
+    }
+    const placeIdInputEl = document.getElementById("record-place-id");
+    if (placeIdInputEl) placeIdInputEl.addEventListener("change", () => checkSensitiveGuard(placeIdInputEl.value || ""));
+    if (initialPlaceId) checkSensitiveGuard(initialPlaceId);
+
     function savedOutcomeMessage(outcome) {
       const isEn = recordPrefix === "/en";
       if (outcome === "private") return isEn ? "Saved privately" : "自分のみで保存しました";

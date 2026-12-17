@@ -46,8 +46,12 @@ const deps = (over: Partial<CardDeps> = {}): { deps: CardDeps; asked: Array<Reco
 test("measure sets confidence from probabilities, ranks lookalikes with features and reports early family and photo quality", async () => {
   const d = deps();
   const out = await runObservationCardPipeline({ observedAt: null, images: [image] }, d.deps);
-  assert.equal(d.asked.length, 2);
+  assert.equal(d.asked.length, 3);
   assert.ok(Object.keys(d.asked[0]!).length > 10 && d.asked[0]!.quality?.type === "score");
+  // third measure call is the scene-findings battery (close-up gating: 48 questions, field-premise ones dropped)
+  assert.equal(Object.keys(d.asked[2]!).length, 48);
+  assert.ok(d.asked[2]!.q01 && !d.asked[2]!.q03);
+  assert.ok(out.stats.findings && out.stats.findings.photoKind === "close");
   assert.deepEqual(Object.keys(d.asked[1]!).sort(), ["f0_0", "f0_1", "f1_0", "f1_1", "pick", "s0", "s1"]);
   assert.deepEqual(d.scenes.map((s) => (s as { family: string; accepted: boolean }).family), ["Corvidae"]);
   assert.equal(FAMILY_JA.Corvidae, "カラス科");

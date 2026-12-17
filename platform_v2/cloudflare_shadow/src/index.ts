@@ -540,6 +540,8 @@ import {
   type CardDeps,
   type CardStats,
 } from "./observationCardMode";
+import { SCENE_FINDINGS_PREFIX } from "./sceneFindings";
+import { loadFourBeats, loadPlaceSensitiveFlag } from "./fourBeats";
 import { FAMILY_JA, callDecisionQuestions } from "./observationCardMeasure";
 import {
   buildHumanObservationEditPlan,
@@ -6866,6 +6868,27 @@ export const worker = {
           return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
         }
         return handlePhotoDeclarationsRequest(request, env, photoDeclarationsObservationId);
+      }
+
+      const fourBeatsMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/beats$/);
+      if (request.method === "GET" && fourBeatsMatch?.[1]) {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session || session.banned) return json({ ok: false, error: "unauthorized" }, 401, { "cache-control": "no-store" });
+        let beatsId = "";
+        try { beatsId = decodeURIComponent(fourBeatsMatch[1]); } catch { return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" }); }
+        const beats = await loadFourBeats(env.OBS_DB as never, env.ASSET_BUCKET as never, beatsId, session.userId).catch(() => null);
+        if (!beats) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
+        return json({ ok: true, beats }, 200, { "cache-control": "no-store" });
+      }
+
+      const sensitiveFlagMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/sensitive-flag$/);
+      if (request.method === "GET" && sensitiveFlagMatch?.[1]) {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        if (!session || session.banned) return json({ ok: false, error: "unauthorized" }, 401, { "cache-control": "no-store" });
+        let flagPlaceId = "";
+        try { flagPlaceId = decodeURIComponent(sensitiveFlagMatch[1]); } catch { return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" }); }
+        const flag = await loadPlaceSensitiveFlag(env.OBS_DB as never, flagPlaceId).catch(() => ({ hasSensitive: false, latestConfirmedAt: null }));
+        return json({ ok: true, ...flag }, 200, { "cache-control": "no-store" });
       }
 
       const audioUploadMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/audio\/upload$/);
@@ -25349,6 +25372,19 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     .cf-record-saved-links{display:grid;gap:12px;margin-top:12px}
     .cf-record-saved-links a{display:flex;align-items:center;justify-content:center;min-height:52px;padding:8px 14px;border:1.5px solid var(--teal);border-radius:16px;background:white;color:var(--teal);text-decoration:none;font-weight:700;font-size:16px}
     .cf-record-saved-links a.is-primary{background:var(--teal);color:white}
+    .record-beats{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
+    .rb-beat{margin:0 0 10px;font-size:16px;line-height:1.6;color:var(--ink)}
+    .rb-beat3-slot{min-height:78px;transition:min-height .45s ease}
+    .rb-beat3{opacity:0;transition:opacity .45s ease}
+    .rb-beat3-slot.is-in .rb-beat3{opacity:1}
+    .rb-beat3-slot.is-gone{min-height:0}
+    .rb-nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+    .rb-nav a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;border:1.5px solid var(--teal);border-radius:14px;background:#fff;color:var(--teal);text-decoration:none;font-weight:700;font-size:15px}
+    .rb-timeline{margin:12px 0 0;font-size:14px;color:var(--muted)}
+    .record-sensitive-guard{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#f4f7f2}
+    .record-sensitive-guard p{margin:0;font-size:15px;line-height:1.6;flex:1}
+    .record-sensitive-guard button{min-height:44px;padding:6px 14px;border:1.5px solid var(--teal);border-radius:12px;background:#fff;color:var(--teal);font:inherit;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .record-sensitive-guard[hidden]{display:none}
     .cf-record-brand:focus-visible,.cf-record-pick:has(input:focus-visible),.cf-record-field :is(input,textarea):focus-visible,.cf-record-coordinates summary:focus-visible,.cf-record-submit button:focus-visible,.cf-record-photo button:focus-visible,.cf-record-add:focus-visible,.cf-record-zoom button:focus-visible,.cf-record-confirm-actions button:focus-visible{outline:2px solid var(--zukan-focus-outline);outline-offset:2px;box-shadow:0 0 0 4px var(--zukan-focus-yellow-300)}
     .record-loc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
     .record-loc-actions #record-use-location{min-height:44px;padding:8px 16px;border:1.5px solid var(--teal);border-radius:14px;background:#fff;color:var(--teal);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
@@ -35957,6 +35993,9 @@ async function submitCardObservationReassessment(request: ObservationReassessmen
       return;
     }
     const result = await runObservationCardPipeline({ observedAt: prepared.record.observed_at, images: prepared.images }, observationCardDeps(prepared, env));
+    if (result.stats.findings) {
+      await env.ASSET_BUCKET.put(`${SCENE_FINDINGS_PREFIX}${request.observation_id}.json`, JSON.stringify(result.stats.findings), { httpMetadata: { contentType: "application/json" } }).catch(() => undefined);
+    }
     await finalizeGeminiObservationReassessment(prepared, result.merged, env, { mode: "card_v1", source: "observation_card_v1_reassessment", card: { stats: result.stats } });
   } catch (error) {
     await failGeminiReassessment(prepared.request, error, env);
