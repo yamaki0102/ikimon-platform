@@ -27,3 +27,8 @@ ZUKAN では、しっかり記録を「強い主張をするための前提」�
 - [ふだんの記録](/learn/terms/quick-capture)
 - [観察努力量](/learn/terms/sampling-effort)
 - [記録・データ・信頼性について](/learn/methodology)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 調べ続ける場所の例です
+- [記録する](/record): 写真や音、場所のメモから記録を残せます

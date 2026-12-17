@@ -30,3 +30,8 @@ ZUKAN では、外へ出て自然を観察する理由を説明する補助線�
 - [自然とウェルビーイング](/learn/wellbeing)
 
 参考: [Attention Restoration Theory systematic review](https://pubmed.ncbi.nlm.nih.gov/30130463/)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

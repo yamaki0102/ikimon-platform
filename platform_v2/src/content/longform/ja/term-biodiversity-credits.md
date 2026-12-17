@@ -21,3 +21,8 @@ ZUKAN の観察記録だけで、クレジット化できるとは言いませ�
 - [ネイチャーポジティブ](/learn/terms/nature-positive)
 - [しっかり記録](/learn/terms/survey)
 - [政策・企業活動と自然](/learn/policy-and-business)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

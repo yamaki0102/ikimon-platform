@@ -21,3 +21,8 @@ ZUKAN では、open dispute がある記録を強い根拠として扱いませ�
 - [同定](/learn/terms/identification)
 - [Evidence Tier](/learn/terms/evidence-tier)
 - [研究・データ・信頼性について](/learn/methodology)
+
+## ZUKANで見る
+
+- [カタバミの種のページ](/species/%E3%82%AB%E3%82%BF%E3%83%90%E3%83%9F): 名前の読みに意見が分かれた記録の例です
+- [探す](/search/explore): 種の名前や言葉から、記録や場所を探せます

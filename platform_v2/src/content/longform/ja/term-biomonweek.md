@@ -34,3 +34,8 @@ ZUKAN では、BioMonWeek を公式イベントの代替として扱うのでは
 - [研究・データ・信頼性について](/learn/methodology)
 
 参考: [BioMonWeek 2026 公式サイト](https://2026.biomonweek.eu/), [Biodiversa+ BioMonWeek 2026](https://www.biodiversa.eu/2025/11/20/biomonweek2026/)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

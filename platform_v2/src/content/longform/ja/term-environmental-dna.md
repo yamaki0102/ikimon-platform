@@ -19,3 +19,8 @@ ZUKAN では、環境DNAを観察記録の代替ではなく、補完する技�
 - [生物多様性モニタリング](/learn/terms/biodiversity-monitoring)
 - [データセット](/learn/terms/dataset)
 - [AI候補](/learn/terms/ai-candidate)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

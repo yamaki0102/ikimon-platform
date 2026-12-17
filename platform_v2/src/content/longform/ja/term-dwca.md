@@ -19,3 +19,8 @@ ZUKAN では、研究利用に足る記録を外部へ渡す形式として DwC-
 - [Darwin Core](/learn/terms/darwin-core)
 - [GBIF](/learn/terms/gbif)
 - [研究・データ・信頼性について](/learn/methodology)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

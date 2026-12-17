@@ -28,3 +28,8 @@ ZUKAN では、市民科学を「誰でも投稿すればすぐ研究データ�
 - [ふだんの記録](/learn/terms/quick-capture)
 - [しっかり記録](/learn/terms/survey)
 - [市民科学と観察](/learn/citizen-science)
+
+## ZUKANで見る
+
+- [記録する](/record): 写真や音、場所のメモから記録を残せます
+- [探す](/search/explore): みんなの記録を、場所や種の名前から探せます

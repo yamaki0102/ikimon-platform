@@ -28,3 +28,8 @@ ZUKAN では、最初から調査の形にしなくてもよいと考えてい�
 - [しっかり記録](/learn/terms/survey)
 - [Evidence Tier](/learn/terms/evidence-tier)
 - [名前が分からないとき](/learn/identification-basics)
+
+## ZUKANで見る
+
+- [記録する](/record): 写真や音、場所のメモから記録を残せます
+- [探す](/search/explore): みんなの記録を、場所や種の名前から探せます

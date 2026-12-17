@@ -21,3 +21,8 @@ ZUKAN では、最初の名前を絶対視しません。AI候補、市民の同
 - [同定](/learn/terms/identification)
 - [GBIF](/learn/terms/gbif)
 - [open dispute](/learn/terms/open-dispute)
+
+## ZUKANで見る
+
+- [カタバミの種のページ](/species/%E3%82%AB%E3%82%BF%E3%83%90%E3%83%9F): 名前が付いた記録が、種ごとにどう並ぶか見られます
+- [探す](/search/explore): 種の名前や言葉から、記録や場所を探せます

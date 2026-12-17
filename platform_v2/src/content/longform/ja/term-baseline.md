@@ -13,3 +13,8 @@
 BioMonWeek 2026 が扱うような生物多様性モニタリングでは、最初に測った状態があとから重要になります。ZUKAN でも、地域の記録を継続して見るなら、初年度や初回調査をベースラインとして扱うべきだと考えています。
 
 関連: [BioMonWeek](/learn/terms/biomonweek), [定点観察](/learn/terms/fixed-point-observation), [観察努力量](/learn/terms/sampling-effort)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 同じ場所を見続ける定点のある場所です
+- [探す](/search/explore): 場所や種の名前から、記録を探せます

@@ -23,3 +23,8 @@ ZUKAN の記録は、TNFD 準拠を自動で保証するものではありませ
 - [TNFDのLEAPとは？自然と会社の仕事を現地で調べる方法](https://lenrinokinoshitade.com/articles/tnfd-leap-field-questions/)
 
 参考: [TNFD Recommendations](https://tnfd.global/publication/recommendations-of-the-taskforce-on-nature-related-financial-disclosures/)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています
