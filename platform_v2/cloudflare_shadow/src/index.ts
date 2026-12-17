@@ -388,6 +388,7 @@ import { eventTiming } from "./zukanEventUi";
 import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
+import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
 import {
@@ -3186,6 +3187,7 @@ async function getGlobalPlaceDetailPage(
   url: URL,
   env: Env,
   canonicalPlaceId: string,
+  ctx: ExecutionContext,
 ): Promise<Response> {
   const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
   if (loadedPlace instanceof Response) return loadedPlace;
@@ -3232,11 +3234,16 @@ async function getGlobalPlaceDetailPage(
   const boundary = boundaryEntry?.geometry ?? null;
   const boundarySource = boundaryEntry?.source ?? null;
   const v4Exposed = profile.policy?.publicLocationMode === "place";
-  const v4Data = v4On ? await loadPlaceV4Data({
+  const v4Suppressed = profile.publication?.status === "suppressed";
+  const v4Bundle = v4On && !v4Suppressed ? await readPlaceV4Bundle(env, canonicalPlaceId) : null;
+  const v4Data = v4On ? (v4Bundle ? v4Bundle.data : await loadPlaceV4Data({
     env, placeId: canonicalPlaceId, name: profile.place.name, placeKind: profile.place.type, lang,
     locality: v4Exposed ? (profile.place.localityLabel ?? "") : "", boundary, exposeLocation: v4Exposed,
-    suppressed: profile.publication?.status === "suppressed", session,
-  }) : null;
+    suppressed: v4Suppressed, session,
+  })) : null;
+  if (v4On && !v4Suppressed && !v4Bundle) {
+    ctx.waitUntil(buildPlaceV4Bundle(env, canonicalPlaceId).catch(() => null));
+  }
   const e2Discovery = e2On && lang === "ja" && v4Exposed
     && profile.summary.recordCount === 0 && profile.recentRecords.length === 0
     && profile.publication.status !== "suppressed"
@@ -3249,15 +3256,21 @@ async function getGlobalPlaceDetailPage(
   const v4ProposalEntry = v4Data && authenticated && !v4GuestPreview && session
     ? await loadPlaceV4ProposalEntrySummary({ db: env.OBS_DB, placeId: canonicalPlaceId, viewerUserId: session.userId })
     : null;
-  const v4Chronicle = v4Data && profile.publication?.status !== "suppressed"
-    ? await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId, 100).then((c) => toChronicleViewItems(c.items)).catch(() => null)
-    : null;
-  const v4FixedPoint = v4Data && profile.publication?.status !== "suppressed"
-    ? await readPlaceFixedPoints(placeFixedPointDeps(env), canonicalPlaceId).then((r) => toFixedPointView(r)).catch(() => null)
-    : null;
-  const v4EstimateMap = v4Data && profile.publication?.status !== "suppressed"
-    ? await readPlaceEstimateMap(placeEstimateMapDeps(env), canonicalPlaceId).then((m) => (m ? toEstimateMapView(m) : null)).catch(() => null)
-    : null;
+  const v4Chronicle = v4Bundle
+    ? v4Bundle.chronicle
+    : v4Data && !v4Suppressed
+      ? await readPlaceChronicle(placeChronicleDeps(env), canonicalPlaceId, 100).then((c) => toChronicleViewItems(c.items)).catch(() => null)
+      : null;
+  const v4FixedPoint = v4Bundle
+    ? v4Bundle.fixedPoint
+    : v4Data && !v4Suppressed
+      ? await readPlaceFixedPoints(placeFixedPointDeps(env), canonicalPlaceId).then((r) => toFixedPointView(r)).catch(() => null)
+      : null;
+  const v4EstimateMap = v4Bundle
+    ? v4Bundle.estimateMap
+    : v4Data && !v4Suppressed
+      ? await readPlaceEstimateMap(placeEstimateMapDeps(env), canonicalPlaceId).then((m) => (m ? toEstimateMapView(m) : null)).catch(() => null)
+      : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
@@ -3534,10 +3547,25 @@ export const worker = {
       const biosecuritySession = /^\/(?:(?:ja|en|es|pt-br)\/)?(?:biosecurity|api\/v1\/biosecurity)(?:\/|$)/.test(url.pathname) ? await readCompatibleSession(request, env).catch(() => null) : null;
       const biosecurityViewer = viewerFromSession(biosecuritySession);
       const biosecurityResponse = await handleBiosecurityRequest(request, env, flag => prototypeEnabledForViewer(env, flag, biosecurityViewer.principalId, biosecurityViewer.role));
-      if (biosecurityResponse) return biosecurityResponse;
+      if (biosecurityResponse) {
+        if (request.method === "DELETE" && biosecurityResponse.ok) await incrementPlaceV4PublicEpoch(env.OBS_DB);
+        return biosecurityResponse;
+      }
 
       const placeRegisterResponse = await handlePlaceRegisterRequest(request, env);
-      if (placeRegisterResponse) return placeRegisterResponse;
+      if (placeRegisterResponse) {
+        if (request.method === "POST" && placeRegisterResponse.ok) {
+          const privatePlaceMatch = url.pathname.match(/^\/api\/v1\/admin\/places\/([^/]+)\/private$/u);
+          if (privatePlaceMatch?.[1]) {
+            await deletePlaceV4Snapshot(env.OBS_DB, decodeURIComponent(privatePlaceMatch[1]));
+          } else if (url.pathname === "/api/v1/admin/places") {
+            const created = await placeRegisterResponse.clone().json().catch(() => null) as { place?: { placeId?: unknown } } | null;
+            const createdPlaceId = typeof created?.place?.placeId === "string" ? created.place.placeId : null;
+            if (createdPlaceId) await deletePlaceV4Snapshot(env.OBS_DB, createdPlaceId);
+          }
+        }
+        return placeRegisterResponse;
+      }
 
       if (request.method === "GET" && (
         nativePathname === "/api/v1/weather/jma-nowcast/times"
@@ -3681,7 +3709,7 @@ export const worker = {
 
       const globalPlaceDetailMatch = nativePathname.match(/^\/places\/(plc_[A-Za-z0-9_-]{1,156})$/u);
       if ((request.method === "GET" || request.method === "HEAD") && globalPlaceDetailMatch?.[1]) {
-        return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1]);
+        return getGlobalPlaceDetailPage(request, url, env, globalPlaceDetailMatch[1], ctx);
       }
 
       const placeChroniclePageMatch = nativePathname.match(/^\/places\/([^/]+)\/chronicle$/);
@@ -6517,7 +6545,11 @@ export const worker = {
         if (upsertResponse.ok) {
           ctx.waitUntil(upsertResponse.clone().json().then((body) => {
             const id = (body as { visitId?: unknown } | null)?.visitId;
-            return typeof id === "string" && id ? recordTerrainForObservation(env.OBS_DB, id, (input, init) => fetch(input, init)) : null;
+            if (typeof id !== "string" || !id) return null;
+            return Promise.all([
+              recordTerrainForObservation(env.OBS_DB, id, (input, init) => fetch(input, init)).catch(() => null),
+              refreshPlaceV4SnapshotsForObservation(env, id).catch(() => undefined),
+            ]).then(() => null);
           }).catch(() => null));
         }
         return upsertResponse;
@@ -6939,7 +6971,13 @@ export const worker = {
         if (!session || session.banned) {
           return json({ ok: false, error: "unauthorized" }, 401);
         }
-        return handleCreateRecordPlace(request, session.userId, env.OBS_DB);
+        const createPlaceResponse = await handleCreateRecordPlace(request, session.userId, env.OBS_DB);
+        if (createPlaceResponse.ok) {
+          const created = await createPlaceResponse.clone().json().catch(() => null) as { place?: { placeId?: unknown } } | null;
+          const createdPlaceId = typeof created?.place?.placeId === "string" ? created.place.placeId : null;
+          if (createdPlaceId) await deletePlaceV4Snapshot(env.OBS_DB, createdPlaceId);
+        }
+        return createPlaceResponse;
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/record/voice-transcribe") {
@@ -7007,7 +7045,9 @@ export const worker = {
         if (request.method === "GET") {
           return handleListPlaceV4CorrectionProposals(placeId, url, session, env);
         }
-        return handleCreatePlaceV4CorrectionProposal(placeId, request, session, env);
+        const correctionResponse = await handleCreatePlaceV4CorrectionProposal(placeId, request, session, env);
+        if (correctionResponse.ok) await deletePlaceV4Snapshot(env.OBS_DB, placeId);
+        return correctionResponse;
       }
 
       const placeV4CorrectionDecisionMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/correction-proposals\/([^/]+)\/decision$/);
@@ -7017,13 +7057,16 @@ export const worker = {
         const session = await readCompatibleSession(request, env);
         if (!session || session.banned) return json({ ok: false, error: "authentication_required" }, 401, { "cache-control": "no-store" });
         if (!placePageV4On(env, session)) return json({ ok: false, error: "not_found" }, 404, { "cache-control": "no-store" });
-        return handleDecidePlaceV4CorrectionProposal(
-          decodeURIComponent(placeV4CorrectionDecisionMatch[1]),
+        const decisionPlaceId = decodeURIComponent(placeV4CorrectionDecisionMatch[1]);
+        const correctionDecisionResponse = await handleDecidePlaceV4CorrectionProposal(
+          decisionPlaceId,
           decodeURIComponent(placeV4CorrectionDecisionMatch[2]),
           request,
           session,
           env,
         );
+        if (correctionDecisionResponse.ok) await deletePlaceV4Snapshot(env.OBS_DB, decisionPlaceId);
+        return correctionDecisionResponse;
       }
 
       const placeMembershipCandidatesMatch = url.pathname.match(/^\/api\/v1\/places\/([^/]+)\/membership-candidates$/);
@@ -32844,6 +32887,7 @@ export async function updateCompatibleOccurrenceLocation(
     ...observationDualWriteStatements(env, ownerPlan),
     ...observationDualWriteStatements(env, editPlan),
   ]);
+  if (safetyGate.action !== "publish") await incrementPlaceV4PublicEpoch(env.OBS_DB);
   return json({
     ok: true,
     occurrenceId,
@@ -37237,6 +37281,7 @@ async function reevaluatePublicSafetyOverrideAdmin(request: Request, rawOverride
         env.OBS_DB as unknown as PublicSafetyGateDb,
         { targetType: row.target_type as PublicSafetyOverrideTarget["targetType"], targetKey: row.target_key }
       );
+      await incrementPlaceV4PublicEpoch(env.OBS_DB);
     }
     const result = await reevaluatePublicSafetyOverrideTarget(
       env.OBS_DB as unknown as PublicSafetyGateDb,
@@ -37316,6 +37361,7 @@ async function deletePublicReadmodelRow(observationId: string, env: Env): Promis
   await env.OBS_DB.prepare(
     "DELETE FROM readmodel_public_observations WHERE observation_id = ?"
   ).bind(observationId).run();
+  await incrementPlaceV4PublicEpoch(env.OBS_DB);
   await deletePublicMapSnapshotRow(observationId, env);
 }
 
@@ -37437,6 +37483,7 @@ async function applyEmergencyHide(observationId: string, env: Env): Promise<void
       replaySql: postgresObservationHideReplaySql(observationId)
     })
   ]);
+  await incrementPlaceV4PublicEpoch(env.OBS_DB);
   await deletePublicMapSnapshotRow(observationId, env);
 }
 
@@ -37587,6 +37634,7 @@ async function cleanupStagingRecordFeedbackLoopSmoke(request: Request, env: Env)
         WHERE draft_id LIKE ? OR owner_user_id LIKE ?`
     ).bind(visitLike, userLike))
   };
+  await incrementPlaceV4PublicEpoch(env.OBS_DB);
 
   return json({ ok: true, fixturePrefix, deleted }, 200, { "cache-control": "no-store" });
 }
@@ -42987,6 +43035,7 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
           WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
       ).bind(session.userId)
     ]);
+    await incrementPlaceV4PublicEpoch(env.OBS_DB);
     hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
     try {
       await env.OBS_DB.prepare(
