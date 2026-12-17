@@ -483,6 +483,19 @@ async function resolveSensitiveSpecies(
   return { tier, collectionRisk, unavailable: false };
 }
 
+export async function resolveSensitiveTierForObservation(
+  db: PublicSafetyGateDb,
+  observationId: string,
+  options: { taxonLabel?: string | null; additionalNames?: readonly string[] } = {}
+): Promise<{ tier: PublicSafetySpeciesTier; listVersion: string | null; unavailable: boolean }> {
+  const nameKeys = await collectObservationNameKeys(db, observationId, options.taxonLabel, options.additionalNames);
+  const [resolved, listVersion] = await Promise.all([
+    resolveSensitiveSpecies(db, nameKeys),
+    loadActiveSensitiveListVersion(db),
+  ]);
+  return { tier: resolved.tier, listVersion, unavailable: resolved.unavailable };
+}
+
 async function loadObservationPlaceIds(db: PublicSafetyGateDb, observationId: string): Promise<string[]> {
   try {
     const rows = await db.prepare(
