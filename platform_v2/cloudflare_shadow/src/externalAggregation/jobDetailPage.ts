@@ -93,14 +93,15 @@ export function renderExtJobDetailPage(options: {
   const body = `<div class="iv-col rs-col jbd" data-ext-job-detail="${esc(d.job_id)}">
     ${headBar(base, L)}
     <p class="jbd-crumb"><a href="${esc(`${prefix}/regions`)}">${tr(L, "地域から探す", "Explore by region")}</a> › <a href="${esc(base)}">${esc(area)}</a> › <b>${tr(L, "募集", "Openings")}</b></p>
-    <span class="jbd-badge">${isVolunteerCategory(d.category) ? tr(L, "ボランティア募集", "Volunteer opening") : tr(L, "外部の募集", "External opening")}</span>
+    <span class="jbd-badge">${d.expired ? tr(L, "終了した募集", "Closed opening") : isVolunteerCategory(d.category) ? tr(L, "ボランティア募集", "Volunteer opening") : tr(L, "外部の募集", "External opening")}</span>
+    ${d.expired ? `<div class="jbd-diff" data-jbd-ended="1" role="note"><p>${tr(L, "この募集は終了しました。条件や内容は、掲載されていた当時の記録として残しています。", "This opening has closed. Its details remain as a record of what was listed.")}</p><p><a class="jbd-flink" href="${esc(`${base}/jobs`)}">${tr(L, "現在の募集を見る ›", "See current openings ›")}</a></p></div>` : ""}
     <h1 class="jbd-h1">${renderTitleUnits(d.title)}</h1>
     ${d.organizer_name ? `<p class="jbd-org" data-jbd-org="1">${nb(d.organizer_name)}</p>` : ""}
-    ${options.saveHtml ? `<div class="jbd-save">${options.saveHtml}</div>` : ""}
+    ${options.saveHtml && !d.expired ? `<div class="jbd-save">${options.saveHtml}</div>` : ""}
     ${facts.length ? `<div class="jbd-facts">${facts.join("")}</div>` : ""}
     ${d.summary_short ? `<section class="jbd-sum"><h2>${tr(L, "業務内容", "Duties")}</h2><p>${esc(d.summary_short)}</p></section>` : ""}
     ${diff}
-    <a class="jbd-btn-main" data-jbd-primary="1" href="${esc(primary.url)}" target="_blank" rel="noopener nofollow">${tr(L, "出典元へ", "Go to the source")}</a>
+    ${d.expired ? "" : `<a class="jbd-btn-main" data-jbd-primary="1" href="${esc(primary.url)}" target="_blank" rel="noopener nofollow">${tr(L, "出典元へ", "Go to the source")}</a>`}
     ${sources}
     ${srcLine}
     <h2 class="jbd-h2">${tr(L, "条件の照会と、訂正・苦情の申出", "Questions about conditions, corrections and complaints")}</h2>

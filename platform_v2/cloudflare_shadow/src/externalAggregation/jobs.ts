@@ -356,6 +356,7 @@ export type ExtJobDetail = {
   summary_short: string | null;
   sources: JobSourceRef[];
   facilities?: { facility_id: string; name: string }[];
+  expired?: boolean;
 };
 
 type DetailRow = {
@@ -371,19 +372,20 @@ type DetailRow = {
   city_name: string | null;
   organizer_name: string | null;
   summary_short: string | null;
+  status: string;
 };
 
 export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date()): Promise<ExtJobDetail | null> {
   if (!/^xj_[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
   try {
     const row = await db.prepare(
-      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, j.summary_short, j.status, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, c.name_ja AS city_name, o.display_name AS organizer_name
          FROM ext_jobs j
          LEFT JOIN ext_places p ON p.place_id=j.place_id
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
          LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
          LEFT JOIN ext_orgs o ON o.org_id=j.org_id
-        WHERE j.job_id=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}
+        WHERE j.job_id=?1 AND (j.status='expired' OR (j.status='active' AND (j.deadline_at IS NULL OR substr(j.deadline_at,1,10)>=?2))) AND ${JOB_SOURCED} AND ${JOB_GATE}
         LIMIT 1`,
     ).bind(id, jstDay(now)).first<DetailRow>();
     if (!row) return null;
@@ -413,6 +415,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
       deadline_at: row.deadline_at?.trim() || null,
       sources: valid,
       facilities,
+      expired: row.status === "expired" || Boolean(row.deadline_at && row.deadline_at.slice(0, 10) < jstDay(now)),
     };
   } catch {
     return null;
