@@ -476,6 +476,7 @@ export async function registerGuideReadRoutes(app: FastifyInstance): Promise<voi
       extraStyles: MY_GUIDES_STYLES,
       body,
       footerNote: "ガイドリレー企画は、記録をきっかけに本人用ガイドを解放します。",
+      siteFooter: true,
     });
   });
 
@@ -508,6 +509,7 @@ export async function registerGuideReadRoutes(app: FastifyInstance): Promise<voi
       extraStyles: MY_GUIDES_STYLES,
       body: renderProgramDetail(basePath, program, canManage),
       footerNote: "進捗は本人用です。正確な記録位置は公開しません。",
+      siteFooter: true,
     });
   });
 
@@ -559,6 +561,7 @@ export async function registerGuideReadRoutes(app: FastifyInstance): Promise<voi
       extraStyles: `${GUIDE_FLOW_STYLES}\n${GUIDE_ENTRY_STYLES}`,
       body: `${renderGuideFlow(basePath, lang)}${renderGuideLoopPanel(basePath, lang)}`,
       footerNote: guidePageCopy.footerNote,
+      siteFooter: true,
     });
   });
 }

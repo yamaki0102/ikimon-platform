@@ -1723,3 +1723,25 @@ test("capture tray: memo goes into note, voice memo is progressive, done card li
   assert.ok(engine.includes("navigator.onLine === false"));
   assert.ok(engine.includes("window.addEventListener('online'"));
 });
+
+test("site footer renders only with the siteFooter opt-in and matches the shared link set", () => {
+  const base = { basePath: "", title: "t", body: "<p>x</p>", lang: "ja" as const, currentPath: "/about" };
+  const withFooter = renderSiteDocument({ ...base, siteFooter: true });
+  assert.match(withFooter, /<footer class="zkf">/);
+  const hrefs = [...withFooter.matchAll(/<a class="zkf-link" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[1]}|${m[2]}`);
+  assert.deepEqual(hrefs, [
+    "/ja/about|ZUKANについて", "/ja/guide|使い方", "/ja/faq|よくある質問", "/ja/impact|取り組みと実績", "/ja/cases|事例",
+    "/ja/for-business|事業者向けの案内", "/ja/community/events|体験プログラム", "/ja/biosecurity/inbox|外来種の報告",
+    "/ja/contact|報告・要望", "/ja/contact|お問い合わせ", "/ja/terms|利用規約", "/ja/privacy|プライバシー",
+  ]);
+  assert.match(withFooter, /みんなでつくる、地域の図鑑。/);
+  assert.match(withFooter, /IKIMON株式会社/);
+  const without = renderSiteDocument(base);
+  assert.doesNotMatch(without, /class="zkf"/);
+  const hidden = renderSiteDocument({ ...base, siteFooter: true, hideFooter: true });
+  assert.doesNotMatch(hidden, /class="zkf"/);
+  const es = renderSiteDocument({ ...base, lang: "es", siteFooter: true });
+  assert.match(es, /href="\/es\/about"/);
+  const pt = renderSiteDocument({ ...base, lang: "pt-BR", siteFooter: true });
+  assert.match(pt, /href="\/pt-br\/about"/);
+});
