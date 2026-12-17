@@ -1022,7 +1022,7 @@ test("desktop directory omits the duplicate primary rail while keeping its uniqu
   assert.doesNotMatch(desktopAside, /desktop-side-nav-section--primary|class="desktop-side-nav-link/);
   assert.match(desktopAside, /href="\/ja\/records\?view=public">記録を見る<\/a>/);
   assert.match(desktopAside, /href="\/ja\/lens">その場で見る<\/a>/);
-  assert.match(desktopAside, /href="\/ja\/jobs">仕事を探す<\/a>/);
+  assert.match(desktopAside, /href="\/ja\/regions\/jp\/shizuoka\/jobs">仕事を探す<\/a>/);
   assert.match(desktopAside, /href="\/ja\/guide">ライブガイド<\/a>/);
   assert.doesNotMatch(desktopFind, /href="\/ja\/community\/events"/);
   assert.match(html, /body\.is-desktop-side-nav-collapsed \.desktop-side-nav \{\s*display: none;/);

@@ -688,7 +688,7 @@ function renderSideNavDirectory(basePath: string, lang: SiteLang, currentPath: s
         { href: "/records?view=public", label: directoryCopy.links.observations, match: ["/records?view=public"] },
         { href: "/lens", label: directoryCopy.links.lens, match: ["/lens"] },
         ...(mode === "mobile" ? [{ href: "/community/events", label: directoryCopy.links.events, match: ["/community/events"] }] : []),
-        { href: "/jobs", label: directoryCopy.links.jobs, match: ["/jobs"] },
+        { href: "/regions/jp/shizuoka/jobs", label: directoryCopy.links.jobs, match: ["/regions/jp/shizuoka/jobs"] },
         ...(guideDirectoryItem ? [guideDirectoryItem] : []),
       ],
     },
