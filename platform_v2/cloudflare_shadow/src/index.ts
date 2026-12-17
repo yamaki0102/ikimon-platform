@@ -389,6 +389,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
+import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
 import {
@@ -7001,6 +7002,14 @@ export const worker = {
       const hideObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/hide$/);
       if (request.method === "POST" && hideObservationMatch?.[1]) {
         return hideCompatibleObservation(decodeURIComponent(hideObservationMatch[1]), request, env);
+      }
+      const deletePreviewObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/delete-preview$/);
+      if (request.method === "POST" && deletePreviewObservationMatch?.[1]) {
+        return previewDeleteCompatibleObservation(decodeURIComponent(deletePreviewObservationMatch[1]), request, env);
+      }
+      const deleteObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/delete$/);
+      if (request.method === "POST" && deleteObservationMatch?.[1]) {
+        return deleteCompatibleObservation(decodeURIComponent(deleteObservationMatch[1]), request, env);
       }
 
       const unhideObservationMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/unhide$/);
@@ -37485,6 +37494,39 @@ async function applyEmergencyHide(observationId: string, env: Env): Promise<void
   ]);
   await incrementPlaceV4PublicEpoch(env.OBS_DB);
   await deletePublicMapSnapshotRow(observationId, env);
+}
+
+async function previewDeleteCompatibleObservation(observationId: string, request: Request, env: Env): Promise<Response> {
+  if (!isAppRuntime(env)) {
+    return json({ ok: false, error: "not_available" }, 404);
+  }
+  const session = await readCompatibleSession(request, env);
+  if (!session) {
+    return json({ ok: false, error: "session_required" }, 401);
+  }
+  const impact = await previewRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" });
+  if (!impact) {
+    return json({ ok: false, error: "not_found" }, 404);
+  }
+  return json({ ok: true, ...impact });
+}
+
+async function deleteCompatibleObservation(observationId: string, request: Request, env: Env): Promise<Response> {
+  if (!isAppRuntime(env)) {
+    return json({ ok: false, error: "not_available" }, 404);
+  }
+  const session = await readCompatibleSession(request, env);
+  if (!session) {
+    return json({ ok: false, error: "session_required" }, 401);
+  }
+  const body = await request.json().catch(() => null) as { nonce?: unknown; reasonCategory?: unknown } | null;
+  const nonce = typeof body?.nonce === "string" ? body.nonce : "";
+  const reasonCategory = typeof body?.reasonCategory === "string" ? body.reasonCategory as "personal_info" | "rights" | "safety" : null;
+  const result = await executeRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" }, nonce, reasonCategory);
+  if (!result) {
+    return json({ ok: false, error: "not_found" }, 404);
+  }
+  return json({ ok: true, deleted: true, photoCount: result.photoCount, placeCount: result.placeCount });
 }
 
 async function hideCompatibleObservation(observationId: string, request: Request, env: Env): Promise<Response> {
