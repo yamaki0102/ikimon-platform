@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CARD_WRITER_MODEL, runObservationCardPipeline, type CardDeps } from "./observationCardMode";
+import { CARD_DECISION_MODEL, CARD_WRITER_MODEL, runObservationCardPipeline, type CardDeps } from "./observationCardMode";
 import { FAMILY_JA, KEY_FAMILIES, callDecisionQuestions, readScene, sceneQuestions, subjectQuestions, type DecisionAnswer, type DecisionQuestion } from "./observationCardMeasure";
 import { publicObservationAiCandidateInsights } from "./publicObservationAiPresentation";
 import { deriveObservationProcessingStatus } from "../../src/services/observationProcessingStatus";
@@ -94,11 +94,13 @@ test("scene is accepted only for one clear subject with a listed family", () => 
 
 test("decision questions call sends images once and never retries client errors", async () => {
   const bodies: Json[] = [];
-  const ok = await callDecisionQuestions("k", "gemini-decision-1", [image, image], { a: { type: "noul", instructions: "q" } }, (async (_u: unknown, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return new Response(JSON.stringify({ answers: { a: { noul: 0.7 } } })); }) as typeof fetch);
+  const ok = await callDecisionQuestions("k", CARD_DECISION_MODEL, [image, image], { a: { type: "noul", instructions: "q" } }, (async (_u: unknown, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return new Response(JSON.stringify({ answers: { a: { noul: 0.7 } } })); }) as typeof fetch);
   assert.equal(ok.a!.noul, 0.7);
+  assert.equal(bodies[0]!.model, CARD_DECISION_MODEL);
+  assert.equal(CARD_DECISION_MODEL, "gemini-decision-2");
   assert.equal((bodies[0]!.input as unknown[]).length, 2);
   let n = 0;
-  await assert.rejects(callDecisionQuestions("k", "gemini-decision-1", [image], {}, (async () => { n++; return new Response("{}", { status: 400 }); }) as typeof fetch), /card_measure_api_failed:400/);
+  await assert.rejects(callDecisionQuestions("k", CARD_DECISION_MODEL, [image], {}, (async () => { n++; return new Response("{}", { status: 400 }); }) as typeof fetch), /card_measure_api_failed:400/);
   assert.equal(n, 1);
 });
 

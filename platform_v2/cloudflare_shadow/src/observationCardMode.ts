@@ -17,7 +17,7 @@ import { bytesToBase64, cropRgb, decodePngRgb, encodePngRgb, tileRects, wideRect
 export const CARD_ID_MODEL = "gemini-3.1-flash-lite";
 export const CARD_WRITER_MODEL = "gemini-4-hydrogen";
 export const CARD_TILE_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-export const CARD_DECISION_MODEL = "gemini-decision-1";
+export const CARD_DECISION_MODEL = "gemini-decision-2";
 export const CARD_PROMPT_VERSION = "observation-card/v1";
 export const CARD_STORE_PREFIX = "ai-cards/v1/";
 export const CARD_TILE_GRID = 5;
