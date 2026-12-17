@@ -5,9 +5,9 @@ const FOOTER_STYLES = `
 .zkf-brand img{width:34px;height:34px;display:block}
 .zkf-catch{font-size:15px;font-weight:800;color:#17211B}
 .zkf-cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:24px}
-.zkf-cols h3{font-size:13px;font-weight:800;color:#55615A;margin:0 0 10px;letter-spacing:.04em}
+.zkf-cols h3{font-size:14px;font-weight:800;color:#55615A;margin:0 0 10px;letter-spacing:.04em}
 .zkf-cols a{display:block;color:#17211B;font-size:14.5px;font-weight:600;text-decoration:none;padding:6px 0}
-.zkf-sign{margin-top:26px;padding-top:16px;border-top:1px solid #EDF0EA;font-size:12.5px;color:#55615A}
+.zkf-sign{margin-top:26px;padding-top:16px;border-top:1px solid #EDF0EA;font-size:14px;color:#55615A}
 @media(min-width:768px){.zkf-cols{grid-template-columns:1fr 1fr 1fr}}
 `;
 
