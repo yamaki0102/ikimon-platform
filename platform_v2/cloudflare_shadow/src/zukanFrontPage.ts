@@ -31,6 +31,7 @@ export type FrontPageInput = {
   slots: FrontPageSlot[];
   basic: { title: string; sub: string; href: string } | null;
   todayRecords: FrontPageRecordRow[];
+  jobsHtml?: string;
   zero?: FrontPageZero | null;
 };
 
@@ -70,6 +71,7 @@ function renderZeroMain(input: FrontPageInput, zero: FrontPageZero): string {
         <a class="zfp-zbtn" href="${esc(prefix)}/record">${en ? "Record the first photo" : "最初の1枚を記録する"}</a>
       </section>
       ${basics}
+      ${input.jobsHtml ?? ""}
       ${neighbor}
     </div>
   `;
@@ -106,6 +108,7 @@ export function renderFrontPageMain(input: FrontPageInput): string {
       ${slots}
       ${basic}
       ${today}
+      ${input.jobsHtml ?? ""}
       <section class="zfp-join">
         <p>${en ? "Once a photo passes the safety check, it joins the town field guide." : "写真は、安全の確認を通ると、まちの図鑑に載ります。"}</p>
         <a class="zfp-join-btn" href="${esc(prefix)}/register">${en ? "Sign up (free)" : "新規登録（無料）"}</a>
@@ -116,6 +119,9 @@ export function renderFrontPageMain(input: FrontPageInput): string {
 
 export const FRONT_PAGE_CSS = `
     .zfp{display:grid;gap:0;padding-top:6px}
+    .zfp-jobs{padding:22px 2px 6px;border-top:1px solid #E3E7E1;margin-top:22px}
+    .zfp-jobs h2{font-size:19px;font-weight:800;color:var(--green);display:flex;align-items:baseline;gap:8px}
+    .zfp-jobs h2 small{font-size:14px;font-weight:700;color:var(--sub)}
     .zfp h1,.zfp h2,.zfp p{margin:0}
     .zfp-masthead{display:flex;justify-content:flex-end;padding:8px 2px 10px}
     .zfp-edition{text-align:right;display:grid;gap:3px}

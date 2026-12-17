@@ -37,6 +37,7 @@ const emptyEventsBaseData: ZukanTopPageData = {
     }
   ],
   libraryGroups: [],
+  frontJobs: null,
   oneYearPair: null
 };
 

@@ -1,4 +1,5 @@
 import { tr } from "../invasiveMapV1";
+import { regionPath } from "../regionSlugs";
 import { esc, jstParts, nb, renderTitleUnits } from "./eventCardV2";
 import { SRC_COND, jstDay } from "./eventFacts";
 
@@ -223,6 +224,60 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
 export async function loadRegionJobShelf(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; limit?: number }): Promise<RegionJobShelf> {
   const limit = Math.max(1, Math.min(JOB_SHELF_LOAD, Math.trunc(options.limit ?? JOB_SHELF_LOAD)));
   return loadJobs(db, area, now, options.hrefBase, limit);
+}
+
+type FrontShelfRow = ShelfRow & { city_name: string | null };
+
+export async function loadFrontJobShelf(db: Db, lang: Lang, now: Date = new Date(), limit = 4): Promise<RegionJobShelf> {
+  const empty: RegionJobShelf = { items: [], total: 0 };
+  try {
+    const day = jstDay(now);
+    const where = `${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}`;
+    const totalRow = await db.prepare(`SELECT COUNT(*) AS n FROM ext_jobs j LEFT JOIN ext_orgs o ON o.org_id=j.org_id WHERE ${where}`).bind(day, day).first<{ n: number }>();
+    const total = Number(totalRow?.n ?? 0);
+    if (total <= 0) return empty;
+    const cap = Math.max(1, Math.min(8, Math.trunc(limit)));
+    const rows = (await db.prepare(
+      `SELECT j.job_id, j.title, j.category, j.employment_type, j.pay_text, j.deadline_at, p.name AS place_name, p.address_text AS place_address, w.name_ja AS ward_name, o.display_name AS organizer_name, c.name_ja AS city_name
+         FROM ext_jobs j
+         LEFT JOIN ext_places p ON p.place_id=j.place_id
+         LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
+         LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
+         LEFT JOIN ext_orgs o ON o.org_id=j.org_id
+        WHERE ${where}
+        ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?3`,
+    ).bind(day, day, cap).all<FrontShelfRow>()).results ?? [];
+    const refs = await loadRefs(db, rows.map((r) => r.job_id));
+    const items: JobCard[] = rows.map((r) => {
+      const list = refs.get(r.job_id) ?? [];
+      return {
+        job_id: r.job_id,
+        title: r.title,
+        organizer_name: r.organizer_name?.trim() || null,
+        place_label: r.city_name?.trim() || r.ward_name?.trim() || null,
+        place_address: r.place_address?.trim() || null,
+        employment_type: r.employment_type?.trim() || null,
+        pay_text: r.pay_text?.trim() || null,
+        deadline_at: r.deadline_at?.trim() || null,
+        category: r.category,
+        source_names: [...new Set(list.map((x) => x.source_name))],
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
+        conflicts: jobConflicts(list),
+        href: r.city_name ? `${regionPath(lang, r.city_name)}/jobs/${encodeURIComponent(r.job_id)}` : `/${lang}/jobs`,
+      };
+    }).filter((c) => c.source_names.length > 0);
+    return { items, total: Math.max(total, items.length) };
+  } catch {
+    return empty;
+  }
+}
+
+export function renderFrontJobShelf(lang: Lang, data: RegionJobShelf | null | undefined): string {
+  const items = data?.items ?? [];
+  if (items.length === 0) return "";
+  const total = Math.max(data?.total ?? 0, items.length);
+  const cards = items.map((c) => renderJobCard(lang, c)).join("");
+  return `<section class="zfp-jobs" data-front-shelf="jobs"><h2>${tr(lang, "仕事欄", "Openings")}<small>${tr(lang, `${total}件`, `${total}`)}</small></h2><p class="jb-note">${tr(lang, "市や会社・団体のページから集めた募集です", "Openings collected from city and organization pages")}</p>${cards}<a class="jb-all" href="/${lang}/regions/jp/shizuoka/jobs">${tr(lang, "募集をすべて見る", "See all openings")}</a><p class="jb-foot">${tr(lang, "応募は、それぞれの元のページからお願いします。", "Apply on the original page.")}</p></section>`;
 }
 
 export async function loadRegionJobList(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; filter?: JobFilter | null }): Promise<JobListResult> {

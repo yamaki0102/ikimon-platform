@@ -6,6 +6,7 @@ import { renderZukanErrorState, renderZukanSheet, renderZukanShellDocument } fro
 import { dayBoundsFromGroupKey, decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { ZUKAN_LIBRARY_CSS, renderLibraryEmpty, renderLibraryGroups, renderLibraryMore, renderYearPairCard } from "./zukanLibraryBlocks";
 import { FRONT_PAGE_CSS, renderFrontPageMain, type FrontPageInput, type FrontPageSlot } from "./zukanFrontPage";
+import { JOB_CSS, loadFrontJobShelf, renderFrontJobShelf, type RegionJobShelf } from "./externalAggregation/jobs";
 import { renderZukanFooter } from "./zukanFooter";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
@@ -229,6 +230,7 @@ export type ZukanTopPageData = {
   upcomingEvents: TopEventItem[];
   pastEventCards: TopEventItem[];
   recentPublicRecords: TopPublicRecordThumb[];
+  frontJobs: RegionJobShelf | null;
   placesStrip: TopPlaceCard[];
   libraryGroups: TopLibraryGroup[];
   libraryNextCursor?: string | null;
@@ -1058,11 +1060,12 @@ export async function loadZukanTopPageData(
   lang: ZukanTopLang = "ja",
   libraryOptions: UserLibraryPageOptions = {}
 ): Promise<ZukanTopPageData> {
-  const [heroPhotos, placesResult, recentPublicRecords, library] = await Promise.all([
+  const [heroPhotos, placesResult, recentPublicRecords, library, frontJobs] = await Promise.all([
     loadOwnerHeroPhotos(env, 5, lang),
     loadPublicPlacesStripWithStatus(env, 6, lang),
     loadRecentPublicRecords(env, 6, lang),
-    userId ? loadUserLibraryData(env, userId, searchQuery, libraryOptions) : Promise.resolve({ groups: [], oneYearPair: null, yearPairs: [] as TopOneYearPair[], nextCursor: null as string | null, loadError: false })
+    userId ? loadUserLibraryData(env, userId, searchQuery, libraryOptions) : Promise.resolve({ groups: [], oneYearPair: null, yearPairs: [] as TopOneYearPair[], nextCursor: null as string | null, loadError: false }),
+    loadFrontJobShelf(env.OBS_DB, lang === "en" ? "en" : "ja", new Date(), 4)
   ]);
 
   const eventSection = await loadEventSectionWithFallback(env, heroPhotos, recentPublicRecords, new Date().toISOString(), lang);
@@ -1074,6 +1077,7 @@ export async function loadZukanTopPageData(
     upcomingEvents: eventSection.upcomingEvents,
     pastEventCards: eventSection.pastEventCards,
     recentPublicRecords,
+    frontJobs,
     placesStrip: placesResult.cards,
     libraryGroups: library.groups,
     libraryNextCursor: library.nextCursor,
@@ -1143,6 +1147,7 @@ export function buildFrontPageInput(data: ZukanTopPageData, prefix: string, isEn
       headline: r.taxonLabel || r.placeName || r.title,
       href: r.href,
     })),
+    jobsHtml: renderFrontJobShelf(isEn ? "en" : "ja", data.frontJobs),
   };
   if (data.recentPublicRecords.length === 0 && data.heroPhotos.length === 0 && !data.oneYearPair) {
     const basicsRows: NonNullable<FrontPageInput["zero"]>["basicsRows"] = [];
@@ -1368,7 +1373,7 @@ export function renderZukanTopPage(
     pathname: `${prefix}/`,
     homeHref: `${prefix}/`,
     cspNonce: options.cspNonce,
-    extraCss: `${ZUKAN_LIBRARY_CSS}${TOP_PAGE_CSS}${guestTopV2 ? FRONT_PAGE_CSS : ""}`,
+    extraCss: `${ZUKAN_LIBRARY_CSS}${TOP_PAGE_CSS}${guestTopV2 ? `${FRONT_PAGE_CSS}${JOB_CSS}` : ""}`,
     bodyHtml: options.authenticated ? loggedInMain : guestTopV2 ? frontPageMain : loggedOutMain,
     afterShellHtml: `${options.authenticated ? "" : renderZukanFooter(options.lang === "ja" ? "ja" : "en")}${publishScript}${renderOtayoriFloatingButton({ lang: options.lang, pathname: `${prefix}/` })}`,
     landing: !options.authenticated,

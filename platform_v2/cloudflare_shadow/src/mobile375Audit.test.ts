@@ -43,6 +43,7 @@ test("mobile 375px audit: ZUKAN UI renderers prevent purple :visited links and 3
       upcomingEvents: [],
       pastEventCards: [],
       recentPublicRecords: [],
+      frontJobs: null,
       placesStrip: [],
       libraryGroups: [],
       oneYearPair: null,
