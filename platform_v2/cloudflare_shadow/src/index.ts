@@ -677,6 +677,7 @@ import {
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
 import { autoConfirmEligibleMemberships, deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
+import { syncPlaceSensitiveFlagsForObservation, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
 import {
   runScheduledPlaceEstimateGroundRefresh,
   runScheduledPlaceEstimateRecompute,
@@ -36846,6 +36847,7 @@ export async function refreshPublicReadmodel(observationId: string, env: Env): P
     await retractDerivedRecordPlaceMemberships(membershipDb, observationId).catch(() => undefined);
     return;
   }
+  await syncPlaceSensitiveFlagsForObservation(env.OBS_DB as unknown as PlaceSensitiveFlagsDb, observationId).catch(() => undefined);
   if (observation.visibility !== "public" || Number(observation.emergency_hidden) !== 0) {
     await clearObservationPublicAreaLabel(observationId, env);
     await deletePublicReadmodelRow(observationId, env);
