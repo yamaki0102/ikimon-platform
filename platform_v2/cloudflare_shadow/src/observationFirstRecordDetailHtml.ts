@@ -1024,7 +1024,7 @@ const readingProposalScript = `<script data-of-rp-script>
   function act(payload,done){
     say('送っています…');
     post(payload).then(function(r){
-      if(!r.res.ok||!r.body.ok){say(fail(r.res,r.body),true);return;}
+      if(!r.res.ok||!r.body.ok){if(r.res.status===409&&r.body&&r.body.error==='already_withdrawn'){say('すでに取り下げられています',true);load(true);return;}say(fail(r.res,r.body),true);return;}
       say(done+'（いまの状態：'+label(r.body.current&&r.body.current.state)+'）');
       load(true);
     }).catch(function(){say(fail(null,null),true);});
