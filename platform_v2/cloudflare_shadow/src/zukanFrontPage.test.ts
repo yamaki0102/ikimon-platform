@@ -69,6 +69,26 @@ test("front page omits empty blocks instead of filling them", () => {
   assert.match(html, /浜松市版/);
 });
 
+test("front page renders the jobs column only when the shelf has items", () => {
+  const withJobs = buildFrontPageInput(topData({
+    frontJobs: {
+      total: 12,
+      items: [{
+        job_id: "xj_1", title: "浜松の畑の手伝い", organizer_name: "れんり農園", place_label: "浜松市",
+        place_address: null, employment_type: "パート", pay_text: "時給1,100円", deadline_at: "2026-12-31",
+        category: null, source_names: ["れんり農園"], last_seen_at: "2026-12-17T00:00:00Z", conflicts: [],
+        href: "/ja/regions/jp/shizuoka/hamamatsu/jobs/xj_1",
+      }],
+    },
+  }), "/ja", false);
+  const html = renderFrontPageMain(withJobs);
+  assert.match(html, /仕事欄/);
+  assert.match(html, /data-job-id="xj_1"/);
+  assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_1"/);
+  const without = renderFrontPageMain(buildFrontPageInput(topData({ frontJobs: { items: [], total: 0 } }), "/ja", false));
+  assert.doesNotMatch(without, /仕事欄/);
+});
+
 const topData = (over: Partial<ZukanTopPageData>): ZukanTopPageData => ({
   heroPhotos: [],
   eventSectionHeading: "",
@@ -76,6 +96,7 @@ const topData = (over: Partial<ZukanTopPageData>): ZukanTopPageData => ({
   upcomingEvents: [],
   pastEventCards: [],
   recentPublicRecords: [],
+  frontJobs: null,
   placesStrip: [],
   libraryGroups: [],
   oneYearPair: null,
