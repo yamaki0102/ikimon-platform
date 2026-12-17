@@ -58,7 +58,7 @@ export function renderFoodIndex(lang: ZukanLang, opts: { authenticated?: boolean
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
   const sections = keys.map((w) => {
-    const rows = wards.get(w)!.map((d) => `<li><span class="zf-town">${esc(d.town)}</span><span class="zf-counts">営業中 ${d.operating}店／メニュー確認 ${d.menu}店</span><br><span class="zf-top">${esc(d.top)}</span></li>`).join("");
+    const rows = wards.get(w)!.map((d) => `<li><a class="zf-townlink" href="/${lang}/food/${encodeURIComponent(d.town)}"><span class="zf-town">${esc(d.town)}</span></a><span class="zf-counts">営業中 ${d.operating}店／メニュー確認 ${d.menu}店</span><br><span class="zf-top">${esc(d.top)}</span></li>`).join("");
     return `<h2 class="zf-ward">${esc(w)}</h2><ul class="zf-districts">${rows}</ul>`;
   }).join("");
   const body = `<main class="zf-main">

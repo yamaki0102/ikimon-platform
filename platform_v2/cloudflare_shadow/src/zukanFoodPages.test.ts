@@ -6,6 +6,7 @@ test("food index lists districts with operating stores and links the data page",
   const html = renderFoodIndex("ja", {});
   assert.match(html, /浜松の食の地図/);
   assert.match(html, /砂山町/);
+  assert.match(html, /zf-townlink" href="\/ja\/food\/%E7%A0%82%E5%B1%B1%E7%94%BA"/);
   assert.match(html, /\/ja\/food\/data/);
   assert.doesNotMatch(html, /特定できず/);
 });
