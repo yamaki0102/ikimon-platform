@@ -19,6 +19,7 @@ export const JOB_DETAIL_CSS = `
 .jbd-fact:last-child{border-bottom:none}
 .jbd-k{flex:none;width:74px;padding-top:1px;font-size:14px;font-weight:700;color:#55615A}
 .jbd-v{min-width:0;font-size:15.5px;font-weight:600;overflow-wrap:break-word}
+.jbd-flink{color:#143F2E;font-weight:800;text-decoration:underline}
 .ev2-nw{white-space:nowrap}
 .jbd-diff{margin:16px 0 0;padding:12px 14px;font-size:14.5px;font-weight:700;border:2px solid #143F2E;border-radius:14px}
 .jbd-diff p{margin:0}
@@ -68,6 +69,7 @@ export function renderExtJobDetailPage(options: {
   const place = d.venue_name ? `${nb(d.venue_name)}${d.ward_name ? nb(`（${d.ward_name}）`) : ""}` : d.ward_name ? nb(d.ward_name) : null;
   const facts: string[] = [];
   if (place) facts.push(fact(tr(L, "場所", "Place"), place));
+  for (const f of d.facilities ?? []) facts.push(fact(tr(L, "施設", "Facility"), `<a class="jbd-flink" href="/ja/facilities/${esc(f.facility_id)}">${nb(f.name)}</a>`));
   if (d.employment_type) facts.push(fact(tr(L, "雇用形態", "Type"), esc(d.employment_type)));
   if (d.pay_text) facts.push(fact(tr(L, "給与", "Pay"), `${nb(d.pay_text)}${payConflict ? esc(tr(L, "（掲載元で表記が違います）", " (differs between sources)")) : ""}`));
   if (d.work_hours) facts.push(fact(tr(L, "勤務時間", "Hours"), nb(d.work_hours)));
