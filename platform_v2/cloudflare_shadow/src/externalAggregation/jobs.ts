@@ -355,6 +355,7 @@ export type ExtJobDetail = {
   deadline_at: string | null;
   summary_short: string | null;
   sources: JobSourceRef[];
+  facilities?: { facility_id: string; name: string }[];
 };
 
 type DetailRow = {
@@ -389,6 +390,13 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
     const sources = (await loadRefs(db, [id])).get(id) ?? [];
     const valid = sources.filter((s) => /^https?:\/\//i.test(s.url) && s.source_name !== "");
     if (valid.length === 0) return null;
+    let facilities: { facility_id: string; name: string }[] = [];
+    try {
+      const frows = await db.prepare(
+        `SELECT f.facility_id, f.name FROM ext_job_facilities jf JOIN ext_facilities f ON f.facility_id = jf.facility_id WHERE jf.job_id = ?1 AND f.status = 'active' ORDER BY f.name ASC`,
+      ).bind(id).all<{ facility_id: string; name: string }>();
+      facilities = frows.results.map((f) => ({ facility_id: f.facility_id, name: f.name?.trim() ?? "" })).filter((f) => f.facility_id !== "" && f.name !== "");
+    } catch { facilities = []; }
     return {
       job_id: row.job_id,
       title: row.title,
@@ -404,6 +412,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
       work_hours: valid.find((s) => s.work_hours)?.work_hours ?? null,
       deadline_at: row.deadline_at?.trim() || null,
       sources: valid,
+      facilities,
     };
   } catch {
     return null;

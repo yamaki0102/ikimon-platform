@@ -365,6 +365,16 @@ test("job detail renders the save control and script when provided", async (t) =
   assert.doesNotMatch(bare, /data-zukan-save/);
 });
 
+test("job detail links to the facility page only when the job is tied to a facility", async () => {
+  const { renderExtJobDetailPage } = await import("./jobDetailPage");
+  const base = { job_id: "xj_a", title: "募集", category: null, organizer_name: "事業者", venue_name: null, ward_name: null, city_name: "浜松市", employment_type: null, pay_text: null, work_hours: null, deadline_at: null, summary_short: null, sources: [{ source_id: "s1", source_name: "出典", url: "https://example.com/j", posted_at: null, deadline_at: null, pay_text: null, work_hours: null, last_seen_at: "2026-12-01T00:00:00Z" }] } as any;
+  const withFac = renderExtJobDetailPage({ detail: { ...base, facilities: [{ facility_id: "fac_abc", name: "テスト施設" }] }, area: "浜松市", lang: "ja", authenticated: false });
+  assert.match(withFac, /href="\/ja\/facilities\/fac_abc"/);
+  assert.match(withFac, /テスト施設/);
+  const without = renderExtJobDetailPage({ detail: base, area: "浜松市", lang: "ja", authenticated: false });
+  assert.doesNotMatch(without, /\/ja\/facilities\//);
+});
+
 test("region page shelf links to the jobs list and the list shows every active opening", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
