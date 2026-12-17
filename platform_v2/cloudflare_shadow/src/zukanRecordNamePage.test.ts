@@ -164,6 +164,7 @@ test("the name page offers withdrawal on the viewer's own live revisions and lab
   const afterData = await loadRecordNamePageData(f.handle as unknown as Env["OBS_DB"], coreStub, RECORD, session("user-2"));
   assert.ok(afterData);
   const afterHtml = renderRecordNamePageBody({ prefix: "/ja", data: afterData });
+  assert.match(afterHtml, /すでに取り下げられています/, "a repeated withdrawal is answered with the already-withdrawn wording");
   assert.match(afterHtml, /（取り下げました）/);
   assert.doesNotMatch(afterHtml, /data-np-withdraw data-rev=/, "a withdrawn revision offers no further withdrawal");
 });

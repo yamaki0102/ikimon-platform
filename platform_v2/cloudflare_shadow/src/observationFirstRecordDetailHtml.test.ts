@@ -2642,6 +2642,7 @@ test("reading panel wires proposals, agree/object, owner revert and history only
   assert.match(visitor, /賛成を取り消す/);
   assert.match(visitor, /異議を取り消す/);
   assert.match(visitor, /voidReason==='self_withdrawn'\?'（取り下げました）'/, "self-withdrawn rows are labelled as withdrawn, not voided");
+  assert.match(visitor, /すでに取り下げられています/, "a repeated withdrawal is answered with the already-withdrawn wording");
   assert.match(visitor, /body\.messageJa/);
   assert.match(visitor, /item\.current\.name\.vernacular/, "history rows show the current organism name from the history response");
   assert.doesNotMatch(visitor, /少し時間をおいてからもう一度どうぞ/, "rate-limit wording comes from the route, not a client-made sentence");
