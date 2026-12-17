@@ -212,3 +212,40 @@ test("place v4 snapshot: build stores bundle with epoch and delete invalidates i
   assert.ok(rebuiltAfterEdit);
   assert.deepEqual(await readPlaceV4Bundle(env, RENRI), rebuiltAfterEdit);
 });
+
+test("place v4 snapshot: build and read round-trip when epoch row is absent", async () => {
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI);
+  addObservation(sqlite, "obs1", RENRI, "2026-04-01T00:00:00Z");
+  assert.equal(epochValue(sqlite), null);
+  const env = envOf(db);
+  const built = await buildPlaceV4Bundle(env, RENRI);
+  assert.ok(built);
+  assert.equal(epochValue(sqlite), null);
+  const stored = JSON.parse(
+    (sqlite.prepare("SELECT payload FROM place_v4_snapshots WHERE place_id = ?").get(RENRI) as { payload: string }).payload,
+  ) as { bundle: unknown; epoch: unknown };
+  assert.equal(stored.epoch, 0);
+  assert.deepEqual(stored.bundle, built);
+  assert.deepEqual(await readPlaceV4Bundle(env, RENRI), built);
+});
+
+test("place v4 snapshot: build failure logs placeId and error and returns null", async () => {
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI);
+  sqlite.exec("DROP TABLE place_v4_snapshots");
+  const logged: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    logged.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    assert.equal(await buildPlaceV4Bundle(envOf(db), RENRI), null);
+  } finally {
+    console.error = originalError;
+  }
+  assert.equal(logged.length, 1);
+  const line = logged[0] ?? "";
+  assert.ok(line.includes(RENRI));
+  assert.match(line, /no such table: place_v4_snapshots/i);
+});

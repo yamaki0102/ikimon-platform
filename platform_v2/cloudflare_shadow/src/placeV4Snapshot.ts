@@ -298,47 +298,53 @@ async function loadPlaceV4SnapshotPlace(db: Env["OBS_DB"], placeId: string): Pro
 }
 
 export async function buildPlaceV4Bundle(env: Env, placeId: string): Promise<PlaceV4Bundle | null> {
-  const epoch = (await readPlaceV4PublicEpoch(env.OBS_DB)) ?? 0;
-  const [placeRow, boundaryEntries] = await Promise.all([
-    loadPlaceV4SnapshotPlace(env.OBS_DB, placeId),
-    loadPlaceBoundaryEntries(env.OBS_DB, [placeId]).catch(() => new Map()),
-  ]);
-  if (!placeRow) return null;
-  const exposeLocation = (placeRow.public_location_mode ?? "place") === "place";
-  const boundary = boundaryEntries.get(placeId)?.geometry ?? null;
-  const [data, chronicle, fixedPoint, estimateMap] = await Promise.all([
-    loadPlaceV4Data({
-      env,
-      placeId,
-      name: placeRow.canonical_name,
-      placeKind: placeRow.place_kind,
-      lang: "ja",
-      locality: exposeLocation ? (placeRow.locality_label ?? "") : "",
-      boundary,
-      exposeLocation,
-      suppressed: false,
-      session: null,
-    }),
-    readPlaceChronicle(placeV4ChronicleDeps(env), placeId, 100)
-      .then((c) => toChronicleViewItems(c.items))
-      .catch(() => null),
-    readPlaceFixedPoints(placeV4FixedPointDeps(env), placeId)
-      .then((r) => toFixedPointView(r))
-      .catch(() => null),
-    readPlaceEstimateMap(placeV4EstimateMapDeps(env), placeId)
-      .then((m) => (m ? toEstimateMapView(m) : null))
-      .catch(() => null),
-  ]);
-  const bundle: PlaceV4Bundle = { data, chronicle, fixedPoint, estimateMap };
-  await env.OBS_DB.prepare(
-    `INSERT INTO place_v4_snapshots (place_id, payload, watermark, updated_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(place_id) DO UPDATE SET
-       payload = excluded.payload,
-       watermark = excluded.watermark,
-       updated_at = excluded.updated_at`,
-  ).bind(placeId, JSON.stringify({ bundle, epoch }), String(epoch), new Date().toISOString()).run();
-  return bundle;
+  try {
+    const epoch = (await readPlaceV4PublicEpoch(env.OBS_DB)) ?? 0;
+    const [placeRow, boundaryEntries] = await Promise.all([
+      loadPlaceV4SnapshotPlace(env.OBS_DB, placeId),
+      loadPlaceBoundaryEntries(env.OBS_DB, [placeId]).catch(() => new Map()),
+    ]);
+    if (!placeRow) return null;
+    const exposeLocation = (placeRow.public_location_mode ?? "place") === "place";
+    const boundary = boundaryEntries.get(placeId)?.geometry ?? null;
+    const [data, chronicle, fixedPoint, estimateMap] = await Promise.all([
+      loadPlaceV4Data({
+        env,
+        placeId,
+        name: placeRow.canonical_name,
+        placeKind: placeRow.place_kind,
+        lang: "ja",
+        locality: exposeLocation ? (placeRow.locality_label ?? "") : "",
+        boundary,
+        exposeLocation,
+        suppressed: false,
+        session: null,
+      }),
+      readPlaceChronicle(placeV4ChronicleDeps(env), placeId, 100)
+        .then((c) => toChronicleViewItems(c.items))
+        .catch(() => null),
+      readPlaceFixedPoints(placeV4FixedPointDeps(env), placeId)
+        .then((r) => toFixedPointView(r))
+        .catch(() => null),
+      readPlaceEstimateMap(placeV4EstimateMapDeps(env), placeId)
+        .then((m) => (m ? toEstimateMapView(m) : null))
+        .catch(() => null),
+    ]);
+    const bundle: PlaceV4Bundle = { data, chronicle, fixedPoint, estimateMap };
+    await env.OBS_DB.prepare(
+      `INSERT INTO place_v4_snapshots (place_id, payload, watermark, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(place_id) DO UPDATE SET
+         payload = excluded.payload,
+         watermark = excluded.watermark,
+         updated_at = excluded.updated_at`,
+    ).bind(placeId, JSON.stringify({ bundle, epoch }), String(epoch), new Date().toISOString()).run();
+    return bundle;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(JSON.stringify({ message: "place_v4_snapshot_build_failed", placeId, error: message }));
+    return null;
+  }
 }
 
 export async function readPlaceV4Bundle(env: Env, placeId: string): Promise<PlaceV4Bundle | null> {
@@ -347,8 +353,7 @@ export async function readPlaceV4Bundle(env: Env, placeId: string): Promise<Plac
       `SELECT payload, updated_at FROM place_v4_snapshots WHERE place_id = ?`,
     ).bind(placeId).first<{ payload: string | null; updated_at: string | null }>();
     if (!row || typeof row.payload !== "string" || !placeV4SnapshotIsFresh(row.updated_at, Date.now())) return null;
-    const epoch = await readPlaceV4PublicEpoch(env.OBS_DB);
-    if (epoch === null) return null;
+    const epoch = (await readPlaceV4PublicEpoch(env.OBS_DB)) ?? 0;
     const parsed: unknown = JSON.parse(row.payload);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const stored = parsed as { bundle?: unknown; epoch?: unknown };
