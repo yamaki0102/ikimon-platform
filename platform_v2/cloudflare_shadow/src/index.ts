@@ -698,7 +698,6 @@ import {
   type ObservationMediaDedupPlan,
 } from "./observationMediaDedup";
 import { buildRuntimeIdentity, runtimeIdentityHeaders, type RuntimeIdentityEnv } from "./runtimeIdentity";
-import { handleWorkOpportunityRequest } from "./workOpportunity";
 import { handleBiosecurityRequest, expireBiosecurityRecords } from "./biosecurity";
 import { handleGenrePortalRequest } from "./genrePortal";
 import { natureSymbiosisExplanationUrl } from "./natureSymbiosisExplanations";
@@ -4159,8 +4158,13 @@ export const worker = {
         if (extJobsOn(env, session)) return handleFacilityPageRoute(request, env, session, facilityMatch[1]);
       }
 
-      const workOpportunityResponse = await handleWorkOpportunityRequest(request, url, env.CORE_DB);
-      if (workOpportunityResponse) return workOpportunityResponse;
+      if (request.method === "GET" || request.method === "HEAD") {
+        const jobsFoldMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/jobs(?:\/([^/]+))?\/?$/);
+        if (jobsFoldMatch && jobsFoldMatch[2] !== "about") {
+          const foldLang = jobsFoldMatch[1] ?? "ja";
+          return new Response(null, { status: 301, headers: { location: `/${foldLang}/regions/jp/shizuoka/jobs`, "cache-control": "public, max-age=3600" } });
+        }
+      }
 
       const referenceLibraryResponse = await handleReferenceLibraryRuntime(request, url, env);
       if (referenceLibraryResponse) return referenceLibraryResponse;
