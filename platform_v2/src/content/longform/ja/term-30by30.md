@@ -23,3 +23,8 @@
 - [30by30とは？陸と海の30％を守る目標と、面積だけでは足りない理由](https://lenrinokinoshitade.com/articles/thirty-by-thirty-target-three/)
 
 参考: [環境省 30by30](https://www.env.go.jp/nature/biodic/30by30QA.html)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 自然共生サイトの認定を受けた場所のページです
+- [浜松市の面](/regions/jp/shizuoka/hamamatsu): 連理の木の下でのある浜松市の、記録と場所の一覧です

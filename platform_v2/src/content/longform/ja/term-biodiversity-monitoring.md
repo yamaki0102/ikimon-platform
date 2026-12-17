@@ -26,3 +26,8 @@ ZUKANでは、ふだんの記録で入口を軽くし、しっかり記録や定
 - [しっかり記録](/learn/terms/survey)
 - [定点観察](/learn/terms/fixed-point-observation)
 - [Evidence Tier](/learn/terms/evidence-tier)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): みんなの記録が集まっている場所の例です
+- [探す](/search/explore): 場所や種の名前から、記録を探せます

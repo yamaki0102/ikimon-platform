@@ -21,3 +21,8 @@ ZUKAN では、記録の価値と安全性を両方見ます。研究や地域�
 - [希少種](/learn/terms/rare-species)
 - [プライバシー](/privacy)
 - [研究・データ・信頼性について](/learn/methodology)
+
+## ZUKANで見る
+
+- [地図](/map): 記録と場所を地図で見られます
+- [探す](/search/explore): 場所や種の名前から探せます

@@ -21,3 +21,8 @@ ZUKAN では、ネイチャーポジティブを「達成を保証する言葉�
 - [TNFD](/learn/terms/tnfd)
 - [自然共生サイト](/learn/terms/nature-symbiosis-site)
 - [生物多様性クレジット](/learn/terms/biodiversity-credits)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 自然を増やす取り組みのある場所のページです
+- [浜松市の面](/regions/jp/shizuoka/hamamatsu): 連理の木の下でのある浜松市の、記録と場所の一覧です

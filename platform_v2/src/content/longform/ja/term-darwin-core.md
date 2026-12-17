@@ -21,3 +21,8 @@ ZUKAN では、研究用 API や DwC-A 出力に接続するための基礎と�
 - [DwC-A](/learn/terms/dwca)
 - [GBIF](/learn/terms/gbif)
 - [データセット](/learn/terms/dataset)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

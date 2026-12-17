@@ -21,3 +21,8 @@ ZUKAN では、GBIF へ接続し得る標準的なデータの考え方を重視
 - [データセット](/learn/terms/dataset)
 
 参考: [GBIF](https://www.gbif.org/)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

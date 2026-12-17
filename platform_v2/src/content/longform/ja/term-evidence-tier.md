@@ -21,3 +21,8 @@ open dispute が残っている記録や、証拠が足りない記録を、強�
 - [ふだんの記録](/learn/terms/quick-capture)
 - [しっかり記録](/learn/terms/survey)
 - [記録・データ・信頼性について](/learn/methodology)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

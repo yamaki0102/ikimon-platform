@@ -21,3 +21,8 @@ ZUKAN では、希少種や保護上配慮が必要な記録について、位�
 - [位置情報](/learn/terms/location-data)
 - [Evidence Tier](/learn/terms/evidence-tier)
 - [プライバシー](/privacy)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 種の名前から、記録や場所を探せます
+- [浜松市の面](/regions/jp/shizuoka/hamamatsu): 浜松市の記録と場所の一覧です

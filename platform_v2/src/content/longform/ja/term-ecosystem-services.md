@@ -21,3 +21,8 @@ ZUKAN では、生態系サービスを「自然が人に役立つ」という�
 - [自然資本](/learn/terms/natural-capital)
 - [生物多様性](/learn/terms/biodiversity)
 - [政策・企業活動と自然](/learn/policy-and-business)
+
+## ZUKANで見る
+
+- [浜松市の面](/regions/jp/shizuoka/hamamatsu): 浜松市の記録と場所の一覧です
+- [探す](/search/explore): 場所や種の名前から探せます

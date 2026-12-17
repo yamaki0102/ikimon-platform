@@ -30,3 +30,8 @@ ZUKAN では、自然とのつながりを医療効果の保証として扱い�
 - [自然とウェルビーイング](/learn/wellbeing)
 
 参考: [Mayer and Frantz, The connectedness to nature scale](https://doi.org/10.1016/j.jenvp.2004.10.001)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

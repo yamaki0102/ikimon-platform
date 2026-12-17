@@ -17,3 +17,8 @@
 BioMonWeek 2026 は、欧州の生物多様性モニタリングを前に進める会議です。その論点を地域の記録に引き寄せるなら、定点観察は分かりやすい入口になります。同じ場所をくり返し見ることで、単発の発見を比較できる記録へ近づけられます。
 
 関連: [BioMonWeek](/learn/terms/biomonweek), [ベースライン](/learn/terms/baseline), [観察努力量](/learn/terms/sampling-effort)
+
+## ZUKANで見る
+
+- [連理の木の下で](/places/plc_98aaae2aa4bd02fa): 定点から見続けている場所のページです
+- [探す](/search/explore): 場所や種の名前から、記録を探せます

@@ -23,3 +23,8 @@ ZUKAN では、ふだんの記録では努力量を必須にしすぎず、比�
 - [しっかり記録](/learn/terms/survey)
 - [BioMonWeek](/learn/terms/biomonweek)
 - [生物多様性モニタリング](/learn/terms/biodiversity-monitoring)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

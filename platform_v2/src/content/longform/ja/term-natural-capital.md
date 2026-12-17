@@ -21,3 +21,8 @@ ZUKAN では、自然資本を企業や自治体が自然との関係を説明�
 - [生態系サービス](/learn/terms/ecosystem-services)
 - [TNFD](/learn/terms/tnfd)
 - [自然共生サイト](/learn/terms/nature-symbiosis-site)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

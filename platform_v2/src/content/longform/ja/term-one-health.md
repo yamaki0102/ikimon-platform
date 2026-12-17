@@ -17,3 +17,8 @@ ZUKAN の観察記録だけで、医学的な判断をすることはできま�
 - [自然とウェルビーイング](/learn/wellbeing)
 
 参考: [WHO One Health](https://www.who.int/health-topics/one-health)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています

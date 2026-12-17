@@ -21,3 +21,8 @@
 - [昆明・モントリオール生物多様性枠組とは？世界目標と日本の取組のつながり](https://lenrinokinoshitade.com/articles/kunming-montreal-biodiversity-framework/)
 
 参考: [Kunming-Montreal Global Biodiversity Framework](https://www.unep.org/resources/kunming-montreal-global-biodiversity-framework)
+
+## ZUKANで見る
+
+- [探す](/search/explore): 場所や種の名前から探せます
+- [一面](/): その日の記録と場所が出ています
