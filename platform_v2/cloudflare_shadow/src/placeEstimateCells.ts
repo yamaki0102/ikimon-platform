@@ -1,4 +1,3 @@
-import { backfillShouldRun, writeBackfillFingerprint } from "./backfillGuard";
 import { loadChronicleCandidates } from "./placeChronicle";
 import {
   parsePlaceAtlasGeometry,
@@ -514,32 +513,22 @@ export async function recomputePlaceEstimates(
   return updated;
 }
 
-const PLACE_ESTIMATE_BACKFILL_KEY = "place_estimate_recompute";
 const PLACE_ESTIMATE_RECOMPUTE_EVALUATED_AT_KEY = "place_estimate_recompute_evaluated_at";
 const PLACE_ESTIMATE_RECOMPUTE_MIN_INTERVAL_MS = 30 * 60_000;
-const PLACE_ESTIMATE_INPUT_TABLES = [
-  "place_boundaries",
-  "places",
-  "readmodel_public_observations",
-  "observations",
-  "place_estimate_cells",
-  "place_estimate_cell_records",
-] as const;
 
-const STALE_SAT_PLACE_SQL = `SELECT b.place_id AS place_id
-   FROM place_boundaries b
-   JOIN places p
-     ON p.place_id = b.place_id
-    AND p.public_profile_status = 'published'
-   JOIN place_estimate_cells c
-     ON c.place_id = b.place_id
-  WHERE b.is_primary = 1
+const STALE_SAT_PLACE_SQL = `SELECT DISTINCT c.place_id AS place_id
+   FROM place_estimate_cells AS c INDEXED BY idx_place_estimate_cells_sat
+   CROSS JOIN place_boundaries b
+   CROSS JOIN places p
+  WHERE c.sat_updated_at IS NOT NULL
+    AND c.sat_updated_at > COALESCE(c.est_updated_at, '')
+    AND b.place_id = c.place_id
+    AND b.is_primary = 1
     AND b.valid_to IS NULL
     AND b.superseded_by_boundary_id IS NULL
-  GROUP BY b.place_id
- HAVING MAX(c.sat_updated_at) IS NOT NULL
-    AND MAX(c.sat_updated_at) > COALESCE(MAX(c.est_updated_at), '')
-  ORDER BY b.place_id
+    AND p.place_id = c.place_id
+    AND p.public_profile_status = 'published'
+  ORDER BY c.place_id
   LIMIT ?`;
 
 export async function runScheduledPlaceEstimateRecompute(
@@ -574,24 +563,15 @@ export async function runScheduledPlaceEstimateRecompute(
       )
       .run();
   } catch {}
-  const guard = await backfillShouldRun(db, PLACE_ESTIMATE_BACKFILL_KEY, PLACE_ESTIMATE_INPUT_TABLES);
-  if (!guard.run) return 0;
   const rows = (await db.prepare(STALE_SAT_PLACE_SQL).bind(limit).all<{ place_id: string }>()).results ?? [];
   let processed = 0;
-  let failed = 0;
   for (const row of rows) {
     try {
       await recomputePlaceEstimates(db, String(row.place_id), Date.now());
       processed += 1;
     } catch {
-      failed += 1;
       continue;
     }
-  }
-  // A failed place, or a full batch that may leave more places behind, is
-  // retried next time: only store the fingerprint of a complete settled pass.
-  if (failed === 0 && rows.length < limit && guard.fingerprint) {
-    await writeBackfillFingerprint(db, PLACE_ESTIMATE_BACKFILL_KEY, guard.fingerprint, new Date().toISOString());
   }
   return processed;
 }
@@ -638,6 +618,11 @@ const MISSING_CELL_PLACE_SQL = `SELECT DISTINCT b.place_id AS place_id
       SELECT 1
         FROM place_estimate_cells c
        WHERE c.place_id = b.place_id
+    )
+    AND NOT EXISTS (
+      SELECT 1
+        FROM place_estimate_ground_state g
+       WHERE g.place_id = b.place_id
     )`;
 
 // Priority 1: places with a readmodel observation inside their primary boundary
@@ -700,6 +685,10 @@ const loadChangedPlaceIds = async (db: PlaceEstimateDb): Promise<Set<string>> =>
     }
   }
   if (groundUpdatedByPlace.size === 0 || minGroundUpdatedAt === null) return changed;
+  const recordRows = (
+    await db.prepare(CHANGED_READMODEL_RECORD_SQL).bind(minGroundUpdatedAt).all<ChangedReadmodelRow>()
+  ).results ?? [];
+  if (recordRows.length === 0) return changed;
   const bboxRows = (await db.prepare(PUBLISHED_PRIMARY_BBOX_SQL).all<PublishedPrimaryBboxRow>()).results ?? [];
   const places: Array<{ placeId: string; west: number; south: number; east: number; north: number }> = [];
   for (const row of bboxRows) {
@@ -711,9 +700,6 @@ const loadChangedPlaceIds = async (db: PlaceEstimateDb): Promise<Set<string>> =>
     places.push({ placeId: String(row.place_id), west, south, east, north });
   }
   if (places.length === 0) return changed;
-  const recordRows = (
-    await db.prepare(CHANGED_READMODEL_RECORD_SQL).bind(minGroundUpdatedAt).all<ChangedReadmodelRow>()
-  ).results ?? [];
   for (const row of recordRows) {
     if (row.updated_at === null || row.updated_at === undefined) continue;
     const updatedAt = String(row.updated_at);
