@@ -4,6 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import {
+  CASCADE_BY_DUAL_KEYS,
+  CASCADE_BY_OBSERVATION_ID,
+  CASCADE_BY_OCCURRENCE_ID,
+  CASCADE_BY_RECORD_ID,
+  CASCADE_BY_VISIT_ID,
+  GUIDE_CHILD_TABLES,
   executeRecordDeletion,
   isRecordTombstoned,
   previewRecordDeletion,
@@ -22,6 +28,8 @@ function wrapSqlite(db: DatabaseSync): Env["OBS_DB"] {
     prepare(query: string) {
       let values: unknown[] = [];
       const stmt = {
+        _sql: query,
+        _values: () => values,
         bind(...args: unknown[]) {
           values = args;
           return stmt;
@@ -38,6 +46,20 @@ function wrapSqlite(db: DatabaseSync): Env["OBS_DB"] {
         },
       };
       return stmt;
+    },
+    async batch(stmts: Array<{ _sql: string; _values: () => unknown[] }>) {
+      db.exec("BEGIN");
+      try {
+        db.exec("PRAGMA defer_foreign_keys = ON");
+        for (const st of stmts) {
+          db.prepare(st._sql).run(...(st._values() as never[]));
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return stmts.map(() => ({ success: true }));
     },
   } as unknown as Env["OBS_DB"];
 }
@@ -97,6 +119,12 @@ function seedNative(db: DatabaseSync, bucket: ReturnType<typeof makeBucket>) {
   db.prepare(`INSERT INTO guide_records (guide_record_id, session_id, occurrence_id, lat, lng) VALUES ('gr-1', 'gs-1', ?, 34.7, 137.7)`).run(occ0);
   db.prepare(`INSERT INTO guide_interactions (guide_record_id, interaction_type) VALUES ('gr-1', 'tap')`).run();
   db.prepare(`INSERT INTO record_observations (observation_id, record_runtime, record_id, owner_user_id, source_key, origin, subject_type) VALUES (?, 'cloudflare_d1', ?, ?, 'sk-1', 'owner', 'organism')`).run(REC, REC, OWNER);
+  db.prepare(`INSERT INTO observation_identification_claims (identification_id, observation_id, actor_kind, proposed_name, source_key, claim_status, actor_id, decided_by_actor_kind, decided_by_actor_id, decided_at) VALUES ('11111111-aaaa-4bbb-8ccc-dddddddddddd', ?, 'owner', 'sp', 'sk-1', 'accepted', 'user_owner', 'owner', 'user_owner', '2026-12-01T00:00:00Z')`).run(REC);
+  db.prepare(`UPDATE record_observations SET accepted_identification_id = '11111111-aaaa-4bbb-8ccc-dddddddddddd', reviewed_by_actor_kind = 'owner', reviewed_by_actor_id = 'user_owner', reviewed_at = '2026-12-01T00:00:00Z' WHERE observation_id = ?`).run(REC);
+  db.prepare(`INSERT INTO observation_lifecycle_events (event_id, observation_id, event_kind, actor_kind, source_key, actor_id) VALUES ('22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee', ?, 'created', 'owner', 'sk-1', 'user_owner')`).run(REC);
+  db.prepare(`INSERT INTO occurrence_projection_versions (projection_id, observation_id, projection_version, basis_of_record, occurrence_status, projection_rule_version, source_digest, consent_event_id) VALUES ('33333333-cccc-4ddd-8eee-ffffffffffff', ?, 1, 'obs', 'present', 'v1', 'dg', '22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee')`).run(REC);
+  db.prepare(`INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json) VALUES ('envrec_x', ?, 34.7, 137.7, '{}')`).run("occ:" + REC + ":0");
+  db.prepare(`INSERT INTO observation_environment_records (record_id, occurrence_id, lat, lng, structured_json) VALUES ('envrec_ai_y', ?, 34.7, 137.7, '{}')`).run(REC);
   db.prepare(`INSERT INTO environment_assessments (assessment_id, observation_id, record_id, record_runtime, source_kind, assessment_kind, source_key) VALUES ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', ?, ?, 'cloudflare_d1', 'ai', 'scene', 'sk-1')`).run(REC, REC);
   db.prepare(`INSERT INTO environment_assessment_media (link_id, assessment_id, media_source_runtime, media_id, source_key) VALUES ('bbbbbbbb-cccc-dddd-eeee-ffffffffffff', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'obs', 'm-1', 'sk-1')`).run();
   db.prepare(`INSERT INTO record_reading_items (item_id, record_id, kind, slot, source_key, observation_id) VALUES ('cccccccc-dddd-eeee-ffff-000000000000', ?, 'organism', 'organism', 'sk-1', ?)`).run(REC, REC);
@@ -111,6 +139,18 @@ function seedNative(db: DatabaseSync, bucket: ReturnType<typeof makeBucket>) {
   db.prepare(`INSERT INTO place_memory_entries (entry_id, visit_id, occurrence_id, user_id, cell_id) VALUES ('pm-1', ?, ?, ?, 'cell')`).run(REC, occ0, OWNER);
   db.prepare(`INSERT INTO place_memory_likes (entry_id, user_id) VALUES ('pm-1', ?)`).run(OWNER);
   db.prepare(`INSERT INTO asset_display_rotation (asset_id, updated_at) VALUES ('a1', '2026-12-01T00:00:00Z')`).run();
+  db.prepare(`INSERT INTO record_reading_revisions (revision_id, item_id, seq, action, actor_kind, actor_id, request_id, base_revision_id) VALUES ('eeeeeeee-ffff-0000-1111-222222222222', 'cccccccc-dddd-eeee-ffff-000000000000', 2, 'set', 'owner', 'user_owner', 'rq-2', 'dddddddd-eeee-ffff-0000-111111111111')`).run();
+  db.prepare(`INSERT INTO guide_record_corrections (guide_record_id, correction_kind) VALUES ('gr-1', 'note')`).run();
+  db.prepare(`INSERT INTO guide_record_latency_states (guide_record_id) VALUES ('gr-1')`).run();
+  db.prepare(`INSERT INTO guide_record_promotion_requests (guide_record_id, actor_user_id) VALUES ('gr-1', ?)`).run(OWNER);
+  db.prepare(`INSERT INTO mobile_field_scene_receipts (install_id, client_scene_id, session_id, guide_record_id) VALUES ('in-1', 'cs-1', 'gs-1', 'gr-1')`).run();
+  db.prepare(`INSERT INTO guide_session_public_summary (summary_id, user_id, session_id, representative_guide_record_id) VALUES ('gsum-1', ?, 'gs-1', 'gr-1')`).run(OWNER);
+  db.prepare(`INSERT INTO guide_unlocks (user_id, guide_spot_id, source_visit_id, source_occurrence_id) VALUES (?, 'spot-1', ?, ?)`).run(OWNER, REC, "occ:" + REC + ":0");
+  db.prepare(`INSERT INTO stewardship_actions (action_id, place_id, occurred_at, action_kind, actor_user_id, linked_visit_id) VALUES ('sa-1', ?, '2026-12-01T00:00:00Z', 'check', ?, ?)`).run(PLACE, OWNER, REC);
+  db.prepare(`INSERT INTO place_content_items (place_content_id, place_id, content_kind, title, user_memory_entry_id) VALUES ('pci-1', ?, 'note', 't', 'pm-1')`).run(PLACE);
+  db.prepare(`INSERT INTO legacy_r2_import_ledger (asset_id, asset_role, import_run_id, source_archive, source_member, r2_bucket, r2_object_key, expected_sha256, expected_bytes, uploaded_sha256, uploaded_bytes, import_status, checked_at, evidence_source) VALUES ('a1', 'original', 'run-1', 'a.zip', 'm', 'bkt', 'photos/1.jpg', 'x', 1, 'x', 1, 'uploaded_verified', '2026-12-01T00:00:00Z', 'test')`).run();
+  db.prepare(`INSERT INTO place_memory_hidden_entries (entry_id, user_id) VALUES ('pm-1', ?)`).run(OWNER);
+  db.prepare(`INSERT INTO place_memory_reports (report_id, entry_id, user_id, reason_code) VALUES ('pmr-1', 'pm-1', ?, 'spam')`).run(OWNER);
 }
 
 function count(db: DatabaseSync, sql: string, ...args: unknown[]): number {
@@ -147,11 +187,17 @@ test("owner deletes own record end to end", async () => {
   for (const table of [
     "observation_reactions", "observation_ai_review_targets", "observation_record_ai_reviews",
     "observation_specialist_reviews", "reference_identification_selections", "guide_records",
-    "guide_interactions", "environment_assessments", "environment_assessment_media",
+    "guide_interactions", "guide_record_corrections", "guide_record_latency_states",
+    "guide_record_promotion_requests", "mobile_field_scene_receipts", "guide_session_public_summary",
+    "guide_unlocks", "stewardship_actions", "place_content_items", "legacy_r2_import_ledger",
+    "observation_identification_claims", "observation_lifecycle_events", "occurrence_projection_versions",
+    "observation_environment_records", "record_observations",
+    "environment_assessments", "environment_assessment_media",
     "record_reading_items", "record_reading_revisions", "record_reading_revision_voids",
     "biosecurity_record_contexts", "biosecurity_shares", "biosecurity_share_events",
     "fieldscan_audio_segments", "fieldscan_audio_detections", "place_memory_entries",
-    "place_memory_likes", "asset_display_rotation", "asset_ledger",
+    "place_memory_likes", "place_memory_hidden_entries", "place_memory_reports",
+    "asset_display_rotation", "asset_ledger",
   ]) {
     assert.equal(count(db, `SELECT COUNT(*) AS n FROM ${table}`), 0, table);
   }
@@ -218,4 +264,71 @@ test("asset verification failure aborts before database changes", async () => {
   await assert.rejects(() => executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null));
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, REC), 1);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_tombstones WHERE record_id = ?`, REC), 0);
+});
+
+test("occurrence matching never touches other records (wildcard and case safety)", async () => {
+  const { db, env, bucket } = makeEnv();
+  const victim = "obs_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const victimUpper = "OBS_AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
+  const attacker = "_".repeat(40);
+  let draftSeq = 0;
+  for (const id of [victim, victimUpper, attacker]) {
+    draftSeq += 1;
+    db.prepare(`INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, processing_state, emergency_hidden) VALUES (?, ?, ?, '2026-11-01T00:00:00Z', 'cell', 'public', 'accepted', 0)`).run(id, "draft-x" + draftSeq, OWNER);
+    db.prepare(`INSERT INTO observation_reactions (reaction_id, occurrence_id, user_id, reaction_type) VALUES (?, ?, ?, 'like')`).run("or-" + id.length + "-" + (id === victimUpper ? "u" : id === victim ? "v" : "a"), "occ:" + id + ":0", OWNER);
+  }
+  const previewAttacker = await previewRecordDeletion(env, attacker, { userId: OWNER, isAdmin: false });
+  assert.ok(previewAttacker);
+  assert.ok(await executeRecordDeletion(env, attacker, { userId: OWNER, isAdmin: false }, previewAttacker.nonce, null));
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, victim), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_reactions WHERE occurrence_id = ?`, "occ:" + victim + ":0"), 1);
+  const previewVictim = await previewRecordDeletion(env, victim, { userId: OWNER, isAdmin: false });
+  assert.ok(previewVictim);
+  assert.ok(await executeRecordDeletion(env, victim, { userId: OWNER, isAdmin: false }, previewVictim.nonce, null));
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, victimUpper), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_reactions WHERE occurrence_id = ?`, "occ:" + victimUpper + ":0"), 1);
+});
+
+const EXPLICIT_HANDLED = [
+  "environment_assessment_media", "record_reading_revisions", "record_reading_revision_voids",
+  "biosecurity_share_events", "fieldscan_audio_detections", "place_memory_likes",
+  "place_memory_hidden_entries", "place_memory_reports", "place_content_items",
+  "asset_display_rotation", "legacy_r2_import_ledger", "guide_session_public_summary",
+  "guide_unlocks", "stewardship_actions", "occurrence_projection_versions",
+  "observation_identification_claims", "observation_environment_records",
+  "gbif_occurrence_ids", "record_tombstones", "record_delete_previews",
+  "place_estimate_ground_state", "observations", "production_import_visits",
+];
+
+const GUARD_EXCLUDED: Record<string, string> = {
+  reference_capture_items: "item_id is the reference-capture batch's own item id, not record_reading_items",
+  area_sketch_assessments: "assessment_id is its own field-sketch id, not environment_assessments",
+  field_notebook_entries: "independent notebook source artifact; the observation bridge (field_notebook_observation_links) is cascaded",
+  field_notebook_pages: "notebook page assets keyed by notebook entry, not by observation",
+  field_notebook_audit: "notebook audit trail keyed by notebook entry, not by observation",
+  gbif_edition_members: "immutable edition membership referencing the retained (retired, not deleted) gbif_occurrence_ids row",
+  observation_event_discoveries: "entry_id is the event journal's own id, keyed by journal/session, not by observation",
+};
+
+test("schema completeness guard: every record-referencing table is handled or excluded with a reason", () => {
+  const { db } = makeEnv();
+  const handled = new Set<string>([
+    ...CASCADE_BY_OBSERVATION_ID, ...CASCADE_BY_RECORD_ID, ...CASCADE_BY_VISIT_ID,
+    ...CASCADE_BY_DUAL_KEYS.map((d) => d.table), ...CASCADE_BY_OCCURRENCE_ID,
+    ...GUIDE_CHILD_TABLES, ...EXPLICIT_HANDLED,
+  ]);
+  const refCols = new Set([
+    "observation_id", "record_id", "visit_id", "occurrence_id", "guide_record_id",
+    "asset_id", "entry_id", "item_id", "share_id", "segment_id", "assessment_id",
+    "linked_visit_id", "source_visit_id", "source_occurrence_id", "user_memory_entry_id",
+    "representative_guide_record_id",
+  ]);
+  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all() as Array<{ name: string }>;
+  const missing: string[] = [];
+  for (const { name } of tables) {
+    if (handled.has(name) || name in GUARD_EXCLUDED) continue;
+    const cols = db.prepare(`SELECT name FROM pragma_table_info(?)`).all(name) as Array<{ name: string }>;
+    if (cols.some((c) => refCols.has(c.name))) missing.push(name);
+  }
+  assert.deepEqual(missing, []);
 });
