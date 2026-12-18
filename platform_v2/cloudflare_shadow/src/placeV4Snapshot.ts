@@ -305,7 +305,7 @@ export async function buildPlaceV4Bundle(env: Env, placeId: string): Promise<Pla
       loadPlaceBoundaryEntries(env.OBS_DB, [placeId]).catch(() => new Map()),
     ]);
     if (!placeRow) return null;
-    const exposeLocation = (placeRow.public_location_mode ?? "place") === "place";
+    const exposeLocation = placeRow.public_location_mode === "place";
     const boundary = boundaryEntries.get(placeId)?.geometry ?? null;
     const [data, chronicle, fixedPoint, estimateMap] = await Promise.all([
       loadPlaceV4Data({

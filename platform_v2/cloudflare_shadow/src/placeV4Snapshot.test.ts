@@ -213,6 +213,20 @@ test("place v4 snapshot: build stores bundle with epoch and delete invalidates i
   assert.deepEqual(await readPlaceV4Bundle(env, RENRI), rebuiltAfterEdit);
 });
 
+test("place v4 snapshot: a place without a policy row does not expose its location", async () => {
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI);
+  addObservation(sqlite, "obs1", RENRI, "2026-04-01T00:00:00Z");
+  const env = envOf(db);
+  const withPolicy = await buildPlaceV4Bundle(env, RENRI);
+  assert.ok(withPolicy);
+  assert.ok(withPolicy.data.externalMap !== null);
+  sqlite.prepare("DELETE FROM place_policies WHERE place_id = ?").run(RENRI);
+  const withoutPolicy = await buildPlaceV4Bundle(env, RENRI);
+  assert.ok(withoutPolicy);
+  assert.equal(withoutPolicy.data.externalMap, null);
+});
+
 test("place v4 snapshot: build and read round-trip when epoch row is absent", async () => {
   const { sqlite, db } = makeDb();
   addPlace(sqlite, RENRI);
