@@ -1366,7 +1366,7 @@ async function loadRegisteredPlace(
       policy: {
         placeVisibility: "public",
         recordingPolicy,
-        publicLocationMode: row.public_location_mode ?? "place",
+        publicLocationMode: row.public_location_mode ?? "hidden",
         contributionCtaMode: ctaMode,
         ruleSource: row.official_rule_url ? "official" : "default",
         ruleUrl: row.official_rule_url,

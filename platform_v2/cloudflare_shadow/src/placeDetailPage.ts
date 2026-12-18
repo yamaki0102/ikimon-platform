@@ -203,6 +203,7 @@ export function renderGlobalPlaceDetailPage(input: {
   const selected = selectedLanguageName(profile, lang);
   const publicLocationMode = profile.policy?.publicLocationMode ?? "hidden";
   const canExposePlaceLocation = publicLocationMode === "place";
+  const regionLink = canExposePlaceLocation ? input.regionLink ?? null : null;
   const locality = canExposePlaceLocation ? clean(profile.place.localityLabel) : "";
   const latestChecked = latestSourceCheck(profile);
   const latest = latestChecked && Number.isFinite(Date.parse(latestChecked)) ? new Date(latestChecked).toISOString().slice(0, 10).replace(/-/g, "/") : null;
@@ -316,7 +317,7 @@ export function renderGlobalPlaceDetailPage(input: {
     copiedLabel: copy.copied,
     shareTitle: selected || local,
     saveHtml: save,
-    regionLink: input.regionLink ?? null,
+    regionLink,
     events: input.e2Events ?? [],
     ownerRecords: input.ownerRecords && input.ownerRecords.count > 0 && input.ownerRecords.latestObservationId
       ? { count: input.ownerRecords.count, href: prefix + "/observations/" + encodeURIComponent(input.ownerRecords.latestObservationId) }
@@ -349,7 +350,7 @@ export function renderGlobalPlaceDetailPage(input: {
     moreLabel: copy.moreAbout,
     moreHref: "#gpd-details",
     mapHref: canExposePlaceLocation ? prefix + "/map?tab=places" : "",
-    regionLink: input.regionLink ?? null,
+    regionLink,
     externalMapHref: externalMap,
     externalMapLabel: copy.openMap,
     stewardIntro: clean(input.v3Extras?.stewardIntro) || null,
@@ -403,7 +404,7 @@ export function renderGlobalPlaceDetailPage(input: {
     sourceLabels: Array.from(new Set(srcTypes.map(sourceLabelJa).filter(Boolean))),
     boundary: canExposePlaceLocation ? input.boundary ?? null : null,
     events: input.v4.events,
-    regionLink: input.regionLink ?? null,
+    regionLink,
     perkHtml: shopPerkTopHtml,
     ...(input.v4.proposalEntry ? { proposalEntry: input.v4.proposalEntry } : {}),
     guideLeadHtml: input.guideLeadHtml ?? "",
@@ -434,5 +435,5 @@ ${MAP_PLACE_ATLAS_PROFILE_STYLES}
 ${v3Css}
 .gpd .pe-meta{word-break:keep-all;overflow-wrap:normal}
 @media(max-width:480px){.gpd-cta,.gpd .pe-actions{grid-template-columns:minmax(0,1fr)}}
-</style></head><body data-zukan-app-experience="place-detail">${renderAppExperienceHeader(siteLang, 3, Boolean(input.viewerAuthenticated), "global-place-detail")}<main id="global-place-detail" tabindex="-1" class="gpd" data-global-place-detail="${escapeHtml(canonicalPlaceId)}">${input.guideHref ? `<a class="gpd-guide-link" href="${escapeHtml(input.guideHref)}">この場所のガイドを見る</a>` : ""}${input.v4 ? v4Body : `${v3Main}${v3On ? "" : `${hero}<div class="gpd-body"><div class="gpd-col"><div class="gpd-cta"><a class="gpd-primary" href="${escapeHtml(recordHref)}">${cameraIcon}<span>${escapeHtml(copy.record)}</span></a>${save}</div>${stats}${recordsSection}<a class="gpd-more" href="#gpd-details">${escapeHtml(copy.moreAbout)}</a></div>${side}</div>`}${renderPlaceBoundarySection(input.boundary, lang, selected || local, input.boundarySource)}${input.speciesReaderLayersHtml ?? ""}${shopPerkTopHtml}${v3On ? `<details class="pv3-details" id="gpd-details"><summary>${escapeHtml(copy.moreAbout)}</summary><div class="gpd-details">` : `<div class="gpd-details" id="gpd-details">`}${utilityHtml}<section class="gpd-atlas" aria-label="${escapeHtml(copy.details)}">${mapProfile}</section>${areaObsHtml}${input.nocosilUsageHtml ?? ""}${input.fixedPointTimelineHtml ?? ""}${input.paperArchiveTimelineHtml ?? ""}${input.fieldNotebookTimelineHtml ?? ""}</div>${v3On ? "</details>" : ""}${sourceCredit}${latestHtml}${shopSetupHtml}${e2Remove}`}</main>${input.viewerAuthenticated ? "" : renderZukanFooter(lang === "en" ? "en" : "ja")}${renderAppExperienceNavigation(siteLang, 3, "bottom", Boolean(input.viewerAuthenticated))}${renderAppExperienceQuickCamera(siteLang)}${shareSheet}${input.v4 ? "" : atlasScript}${input.v4 ? "" : areaObsScript}${shareScript}${e2RemoveScript}${input.viewerAuthenticated ? renderSavedItemsScript(lang, e2SaveLabel) : ""}<script>(()=>{const copied=${JSON.stringify(copy.copied).replace(/</g,"\\u003c")};document.querySelectorAll('[data-copy-target]').forEach(button=>button.addEventListener('click',async()=>{const value=button.getAttribute('data-copy-target')||'';try{await navigator.clipboard.writeText(value);button.textContent=copied;}catch{const range=document.createRange();const node=button.parentElement?.querySelector('[data-copy-value]');if(node){range.selectNodeContents(node);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);}}}));})();</script>${renderZukanFeedbackUi({ lang, authenticated: Boolean(input.viewerAuthenticated) })}</body></html>`;
+</style></head><body data-zukan-app-experience="place-detail">${renderAppExperienceHeader(siteLang, 3, Boolean(input.viewerAuthenticated), "global-place-detail")}<main id="global-place-detail" tabindex="-1" class="gpd" data-global-place-detail="${escapeHtml(canonicalPlaceId)}">${input.guideHref ? `<a class="gpd-guide-link" href="${escapeHtml(input.guideHref)}">この場所のガイドを見る</a>` : ""}${input.v4 ? v4Body : `${v3Main}${v3On ? "" : `${hero}<div class="gpd-body"><div class="gpd-col"><div class="gpd-cta"><a class="gpd-primary" href="${escapeHtml(recordHref)}">${cameraIcon}<span>${escapeHtml(copy.record)}</span></a>${save}</div>${stats}${recordsSection}<a class="gpd-more" href="#gpd-details">${escapeHtml(copy.moreAbout)}</a></div>${side}</div>`}${renderPlaceBoundarySection(canExposePlaceLocation ? input.boundary : null, lang, selected || local, canExposePlaceLocation ? input.boundarySource : null)}${input.speciesReaderLayersHtml ?? ""}${shopPerkTopHtml}${v3On ? `<details class="pv3-details" id="gpd-details"><summary>${escapeHtml(copy.moreAbout)}</summary><div class="gpd-details">` : `<div class="gpd-details" id="gpd-details">`}${utilityHtml}<section class="gpd-atlas" aria-label="${escapeHtml(copy.details)}">${mapProfile}</section>${areaObsHtml}${input.nocosilUsageHtml ?? ""}${input.fixedPointTimelineHtml ?? ""}${input.paperArchiveTimelineHtml ?? ""}${input.fieldNotebookTimelineHtml ?? ""}</div>${v3On ? "</details>" : ""}${sourceCredit}${latestHtml}${shopSetupHtml}${e2Remove}`}</main>${input.viewerAuthenticated ? "" : renderZukanFooter(lang === "en" ? "en" : "ja")}${renderAppExperienceNavigation(siteLang, 3, "bottom", Boolean(input.viewerAuthenticated))}${renderAppExperienceQuickCamera(siteLang)}${shareSheet}${input.v4 ? "" : atlasScript}${input.v4 ? "" : areaObsScript}${shareScript}${e2RemoveScript}${input.viewerAuthenticated ? renderSavedItemsScript(lang, e2SaveLabel) : ""}<script>(()=>{const copied=${JSON.stringify(copy.copied).replace(/</g,"\\u003c")};document.querySelectorAll('[data-copy-target]').forEach(button=>button.addEventListener('click',async()=>{const value=button.getAttribute('data-copy-target')||'';try{await navigator.clipboard.writeText(value);button.textContent=copied;}catch{const range=document.createRange();const node=button.parentElement?.querySelector('[data-copy-value]');if(node){range.selectNodeContents(node);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);}}}));})();</script>${renderZukanFeedbackUi({ lang, authenticated: Boolean(input.viewerAuthenticated) })}</body></html>`;
 }
