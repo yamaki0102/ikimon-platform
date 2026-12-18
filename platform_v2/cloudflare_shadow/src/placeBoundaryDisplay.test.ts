@@ -105,7 +105,7 @@ test("map data includes boundary for a place with a row", async () => {
 
 test("place page includes boundary section only when polygon present", () => {
   const source = readFileSync(new URL("./placeDetailPage.ts", import.meta.url), "utf8");
-  assert.match(source, /renderPlaceBoundarySection\(input\.boundary/);
+  assert.match(source, /renderPlaceBoundarySection\(canExposePlaceLocation \? input\.boundary : null/);
   const map = readFileSync(new URL("../../src/ui/mapExplorerV2.ts", import.meta.url), "utf8");
   assert.match(map, /zv2-bnd-line/);
   assert.equal(typeof renderGlobalPlaceDetailPage, "function");

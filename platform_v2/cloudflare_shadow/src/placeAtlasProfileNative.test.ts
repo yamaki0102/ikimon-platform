@@ -794,6 +794,57 @@ test("verified registry boundary keeps the profile available during an Overpass 
   assert.doesNotMatch(JSON.stringify(profile), /exact_lat|exact_lng/);
 });
 
+test("registered place without a location mode defaults to hidden", async () => {
+  const fixtures = tokiwaFixtures(null);
+  fixtures.registeredPlace = {
+    place_id: "plc_1dac5b52233720ee",
+    canonical_name: "JUNGLIA OKINAWA",
+    locality_label: "沖縄県国頭郡今帰仁村",
+    place_kind: "theme_park",
+    verification_status: "verified",
+    official_status: "official",
+    public_summary: "公式情報と公開Recordを束ねた場所図鑑です。",
+    recording_policy: "permission_required",
+    public_location_mode: null,
+    contribution_cta_mode: "suppressed",
+    official_rule_url: "https://junglia.jp/terms/park-termsofuse",
+    policy_verification_status: "verified",
+  };
+  fixtures.placeAliases = [{ alias: "ジャングリア沖縄" }, { alias: "JUNGLIA" }];
+  fixtures.placeSources = [{
+    source_type: "osm",
+    source_id: "way:1281984233",
+    source_url: "https://www.openstreetmap.org/way/1281984233",
+    source_confidence: 0.9,
+    verification_status: "source_verified",
+    last_checked_at: "2026-07-23T00:00:00Z",
+  }];
+  fixtures.placeBoundary = {
+    boundary_geojson: JSON.stringify(TOKIWA_GEOMETRY),
+    confidence: 0.9,
+    precision_kind: "exact",
+    bbox_west: 138.376,
+    bbox_south: 34.966,
+    bbox_east: 138.385,
+    bbox_north: 34.975,
+  };
+  const profile = await loadCloudflarePlaceAtlasProfile({
+    db: new FixtureDb(fixtures),
+    placeRef: {
+      kind: "osm_area",
+      entityKey: "osm:way:1281984233",
+      osmType: "way",
+      osmId: 1281984233,
+    },
+    fetchFn: async () => {
+      throw new Error("overpass_unavailable");
+    },
+    generatedAt: "2026-07-23T00:00:00Z",
+  });
+  assert.ok(profile);
+  assert.equal(profile.policy?.publicLocationMode, "hidden");
+});
+
 test("registered Place reuses confirmed historic Records without Occurrence overcount or candidate leakage", async () => {
   const fixtures = tokiwaFixtures(null);
   fixtures.registeredPlace = {

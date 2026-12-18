@@ -3302,13 +3302,13 @@ async function getGlobalPlaceDetailPage(
   const boundarySource = boundaryEntry?.source ?? null;
   const v4Exposed = profile.policy?.publicLocationMode === "place";
   const v4Suppressed = profile.publication?.status === "suppressed";
-  const v4Bundle = v4On && !v4Suppressed ? await readPlaceV4Bundle(env, canonicalPlaceId) : null;
+  const v4Bundle = v4On && !v4Suppressed ? await readPlaceV4Bundle(env, canonicalPlaceId, { allowLocation: v4Exposed }) : null;
   const v4Data = v4On ? (v4Bundle ? v4Bundle.data : await loadPlaceV4Data({
     env, placeId: canonicalPlaceId, name: profile.place.name, placeKind: profile.place.type, lang,
-    locality: v4Exposed ? (profile.place.localityLabel ?? "") : "", boundary, exposeLocation: v4Exposed,
+    locality: v4Exposed ? (profile.place.localityLabel ?? "") : "", boundary: v4Exposed ? boundary : null, exposeLocation: v4Exposed,
     suppressed: v4Suppressed, session,
   })) : null;
-  if (v4On && !v4Suppressed && !v4Bundle) {
+  if (v4On && !v4Suppressed && v4Exposed && !v4Bundle) {
     ctx.waitUntil(buildPlaceV4Bundle(env, canonicalPlaceId).catch(() => null));
   }
   const e2Discovery = e2On && lang === "ja" && v4Exposed
