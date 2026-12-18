@@ -83,6 +83,7 @@ export type PlaceV4ReviewPageData = {
   isManager: boolean;
   managerRole: "owner" | "steward" | null;
   currentValues: PlaceV4ProposeCurrentValues;
+  exposeLocation: boolean;
   proposals: PlaceV4FormattedProposal[];
 };
 
@@ -91,6 +92,7 @@ export type PlaceV4MyProposalsPageData = {
   placeName: string;
   isManager: boolean;
   currentValues: PlaceV4ProposeCurrentValues;
+  exposeLocation: boolean;
   proposals: PlaceV4FormattedProposal[];
 };
 
@@ -257,14 +259,16 @@ export function formatPlaceV4ProposalCard(
   options: {
     perspective: "manager" | "proposer";
     proposerLabel?: string | null;
+    exposeLocation?: boolean;
   },
 ): PlaceV4FormattedProposal {
   const payload = safePayloadObject(row.proposed_payload_json);
   const status = normalizePlaceV4ProposalStatus(row.proposal_status);
   const type = row.proposal_type;
   const title = proposalTitle(type, payload);
-  const currentFromPayload = nonEmptyString(payload.currentValue);
-  const currentFromPlace = (currentValues as Record<string, string | undefined>)[type] ?? null;
+  const hideCurrent = options.exposeLocation === false && type === "address";
+  const currentFromPayload = hideCurrent ? null : nonEmptyString(payload.currentValue);
+  const currentFromPlace = hideCurrent ? null : ((currentValues as Record<string, string | undefined>)[type] ?? null);
   const currentVal = currentFromPayload ?? currentFromPlace ?? null;
   const note = nonEmptyString(payload.note);
   const detailRows: PlaceV4ProposalDisplayRow[] = [];
@@ -355,6 +359,7 @@ async function loadVisiblePlaceAndContext(
   isManager: boolean;
   managerRole: "owner" | "steward" | null;
   currentValues: PlaceV4ProposeCurrentValues;
+  exposeLocation: boolean;
 } | null> {
   const place = await obsDb
     .prepare(
@@ -470,6 +475,7 @@ async function loadVisiblePlaceAndContext(
     isManager,
     managerRole,
     currentValues,
+    exposeLocation,
   };
 }
 
@@ -571,6 +577,7 @@ export async function loadPlaceV4ReviewPageData(input: {
       isManager: false,
       managerRole: null,
       currentValues: ctx.currentValues,
+      exposeLocation: ctx.exposeLocation,
       proposals: [],
     };
   }
@@ -599,6 +606,7 @@ export async function loadPlaceV4ReviewPageData(input: {
     formatPlaceV4ProposalCard(row, ctx.currentValues, {
       perspective: "manager",
       proposerLabel: (row.proposer_user_id ? names.get(String(row.proposer_user_id)) : null) ?? "利用者",
+      exposeLocation: ctx.exposeLocation,
     }),
   );
 
@@ -608,6 +616,7 @@ export async function loadPlaceV4ReviewPageData(input: {
     isManager: true,
     managerRole: ctx.managerRole,
     currentValues: ctx.currentValues,
+    exposeLocation: ctx.exposeLocation,
     proposals,
   };
 }
@@ -628,6 +637,7 @@ export async function loadPlaceV4MyProposalsPageData(input: {
       placeName: ctx.placeName,
       isManager: false,
       currentValues: ctx.currentValues,
+      exposeLocation: ctx.exposeLocation,
       proposals: [],
     };
   }
@@ -647,7 +657,7 @@ export async function loadPlaceV4MyProposalsPageData(input: {
     .catch(() => ({ results: [] }));
 
   const proposals = (res.results ?? []).map((row) =>
-    formatPlaceV4ProposalCard(row, ctx.currentValues, { perspective: "proposer" }),
+    formatPlaceV4ProposalCard(row, ctx.currentValues, { perspective: "proposer", exposeLocation: ctx.exposeLocation }),
   );
 
   return {
@@ -655,6 +665,7 @@ export async function loadPlaceV4MyProposalsPageData(input: {
     placeName: ctx.placeName,
     isManager: ctx.isManager,
     currentValues: ctx.currentValues,
+    exposeLocation: ctx.exposeLocation,
     proposals,
   };
 }
@@ -1239,7 +1250,7 @@ const MY_PROPOSALS_CLIENT_SCRIPT = `(() => {
         addRow(rowLab, count !== null ? fb + "（" + count + "か所）" : fb, false);
       }
     } else {
-      const cur = nonEmpty(payload.currentValue) || CURRENT_VALUES[type] || "未登録";
+      const cur = type === "address" && cfg.exposeLocation === false ? (CURRENT_VALUES[type] || "未登録") : (nonEmpty(payload.currentValue) || CURRENT_VALUES[type] || "未登録");
       let after = "";
       if (type === "classification") {
         const cid = nonEmpty(payload.primaryCategory) || nonEmpty(payload.proposedValue);
@@ -1582,6 +1593,7 @@ export function renderPlaceV4MyProposalsPage(input: {
       isManager: data.isManager,
       listEndpoint: `/api/v1/places/${encodedPlaceId}/correction-proposals`,
       currentValues: data.currentValues,
+      exposeLocation: data.exposeLocation,
       facilityLabels: Object.fromEntries(FACILITY_LABEL_BY_KIND.entries()),
       categoryLabels,
     };

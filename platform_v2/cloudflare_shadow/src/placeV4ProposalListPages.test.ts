@@ -144,6 +144,9 @@ function createHarness() {
       "INSERT INTO place_boundaries (boundary_id, place_id, geometry_kind, boundary_geojson, source_type, bbox_west, bbox_east, bbox_south, bbox_north, is_primary, source_reference_id, validation_state) VALUES (?,?,?,?,?,?,?,?,?,1,?,'verified')",
     )
     .run("bnd_plc_nopolicy_loc", "plc_nopolicy_loc", "Polygon", polygon, "owner_registered", 137.73, 137.74, 34.7, 34.71, "sr_plc_nopolicy_loc");
+  obs
+    .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role) VALUES ('mgr_nopolicy', 'plc_nopolicy_loc', 'user_owner_1', 'owner')")
+    .run();
 
   obs
     .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role) VALUES ('mgr_1', 'plc_owned', 'user_owner_1', 'owner')")
@@ -182,6 +185,19 @@ function createHarness() {
       evidence: { kind: "on_site", note: "現地の案内板を見た" },
       photoRef: { assetId: "asset_1", observationId: "obs_1" },
     }),
+    "pending",
+    null,
+    null,
+    null,
+    "2026-11-29T02:00:00.000Z",
+    "2026-11-29T02:00:00.000Z",
+  );
+  insertProposal.run(
+    "prop_nopolicy_address",
+    "plc_nopolicy_loc",
+    "user_69bc926c2eca4",
+    "address",
+    JSON.stringify({ currentValue: "無ポリシーの番地7-7-7", proposedValue: "新しい住所1-1" }),
     "pending",
     null,
     null,
@@ -612,6 +628,31 @@ test("place without a policy row does not expose its location on review or my-pr
   assert.ok(my);
   assert.equal(my.currentValues.address, undefined);
   assert.doesNotMatch(renderPlaceV4MyProposalsPage({ data: my, viewerAuthenticated: true }), /無ポリシーの番地/);
+
+  const reviewCard = review.proposals.find((p) => p.proposalId === "prop_nopolicy_address");
+  assert.ok(reviewCard);
+  assert.equal(reviewCard.beforeValue, "未登録");
+  assert.equal(reviewCard.afterValue, "新しい住所1-1");
+  assert.match(renderPlaceV4ReviewPage({ data: review, viewerAuthenticated: true }), /新しい住所1-1/);
+  const myCard = my.proposals.find((p) => p.proposalId === "prop_nopolicy_address");
+  assert.ok(myCard);
+  assert.equal(myCard.beforeValue, "未登録");
+  assert.match(renderPlaceV4MyProposalsPage({ data: my, viewerAuthenticated: true }), /新しい住所1-1/);
+
+  const shownCard = formatPlaceV4ProposalCard(
+    {
+      proposal_id: "prop_nopolicy_address",
+      proposal_type: "address",
+      proposed_payload_json: JSON.stringify({ currentValue: "無ポリシーの番地7-7-7", proposedValue: "新しい住所1-1" }),
+      proposal_status: "pending",
+      review_note: null,
+      reviewed_at: null,
+      created_at: "2026-11-29T02:00:00.000Z",
+    },
+    {},
+    { perspective: "manager", exposeLocation: true },
+  );
+  assert.equal(shownCard.beforeValue, "無ポリシーの番地7-7-7");
 });
 
 test("decision API integration, 409 conflict handling, status labels, and card formatter edge cases", async () => {
