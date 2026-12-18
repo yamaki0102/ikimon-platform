@@ -392,7 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
-import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots, resolveGuidePhotoObject } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -3790,14 +3790,8 @@ export const worker = {
             headers: { "cache-control": "no-store" },
           });
         }
-        let object = null;
         const guideWidths = url.searchParams.getAll("w");
-        if (guideWidths.length === 1 && guideWidths[0] === "800") {
-          object = await env.ASSET_BUCKET.get(guidePhotoSmallKey(photo.r2Key));
-        }
-        if (!object) {
-          object = await env.ASSET_BUCKET.get(photo.r2Key);
-        }
+        const object = await resolveGuidePhotoObject(env.ASSET_BUCKET, photo.r2Key, guideWidths.length === 1 && guideWidths[0] === "800");
         if (!object) {
           return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
         }
@@ -3805,7 +3799,7 @@ export const worker = {
           status: 200,
           headers: {
             "content-type": object.httpMetadata?.contentType ?? "image/jpeg",
-            "cache-control": "public, max-age=86400",
+            "cache-control": "public, max-age=3600",
           },
         });
       }

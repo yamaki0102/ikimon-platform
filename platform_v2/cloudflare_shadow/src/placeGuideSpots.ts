@@ -158,6 +158,17 @@ export function guidePhotoSmallKey(r2Key: string): string {
   return r2Key.replace(/\/([^/]+)$/, "/w800/$1");
 }
 
+export async function resolveGuidePhotoObject(
+  bucket: Pick<Env["ASSET_BUCKET"], "get">,
+  r2Key: string,
+  wantsSmall: boolean
+): Promise<Awaited<ReturnType<Env["ASSET_BUCKET"]["get"]>>> {
+  if (wantsSmall) {
+    return bucket.get(guidePhotoSmallKey(r2Key));
+  }
+  return bucket.get(r2Key);
+}
+
 export function guidePlacePublicationBlocks(status: string | null | undefined): boolean {
   return status === "suppressed";
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots, resolveGuidePhotoObject } from "./placeGuideSpots";
 
 function wrapSqlite(db: DatabaseSync) {
   return {
@@ -134,4 +134,37 @@ test("unknown place returns an empty list", async () => {
 test("guidePhotoSmallKey derives the width-800 derivative key", () => {
   assert.equal(guidePhotoSmallKey("guide/renri/s2/21-wooden-bench-under-tree.jpg"), "guide/renri/s2/w800/21-wooden-bench-under-tree.jpg");
   assert.equal(guidePhotoSmallKey("guide/other/photo.jpg"), "guide/other/w800/photo.jpg");
+});
+
+function stubBucket(present: Record<string, string>) {
+  const requested: string[] = [];
+  return {
+    requested,
+    async get(key: string) {
+      requested.push(key);
+      const body = present[key];
+      return body === undefined ? null : { body, httpMetadata: { contentType: "image/jpeg" } };
+    },
+  };
+}
+
+test("guide photo delivery serves the w800 derivative when requested and present", async () => {
+  const bucket = stubBucket({ "guide/renri/s2/w800/a.jpg": "small", "guide/renri/s2/a.jpg": "full" });
+  const object = await resolveGuidePhotoObject(bucket as never, "guide/renri/s2/a.jpg", true);
+  assert.equal((object as unknown as { body: string }).body, "small");
+  assert.deepEqual(bucket.requested, ["guide/renri/s2/w800/a.jpg"]);
+});
+
+test("guide photo delivery does not fall back to the original when the w800 derivative is missing", async () => {
+  const bucket = stubBucket({ "guide/renri/s2/a.jpg": "full" });
+  const object = await resolveGuidePhotoObject(bucket as never, "guide/renri/s2/a.jpg", true);
+  assert.equal(object, null);
+  assert.deepEqual(bucket.requested, ["guide/renri/s2/w800/a.jpg"]);
+});
+
+test("guide photo delivery serves the original when no width is requested", async () => {
+  const bucket = stubBucket({ "guide/renri/s2/a.jpg": "full" });
+  const object = await resolveGuidePhotoObject(bucket as never, "guide/renri/s2/a.jpg", false);
+  assert.equal((object as unknown as { body: string }).body, "full");
+  assert.deepEqual(bucket.requested, ["guide/renri/s2/a.jpg"]);
 });
