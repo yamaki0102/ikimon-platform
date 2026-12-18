@@ -462,6 +462,56 @@ test("supersedes cycle still deletes", async () => {
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_identification_claims WHERE observation_id = ?`, FOUND), 0);
 });
 
+test("deleting an imported record clears its legacy-keyed sensitive pair and recomputes the flag", async () => {
+  const { db, env } = makeEnv();
+  db.prepare(`INSERT INTO production_import_visits (visit_id, legacy_observation_id, user_id, public_visibility) VALUES (?, ?, ?, 'public')`).run(VISIT, LEGACY, OWNER);
+  db.prepare(`INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, 'active', 'public_summary')`).run(VISIT);
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'withhold', 'v1', '2026-12-02T00:00:00Z')`).run(LEGACY, PLACE);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-02T00:00:00Z', 'v1', '2026-12-02T00:00:00Z')`).run(PLACE);
+  const preview = await previewRecordDeletion(env, VISIT, { userId: ADMIN, isAdmin: true });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, VISIT, { userId: ADMIN, isAdmin: true }, preview.nonce, "personal_info");
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_place_sensitive_pairs WHERE observation_id = ?`, LEGACY), 0);
+  const flag = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number };
+  assert.equal(flag.has_sensitive_taxon, 0);
+  assert.equal(flag.sensitive_observation_count, 0);
+});
+
+test("deleting an imported record does not touch pairs of a live record whose id collides with its legacy id", async () => {
+  const { db, env, bucket } = makeEnv();
+  const VICTIM = "33333333-4444-5555-6666-777777777777";
+  const VICTIM_PLACE = "plc_victim";
+  db.prepare(`INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, processing_state, emergency_hidden) VALUES (?, 'dv', ?, '2026-11-03T00:00:00Z', 'cell', 'public', 'accepted', 0)`).run(VICTIM, OWNER);
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'withhold', 'v1', '2026-12-02T00:00:00Z')`).run(VICTIM, VICTIM_PLACE);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-02T00:00:00Z', 'v1', '2026-12-02T00:00:00Z')`).run(VICTIM_PLACE);
+  db.prepare(`INSERT INTO production_import_visits (visit_id, legacy_observation_id, user_id, public_visibility) VALUES (?, ?, ?, 'public')`).run(VISIT, VICTIM, OWNER);
+  db.prepare(`INSERT INTO observation_data_rights (visit_id, withdrawal_status, record_consent) VALUES (?, 'active', 'public_summary')`).run(VISIT);
+  const preview = await previewRecordDeletion(env, VISIT, { userId: ADMIN, isAdmin: true });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, VISIT, { userId: ADMIN, isAdmin: true }, preview.nonce, "personal_info");
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_place_sensitive_pairs WHERE observation_id = ?`, VICTIM), 1);
+  const flag = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count, updated_at FROM place_sensitive_flags WHERE place_id = ?`).get(VICTIM_PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number; updated_at: string };
+  assert.equal(flag.has_sensitive_taxon, 1);
+  assert.equal(flag.sensitive_observation_count, 1);
+  assert.equal(flag.updated_at, "2026-12-02T00:00:00Z");
+  assert.ok(bucket);
+});
+
+test("deleting a record clears pairs keyed only by its foundation id", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'coarse', 'v1', '2026-12-04T00:00:00Z')`).run(FOUND, PLACE);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_place_sensitive_pairs WHERE observation_id = ?`, FOUND), 0);
+  const flag = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number } | undefined;
+  assert.ok(flag === undefined || (flag.has_sensitive_taxon === 0 && flag.sensitive_observation_count === 0));
+});
+
 test("deleting a record recomputes the sensitive flag of its places only", async () => {
   const { db, env, bucket } = makeEnv();
   seedNative(db, bucket);
