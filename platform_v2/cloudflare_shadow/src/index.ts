@@ -392,7 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
-import { getPublicGuidePhoto, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -717,6 +717,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
+import { placeGuideHref, renderPlaceGuidePage, type PlaceGuideVersion } from "./placeGuidePage";
 import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
@@ -2932,6 +2933,31 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
   return profile;
 }
 
+async function getPlaceGuidePage(env: Env, canonicalPlaceId: string, version: PlaceGuideVersion): Promise<Response> {
+  const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
+  if (loadedPlace instanceof Response) return loadedPlace;
+  const profile = loadedPlace;
+  if (profile.publication?.status === "suppressed") {
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
+  }
+  const spots = await listPublicGuideSpots(env.OBS_DB, canonicalPlaceId).catch(() => []);
+  if (spots.length === 0) {
+    return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
+  }
+  const nonce = createHtmlCspNonce();
+  const body = renderPlaceGuidePage({
+    placeId: canonicalPlaceId,
+    placeName: selectedLanguageName(profile as PlaceProfileWithGlobalNames, "ja"),
+    version,
+    spots,
+    officialUrl: "https://lenrinokinoshitade.com/",
+  });
+  return html(body, 200, {
+    ...browserSecurityHeaders(nonce, env.ENVIRONMENT === "production"),
+    "cache-control": "public, max-age=60, stale-while-revalidate=300",
+  });
+}
+
 async function getPlaceChroniclePage(env: Env, canonicalPlaceId: string): Promise<Response> {
   const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
   if (loadedPlace instanceof Response) return loadedPlace;
@@ -3276,9 +3302,13 @@ async function getGlobalPlaceDetailPage(
     : v4Data && !v4Suppressed
       ? await readPlaceEstimateMap(placeEstimateMapDeps(env), canonicalPlaceId).then((m) => (m ? toEstimateMapView(m) : null)).catch(() => null)
       : null;
+  const guideHref = lang === "ja" && profile.publication?.status !== "suppressed"
+    ? await hasPublicGuideSpots(env.OBS_DB, canonicalPlaceId).then((has) => (has ? placeGuideHref(canonicalPlaceId) : null)).catch(() => null)
+    : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
+    ...(guideHref ? { guideHref } : {}),
     boundary,
     boundarySource,
     savedItem: v4GuestPreview ? null : savedItem,
@@ -3767,6 +3797,11 @@ export const worker = {
       const placeChroniclePageMatch = nativePathname.match(/^\/places\/([^/]+)\/chronicle$/);
       if (request.method === "GET" && placeChroniclePageMatch?.[1]) {
         return getPlaceChroniclePage(env, decodeURIComponent(placeChroniclePageMatch[1]));
+      }
+
+      const placeGuidePageMatch = nativePathname.match(/^\/places\/([^/]+)\/guide(?:\/(business|education))?$/);
+      if (request.method === "GET" && placeGuidePageMatch?.[1]) {
+        return getPlaceGuidePage(env, decodeURIComponent(placeGuidePageMatch[1]), (placeGuidePageMatch[2] as PlaceGuideVersion | undefined) ?? "toc");
       }
 
       if (request.method === "GET" && nativePathname === "/food") {
