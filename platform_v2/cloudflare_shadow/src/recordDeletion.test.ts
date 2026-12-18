@@ -285,6 +285,23 @@ test("asset cleanup failure surfaces after the database commit, tombstone in pla
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_pending_assets WHERE record_id = ?`, REC), 0);
 });
 
+test("photo findings and pii flags for the record are deleted, other records kept", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  db.prepare(`INSERT INTO photo_finding_runs (run_id, model, question_set_version, prompt_version, image_variant, image_resolution, preprocessing_version, started_at) VALUES ('run-t', 'm', 'q', 'p', 'webp', 'medium', 'none', '2026-12-18T00:00:00Z')`).run();
+  const sha = "e".repeat(64);
+  db.prepare(`INSERT INTO photo_findings (run_id, sha256, asset_id, record_id, question_id, status, input_digest, model, question_set_version, prompt_version, image_variant, image_resolution, preprocessing_version, created_at) VALUES ('run-t', ?, 'a1', ?, 'Q02', 'positive', ?, 'm', 'q', 'p', 'webp', 'medium', 'none', '2026-12-18T00:00:00Z')`).run(sha, sha, REC);
+  db.prepare(`INSERT INTO photo_findings (run_id, sha256, asset_id, record_id, question_id, status, input_digest, model, question_set_version, prompt_version, image_variant, image_resolution, preprocessing_version, created_at) VALUES ('run-t', ?, 'a9', 'record-other', 'Q02', 'positive', ?, 'm', 'q', 'p', 'webp', 'medium', 'none', '2026-12-18T00:00:00Z')`).run("f".repeat(64), "f".repeat(64));
+  db.prepare(`INSERT INTO photo_pii_flags (flag_id, sha256, asset_id, record_id, run_id, p, queue, status, created_at) VALUES ('pii-t', ?, 'a1', ?, 'run-t', 0.9, 'priority', 'pending', '2026-12-18T00:00:00Z')`).run(sha, REC);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM photo_findings WHERE record_id = ?`, REC), 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM photo_pii_flags WHERE record_id = ?`, REC), 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM photo_findings WHERE record_id = 'record-other'`), 1);
+});
+
 test("r2 delete rejection still surfaces the cleanup sentinel, pending rows kept", async () => {
   const { db, env, bucket } = makeEnv();
   seedNative(db, bucket);
