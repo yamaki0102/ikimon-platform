@@ -37,6 +37,10 @@ test("toc guide renders route in fixed order with numbers, then reading section"
   const order = [30, 29, 37, 31, 40].map((n) => html.indexOf(spots.find((s) => s.spotNo === n)!.name));
   for (let i = 1; i < order.length; i++) assert.ok(order[i]! > order[i - 1]!, `route order at ${i}`);
   assert.ok(html.includes("歩く順路"));
+  // 見取り図は模式図（座標プロットではない）：注記と目印が出る
+  assert.ok(html.includes("見取り図です（距離は実際と異なります）"));
+  assert.ok(html.includes("駐車場"));
+  assert.ok(html.includes("レストラン連理"));
   assert.ok(html.includes("読む図鑑"));
   assert.ok(html.indexOf("読む図鑑") > order[order.length - 1]!);
   // 第1弾の選定外のAスポットは出ない
