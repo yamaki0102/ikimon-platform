@@ -56,6 +56,16 @@ test("global Place detail keeps local script visible while rendering selected-la
   assert.doesNotMatch(html, /exactLat|exactLng|exact_lat|exact_lng/);
 });
 
+test("global Place detail hides the boundary section unless the location mode is place", () => {
+  const boundary = { type: "Polygon" as const, coordinates: [[[138.376, 34.966], [138.385, 34.966], [138.385, 34.975], [138.376, 34.975], [138.376, 34.966]]] };
+  const shown = renderGlobalPlaceDetailPage({ profile: fixture(), lang: "ja", viewerAuthenticated: false, boundary });
+  assert.match(shown, /data-place-boundary/);
+  const hiddenProfile = fixture();
+  if (hiddenProfile.policy) hiddenProfile.policy.publicLocationMode = "hidden";
+  const hidden = renderGlobalPlaceDetailPage({ profile: hiddenProfile, lang: "ja", viewerAuthenticated: false, boundary });
+  assert.doesNotMatch(hidden, /data-place-boundary/);
+});
+
 test("authenticated Place detail binds the existing Saved control to the stable canonical path", () => {
   const saved: SavedItem = {
     kind: "place", objectId: "plc_e3293ec4bb9288a0", path: "/places/plc_e3293ec4bb9288a0", title: "常磐公園",
