@@ -1,6 +1,7 @@
 import type { Env } from "./core/env";
 import { incrementPlaceV4PublicEpoch } from "./placeV4Snapshot";
 import {
+  drainPlaceSensitiveFlagRecomputePending,
   listSensitivePairPlaceIds,
   recomputePlaceSensitiveFlagsForPlaces,
   type PlaceSensitiveFlagsDb,
@@ -268,6 +269,10 @@ export async function executeRecordDeletion(
     await sweepPendingAssetCleanups(env, 50);
   } catch {
   }
+  try {
+    await drainPlaceSensitiveFlagRecomputePending(db as unknown as PlaceSensitiveFlagsDb, 50);
+  } catch {
+  }
 
   const legacyKeys = [recordId];
   const foundationKeys = await foundationIds(db, recordId);
@@ -466,12 +471,21 @@ export async function executeRecordDeletion(
     recordId, resolved.sourceKey, new Date().toISOString(), isOwner && resolved.kind === "native" ? "owner" : "admin", reason,
   );
   del(`DELETE FROM record_delete_previews WHERE record_id = ?`, recordId);
+  for (const placeId of sensitivePlaceIds) {
+    del(`INSERT OR IGNORE INTO place_sensitive_flag_recompute_pending (place_id, created_at) VALUES (?, ?)`, placeId, new Date().toISOString());
+  }
   for (const placeId of placeIds) {
     del(`DELETE FROM place_estimate_ground_state WHERE place_id = ?`, placeId);
   }
   await runDeleteBatch(db, stmts);
   await incrementPlaceV4PublicEpoch(db);
   await recomputePlaceSensitiveFlagsForPlaces(db as unknown as PlaceSensitiveFlagsDb, sensitivePlaceIds);
+  if (sensitivePlaceIds.length > 0) {
+    await db
+      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id IN (${sensitivePlaceIds.map(() => "?").join(", ")})`)
+      .bind(...sensitivePlaceIds)
+      .run();
+  }
 
   const bucket = env.ASSET_BUCKET;
   if (bucket && objectKeys.length > 0) {
