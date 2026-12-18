@@ -72,10 +72,12 @@ export function isPublicPageCacheable(response: Response): boolean {
   return true;
 }
 
-function cacheEntry(response: Response, nowMs: number): Response | null {
+function cacheEntry(response: Response, nowMs: number, freshSeconds: number): Response | null {
   if (!isPublicPageCacheable(response)) return null;
   const headers = new Headers(response.headers);
-  headers.set("cache-control", PUBLIC_PAGE_EDGE_CACHE_CONTROL);
+  headers.set("cache-control", freshSeconds === PUBLIC_PAGE_EDGE_FRESH_SECONDS
+    ? PUBLIC_PAGE_EDGE_CACHE_CONTROL
+    : `public, max-age=${freshSeconds}, stale-while-revalidate=${PUBLIC_PAGE_EDGE_STALE_SECONDS}`);
   headers.set(PUBLIC_PAGE_CACHED_AT_HEADER, String(nowMs));
   headers.delete("content-length");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -94,12 +96,15 @@ export type PublicPageEdgeCacheOptions = {
   load: () => Promise<Response>;
   /** Worker ExecutionContext; used to refresh stale entries in the background. */
   ctx?: Pick<ExecutionContext, "waitUntil"> | null;
+  /** Fresh-window override in seconds; defaults to PUBLIC_PAGE_EDGE_FRESH_SECONDS. The stale window stays PUBLIC_PAGE_EDGE_STALE_SECONDS beyond it. */
+  freshSeconds?: number;
   /** Injectable clock, for tests. */
   now?: () => number;
 };
 
 export async function withPublicPageEdgeCache(options: PublicPageEdgeCacheOptions): Promise<Response> {
   const { request, cacheable, load } = options;
+  const freshSeconds = options.freshSeconds ?? PUBLIC_PAGE_EDGE_FRESH_SECONDS;
   const now = options.now ?? (() => Date.now());
   const cache = cacheable && request.method === "GET" ? publicPageEdgeCache() : null;
   if (!cache) return load();
@@ -109,11 +114,11 @@ export async function withPublicPageEdgeCache(options: PublicPageEdgeCacheOption
   if (cached) {
     const cachedAt = Number(cached.headers.get(PUBLIC_PAGE_CACHED_AT_HEADER) ?? "");
     const ageMs = Number.isFinite(cachedAt) && cachedAt > 0 ? Math.max(0, now() - cachedAt) : Number.POSITIVE_INFINITY;
-    if (ageMs < PUBLIC_PAGE_EDGE_FRESH_SECONDS * 1000) return serveFromCache(cached, "hit");
-    if (ageMs < (PUBLIC_PAGE_EDGE_FRESH_SECONDS + PUBLIC_PAGE_EDGE_STALE_SECONDS) * 1000) {
+    if (ageMs < freshSeconds * 1000) return serveFromCache(cached, "hit");
+    if (ageMs < (freshSeconds + PUBLIC_PAGE_EDGE_STALE_SECONDS) * 1000) {
       const refresh = (async () => {
         const built = await load();
-        const entry = cacheEntry(built.clone(), now());
+        const entry = cacheEntry(built.clone(), now(), freshSeconds);
         // A re-render that cannot be stored (404, no-store, ...) means the old
         // public HTML is no longer valid: evict it instead of serving it until
         // the stale window ends. A failed re-render (exception) leaves it alone.
@@ -127,7 +132,7 @@ export async function withPublicPageEdgeCache(options: PublicPageEdgeCacheOption
   }
 
   const response = await load();
-  const entry = cacheEntry(response.clone(), now());
+  const entry = cacheEntry(response.clone(), now(), freshSeconds);
   if (entry) await cache.put(key, entry).catch(() => undefined);
   else if (cached) await cache.delete(key).catch(() => undefined);
   const headers = new Headers(response.headers);

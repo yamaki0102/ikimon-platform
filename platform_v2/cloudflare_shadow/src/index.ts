@@ -348,12 +348,15 @@ const speciesSurfaceV1On = (env: Env, session: Awaited<ReturnType<typeof readCom
  * banned account) always renders directly, and a runtime without `caches.default`
  * (Node tests, local tooling) falls through to the normal render path.
  */
+const EVENTS_PAGE_EDGE_FRESH_SECONDS = 300;
+
 const withAnonymousPublicPageCache = (
   request: Request,
   ctx: ExecutionContext,
   session: Awaited<ReturnType<typeof readCompatibleSession>>,
   load: () => Promise<Response>,
-): Promise<Response> => withPublicPageEdgeCache({ request, ctx, cacheable: session === null, load });
+  freshSeconds?: number,
+): Promise<Response> => withPublicPageEdgeCache({ request, ctx, cacheable: session === null, load, freshSeconds });
 
 const publicPageCacheControl = (session: Awaited<ReturnType<typeof readCompatibleSession>>): string =>
   session === null ? PUBLIC_PAGE_EDGE_CACHE_CONTROL : NO_STORE_CACHE_CONTROL;
@@ -4861,7 +4864,7 @@ export const worker = {
           if (detailResolved?.kind === "current" && detailResolved.level === "city") {
             const detailSession = await readCompatibleSession(request, env).catch(() => null);
             if (regionSurfaceV1On(env, detailSession) && extEventsV2On(env, detailSession)) {
-              return withAnonymousPublicPageCache(request, ctx, detailSession, () => handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventId));
+              return withAnonymousPublicPageCache(request, ctx, detailSession, () => handleRegionEventDetailRoute(request, url, env, detailSession, detailResolved.label, eventId), EVENTS_PAGE_EDGE_FRESH_SECONDS);
             }
           }
           return json({ error: "not_found" }, 404, { "cache-control": "no-store" });
@@ -4909,11 +4912,11 @@ export const worker = {
                 }
                 if (slugCalendar) {
                   if (resolved.level === "city" && regionSeasonOn(env, slugSession)) {
-                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar)));
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionCalendarRoute(request, url, env, slugSession, resolved.label, Number(slugCalendar)), EVENTS_PAGE_EDGE_FRESH_SECONDS);
                   }
                 } else if (slugSuffix === "/events") {
                   if (resolved.level === "city" && (externalShelvesOn(env, slugSession) || extEventsV2On(env, slugSession))) {
-                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionEventsRoute(request, url, env, slugSession, resolved.label));
+                    return withAnonymousPublicPageCache(request, ctx, slugSession, () => handleRegionEventsRoute(request, url, env, slugSession, resolved.label), EVENTS_PAGE_EDGE_FRESH_SECONDS);
                   }
                 } else if (slugSuffix === "/jobs") {
                   if (resolved.level === "city" && extJobsOn(env, slugSession)) {
