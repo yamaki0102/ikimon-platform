@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getPublicGuidePhoto, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guideSpotBasisLabel, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 
 function wrapSqlite(db: DatabaseSync) {
   return {
@@ -82,6 +82,30 @@ test("public photo lookup resolves A and B photos but never C", async () => {
   assert.equal((await getPublicGuidePhoto(db, "gphoto_b"))?.r2Key, "guide/renri/b.jpg");
   assert.equal(await getPublicGuidePhoto(db, "gphoto_c"), null);
   assert.equal(await getPublicGuidePhoto(db, "gphoto_missing"), null);
+});
+
+test("migration 0150 preserves rows and accepts the observation_record basis", async () => {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(readFileSync(new URL("../migrations/observations/0149_place_guide_spots.sql", import.meta.url), "utf8"));
+  raw.prepare(
+    "INSERT INTO place_guide_spots (spot_id, place_id, spot_no, name, body, lat, lng, visibility, basis, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run("gspot_a", "plc_x", 1, "公開スポットA", "本文A", 35.1, 137.1, "A", "verified", 1);
+  raw.prepare(
+    "INSERT INTO place_guide_spot_photos (photo_id, spot_id, r2_key, sort_order) VALUES (?, ?, ?, ?)",
+  ).run("gphoto_a", "gspot_a", "guide/renri/a.jpg", 1);
+  raw.exec(readFileSync(new URL("../migrations/observations/0150_place_guide_spots_basis.sql", import.meta.url), "utf8"));
+  const db = wrapSqlite(raw);
+  const spots = await listAllGuideSpots(db, "plc_x");
+  assert.equal(spots.length, 1);
+  const photo = await getPublicGuidePhoto(db, "gphoto_a");
+  assert.equal(photo?.r2Key, "guide/renri/a.jpg");
+  raw.prepare(
+    "INSERT INTO place_guide_spots (spot_id, place_id, spot_no, name, body, lat, lng, visibility, basis, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run("gspot_obs", "plc_x", 9, "観察記録スポット", "本文", null, null, "B", "observation_record", 9);
+  const after = await listPublicGuideSpots(db, "plc_x");
+  const obs = after.find((spot) => spot.spotNo === 9);
+  assert.equal(obs?.basis, "observation_record");
+  assert.equal(guideSpotBasisLabel("observation_record"), "この場所の観察記録から分かったことです。");
 });
 
 test("unknown place returns an empty list", async () => {

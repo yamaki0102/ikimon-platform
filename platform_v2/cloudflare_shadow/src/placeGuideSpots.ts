@@ -1,7 +1,7 @@
 import type { Env } from "./core/env";
 
 export type GuideSpotVisibility = "A" | "B" | "C";
-export type GuideSpotBasis = "owner_statement" | "verified" | "checking";
+export type GuideSpotBasis = "owner_statement" | "verified" | "checking" | "observation_record";
 
 export interface GuideSpotPhoto {
   photoId: string;
@@ -44,6 +44,7 @@ const BASIS_LABELS: Record<GuideSpotBasis, string> = {
   owner_statement: "本人談",
   verified: "確認済み",
   checking: "確認中",
+  observation_record: "この場所の観察記録から分かったことです。",
 };
 
 export const guideSpotBasisLabel = (basis: GuideSpotBasis): string => BASIS_LABELS[basis];
