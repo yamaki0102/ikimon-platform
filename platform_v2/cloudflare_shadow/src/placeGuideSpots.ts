@@ -49,6 +49,14 @@ const BASIS_LABELS: Record<GuideSpotBasis, string> = {
 export const guideSpotBasisLabel = (basis: GuideSpotBasis): string => BASIS_LABELS[basis];
 
 export async function listPublicGuideSpots(db: Env["OBS_DB"], placeId: string): Promise<PublicGuideSpot[]> {
+  const policy = await db
+    .prepare(
+      `SELECT public_location_mode FROM place_policies WHERE place_id = ? AND valid_to IS NULL ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(placeId)
+    .first<{ public_location_mode: string | null }>()
+    .catch(() => null);
+  const exposeLocation = policy?.public_location_mode === "place";
   const spotResult = await db
     .prepare(
       `SELECT spot_id, spot_no, name, body,
@@ -84,8 +92,8 @@ export async function listPublicGuideSpots(db: Env["OBS_DB"], placeId: string): 
     spotNo: row.spot_no,
     name: row.name,
     body: row.body,
-    lat: row.lat,
-    lng: row.lng,
+    lat: exposeLocation ? row.lat : null,
+    lng: exposeLocation ? row.lng : null,
     visibility: row.visibility as "A" | "B",
     basis: row.basis,
     photos: photosBySpot.get(row.spot_id) ?? [],
