@@ -71,7 +71,7 @@ export function readSceneFindings(answers: Record<string, DecisionAnswer>, photo
       if (f?.q === "q20" && f.value === "management_tag") adopted.splice(i, 1);
     }
   }
-  return { version: SCENE_FINDINGS_VERSION, at, photoKind, adopted, beat: pickBeat(adopted) };
+  return { version: SCENE_FINDINGS_VERSION, at, photoKind, adopted, beat: pickSceneBeat(adopted) };
 }
 
 // Beat 3 (見方をひとつ): one viewpoint sentence from the adopted findings.
@@ -122,9 +122,10 @@ const BEAT_TEXT: Record<string, string | Record<string, string>> = {
   q55: { "少し荒れている": "この場所には、少し荒れているところがあります。前の記録と見比べると、変化が見えるかもしれません。", "目立って荒れている・損傷している": "この場所には、目立って荒れている・傷んでいるところがあります。前の記録と見比べると、変化が見えるかもしれません。" },
 };
 
-function pickBeat(adopted: AdoptedFinding[]): { q: string; text: string } | null {
+export function pickSceneBeat(adopted: AdoptedFinding[], allowedQuestions?: ReadonlySet<string>): { q: string; text: string } | null {
   for (const qid of BEAT_PRIORITY) {
     if (BEAT_EXCLUDE.has(qid)) continue;
+    if (allowedQuestions && !allowedQuestions.has(qid)) continue;
     const f = adopted.find((x) => x.q === qid);
     if (!f) continue;
     const t = BEAT_TEXT[qid];
