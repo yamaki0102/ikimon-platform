@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env } from "./core/env";
 import worker from "./index";
-import { handleListPlaceV4CorrectionProposals } from "./placeV4CorrectionProposals";
+import { handleDecidePlaceV4CorrectionProposal, handleListPlaceV4CorrectionProposals } from "./placeV4CorrectionProposals";
 
 function applySqlDir(db: DatabaseSync, dir: string) {
   for (const name of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
@@ -674,4 +674,67 @@ test("POST correction-proposals decision enforces permissions, note requirement,
   assert.equal(rowStillDismissed.proposal_status, "dismissed");
   assert.equal(rowStillDismissed.review_note, "正式名称は連理のままです");
   assert.equal(rowStillDismissed.reviewed_by_user_id, "user_steward_1");
+});
+
+function seedAddressProposal(h: ReturnType<typeof createHarness>, mode: string | null) {
+  if (mode !== null) {
+    h.obs
+      .prepare("INSERT INTO place_policies (place_policy_id, place_id, place_visibility, public_location_mode, valid_to, created_at) VALUES ('pol_gate_1', 'plc_owned', 'public', ?, NULL, '2026-12-01T00:00:00Z')")
+      .run(mode);
+  }
+  h.obs
+    .prepare("INSERT INTO place_correction_proposals (proposal_id, place_id, proposer_user_id, proposal_type, proposed_payload_json, proposal_status, created_at, updated_at) VALUES ('prop_addr_1', 'plc_owned', 'user_other_1', 'address', ?, 'pending', '2026-12-10T00:00:00Z', '2026-12-10T00:00:00Z')")
+    .run(JSON.stringify({ proposedValue: "新しい住所1-1", currentValue: "秘匿の番地7-7-7" }));
+}
+
+async function listPayloads(h: ReturnType<typeof createHarness>) {
+  const response = await handleListPlaceV4CorrectionProposals(
+    "plc_owned",
+    new URL("https://zukan.earth/api/v1/places/plc_owned/correction-proposals"),
+    { userId: "user_owner_1" },
+    h.envWithV4,
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json() as { proposals: Array<{ proposed_payload_json: string }> };
+  assert.equal(body.proposals.length, 1);
+  return body.proposals[0]!.proposed_payload_json;
+}
+
+test("proposal list API withholds the saved current address when the place location mode is not place", async () => {
+  const h = createHarness();
+  seedAddressProposal(h, "hidden");
+  const payload = await listPayloads(h);
+  assert.ok(!payload.includes("秘匿の番地7-7-7"));
+  assert.ok(payload.includes("新しい住所1-1"));
+});
+
+test("proposal list API withholds the saved current address when the place has no policy", async () => {
+  const h = createHarness();
+  seedAddressProposal(h, null);
+  const payload = await listPayloads(h);
+  assert.ok(!payload.includes("秘匿の番地7-7-7"));
+  assert.ok(payload.includes("新しい住所1-1"));
+});
+
+test("proposal list API returns the saved current address when the place location mode is place", async () => {
+  const h = createHarness();
+  seedAddressProposal(h, "place");
+  const payload = await listPayloads(h);
+  assert.ok(payload.includes("秘匿の番地7-7-7"));
+  assert.ok(payload.includes("新しい住所1-1"));
+});
+
+test("proposal decision response withholds the saved current address when the place location mode is not place", async () => {
+  const h = createHarness();
+  seedAddressProposal(h, "hidden");
+  const request = new Request("https://zukan.earth/api/v1/places/plc_owned/correction-proposals/prop_addr_1/decision", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ decision: "dismissed", note: "根拠が不足しています" }),
+  });
+  const response = await handleDecidePlaceV4CorrectionProposal("plc_owned", "prop_addr_1", request, { userId: "user_owner_1" }, h.envWithV4);
+  assert.equal(response.status, 200);
+  const body = await response.json() as { proposal: { proposed_payload_json: string } };
+  assert.ok(!body.proposal.proposed_payload_json.includes("秘匿の番地7-7-7"));
+  assert.ok(body.proposal.proposed_payload_json.includes("新しい住所1-1"));
 });
