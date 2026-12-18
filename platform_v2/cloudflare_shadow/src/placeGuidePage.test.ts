@@ -51,8 +51,8 @@ test("toc guide shows practical info, basis labels and official link; no volatil
   const html = renderPlaceGuidePage({ ...base, version: "toc" });
   assert.ok(html.includes("EV充電"));
   assert.ok(html.includes("駐車場"));
-  assert.ok(html.includes("根拠：本人談"));
-  assert.ok(html.includes("根拠：確認済み"));
+  // 根拠区分は内部管理用で、公開画面には出さない（2026-12-18 本人指示）
+  assert.ok(!html.includes("根拠："));
   assert.ok(html.includes("https://lenrinokinoshitade.com/"));
   assert.ok(!html.includes("営業時間は"));
 });
