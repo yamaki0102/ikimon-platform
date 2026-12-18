@@ -312,6 +312,38 @@ async function findVisiblePlace(
   return place;
 }
 
+async function loadPlaceAddressExposure(
+  db: Env["OBS_DB"],
+  placeId: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT public_location_mode FROM place_policies WHERE place_id = ? AND valid_to IS NULL ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(placeId)
+    .first<{ public_location_mode: string }>()
+    .catch(() => null);
+  return row?.public_location_mode === "place";
+}
+
+export function gateProposalPayloadForResponse(
+  proposalType: string,
+  payloadJson: string,
+  exposeAddress: boolean,
+): string {
+  if (exposeAddress || proposalType !== "address") return payloadJson;
+  try {
+    const parsed = JSON.parse(payloadJson) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && "currentValue" in parsed) {
+      const rest: Record<string, unknown> = { ...parsed };
+      delete rest.currentValue;
+      return JSON.stringify(rest);
+    }
+  } catch {
+  }
+  return payloadJson;
+}
+
 export async function handleListPlaceV4CorrectionProposals(
   placeId: string,
   url: URL,
@@ -368,10 +400,11 @@ export async function handleListPlaceV4CorrectionProposals(
       created_at: string;
     }>();
 
+  const exposeAddress = await loadPlaceAddressExposure(env.OBS_DB, placeId);
   const proposals = (res.results ?? []).map((row) => ({
     proposal_id: String(row.proposal_id),
     proposal_type: String(row.proposal_type),
-    proposed_payload_json: String(row.proposed_payload_json),
+    proposed_payload_json: gateProposalPayloadForResponse(String(row.proposal_type), String(row.proposed_payload_json), exposeAddress),
     proposal_status: String(row.proposal_status),
     review_note: row.review_note == null ? null : String(row.review_note),
     reviewed_at: row.reviewed_at == null ? null : String(row.reviewed_at),
@@ -464,6 +497,7 @@ export async function handleDecidePlaceV4CorrectionProposal(
     return fail(409, "proposal_already_decided");
   }
 
+  const exposeAddress = await loadPlaceAddressExposure(env.OBS_DB, placeId);
   return json(
     {
       ok: true,
@@ -471,7 +505,7 @@ export async function handleDecidePlaceV4CorrectionProposal(
         proposal_id: existing.proposal_id,
         place_id: existing.place_id,
         proposal_type: existing.proposal_type,
-        proposed_payload_json: existing.proposed_payload_json,
+        proposed_payload_json: gateProposalPayloadForResponse(existing.proposal_type, existing.proposed_payload_json, exposeAddress),
         proposal_status: decision,
         review_note: reviewNote,
         reviewed_by_user_id: session.userId,
