@@ -179,12 +179,18 @@ export async function drainPlaceSensitiveFlagRecomputePending(
     .bind(limit)
     .all<{ place_id: string }>();
   const placeIds = (rows.results ?? []).map((r) => String(r.place_id));
-  if (placeIds.length === 0) return 0;
-  await recomputePlaceSensitiveFlagsForPlaces(db, placeIds);
-  const placeholders = placeIds.map(() => "?").join(", ");
-  await db
-    .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id IN (${placeholders})`)
-    .bind(...placeIds)
-    .run();
-  return placeIds.length;
+  let drained = 0;
+  for (const placeId of placeIds) {
+    try {
+      await recomputePlaceSensitiveFlagsForPlaces(db, [placeId]);
+    } catch {
+      continue;
+    }
+    await db
+      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id = ?`)
+      .bind(placeId)
+      .run();
+    drained += 1;
+  }
+  return drained;
 }
