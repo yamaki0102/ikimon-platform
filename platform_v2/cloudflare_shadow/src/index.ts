@@ -392,7 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
-import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -717,7 +717,7 @@ import { PUBLIC_MAP_PLACEHOLDER_PHOTO_HEIGHT, PUBLIC_MAP_PLACEHOLDER_PHOTO_MAX_B
 import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCountFacts, renderPlaceSeasonListHtml, type BandDeps } from "./recordCountBand";
 import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
-import { placeGuideHref, renderPlaceGuidePage, type PlaceGuideVersion } from "./placeGuidePage";
+import { renderPlaceGuidePage, type PlaceGuideVersion } from "./placeGuidePage";
 import { renderPlaceGuideLeadHtml, renderPlaceGuideSectionHtml } from "./placeGuideSection";
 import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
@@ -2976,6 +2976,10 @@ async function getPlaceGuidePage(env: Env, canonicalPlaceId: string, version: Pl
   if (spots.length === 0) {
     return html(bareStatusPage("Place not found", "The place you are looking for could not be found.", "/", "Back to ZUKAN home"), 404, { "cache-control": "no-store" });
   }
+  // 段3：一般向けガイドは場所ページに統合済みのため、場所ページへ寄せる（恒久移転）。
+  if (version === "toc") {
+    return new Response(null, { status: 301, headers: { location: `/ja/places/${encodeURIComponent(canonicalPlaceId)}`, "cache-control": "public, max-age=300" } });
+  }
   const nonce = createHtmlCspNonce();
   const body = renderPlaceGuidePage({
     placeId: canonicalPlaceId,
@@ -3334,9 +3338,6 @@ async function getGlobalPlaceDetailPage(
     : v4Data && !v4Suppressed
       ? await readPlaceEstimateMap(placeEstimateMapDeps(env), canonicalPlaceId).then((m) => (m ? toEstimateMapView(m) : null)).catch(() => null)
       : null;
-  const guideHref = lang === "ja" && profile.publication?.status !== "suppressed"
-    ? await hasPublicGuideSpots(env.OBS_DB, canonicalPlaceId).then((has) => (has ? placeGuideHref(canonicalPlaceId) : null)).catch(() => null)
-    : null;
   const guideSection = v4On && lang === "ja" && !v4Suppressed
     ? await listPublicGuideSpots(env.OBS_DB, canonicalPlaceId).then((spots) => ({
         leadHtml: renderPlaceGuideLeadHtml(profile.place.description),
@@ -3346,7 +3347,6 @@ async function getGlobalPlaceDetailPage(
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
-    ...(guideHref ? { guideHref } : {}),
     ...(guideSection?.leadHtml ? { guideLeadHtml: guideSection.leadHtml } : {}),
     ...(guideSection?.sectionHtml ? { guideHtml: guideSection.sectionHtml } : {}),
     boundary,
