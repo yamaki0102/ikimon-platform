@@ -30932,19 +30932,10 @@ function parsePublicDetailRegionRect(value: unknown): PublicDetailRegionRect | n
   return { x: left, y: top, width: clampedWidth, height: clampedHeight };
 }
 
-async function hasPublicObservationMediaRegionTable(env: Env): Promise<boolean> {
-  try {
-    const row = await env.OBS_DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?"
-    ).bind("subject_media_regions").first<{ name: string }>();
-    return row?.name === "subject_media_regions";
-  } catch {
-    return false;
-  }
-}
+let subjectMediaRegionsMissing = false;
 
 async function readPublicObservationMediaRegions(env: Env, visitId: string): Promise<PublicDetailMediaRegion[]> {
-  if (!(await hasPublicObservationMediaRegionTable(env))) return [];
+  if (subjectMediaRegionsMissing) return [];
   try {
     const rows = (await env.OBS_DB.prepare(
       `SELECT smr.region_id, smr.occurrence_id, smr.candidate_id, smr.asset_id,
@@ -30970,6 +30961,7 @@ async function readPublicObservationMediaRegions(env: Env, visitId: string): Pro
       }];
     });
   } catch (error) {
+    if (error instanceof Error && /no such table/i.test(error.message)) subjectMediaRegionsMissing = true;
     console.warn(JSON.stringify({
       message: "public_observation_media_regions_unavailable",
       visitId,
