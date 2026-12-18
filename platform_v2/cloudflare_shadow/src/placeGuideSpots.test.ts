@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getPublicGuidePhoto, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 
 function wrapSqlite(db: DatabaseSync) {
   return {
@@ -100,4 +100,9 @@ test("only a suppressed parent publication blocks the guide API", () => {
 
 test("unknown place returns an empty list", async () => {
   assert.deepEqual(await listPublicGuideSpots(seed(), "plc_none"), []);
+});
+
+test("guidePhotoSmallKey derives the width-800 derivative key", () => {
+  assert.equal(guidePhotoSmallKey("guide/renri/s2/21-wooden-bench-under-tree.jpg"), "guide/renri/s2/w800/21-wooden-bench-under-tree.jpg");
+  assert.equal(guidePhotoSmallKey("guide/other/photo.jpg"), "guide/other/w800/photo.jpg");
 });

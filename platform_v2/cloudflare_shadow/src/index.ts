@@ -392,7 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
-import { getPublicGuidePhoto, guidePlacePublicationBlocks, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -3790,7 +3790,14 @@ export const worker = {
             headers: { "cache-control": "no-store" },
           });
         }
-        const object = await env.ASSET_BUCKET.get(photo.r2Key);
+        let object = null;
+        const guideWidths = url.searchParams.getAll("w");
+        if (guideWidths.length === 1 && guideWidths[0] === "800") {
+          object = await env.ASSET_BUCKET.get(guidePhotoSmallKey(photo.r2Key));
+        }
+        if (!object) {
+          object = await env.ASSET_BUCKET.get(photo.r2Key);
+        }
         if (!object) {
           return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
         }
