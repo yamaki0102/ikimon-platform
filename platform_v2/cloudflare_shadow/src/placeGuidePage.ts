@@ -91,8 +91,8 @@ export function renderPlaceGuidePage(input: {
     const byNo = new Map(spots.map((s) => [s.spotNo, s]));
     const route = GUIDE_ROUTE_SPOT_NOS.map((n) => byNo.get(n)).filter((s): s is PublicGuideSpot => Boolean(s) && s!.visibility === "A");
     const reading = GUIDE_READING_SPOT_NOS.map((n) => byNo.get(n)).filter((s): s is PublicGuideSpot => Boolean(s) && s!.visibility === "B");
-    const routeCards = route.map((s, i) => `<article class="pg-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div class="pg-body"><h3><span class="pg-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p></div></article>`).join("");
-    const readingItems = reading.map((s) => `<div class="pg-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div><h3>${e(s.name)}</h3><p>${e(s.body)}</p></div></div>`).join("");
+    const routeCards = route.map((s, i) => `<article class="pg-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}?w=800" alt="${e(s.name)}">` : ""}<div class="pg-body"><h3><span class="pg-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p></div></article>`).join("");
+    const readingItems = reading.map((s) => `<div class="pg-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}?w=800" alt="${e(s.name)}">` : ""}<div><h3>${e(s.name)}</h3><p>${e(s.body)}</p></div></div>`).join("");
     main = `<p class="pg-lead">農園と、レストランと洋菓子店と、認可保育園が、ひとつの敷地に集まった場所です。</p>
 <div class="pg-practical"><dl>
 <dt>入り口</dt><dd>連理の駐車場から門をくぐって砂利の広場へ。木のトンネルからも入れます。</dd>
