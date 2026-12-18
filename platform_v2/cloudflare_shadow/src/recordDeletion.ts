@@ -66,6 +66,8 @@ export const CASCADE_BY_RECORD_ID: readonly string[] = [
   "ext_item_sources",
   "ext_source_records",
   "gbif_consent_events",
+  "photo_findings",
+  "photo_pii_flags",
   "place_area_record_memberships",
   "place_estimate_cell_records",
   "record_ai_notes",
