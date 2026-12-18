@@ -461,3 +461,37 @@ test("supersedes cycle still deletes", async () => {
   assert.ok(result);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM observation_identification_claims WHERE observation_id = ?`, FOUND), 0);
 });
+
+test("deleting a record recomputes the sensitive flag of its places only", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  const OTHER_PLACE = "plc_other";
+  const OTHER_REC = "22222222-3333-4444-5555-666666666666";
+  db.prepare(`INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, public_cell, visibility, processing_state, emergency_hidden) VALUES (?, 'd2', ?, '2026-11-02T00:00:00Z', 'cell', 'public', 'accepted', 0)`).run(OTHER_REC, OWNER);
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'withhold', 'v1', '2026-12-02T00:00:00Z')`).run(OTHER_REC, OTHER_PLACE);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-01T00:00:00Z', 'v1', '2026-12-01T00:00:00Z')`).run(PLACE);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-02T00:00:00Z', 'v1', '2026-12-02T00:00:00Z')`).run(OTHER_PLACE);
+  const SHARED_PLACE = "plc_shared";
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'withhold', 'v1', '2026-12-03T00:00:00Z')`).run(REC, SHARED_PLACE);
+  db.prepare(`INSERT INTO observation_place_sensitive_pairs (observation_id, place_id, tier, list_version, confirmed_at) VALUES (?, ?, 'coarse', 'v1', '2026-12-02T00:00:00Z')`).run(OTHER_REC, SHARED_PLACE);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 2, '2026-12-03T00:00:00Z', 'v1', '2026-12-03T00:00:00Z')`).run(SHARED_PLACE);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  const flag = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number; latest_confirmed_at: string | null; list_version: string | null };
+  assert.equal(flag.has_sensitive_taxon, 0);
+  assert.equal(flag.sensitive_observation_count, 0);
+  assert.equal(flag.latest_confirmed_at, null);
+  assert.equal(flag.list_version, null);
+  const other = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, updated_at FROM place_sensitive_flags WHERE place_id = ?`).get(OTHER_PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number; latest_confirmed_at: string | null; updated_at: string };
+  assert.equal(other.has_sensitive_taxon, 1);
+  assert.equal(other.sensitive_observation_count, 1);
+  assert.equal(other.latest_confirmed_at, "2026-12-02T00:00:00Z");
+  assert.equal(other.updated_at, "2026-12-02T00:00:00Z");
+  const shared = db.prepare(`SELECT has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version FROM place_sensitive_flags WHERE place_id = ?`).get(SHARED_PLACE) as { has_sensitive_taxon: number; sensitive_observation_count: number; latest_confirmed_at: string | null; list_version: string | null };
+  assert.equal(shared.has_sensitive_taxon, 1);
+  assert.equal(shared.sensitive_observation_count, 1);
+  assert.equal(shared.latest_confirmed_at, "2026-12-02T00:00:00Z");
+  assert.equal(shared.list_version, "v1");
+});
