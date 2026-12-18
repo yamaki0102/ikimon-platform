@@ -50,7 +50,7 @@ const SCHEMATIC: Record<number, { x: number; y: number; label: string; side: "le
   40: { x: 64, y: 46, label: "パティスリー連理", side: "right" },
 };
 
-function routeMapSvg(route: PublicGuideSpot[]): string {
+export function renderGuideSchematicSvg(route: PublicGuideSpot[]): string {
   const placed = route.map((s, i) => ({ s, i, pos: SCHEMATIC[s.spotNo] })).filter((r) => r.pos);
   if (placed.length < 2) return "";
   const W = 360, H = 320;
@@ -65,7 +65,13 @@ function routeMapSvg(route: PublicGuideSpot[]): string {
   }).join("");
   // 目印（薄く）：駐車場・レストラン連理の建物・連理の木の樹冠
   const landmarks = `<rect x="16" y="256" width="104" height="42" rx="6" fill="#E4E8E2"/><text x="68" y="282" text-anchor="middle" font-size="12" fill="#55615A">駐車場</text><rect x="10" y="98" width="96" height="34" rx="4" fill="#EAE3D3"/><text x="58" y="119" text-anchor="middle" font-size="10.5" fill="#6B6250">レストラン連理</text><circle cx="166" cy="146" r="30" fill="#DCE9D8"/>`;
-  return `<div class="pg-map"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="順路の見取り図"><rect x="4" y="4" width="${W - 8}" height="${H - 8}" rx="10" fill="#EFF4EC"/>${landmarks}<path d="${path}" fill="none" stroke="#245C3A" stroke-width="2.5" stroke-dasharray="7 6" stroke-linecap="round"/><g font-size="13" font-weight="700" text-anchor="middle">${pins}</g>${labels}<text x="${W - 20}" y="26" font-size="12" fill="#55615A" text-anchor="middle">北</text></svg><p class="pg-map-note">見取り図です（距離は実際と異なります）</p></div>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="順路の見取り図"><rect x="4" y="4" width="${W - 8}" height="${H - 8}" rx="10" fill="#EFF4EC"/>${landmarks}<path d="${path}" fill="none" stroke="#245C3A" stroke-width="2.5" stroke-dasharray="7 6" stroke-linecap="round"/><g font-size="13" font-weight="700" text-anchor="middle">${pins}</g>${labels}<text x="${W - 20}" y="26" font-size="12" fill="#55615A" text-anchor="middle">北</text></svg>`;
+}
+
+
+function routeMapSvg(route: PublicGuideSpot[]): string {
+  const svg = renderGuideSchematicSvg(route);
+  return svg ? `<div class="pg-map">${svg}<p class="pg-map-note">見取り図です（距離は実際と異なります）</p></div>` : "";
 }
 
 export function renderPlaceGuidePage(input: {

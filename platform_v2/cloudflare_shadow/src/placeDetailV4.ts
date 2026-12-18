@@ -61,6 +61,8 @@ export type PlaceV4Input = {
   regionLink: { href: string; label: string } | null;
   perkHtml: string;
   proposalEntry?: { isManager: boolean; pendingCount: number; ownProposalCount: number } | null;
+  guideLeadHtml?: string;
+  guideHtml?: string;
 };
 
 const ic = (path: string, cls = "ic"): string => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
@@ -281,7 +283,7 @@ export function renderPlaceV4(input: PlaceV4Input): string {
     : "";
   const rules = section("rules", "施設ルール・出典", `<div>${ruleRows.join("")}</div><p class="pv4-note"><span class="blk">撮影の前に、現地ルールを<span class="nb">確認</span>してください。</span>${counts ? `<span class="blk">集計は、公開位置を<span class="nb">保護</span>した記録だけです。</span>` : ""}<span class="blk">正確な位置や個人情報は<span class="nb">表示</span>しません。</span></p>${categoryLink}${regionButton}${proposeButton}${myProposalsButton}${reviewButton}${membershipReviewButton}`);
 
-  const mainCol = `${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${facilities}${children}${recent}${fixedPoint}${chronicle}${estimate}${seasons}`;
+  const mainCol = `${input.guideLeadHtml ?? ""}${gate}${invite}${strip}${input.hasRecords && !input.suppressed ? primaryBlock : ""}${perkOrPhotoPanel}${!input.hasRecords || input.suppressed ? zeroPrimary : ""}${basic}${input.guideHtml ?? ""}${facilities}${children}${recent}${fixedPoint}${chronicle}${estimate}${seasons}`;
   const rail = `${mapSection}${eventSection}${rules}`;
   return `<div class="pv4" data-place-v4>${band}<div class="pv4-wrap">${head}<div class="pv4-cols"><div class="pv4-main">${mainCol}</div><div class="pv4-rail">${rail}</div></div></div></div>`;
 }

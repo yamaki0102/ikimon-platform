@@ -8,6 +8,7 @@ import { buildPlaceInvasive } from "./placeInvasive";
 import { PLACE_E_STYLES, renderPlaceE, type PlaceEEvent, type PlaceEInput } from "./placeDetailE";
 import { renderZukanFooter } from "./zukanFooter";
 import { PLACE_V4_STYLES, renderPlaceV4, type PlaceV4ChronicleItem, type PlaceV4EstimateMap, type PlaceV4FixedPointFrame } from "./placeDetailV4";
+import { PLACE_GUIDE_SECTION_STYLES } from "./placeGuideSection";
 import type { PlaceV4Data } from "./placeDetailV4Data";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { renderPlaceBoundarySection, type PlaceBoundaryGeometry, type PlaceBoundarySource } from "./placeBoundary";
@@ -181,6 +182,8 @@ export function renderGlobalPlaceDetailPage(input: {
   nocosilEventLink?: boolean;
   fieldCardHref?: string;
   guideHref?: string | null;
+  guideLeadHtml?: string;
+  guideHtml?: string;
   regionLink?: { href: string; label: string } | null;
   v3Extras?: { stewardIntro?: string | null; events?: PlaceV3Event[]; steward?: PlaceV3Steward | null; nearby?: PlaceV3Nearby[] };
   now?: Date;
@@ -357,7 +360,7 @@ export function renderGlobalPlaceDetailPage(input: {
   }) : "";
   const e2Remove = e2SaveEnabled ? `<button type="button" class="pe-remove" data-pe-remove-save>${lang === "ja" ? "保存をやめる" : escapeHtml(quietHomeCopy[lang].remove)}</button>` : "";
   const e2RemoveScript = e2SaveEnabled ? `<script>(()=>{const remove=document.querySelector('[data-pe-remove-save]');const save=document.querySelector('.pe [data-zukan-save]');remove?.addEventListener('click',()=>{if(save?.getAttribute('aria-pressed')==='true'&&!save.disabled){save.focus();save.click();}});})();</script>` : "";
-  const v3Css = (v3On ? PLACE_V3_STYLES : "") + (input.e2 === true ? PLACE_E_STYLES : "") + (input.v4 ? PLACE_V4_STYLES : "");
+  const v3Css = (v3On ? PLACE_V3_STYLES : "") + (input.e2 === true ? PLACE_E_STYLES : "") + (input.v4 ? PLACE_V4_STYLES + (input.guideHtml ? PLACE_GUIDE_SECTION_STYLES : "") : "");
 
   const utilityActions = externalMap && !v3On ? `<a class="gpd-primary" href="${escapeHtml(externalMap)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.openMap)}</a>` : "";
   const utilityShow = lang === "ja" ? "" : `<section class="gpd-show" aria-labelledby="gpd-show-title"><h2 id="gpd-show-title">${escapeHtml(copy.showLocally)}</h2><div class="gpd-show-row"><p><strong>${escapeHtml(copy.localName)}:</strong> <span data-copy-value="${escapeHtml(local)}">${escapeHtml(local)}</span></p><button type="button" class="gpd-copy" data-copy-target="${escapeHtml(local)}">${escapeHtml(copy.copy)}</button></div>${locality ? `<div class="gpd-show-row"><p><strong>${escapeHtml(copy.localAddress)}:</strong> <span data-copy-value="${escapeHtml(locality)}">${escapeHtml(locality)}</span></p><button type="button" class="gpd-copy" data-copy-target="${escapeHtml(locality)}">${escapeHtml(copy.copy)}</button></div>` : ""}</section>`;
@@ -403,6 +406,8 @@ export function renderGlobalPlaceDetailPage(input: {
     regionLink: input.regionLink ?? null,
     perkHtml: shopPerkTopHtml,
     ...(input.v4.proposalEntry ? { proposalEntry: input.v4.proposalEntry } : {}),
+    guideLeadHtml: input.guideLeadHtml ?? "",
+    guideHtml: input.guideHtml ?? "",
   }) : "";
   const v4Extra = [input.nocosilUsageHtml ?? "", input.fixedPointTimelineHtml ?? "", input.paperArchiveTimelineHtml ?? "", input.fieldNotebookTimelineHtml ?? ""].join("");
   const v4Body = `${v4Html}${input.speciesReaderLayersHtml ?? ""}${v4Extra ? `<div class="gpd-details" id="gpd-details">${v4Extra}</div>` : ""}${sourceCredit}${latestHtml}${savedStatusHtml}${shopSetupHtml}`;
