@@ -145,3 +145,11 @@ export async function getPublicGuidePhoto(db: Env["OBS_DB"], photoId: string): P
     .first<{ r2Key: string }>();
   return row ?? null;
 }
+
+export async function hasPublicGuideSpots(db: Env["OBS_DB"], placeId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT 1 AS one FROM place_guide_spots WHERE place_id = ? AND visibility IN ('A', 'B') LIMIT 1`)
+    .bind(placeId)
+    .first<{ one: number }>();
+  return row !== null;
+}
