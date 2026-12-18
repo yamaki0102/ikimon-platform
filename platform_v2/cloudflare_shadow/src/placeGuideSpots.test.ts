@@ -29,9 +29,19 @@ function wrapSqlite(db: DatabaseSync) {
   } as unknown as import("./core/env").Env["OBS_DB"];
 }
 
-function seed() {
+function seed(locationMode: string | null = "place") {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../migrations/observations/0149_place_guide_spots.sql", import.meta.url), "utf8"));
+  db.exec(
+    "CREATE TABLE place_policies (place_policy_id TEXT PRIMARY KEY, place_id TEXT NOT NULL, place_visibility TEXT NOT NULL DEFAULT 'public', public_location_mode TEXT NOT NULL DEFAULT 'place', valid_to TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+  );
+  if (locationMode !== null) {
+    db.prepare("INSERT INTO place_policies (place_policy_id, place_id, public_location_mode) VALUES (?, ?, ?)").run(
+      "pol_x",
+      "plc_x",
+      locationMode,
+    );
+  }
   const insertSpot = db.prepare(
     "INSERT INTO place_guide_spots (spot_id, place_id, spot_no, name, body, lat, lng, visibility, basis, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
@@ -96,6 +106,25 @@ test("only a suppressed parent publication blocks the guide API", () => {
   assert.equal(guidePlacePublicationBlocks("partial"), false);
   assert.equal(guidePlacePublicationBlocks(null), false);
   assert.equal(guidePlacePublicationBlocks(undefined), false);
+});
+
+test("public list nulls A coordinates when the parent place location mode is hidden", async () => {
+  const spots = await listPublicGuideSpots(seed("hidden"), "plc_x");
+  assert.deepEqual(spots.map((s) => s.spotNo), [1, 2]);
+  for (const spot of spots) {
+    assert.equal(spot.lat, null);
+    assert.equal(spot.lng, null);
+  }
+  const serialized = JSON.stringify(spots);
+  assert.ok(!serialized.includes("35.1"));
+  assert.ok(!serialized.includes("137.1"));
+});
+
+test("public list nulls A coordinates when the parent place has no policy row", async () => {
+  const spots = await listPublicGuideSpots(seed(null), "plc_x");
+  const a = spots.find((s) => s.spotNo === 1);
+  assert.equal(a?.lat, null);
+  assert.equal(a?.lng, null);
 });
 
 test("unknown place returns an empty list", async () => {
