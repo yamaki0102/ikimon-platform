@@ -133,17 +133,21 @@ export async function listAllGuideSpots(db: Env["OBS_DB"], placeId: string): Pro
   }));
 }
 
-export async function getPublicGuidePhoto(db: Env["OBS_DB"], photoId: string): Promise<{ r2Key: string } | null> {
+export async function getPublicGuidePhoto(db: Env["OBS_DB"], photoId: string): Promise<{ r2Key: string; placeId: string } | null> {
   const row = await db
     .prepare(
-      `SELECT p.r2_key AS r2Key
+      `SELECT p.r2_key AS r2Key, s.place_id AS placeId
          FROM place_guide_spot_photos p
          JOIN place_guide_spots s ON s.spot_id = p.spot_id
         WHERE p.photo_id = ? AND s.visibility IN ('A', 'B')`,
     )
     .bind(photoId)
-    .first<{ r2Key: string }>();
+    .first<{ r2Key: string; placeId: string }>();
   return row ?? null;
+}
+
+export function guidePlacePublicationBlocks(status: string | null | undefined): boolean {
+  return status === "suppressed";
 }
 
 export async function hasPublicGuideSpots(db: Env["OBS_DB"], placeId: string): Promise<boolean> {

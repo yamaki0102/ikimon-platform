@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getPublicGuidePhoto, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 
 function wrapSqlite(db: DatabaseSync) {
   return {
@@ -82,6 +82,20 @@ test("public photo lookup resolves A and B photos but never C", async () => {
   assert.equal((await getPublicGuidePhoto(db, "gphoto_b"))?.r2Key, "guide/renri/b.jpg");
   assert.equal(await getPublicGuidePhoto(db, "gphoto_c"), null);
   assert.equal(await getPublicGuidePhoto(db, "gphoto_missing"), null);
+});
+
+test("public photo lookup returns the parent place id for the publication check", async () => {
+  const db = seed();
+  assert.equal((await getPublicGuidePhoto(db, "gphoto_a"))?.placeId, "plc_x");
+  assert.equal((await getPublicGuidePhoto(db, "gphoto_b"))?.placeId, "plc_x");
+});
+
+test("only a suppressed parent publication blocks the guide API", () => {
+  assert.equal(guidePlacePublicationBlocks("suppressed"), true);
+  assert.equal(guidePlacePublicationBlocks("public"), false);
+  assert.equal(guidePlacePublicationBlocks("partial"), false);
+  assert.equal(guidePlacePublicationBlocks(null), false);
+  assert.equal(guidePlacePublicationBlocks(undefined), false);
 });
 
 test("unknown place returns an empty list", async () => {

@@ -392,7 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
-import { getPublicGuidePhoto, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePlacePublicationBlocks, hasPublicGuideSpots, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -2933,6 +2933,37 @@ async function loadPublicPlaceProfile(env: Env, canonicalPlaceId: string): Promi
   return profile;
 }
 
+async function guideApiPlaceBlockResponse(env: Env, placeId: string): Promise<Response | null> {
+  let loaded: Response | PublicPlaceProfile;
+  try {
+    loaded = await loadPublicPlaceProfile(env, placeId);
+  } catch {
+    return new Response(JSON.stringify({ error: "unavailable" }), {
+      status: 503,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+  if (loaded instanceof Response) {
+    if (loaded.status === 503) {
+      return new Response(JSON.stringify({ error: "unavailable" }), {
+        status: 503,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": "60" },
+      });
+    }
+    return new Response(JSON.stringify({ error: "not_found" }), {
+      status: 404,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+  if (guidePlacePublicationBlocks(loaded.publication?.status)) {
+    return new Response(JSON.stringify({ error: "not_found" }), {
+      status: 404,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+  return null;
+}
+
 async function getPlaceGuidePage(env: Env, canonicalPlaceId: string, version: PlaceGuideVersion): Promise<Response> {
   const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
   if (loadedPlace instanceof Response) return loadedPlace;
@@ -3709,6 +3740,8 @@ export const worker = {
 
       const placeGuideSpotsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/guide-spots$/);
       if (request.method === "GET" && placeGuideSpotsMatch?.[1]) {
+        const guideBlock = await guideApiPlaceBlockResponse(env, decodeURIComponent(placeGuideSpotsMatch[1]));
+        if (guideBlock) return guideBlock;
         const spots = await listPublicGuideSpots(env.OBS_DB, decodeURIComponent(placeGuideSpotsMatch[1]));
         return new Response(JSON.stringify({ spots }), {
           status: 200,
@@ -3740,6 +3773,13 @@ export const worker = {
         const photo = await getPublicGuidePhoto(env.OBS_DB, decodeURIComponent(guidePhotoMatch[1]));
         if (!photo) {
           return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+        }
+        const guidePhotoBlock = await guideApiPlaceBlockResponse(env, photo.placeId);
+        if (guidePhotoBlock) {
+          return new Response(guidePhotoBlock.status === 503 ? "unavailable" : "not found", {
+            status: guidePhotoBlock.status === 503 ? 503 : 404,
+            headers: { "cache-control": "no-store" },
+          });
         }
         const object = await env.ASSET_BUCKET.get(photo.r2Key);
         if (!object) {
