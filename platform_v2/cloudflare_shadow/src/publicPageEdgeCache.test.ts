@@ -130,6 +130,57 @@ test("fresh entry is served on the second request without calling load", async (
   }
 });
 
+test("freshSeconds override keeps the entry fresh past the default window", async () => {
+  const cache = new MemoryCache();
+  const restore = installCache(cache);
+  try {
+    let loads = 0;
+    let nowMs = 5_000_000;
+    const request = new Request("https://zukan.earth/ja/regions/jp/shizuoka/hamamatsu/events");
+    const load = async () => { loads += 1; return htmlResponse(`render-${loads}`); };
+
+    const first = await withPublicPageEdgeCache({ request, cacheable: true, load, now: () => nowMs, freshSeconds: 300 });
+    assert.equal(first.headers.get(PUBLIC_PAGE_CACHE_STATE_HEADER), "miss");
+    assert.equal(first.headers.get("cache-control"), PUBLIC_PAGE_EDGE_CACHE_CONTROL);
+
+    nowMs += 120_000;
+    const second = await withPublicPageEdgeCache({ request, cacheable: true, load, now: () => nowMs, freshSeconds: 300 });
+    assert.equal(second.headers.get(PUBLIC_PAGE_CACHE_STATE_HEADER), "hit");
+    assert.equal(await second.text(), "render-1");
+    assert.equal(loads, 1);
+    const stored = cache.entries.get(request.url);
+    assert.ok(stored);
+    assert.equal(stored.headers.get("cache-control"), "public, max-age=300, stale-while-revalidate=600");
+
+  } finally {
+    restore();
+  }
+});
+
+test("freshSeconds override: entry aged past the override but within stale is served stale", async () => {
+  const cache = new MemoryCache();
+  const restore = installCache(cache);
+  try {
+    let loads = 0;
+    const nowMs = 9_000_000;
+    const request = new Request("https://zukan.earth/ja/regions/jp/shizuoka/hamamatsu/events");
+    cache.entries.set(request.url, new Response("aged-page", {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "public, max-age=300, stale-while-revalidate=600",
+        [PUBLIC_PAGE_CACHED_AT_HEADER]: String(nowMs - 301_000),
+      },
+    }));
+    const load = async () => { loads += 1; return htmlResponse("fresh-render"); };
+    const served = await withPublicPageEdgeCache({ request, cacheable: true, load, now: () => nowMs, freshSeconds: 300 });
+    assert.equal(served.headers.get(PUBLIC_PAGE_CACHE_STATE_HEADER), "stale");
+    assert.equal(await served.text(), "aged-page");
+  } finally {
+    restore();
+  }
+});
+
 test("stale entry is served immediately and refreshed via waitUntil", async () => {
   const cache = new MemoryCache();
   const restore = installCache(cache);
