@@ -276,7 +276,8 @@ export async function executeRecordDeletion(
     `SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?`,
   ).bind(recordId).all<{ place_id: string }>();
   const placeIds = (placeRows.results ?? []).map((r) => String(r.place_id));
-  const sensitivePlaceIds = await listSensitivePairPlaceIds(db as unknown as PlaceSensitiveFlagsDb, recordId);
+  const pairKeys = Array.from(new Set([recordId, ...foundationKeys, ...(resolved.sourceKey ? [resolved.sourceKey] : [])]));
+  const sensitivePlaceIds = Array.from(new Set((await Promise.all(pairKeys.map((key) => listSensitivePairPlaceIds(db as unknown as PlaceSensitiveFlagsDb, key)))).flat()));
   const guideRows = await db.prepare(
     `SELECT guide_record_id FROM guide_records WHERE ${OCCURRENCE_MATCH}`,
   ).bind(...occurrenceBinds(recordId)).all<{ guide_record_id: string }>();
@@ -402,6 +403,10 @@ export async function executeRecordDeletion(
   }
   for (const table of CASCADE_BY_OBSERVATION_ID) {
     del(`DELETE FROM ${table} WHERE observation_id = ?`, recordId);
+  }
+  for (const pairKey of pairKeys) {
+    if (pairKey === recordId) continue;
+    del(`DELETE FROM observation_place_sensitive_pairs WHERE observation_id = ?`, pairKey);
   }
   for (const table of CASCADE_BY_RECORD_ID) {
     if (table === "gbif_consent_events") continue;
