@@ -37504,7 +37504,7 @@ async function previewDeleteCompatibleObservation(observationId: string, request
   if (!session) {
     return json({ ok: false, error: "session_required" }, 401);
   }
-  const impact = await previewRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" });
+  const impact = await previewRecordDeletion(env, observationId, { userId: session.userId, isAdmin: (session.roleName ?? "").trim().toLowerCase() === "admin" });
   if (!impact) {
     return json({ ok: false, error: "not_found" }, 404);
   }
@@ -37524,7 +37524,7 @@ async function deleteCompatibleObservation(observationId: string, request: Reque
   const reasonCategory = typeof body?.reasonCategory === "string" ? body.reasonCategory as "personal_info" | "rights" | "safety" : null;
   let result;
   try {
-    result = await executeRecordDeletion(env, observationId, { userId: session.userId, isAdmin: session.roleName === "admin" }, nonce, reasonCategory);
+    result = await executeRecordDeletion(env, observationId, { userId: session.userId, isAdmin: (session.roleName ?? "").trim().toLowerCase() === "admin" }, nonce, reasonCategory);
   } catch (error) {
     if (error instanceof Error && error.message === "record_delete_asset_cleanup_failed") {
       return json({ ok: true, deleted: true, assetCleanup: "pending" });

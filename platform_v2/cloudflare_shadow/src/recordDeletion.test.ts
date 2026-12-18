@@ -71,7 +71,9 @@ function makeBucket(failVerify = false) {
   const bucket = {
     store,
     failVerify,
+    failDelete: false,
     async delete(key: string) {
+      if (bucket.failDelete) throw new Error("simulated_r2_delete_failure");
       if (!bucket.failVerify) store.delete(key);
     },
     async head(key: string) {
@@ -281,6 +283,23 @@ test("asset cleanup failure surfaces after the database commit, tombstone in pla
   const cleared = await sweepPendingAssetCleanups(env, 50);
   assert.equal(cleared, 2);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_pending_assets WHERE record_id = ?`, REC), 0);
+});
+
+test("r2 delete rejection still surfaces the cleanup sentinel, pending rows kept", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  bucket.failDelete = true;
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  await assert.rejects(
+    () => executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null),
+    /record_delete_asset_cleanup_failed/,
+  );
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_tombstones WHERE record_id = ?`, REC), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_delete_pending_assets WHERE record_id = ?`, REC), 2);
+  bucket.failDelete = false;
+  const cleared = await sweepPendingAssetCleanups(env, 50);
+  assert.equal(cleared, 2);
 });
 
 test("batch failure leaves database and bucket untouched", async () => {

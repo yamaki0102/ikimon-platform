@@ -453,10 +453,14 @@ export async function executeRecordDeletion(
 
   const bucket = env.ASSET_BUCKET;
   if (bucket && objectKeys.length > 0) {
-    for (const key of objectKeys) await bucket.delete(key);
-    for (const key of objectKeys) {
-      const head = await bucket.head(key);
-      if (head !== null) throw new Error("record_delete_asset_cleanup_failed");
+    try {
+      for (const key of objectKeys) await bucket.delete(key);
+      for (const key of objectKeys) {
+        const head = await bucket.head(key);
+        if (head !== null) throw new Error("record_delete_asset_cleanup_failed");
+      }
+    } catch {
+      throw new Error("record_delete_asset_cleanup_failed");
     }
     await db.prepare(`DELETE FROM record_delete_pending_assets WHERE record_id = ?`).bind(recordId).run();
   }
@@ -472,8 +476,17 @@ export async function sweepPendingAssetCleanups(env: Env, limit: number): Promis
   ).bind(limit).all<{ record_id: string; object_key: string }>();
   let cleared = 0;
   for (const row of rows.results ?? []) {
-    await bucket.delete(row.object_key);
-    const head = await bucket.head(row.object_key);
+    try {
+      await bucket.delete(row.object_key);
+    } catch {
+      continue;
+    }
+    let head: unknown;
+    try {
+      head = await bucket.head(row.object_key);
+    } catch {
+      continue;
+    }
     if (head === null) {
       await db.prepare(`DELETE FROM record_delete_pending_assets WHERE record_id = ? AND object_key = ?`).bind(row.record_id, row.object_key).run();
       cleared += 1;
