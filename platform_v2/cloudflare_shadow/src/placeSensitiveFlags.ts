@@ -170,26 +170,49 @@ export async function recomputePlaceSensitiveFlagsForPlaces(
   }
 }
 
+export async function markPlaceSensitiveFlagRecomputePending(
+  db: PlaceSensitiveFlagsDb,
+  placeId: string,
+  generation: string,
+  nowIso: string
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO place_sensitive_flag_recompute_pending (place_id, created_at, generation) VALUES (?, ?, ?)
+       ON CONFLICT(place_id) DO UPDATE SET created_at = excluded.created_at, generation = excluded.generation`
+    )
+    .bind(placeId, nowIso, generation)
+    .run();
+}
+
+export async function clearPlaceSensitiveFlagRecomputePending(
+  db: PlaceSensitiveFlagsDb,
+  placeId: string,
+  generation: string
+): Promise<void> {
+  await db
+    .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id = ? AND generation = ?`)
+    .bind(placeId, generation)
+    .run();
+}
+
 export async function drainPlaceSensitiveFlagRecomputePending(
   db: PlaceSensitiveFlagsDb,
   limit: number
 ): Promise<number> {
   const rows = await db
-    .prepare(`SELECT place_id FROM place_sensitive_flag_recompute_pending ORDER BY created_at ASC LIMIT ?`)
+    .prepare(`SELECT place_id, generation FROM place_sensitive_flag_recompute_pending ORDER BY created_at ASC LIMIT ?`)
     .bind(limit)
-    .all<{ place_id: string }>();
-  const placeIds = (rows.results ?? []).map((r) => String(r.place_id));
+    .all<{ place_id: string; generation: string }>();
   let drained = 0;
-  for (const placeId of placeIds) {
+  for (const row of rows.results ?? []) {
+    const placeId = String(row.place_id);
     try {
       await recomputePlaceSensitiveFlagsForPlaces(db, [placeId]);
     } catch {
       continue;
     }
-    await db
-      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id = ?`)
-      .bind(placeId)
-      .run();
+    await clearPlaceSensitiveFlagRecomputePending(db, placeId, String(row.generation));
     drained += 1;
   }
   return drained;

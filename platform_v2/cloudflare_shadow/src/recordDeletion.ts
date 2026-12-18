@@ -471,8 +471,15 @@ export async function executeRecordDeletion(
     recordId, resolved.sourceKey, new Date().toISOString(), isOwner && resolved.kind === "native" ? "owner" : "admin", reason,
   );
   del(`DELETE FROM record_delete_previews WHERE record_id = ?`, recordId);
+  const recomputeGeneration = crypto.randomUUID();
+  const recomputeMarkedAt = new Date().toISOString();
   for (const placeId of sensitivePlaceIds) {
-    del(`INSERT OR IGNORE INTO place_sensitive_flag_recompute_pending (place_id, created_at) VALUES (?, ?)`, placeId, new Date().toISOString());
+    del(
+      `INSERT INTO place_sensitive_flag_recompute_pending (place_id, created_at, generation) VALUES (?, ?, ?) ON CONFLICT(place_id) DO UPDATE SET created_at = excluded.created_at, generation = excluded.generation`,
+      placeId,
+      recomputeMarkedAt,
+      recomputeGeneration
+    );
   }
   for (const placeId of placeIds) {
     del(`DELETE FROM place_estimate_ground_state WHERE place_id = ?`, placeId);
@@ -482,8 +489,8 @@ export async function executeRecordDeletion(
   await recomputePlaceSensitiveFlagsForPlaces(db as unknown as PlaceSensitiveFlagsDb, sensitivePlaceIds);
   if (sensitivePlaceIds.length > 0) {
     await db
-      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id IN (${sensitivePlaceIds.map(() => "?").join(", ")})`)
-      .bind(...sensitivePlaceIds)
+      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE generation = ? AND place_id IN (${sensitivePlaceIds.map(() => "?").join(", ")})`)
+      .bind(recomputeGeneration, ...sensitivePlaceIds)
       .run();
   }
 
