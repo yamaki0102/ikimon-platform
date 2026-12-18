@@ -185,7 +185,7 @@ export async function loadPlaceV4ProposePageData(input: {
   if (policy && policy.place_visibility !== "public") {
     return null;
   }
-  const exposeLocation = !policy || policy.public_location_mode === "place";
+  const exposeLocation = policy?.public_location_mode === "place";
   const nowIso = (input.now ?? new Date()).toISOString();
 
   const [managersRes, existingCat, facilityRows] = await Promise.all([
