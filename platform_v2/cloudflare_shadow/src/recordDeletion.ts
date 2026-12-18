@@ -1,5 +1,10 @@
 import type { Env } from "./core/env";
 import { incrementPlaceV4PublicEpoch } from "./placeV4Snapshot";
+import {
+  listSensitivePairPlaceIds,
+  recomputePlaceSensitiveFlagsForPlaces,
+  type PlaceSensitiveFlagsDb,
+} from "./placeSensitiveFlags";
 
 type Db = Env["OBS_DB"];
 
@@ -271,6 +276,7 @@ export async function executeRecordDeletion(
     `SELECT DISTINCT place_id FROM record_place_memberships WHERE record_id = ?`,
   ).bind(recordId).all<{ place_id: string }>();
   const placeIds = (placeRows.results ?? []).map((r) => String(r.place_id));
+  const sensitivePlaceIds = await listSensitivePairPlaceIds(db as unknown as PlaceSensitiveFlagsDb, recordId);
   const guideRows = await db.prepare(
     `SELECT guide_record_id FROM guide_records WHERE ${OCCURRENCE_MATCH}`,
   ).bind(...occurrenceBinds(recordId)).all<{ guide_record_id: string }>();
@@ -452,6 +458,7 @@ export async function executeRecordDeletion(
   }
   await runDeleteBatch(db, stmts);
   await incrementPlaceV4PublicEpoch(db);
+  await recomputePlaceSensitiveFlagsForPlaces(db as unknown as PlaceSensitiveFlagsDb, sensitivePlaceIds);
 
   const bucket = env.ASSET_BUCKET;
   if (bucket && objectKeys.length > 0) {

@@ -152,3 +152,20 @@ export async function syncPlaceSensitiveFlagsForObservation(
     await recomputePlaceSensitiveFlag(db, placeId, now);
   }
 }
+
+export async function listSensitivePairPlaceIds(
+  db: PlaceSensitiveFlagsDb,
+  observationId: string
+): Promise<string[]> {
+  return loadPairPlaceIds(db, observationId);
+}
+
+export async function recomputePlaceSensitiveFlagsForPlaces(
+  db: PlaceSensitiveFlagsDb,
+  placeIds: string[]
+): Promise<void> {
+  const now = new Date().toISOString();
+  for (const placeId of placeIds) {
+    await recomputePlaceSensitiveFlag(db, placeId, now);
+  }
+}
