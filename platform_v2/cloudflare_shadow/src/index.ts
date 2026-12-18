@@ -392,6 +392,7 @@ import { buildPlaceEDiscovery } from "./placeDetailE";
 import { isPublicGlobalPlaceDetailProfile, renderGlobalPlaceDetailPage, selectedLanguageName, type PlaceProfileWithGlobalNames } from "./placeDetailPage";
 import { loadPlaceV4Data } from "./placeDetailV4Data";
 import { buildPlaceV4Bundle, deletePlaceV4Snapshot, incrementPlaceV4PublicEpoch, readPlaceV4Bundle, refreshPlaceV4SnapshotsForObservation } from "./placeV4Snapshot";
+import { getPublicGuidePhoto, listAllGuideSpots, listPublicGuideSpots } from "./placeGuideSpots";
 import { executeRecordDeletion, previewRecordDeletion } from "./recordDeletion";
 import { renderPlaceMembershipReviewPage } from "./placeMembershipReviewPage";
 import { loadPlaceV4ProposePageData, renderPlaceV4ProposePage } from "./placeV4ProposePage";
@@ -3674,6 +3675,53 @@ export const worker = {
 
       if (request.method === "GET" && nativePathname === "/api/v1/map/guide-spots") {
         return getPublicMapGuideSpots(url);
+      }
+
+      const placeGuideSpotsMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/guide-spots$/);
+      if (request.method === "GET" && placeGuideSpotsMatch?.[1]) {
+        const spots = await listPublicGuideSpots(env.OBS_DB, decodeURIComponent(placeGuideSpotsMatch[1]));
+        return new Response(JSON.stringify({ spots }), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=300" },
+        });
+      }
+
+      const placeGuideSpotsAllMatch = nativePathname.match(/^\/api\/v1\/places\/([^/]+)\/guide-spots\/all$/);
+      if (request.method === "GET" && placeGuideSpotsAllMatch?.[1]) {
+        const guideAdminSession = await readCompatibleSession(request, env).catch(() => null);
+        const isGuideAdmin = Boolean(
+          guideAdminSession && !guideAdminSession.banned && (guideAdminSession.roleName ?? "").trim().toLowerCase() === "admin",
+        );
+        if (!isGuideAdmin) {
+          return new Response(JSON.stringify({ error: "forbidden" }), {
+            status: 403,
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+          });
+        }
+        const spots = await listAllGuideSpots(env.OBS_DB, decodeURIComponent(placeGuideSpotsAllMatch[1]));
+        return new Response(JSON.stringify({ spots }), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+
+      const guidePhotoMatch = nativePathname.match(/^\/media\/guide\/([^/]+)$/);
+      if (request.method === "GET" && guidePhotoMatch?.[1]) {
+        const photo = await getPublicGuidePhoto(env.OBS_DB, decodeURIComponent(guidePhotoMatch[1]));
+        if (!photo) {
+          return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+        }
+        const object = await env.ASSET_BUCKET.get(photo.r2Key);
+        if (!object) {
+          return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+        }
+        return new Response(object.body, {
+          status: 200,
+          headers: {
+            "content-type": object.httpMetadata?.contentType ?? "image/jpeg",
+            "cache-control": "public, max-age=86400",
+          },
+        });
       }
 
       const guideOutcomeRuntimeResponse = await handleGuideOutcomeRuntime(request, url, env);
