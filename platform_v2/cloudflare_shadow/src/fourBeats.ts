@@ -3,7 +3,9 @@
 // Beat 3: the adopted scene-findings viewpoint (interpretation layer, stored in R2).
 // Beat 4: navigation (last year's record at this place / take another).
 // Missing material removes the beat silently; nothing is explained to the poster.
-import { SCENE_FINDINGS_PREFIX, type SceneFindings } from "./sceneFindings";
+import { SCENE_FINDINGS_PREFIX, pickSceneBeat, type SceneFindings } from "./sceneFindings";
+import type { Env } from "./core/env";
+import { hasPendingPiiFlagForRecord, listReleasedQuestionIds } from "./photoFindingReleases";
 
 interface Stmt {
   bind(...values: (string | number | null)[]): Stmt;
@@ -29,6 +31,14 @@ const fmtDate = (iso: string): string => {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : iso.slice(0, 10);
 };
+
+
+async function loadSceneBeatGate(db: FourBeatsDb, recordId: string): Promise<{ releasedQuestions: ReadonlySet<string>; piiPending: boolean }> {
+  const gateDb = db as unknown as Env["OBS_DB"];
+  const released = await listReleasedQuestionIds(gateDb);
+  const piiPending = await hasPendingPiiFlagForRecord(gateDb, recordId);
+  return { releasedQuestions: new Set(released.map((q) => q.toLowerCase())), piiPending };
+}
 
 export async function loadFourBeats(db: FourBeatsDb, bucket: FourBeatsBucket, recordId: string, ownerUserId: string): Promise<FourBeats | null> {
   const rec = await db.prepare(
@@ -93,7 +103,14 @@ export async function loadFourBeats(db: FourBeatsDb, bucket: FourBeatsBucket, re
     const obj = await bucket.get(`${SCENE_FINDINGS_PREFIX}${recordId}.json`);
     if (obj) {
       const findings = JSON.parse(await obj.text()) as SceneFindings;
-      if (findings?.beat?.text) beat3 = { text: findings.beat.text };
+      const adopted = (Array.isArray(findings?.adopted) ? findings.adopted : []).filter((f) => f !== null && typeof f === "object" && typeof f.q === "string");
+      if (adopted.length > 0) {
+        const gate = await loadSceneBeatGate(db, recordId).catch(() => null);
+        if (gate && !gate.piiPending) {
+          const beat = pickSceneBeat(adopted, gate.releasedQuestions);
+          if (beat) beat3 = { text: beat.text };
+        }
+      }
     } else {
       beat3Pending = true;
     }

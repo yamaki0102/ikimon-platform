@@ -74,3 +74,27 @@ export async function listReleasedFindingsForPhoto(
     .all<ReleasedRow>();
   return results.map(toFinding);
 }
+
+export async function listReleasedQuestionIds(
+  db: Env["OBS_DB"],
+  ruleVersion: string = PHOTO_FINDING_RULE_VERSION,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT question_id FROM photo_finding_question_releases WHERE rule_version = ? AND released = 1 ORDER BY question_id",
+    )
+    .bind(ruleVersion)
+    .all<{ question_id: string }>();
+  return results.map((row) => row.question_id);
+}
+
+export async function hasPendingPiiFlagForRecord(
+  db: Env["OBS_DB"],
+  recordId: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT 1 AS hit FROM photo_pii_flags WHERE record_id = ? AND status = 'pending' LIMIT 1")
+    .bind(recordId)
+    .first<{ hit: number }>();
+  return row !== null;
+}
