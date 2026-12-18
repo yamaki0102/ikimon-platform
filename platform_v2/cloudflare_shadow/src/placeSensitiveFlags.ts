@@ -169,3 +169,28 @@ export async function recomputePlaceSensitiveFlagsForPlaces(
     await recomputePlaceSensitiveFlag(db, placeId, now);
   }
 }
+
+export async function drainPlaceSensitiveFlagRecomputePending(
+  db: PlaceSensitiveFlagsDb,
+  limit: number
+): Promise<number> {
+  const rows = await db
+    .prepare(`SELECT place_id FROM place_sensitive_flag_recompute_pending ORDER BY created_at ASC LIMIT ?`)
+    .bind(limit)
+    .all<{ place_id: string }>();
+  const placeIds = (rows.results ?? []).map((r) => String(r.place_id));
+  let drained = 0;
+  for (const placeId of placeIds) {
+    try {
+      await recomputePlaceSensitiveFlagsForPlaces(db, [placeId]);
+    } catch {
+      continue;
+    }
+    await db
+      .prepare(`DELETE FROM place_sensitive_flag_recompute_pending WHERE place_id = ?`)
+      .bind(placeId)
+      .run();
+    drained += 1;
+  }
+  return drained;
+}

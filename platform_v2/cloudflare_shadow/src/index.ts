@@ -685,7 +685,7 @@ import {
   loadOwnerPlaceRecordSummary,
 } from "./placeAtlasProfileNative";
 import { autoConfirmEligibleMemberships, deriveRecordPlaceMemberships, retractDerivedRecordPlaceMemberships, type PlaceMembershipDb } from "./placeMembershipDerivation";
-import { syncPlaceSensitiveFlagsForObservation, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
+import { drainPlaceSensitiveFlagRecomputePending, syncPlaceSensitiveFlagsForObservation, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
 import {
   runScheduledPlaceEstimateGroundRefresh,
   runScheduledPlaceEstimateRecompute,
@@ -7465,6 +7465,7 @@ export const worker = {
     ctx.waitUntil(runScheduledAreaLabelBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicSafetyGateBackfill(env).catch(() => null));
     ctx.waitUntil(runScheduledPublicReadmodelReconcile(env).catch(() => null));
+    ctx.waitUntil(drainPlaceSensitiveFlagRecomputePending(env.OBS_DB as unknown as PlaceSensitiveFlagsDb, 50).catch(() => null));
     ctx.waitUntil(runScheduledMembershipAutoConfirm(env).catch(() => null));
     ctx.waitUntil(runScheduledPlaceEstimateGroundRefresh(env).catch(() => null));
     ctx.waitUntil(runScheduledPlaceEstimateRecompute(env).catch(() => null));

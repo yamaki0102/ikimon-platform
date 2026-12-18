@@ -16,6 +16,7 @@ import {
   sweepPendingAssetCleanups,
   previewRecordDeletion,
 } from "./recordDeletion";
+import { drainPlaceSensitiveFlagRecomputePending, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
 
 const OWNER = "user_owner";
 const OTHER = "user_other";
@@ -544,4 +545,36 @@ test("deleting a record recomputes the sensitive flag of its places only", async
   assert.equal(shared.sensitive_observation_count, 1);
   assert.equal(shared.latest_confirmed_at, "2026-12-02T00:00:00Z");
   assert.equal(shared.list_version, "v1");
+});
+
+test("deletion clears its own sensitive-flag recompute pending entry", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-01T00:00:00Z', 'v1', '2026-12-01T00:00:00Z')`).run(PLACE);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  const result = await executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null);
+  assert.ok(result);
+  const flag = db.prepare(`SELECT sensitive_observation_count FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { sensitive_observation_count: number };
+  assert.equal(flag.sensitive_observation_count, 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM place_sensitive_flag_recompute_pending`), 0);
+});
+
+test("failed recompute leaves a pending entry that a later drain completes", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  db.prepare(`INSERT INTO place_sensitive_flags (place_id, has_sensitive_taxon, sensitive_observation_count, latest_confirmed_at, list_version, updated_at) VALUES (?, 1, 1, '2026-12-01T00:00:00Z', 'v1', '2026-12-01T00:00:00Z')`).run(PLACE);
+  const preview = await previewRecordDeletion(env, REC, { userId: OWNER, isAdmin: false });
+  assert.ok(preview);
+  db.exec("ALTER TABLE place_sensitive_flags RENAME TO place_sensitive_flags_down");
+  await assert.rejects(() => executeRecordDeletion(env, REC, { userId: OWNER, isAdmin: false }, preview.nonce, null));
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM observations WHERE observation_id = ?`, REC), 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM record_tombstones WHERE record_id = ?`, REC), 1);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM place_sensitive_flag_recompute_pending WHERE place_id = ?`, PLACE), 1);
+  db.exec("ALTER TABLE place_sensitive_flags_down RENAME TO place_sensitive_flags");
+  const drained = await drainPlaceSensitiveFlagRecomputePending(env.OBS_DB as unknown as PlaceSensitiveFlagsDb, 50);
+  assert.equal(drained, 1);
+  const flag = db.prepare(`SELECT sensitive_observation_count FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { sensitive_observation_count: number };
+  assert.equal(flag.sensitive_observation_count, 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM place_sensitive_flag_recompute_pending`), 0);
 });
