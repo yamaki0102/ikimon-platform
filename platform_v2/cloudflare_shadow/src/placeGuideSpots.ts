@@ -146,6 +146,10 @@ export async function getPublicGuidePhoto(db: Env["OBS_DB"], photoId: string): P
   return row ?? null;
 }
 
+export function guidePhotoSmallKey(r2Key: string): string {
+  return r2Key.replace(/\/([^/]+)$/, "/w800/$1");
+}
+
 export function guidePlacePublicationBlocks(status: string | null | undefined): boolean {
   return status === "suppressed";
 }
