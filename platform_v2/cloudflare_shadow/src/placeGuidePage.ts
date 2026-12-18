@@ -32,6 +32,7 @@ h2{font-size:20px;color:#143F2E;margin:30px 0 4px}.pg-sub{font-size:14px;color:#
 .pg-card p{font-size:15px;margin:0}
 .pg-read{border-top:2px solid #245C3A;margin-top:34px;padding-top:6px}
 .pg-ritem{display:grid;grid-template-columns:118px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid #E3E7E1}.pg-ritem img{width:118px;height:88px;object-fit:cover;border-radius:8px;display:block}.pg-ritem h3{font-size:16px;margin:0 0 2px}.pg-ritem p{font-size:14px;margin:0}
+.pg-map-note{font-size:12px;color:#55615A;margin:6px 2px 0}
 .pg-soon{background:#fff;border:1px solid #DDE2DC;border-radius:12px;padding:18px 16px;font-size:15px}
 .pg-foot{margin-top:30px;font-size:14px;color:#55615A}.pg-foot a{font-weight:600}`;
 
@@ -39,65 +40,32 @@ function versionTabs(placeId: string, current: PlaceGuideVersion): string {
   return `<nav class="pg-versions">${PLACE_GUIDE_VERSIONS.map((v) => `<a${v.id === current ? ` class="on"` : ""} href="${e(placeGuideHref(placeId, v.id))}">${e(v.label)}</a>`).join("")}</nav>`;
 }
 
+// 模式図（座標プロットではない）。距離は圧縮するが、方位と前後関係は実物と矛盾させない。
+// 配置は連理の木の下での実配置に基づく固定レイアウト：門（南）→木のトンネル（東）→連理の木→馬車→パティスリー連理（北西）。
+const SCHEMATIC: Record<number, { x: number; y: number; label: string; side: "left" | "right" | "below" }> = {
+  30: { x: 148, y: 238, label: "門", side: "below" },
+  29: { x: 248, y: 226, label: "木のトンネル", side: "below" },
+  37: { x: 166, y: 146, label: "連理の木", side: "left" },
+  31: { x: 214, y: 130, label: "馬車", side: "right" },
+  40: { x: 64, y: 46, label: "パティスリー連理", side: "right" },
+};
+
 function routeMapSvg(route: PublicGuideSpot[]): string {
-  const pts = route.filter((s) => s.lat !== null && s.lng !== null);
-  if (pts.length < 2) return "";
-  const lats = pts.map((s) => s.lat!), lngs = pts.map((s) => s.lng!);
-  const cLat = (Math.min(...lats) + Math.max(...lats)) / 2, cLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
-  // 外れ値を中心へ寄せる（距離の0.6乗圧縮）。方向と順序は保つ
-  const comp = (v: number, c: number) => c + Math.sign(v - c) * Math.pow(Math.abs(v - c), 0.6);
-  const xs = pts.map((s) => comp(s.lng!, cLng)), ys = pts.map((s) => comp(s.lat!, cLat));
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const W = 340, H = 240, PAD = 34;
-  const px = (x: number) => PAD + ((x - minX) / Math.max(maxX - minX, 1e-9)) * (W - PAD * 2);
-  const py = (y: number) => PAD + ((maxY - y) / Math.max(maxY - minY, 1e-9)) * (H - PAD * 2);
-  const coords = route.map((s) => {
-    const i = pts.indexOf(s);
-    return i >= 0 ? { x: px(xs[i]!), y: py(ys[i]!) } : null;
-  });
-  // 近接ピンの分離（実地理で重なる組を読める間隔まで押し広げる。方向の大勢は保つ）
-  const placed = coords.filter((c): c is { x: number; y: number } => c !== null);
-  for (let iter = 0; iter < 80; iter++) {
-    let moved = false;
-    for (let a = 0; a < placed.length; a++) {
-      for (let b = a + 1; b < placed.length; b++) {
-        const pa = placed[a]!, pb = placed[b]!;
-        const dx = pb.x - pa.x, dy = pb.y - pa.y;
-        const dist = Math.hypot(dx, dy), min = 38;
-        if (dist < min) {
-          const push = (min - dist) / 2 + 0.5;
-          const ux = dist > 0.01 ? dx / dist : (a % 2 === 0 ? 1 : -1), uy = dist > 0.01 ? dy / dist : 0.35;
-          pa.x -= ux * push; pa.y -= uy * push;
-          pb.x += ux * push; pb.y += uy * push;
-          moved = true;
-        }
-      }
-    }
-    for (const p of placed) {
-      p.x = Math.min(W - 20, Math.max(20, p.x));
-      p.y = Math.min(H - 20, Math.max(20, p.y));
-    }
-    if (!moved) break;
-  }
-  const path = coords.filter(Boolean).map((c, i) => `${i === 0 ? "M" : "L"}${c!.x.toFixed(0)} ${c!.y.toFixed(0)}`).join(" ");
-  const pins = route.map((s, i) => {
-    const c = coords[i];
-    if (!c) return "";
-    return `<circle cx="${c.x.toFixed(0)}" cy="${c.y.toFixed(0)}" r="13" fill="#245C3A"/><text x="${c.x.toFixed(0)}" y="${(c.y + 5).toFixed(0)}" fill="#fff">${i + 1}</text>`;
+  const placed = route.map((s, i) => ({ s, i, pos: SCHEMATIC[s.spotNo] })).filter((r) => r.pos);
+  if (placed.length < 2) return "";
+  const W = 360, H = 320;
+  const path = placed.map((r, k) => `${k === 0 ? "M" : "L"}${r.pos!.x} ${r.pos!.y}`).join(" ");
+  const pins = placed.map((r) => `<circle cx="${r.pos!.x}" cy="${r.pos!.y}" r="13" fill="#245C3A" stroke="#fff" stroke-width="2"/><text x="${r.pos!.x}" y="${r.pos!.y + 5}" fill="#fff">${r.i + 1}</text>`).join("");
+  const labels = placed.map((r) => {
+    const p = r.pos!;
+    if (p.side === "below") return `<text x="${p.x}" y="${p.y + 30}" text-anchor="middle" font-size="12.5" fill="#17211B">${e(p.label)}</text>`;
+    const anchor = p.side === "left" ? "end" : "start";
+    const lx = p.side === "left" ? p.x - 19 : p.x + 19;
+    return `<text x="${lx}" y="${p.y + 4}" text-anchor="${anchor}" font-size="12.5" fill="#17211B">${e(p.label)}</text>`;
   }).join("");
-  const SHORT_LABELS: Record<number, string> = { 30: "門", 29: "木のトンネル", 37: "連理の木", 31: "馬車", 40: "パティスリー連理" };
-  const LABEL_SIDE: Record<number, "left" | "right" | "below"> = { 30: "below", 29: "below", 37: "left", 31: "right", 40: "right" };
-  const labels = route.map((s, i) => {
-    const c = coords[i];
-    if (!c) return "";
-    const side = LABEL_SIDE[s.spotNo] ?? "right";
-    const label = SHORT_LABELS[s.spotNo] ?? s.name.slice(0, 6);
-    if (side === "below") return `<text x="${c.x.toFixed(0)}" y="${(c.y + 28).toFixed(0)}" text-anchor="middle" font-size="12" fill="#17211B">${e(label)}</text>`;
-    const anchor = side === "left" ? "end" : "start";
-    const lx = side === "left" ? c.x - 18 : c.x + 18;
-    return `<text x="${lx.toFixed(0)}" y="${(c.y + 4).toFixed(0)}" text-anchor="${anchor}" font-size="12" fill="#17211B">${e(label)}</text>`;
-  }).join("");
-  return `<div class="pg-map"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="順路の見取り図"><rect x="8" y="8" width="${W - 16}" height="${H - 16}" rx="10" fill="#EFF4EC"/><path d="${path}" fill="none" stroke="#245C3A" stroke-width="2.5" stroke-dasharray="7 6" stroke-linecap="round"/><g font-size="13" font-weight="700" text-anchor="middle">${pins}</g>${labels}<text x="${W - 22}" y="28" font-size="12" fill="#55615A" text-anchor="middle">北</text></svg></div>`;
+  // 目印（薄く）：駐車場・レストラン連理の建物・連理の木の樹冠
+  const landmarks = `<rect x="16" y="256" width="104" height="42" rx="6" fill="#E4E8E2"/><text x="68" y="282" text-anchor="middle" font-size="12" fill="#55615A">駐車場</text><rect x="10" y="98" width="96" height="34" rx="4" fill="#EAE3D3"/><text x="58" y="119" text-anchor="middle" font-size="10.5" fill="#6B6250">レストラン連理</text><circle cx="166" cy="146" r="30" fill="#DCE9D8"/>`;
+  return `<div class="pg-map"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="順路の見取り図"><rect x="4" y="4" width="${W - 8}" height="${H - 8}" rx="10" fill="#EFF4EC"/>${landmarks}<path d="${path}" fill="none" stroke="#245C3A" stroke-width="2.5" stroke-dasharray="7 6" stroke-linecap="round"/><g font-size="13" font-weight="700" text-anchor="middle">${pins}</g>${labels}<text x="${W - 20}" y="26" font-size="12" fill="#55615A" text-anchor="middle">北</text></svg><p class="pg-map-note">見取り図です（距離は実際と異なります）</p></div>`;
 }
 
 export function renderPlaceGuidePage(input: {
