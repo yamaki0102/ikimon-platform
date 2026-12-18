@@ -30744,7 +30744,7 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
       .filter((entry) => entry.disclosure.status === "point" && entry.disclosure.cell === disclosure.cell)
       .slice(0, 6)
     : [];
-  const relatedPhotoUrls = await queryPublicMapPhotoUrls(env);
+  const relatedPhotoUrls = await queryPublicMapPhotoUrls(env, relatedEntries.map((entry) => entry.row.observation_id));
   let effectiveTaxonLabel: string | null = !isWeakTaxonLabel(row.taxon_label) ? row.taxon_label : null;
   let displayNameStatus: "confirmed" | "proposed" = "confirmed";
   let recordLabelForSpeciesLayer: string | null = effectiveTaxonLabel;
