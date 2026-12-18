@@ -1,4 +1,4 @@
-import { guideSpotBasisLabel, type PublicGuideSpot } from "./placeGuideSpots";
+import type { PublicGuideSpot } from "./placeGuideSpots";
 
 const e = (v: string): string => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -29,9 +29,9 @@ h2{font-size:20px;color:#143F2E;margin:30px 0 4px}.pg-sub{font-size:14px;color:#
 .pg-map{background:#fff;border:1px solid #DDE2DC;border-radius:12px;padding:10px;margin-bottom:18px}
 .pg-card{background:#fff;border:1px solid #DDE2DC;border-radius:12px;overflow:hidden;margin-bottom:16px}.pg-card img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}.pg-card .pg-body{padding:12px 16px 14px}
 .pg-card h3{font-size:17px;margin:0 0 4px}.pg-num{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#245C3A;color:#fff;font-size:14px;margin-right:8px;vertical-align:2px}
-.pg-card p{font-size:15px;margin:0}.pg-basis{font-size:12px;color:#55615A;margin-top:6px}
+.pg-card p{font-size:15px;margin:0}
 .pg-read{border-top:2px solid #245C3A;margin-top:34px;padding-top:6px}
-.pg-ritem{display:grid;grid-template-columns:118px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid #E3E7E1}.pg-ritem img{width:118px;height:88px;object-fit:cover;border-radius:8px;display:block}.pg-ritem h3{font-size:16px;margin:0 0 2px}.pg-ritem p{font-size:14px;margin:0}.pg-ritem .pg-basis{margin-top:4px}
+.pg-ritem{display:grid;grid-template-columns:118px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid #E3E7E1}.pg-ritem img{width:118px;height:88px;object-fit:cover;border-radius:8px;display:block}.pg-ritem h3{font-size:16px;margin:0 0 2px}.pg-ritem p{font-size:14px;margin:0}
 .pg-soon{background:#fff;border:1px solid #DDE2DC;border-radius:12px;padding:18px 16px;font-size:15px}
 .pg-foot{margin-top:30px;font-size:14px;color:#55615A}.pg-foot a{font-weight:600}`;
 
@@ -117,8 +117,8 @@ export function renderPlaceGuidePage(input: {
     const byNo = new Map(spots.map((s) => [s.spotNo, s]));
     const route = GUIDE_ROUTE_SPOT_NOS.map((n) => byNo.get(n)).filter((s): s is PublicGuideSpot => Boolean(s) && s!.visibility === "A");
     const reading = GUIDE_READING_SPOT_NOS.map((n) => byNo.get(n)).filter((s): s is PublicGuideSpot => Boolean(s) && s!.visibility === "B");
-    const routeCards = route.map((s, i) => `<article class="pg-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div class="pg-body"><h3><span class="pg-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p><p class="pg-basis">根拠：${e(guideSpotBasisLabel(s.basis))}</p></div></article>`).join("");
-    const readingItems = reading.map((s) => `<div class="pg-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div><h3>${e(s.name)}</h3><p>${e(s.body)}</p><p class="pg-basis">根拠：${e(guideSpotBasisLabel(s.basis))}</p></div></div>`).join("");
+    const routeCards = route.map((s, i) => `<article class="pg-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div class="pg-body"><h3><span class="pg-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p></div></article>`).join("");
+    const readingItems = reading.map((s) => `<div class="pg-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}">` : ""}<div><h3>${e(s.name)}</h3><p>${e(s.body)}</p></div></div>`).join("");
     main = `<p class="pg-lead">農園と、レストランと洋菓子店と、認可保育園が、ひとつの敷地に集まった場所です。</p>
 <div class="pg-practical"><dl>
 <dt>入り口</dt><dd>連理の駐車場から門をくぐって砂利の広場へ。木のトンネルからも入れます。</dd>
