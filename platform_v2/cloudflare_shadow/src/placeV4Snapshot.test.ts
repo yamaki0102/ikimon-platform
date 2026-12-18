@@ -227,6 +227,30 @@ test("place v4 snapshot: a place without a policy row does not expose its locati
   assert.equal(withoutPolicy.data.externalMap, null);
 });
 
+test("place v4 snapshot: a location-bearing bundle is not adopted when location must not be exposed", async () => {
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI);
+  addObservation(sqlite, "obs1", RENRI, "2026-04-01T00:00:00Z");
+  const env = envOf(db);
+  const built = await buildPlaceV4Bundle(env, RENRI);
+  assert.ok(built);
+  assert.ok(built.data.externalMap !== null);
+  assert.deepEqual(await readPlaceV4Bundle(env, RENRI), built);
+  assert.equal(await readPlaceV4Bundle(env, RENRI, { allowLocation: false }), null);
+});
+
+test("place v4 snapshot: a location-free bundle stays adoptable when location must not be exposed", async () => {
+  const { sqlite, db } = makeDb();
+  addPlace(sqlite, RENRI);
+  addObservation(sqlite, "obs1", RENRI, "2026-04-01T00:00:00Z");
+  sqlite.prepare("DELETE FROM place_policies WHERE place_id = ?").run(RENRI);
+  const env = envOf(db);
+  const built = await buildPlaceV4Bundle(env, RENRI);
+  assert.ok(built);
+  assert.equal(built.data.externalMap, null);
+  assert.deepEqual(await readPlaceV4Bundle(env, RENRI, { allowLocation: false }), built);
+});
+
 test("place v4 snapshot: build and read round-trip when epoch row is absent", async () => {
   const { sqlite, db } = makeDb();
   addPlace(sqlite, RENRI);

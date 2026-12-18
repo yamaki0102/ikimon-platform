@@ -315,7 +315,7 @@ export async function buildPlaceV4Bundle(env: Env, placeId: string): Promise<Pla
         placeKind: placeRow.place_kind,
         lang: "ja",
         locality: exposeLocation ? (placeRow.locality_label ?? "") : "",
-        boundary,
+        boundary: exposeLocation ? boundary : null,
         exposeLocation,
         suppressed: false,
         session: null,
@@ -338,7 +338,7 @@ export async function buildPlaceV4Bundle(env: Env, placeId: string): Promise<Pla
          payload = excluded.payload,
          watermark = excluded.watermark,
          updated_at = excluded.updated_at`,
-    ).bind(placeId, JSON.stringify({ bundle, epoch }), String(epoch), new Date().toISOString()).run();
+    ).bind(placeId, JSON.stringify({ bundle, epoch, exposeLocation }), String(epoch), new Date().toISOString()).run();
     return bundle;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -347,7 +347,7 @@ export async function buildPlaceV4Bundle(env: Env, placeId: string): Promise<Pla
   }
 }
 
-export async function readPlaceV4Bundle(env: Env, placeId: string): Promise<PlaceV4Bundle | null> {
+export async function readPlaceV4Bundle(env: Env, placeId: string, options?: { allowLocation?: boolean }): Promise<PlaceV4Bundle | null> {
   try {
     const row = await env.OBS_DB.prepare(
       `SELECT payload, updated_at FROM place_v4_snapshots WHERE place_id = ?`,
@@ -356,8 +356,9 @@ export async function readPlaceV4Bundle(env: Env, placeId: string): Promise<Plac
     const epoch = (await readPlaceV4PublicEpoch(env.OBS_DB)) ?? 0;
     const parsed: unknown = JSON.parse(row.payload);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const stored = parsed as { bundle?: unknown; epoch?: unknown };
+    const stored = parsed as { bundle?: unknown; epoch?: unknown; exposeLocation?: unknown };
     if (stored.epoch !== epoch) return null;
+    if (options?.allowLocation === false && stored.exposeLocation !== false) return null;
     const bundle = stored.bundle;
     if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) return null;
     const typedBundle = bundle as Partial<PlaceV4Bundle>;

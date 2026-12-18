@@ -66,6 +66,16 @@ test("global Place detail hides the boundary section unless the location mode is
   assert.doesNotMatch(hidden, /data-place-boundary/);
 });
 
+test("global Place detail hides the region link unless the location mode is place", () => {
+  const regionLink = { href: "/ja/regions/hamamatsu", label: "浜松市の地域ページ" };
+  const shown = renderGlobalPlaceDetailPage({ profile: fixture(), lang: "ja", viewerAuthenticated: false, v3: true, regionLink });
+  assert.match(shown, /\/ja\/regions\/hamamatsu/);
+  const hiddenProfile = fixture();
+  if (hiddenProfile.policy) hiddenProfile.policy.publicLocationMode = "hidden";
+  const hidden = renderGlobalPlaceDetailPage({ profile: hiddenProfile, lang: "ja", viewerAuthenticated: false, v3: true, regionLink });
+  assert.doesNotMatch(hidden, /\/ja\/regions\/hamamatsu/);
+});
+
 test("authenticated Place detail binds the existing Saved control to the stable canonical path", () => {
   const saved: SavedItem = {
     kind: "place", objectId: "plc_e3293ec4bb9288a0", path: "/places/plc_e3293ec4bb9288a0", title: "常磐公園",

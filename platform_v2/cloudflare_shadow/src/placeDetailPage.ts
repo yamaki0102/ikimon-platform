@@ -203,6 +203,7 @@ export function renderGlobalPlaceDetailPage(input: {
   const selected = selectedLanguageName(profile, lang);
   const publicLocationMode = profile.policy?.publicLocationMode ?? "hidden";
   const canExposePlaceLocation = publicLocationMode === "place";
+  const regionLink = canExposePlaceLocation ? input.regionLink ?? null : null;
   const locality = canExposePlaceLocation ? clean(profile.place.localityLabel) : "";
   const latestChecked = latestSourceCheck(profile);
   const latest = latestChecked && Number.isFinite(Date.parse(latestChecked)) ? new Date(latestChecked).toISOString().slice(0, 10).replace(/-/g, "/") : null;
@@ -316,7 +317,7 @@ export function renderGlobalPlaceDetailPage(input: {
     copiedLabel: copy.copied,
     shareTitle: selected || local,
     saveHtml: save,
-    regionLink: input.regionLink ?? null,
+    regionLink,
     events: input.e2Events ?? [],
     ownerRecords: input.ownerRecords && input.ownerRecords.count > 0 && input.ownerRecords.latestObservationId
       ? { count: input.ownerRecords.count, href: prefix + "/observations/" + encodeURIComponent(input.ownerRecords.latestObservationId) }
@@ -349,7 +350,7 @@ export function renderGlobalPlaceDetailPage(input: {
     moreLabel: copy.moreAbout,
     moreHref: "#gpd-details",
     mapHref: canExposePlaceLocation ? prefix + "/map?tab=places" : "",
-    regionLink: input.regionLink ?? null,
+    regionLink,
     externalMapHref: externalMap,
     externalMapLabel: copy.openMap,
     stewardIntro: clean(input.v3Extras?.stewardIntro) || null,
@@ -403,7 +404,7 @@ export function renderGlobalPlaceDetailPage(input: {
     sourceLabels: Array.from(new Set(srcTypes.map(sourceLabelJa).filter(Boolean))),
     boundary: canExposePlaceLocation ? input.boundary ?? null : null,
     events: input.v4.events,
-    regionLink: input.regionLink ?? null,
+    regionLink,
     perkHtml: shopPerkTopHtml,
     ...(input.v4.proposalEntry ? { proposalEntry: input.v4.proposalEntry } : {}),
     guideLeadHtml: input.guideLeadHtml ?? "",
