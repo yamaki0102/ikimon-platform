@@ -394,7 +394,7 @@ async function loadVisiblePlaceAndContext(
   if (policy && policy.place_visibility !== "public") {
     return null;
   }
-  const exposeLocation = !policy || policy.public_location_mode === "place";
+  const exposeLocation = policy?.public_location_mode === "place";
 
   const [managerRow, existingCat, facilityRows] = await Promise.all([
     viewerUserId

@@ -130,6 +130,22 @@ function createHarness() {
   seedPlace("plc_private", "非公開場所", null, "private");
 
   obs
+    .prepare(
+      "INSERT INTO places (place_id, place_kind, canonical_name, canonical_name_normalized, locality_label, public_profile_status) VALUES (?,?,?,?,?,?)",
+    )
+    .run("plc_nopolicy_loc", "park", "ポリシーの無い公園", "ポリシーの無い公園", "無ポリシーの番地7-7-7", "published");
+  obs
+    .prepare(
+      "INSERT INTO place_source_references (source_reference_id, place_id, source_type, source_id, verification_status) VALUES (?,?,?,?,?)",
+    )
+    .run("sr_plc_nopolicy_loc", "plc_nopolicy_loc", "owner_registered", "src_plc_nopolicy_loc", "verified");
+  obs
+    .prepare(
+      "INSERT INTO place_boundaries (boundary_id, place_id, geometry_kind, boundary_geojson, source_type, bbox_west, bbox_east, bbox_south, bbox_north, is_primary, source_reference_id, validation_state) VALUES (?,?,?,?,?,?,?,?,?,1,?,'verified')",
+    )
+    .run("bnd_plc_nopolicy_loc", "plc_nopolicy_loc", "Polygon", polygon, "owner_registered", 137.73, 137.74, 34.7, 34.71, "sr_plc_nopolicy_loc");
+
+  obs
     .prepare("INSERT INTO field_managers (manager_id, field_id, user_id, role) VALUES ('mgr_1', 'plc_owned', 'user_owner_1', 'owner')")
     .run();
   obs
@@ -574,6 +590,28 @@ test("CSP nonce, zero inline handlers or style attrs, canonical palette, and loc
   assert.ok(hiddenMy);
   assert.equal(hiddenMy.currentValues.address, undefined);
   assert.doesNotMatch(renderPlaceV4MyProposalsPage({ data: hiddenMy, viewerAuthenticated: true }), /秘密の番地/);
+});
+
+test("place without a policy row does not expose its location on review or my-proposals pages", async () => {
+  const h = createHarness();
+  const review = await loadPlaceV4ReviewPageData({
+    obsDb: h.envAllowlist.OBS_DB,
+    coreDb: h.envAllowlist.CORE_DB,
+    placeId: "plc_nopolicy_loc",
+    viewerUserId: "user_owner_1",
+  });
+  assert.ok(review);
+  assert.equal(review.currentValues.address, undefined);
+  assert.doesNotMatch(renderPlaceV4ReviewPage({ data: review, viewerAuthenticated: true }), /無ポリシーの番地/);
+
+  const my = await loadPlaceV4MyProposalsPageData({
+    obsDb: h.envAllowlist.OBS_DB,
+    placeId: "plc_nopolicy_loc",
+    viewerUserId: "user_69bc926c2eca4",
+  });
+  assert.ok(my);
+  assert.equal(my.currentValues.address, undefined);
+  assert.doesNotMatch(renderPlaceV4MyProposalsPage({ data: my, viewerAuthenticated: true }), /無ポリシーの番地/);
 });
 
 test("decision API integration, 409 conflict handling, status labels, and card formatter edge cases", async () => {

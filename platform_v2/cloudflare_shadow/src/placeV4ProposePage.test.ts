@@ -165,6 +165,12 @@ function createHarness() {
 
   obs
     .prepare(
+      "INSERT INTO places (place_id, place_kind, canonical_name, canonical_name_normalized, locality_label, public_profile_status) VALUES (?,?,?,?,?,?)",
+    )
+    .run("plc_nopolicy_loc", "park", "ポリシーの無い公園", "ポリシーの無い公園", "無ポリシーの番地5-5-5", "published");
+
+  obs
+    .prepare(
       "INSERT INTO places (place_id, place_kind, canonical_name, canonical_name_normalized, public_profile_status) VALUES (?,?,?,?,?)",
     )
     .run("plc_private", "park", "非公開場所", "非公開場所", "private");
@@ -379,6 +385,19 @@ test("CSP nonce, zero inline handlers, canonical palette, and location privacy",
   assert.equal(hiddenData.currentValues.address, undefined);
   const hiddenHtml = renderPlaceV4ProposePage({ data: hiddenData, viewerAuthenticated: true });
   assert.doesNotMatch(hiddenHtml, /秘密の番地/);
+});
+
+test("place without a policy row does not expose its location on the propose page", async () => {
+  const h = createHarness();
+  const data = await loadPlaceV4ProposePageData({
+    db: h.envAllowlist.OBS_DB,
+    placeId: "plc_nopolicy_loc",
+    viewerUserId: "user_69bc926c2eca4",
+  });
+  assert.ok(data);
+  assert.equal(data.currentValues.address, undefined);
+  const html = renderPlaceV4ProposePage({ data, viewerAuthenticated: true });
+  assert.doesNotMatch(html, /無ポリシーの番地/);
 });
 
 test("unauthenticated state when rollout is all renders cleanly with login prompt", async () => {
