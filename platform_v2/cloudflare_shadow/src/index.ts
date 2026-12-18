@@ -718,6 +718,7 @@ import { computeRecordCountBand, handleRecordCountBandRoute, readPlaceSeasonCoun
 import { loadChronicleCandidates, loadChronicleConfirmed, loadRecordTitleIndex, readPlaceChronicle, toChronicleViewItems, writeRecordTitleIndexCustomTitle, writeRecordTitleIndexSignboardTitle, type ChronicleDeps } from "./placeChronicle";
 import { renderPlaceChroniclePage } from "./placeChroniclePage";
 import { placeGuideHref, renderPlaceGuidePage, type PlaceGuideVersion } from "./placeGuidePage";
+import { renderPlaceGuideLeadHtml, renderPlaceGuideSectionHtml } from "./placeGuideSection";
 import { personalTrailingSlashRedirect, renderPersonalNotPublicPage, renderPersonalPage, renderPersonalQrPage } from "./personalPage";
 import { findPersonalPage, type PersonalPageData } from "./personalPageData";
 import { resolvePersonalShelves } from "./personalShelfResolve";
@@ -3336,10 +3337,18 @@ async function getGlobalPlaceDetailPage(
   const guideHref = lang === "ja" && profile.publication?.status !== "suppressed"
     ? await hasPublicGuideSpots(env.OBS_DB, canonicalPlaceId).then((has) => (has ? placeGuideHref(canonicalPlaceId) : null)).catch(() => null)
     : null;
+  const guideSection = v4On && lang === "ja" && !v4Suppressed
+    ? await listPublicGuideSpots(env.OBS_DB, canonicalPlaceId).then((spots) => ({
+        leadHtml: renderPlaceGuideLeadHtml(profile.place.description),
+        sectionHtml: renderPlaceGuideSectionHtml(spots),
+      })).catch(() => null)
+    : null;
   const rendered = renderGlobalPlaceDetailPage({
     profile,
     lang,
     ...(guideHref ? { guideHref } : {}),
+    ...(guideSection?.leadHtml ? { guideLeadHtml: guideSection.leadHtml } : {}),
+    ...(guideSection?.sectionHtml ? { guideHtml: guideSection.sectionHtml } : {}),
     boundary,
     boundarySource,
     savedItem: v4GuestPreview ? null : savedItem,
