@@ -16,7 +16,7 @@ import {
   sweepPendingAssetCleanups,
   previewRecordDeletion,
 } from "./recordDeletion";
-import { drainPlaceSensitiveFlagRecomputePending, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
+import { clearPlaceSensitiveFlagRecomputePending, drainPlaceSensitiveFlagRecomputePending, markPlaceSensitiveFlagRecomputePending, type PlaceSensitiveFlagsDb } from "./placeSensitiveFlags";
 
 const OWNER = "user_owner";
 const OTHER = "user_other";
@@ -576,5 +576,19 @@ test("failed recompute leaves a pending entry that a later drain completes", asy
   assert.equal(drained, 1);
   const flag = db.prepare(`SELECT sensitive_observation_count FROM place_sensitive_flags WHERE place_id = ?`).get(PLACE) as { sensitive_observation_count: number };
   assert.equal(flag.sensitive_observation_count, 0);
+  assert.equal(count(db, `SELECT COUNT(*) AS n FROM place_sensitive_flag_recompute_pending`), 0);
+});
+
+test("a newer pending generation survives an older generation's clear and is drained later", async () => {
+  const { db, env, bucket } = makeEnv();
+  seedNative(db, bucket);
+  const flagsDb = env.OBS_DB as unknown as PlaceSensitiveFlagsDb;
+  await markPlaceSensitiveFlagRecomputePending(flagsDb, PLACE, "gen-old", "2026-12-19T00:00:00.000Z");
+  await markPlaceSensitiveFlagRecomputePending(flagsDb, PLACE, "gen-new", "2026-12-19T00:01:00.000Z");
+  await clearPlaceSensitiveFlagRecomputePending(flagsDb, PLACE, "gen-old");
+  const surviving = db.prepare(`SELECT generation FROM place_sensitive_flag_recompute_pending WHERE place_id = ?`).get(PLACE) as { generation: string } | undefined;
+  assert.equal(surviving?.generation, "gen-new");
+  const drained = await drainPlaceSensitiveFlagRecomputePending(flagsDb, 50);
+  assert.equal(drained, 1);
   assert.equal(count(db, `SELECT COUNT(*) AS n FROM place_sensitive_flag_recompute_pending`), 0);
 });
