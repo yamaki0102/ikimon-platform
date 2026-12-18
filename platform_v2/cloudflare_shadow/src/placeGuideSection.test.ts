@@ -26,6 +26,7 @@ test("integrated section: full route renders schematic, cards, reading, and no b
   assert.ok(html.includes("スポット30"));
   assert.ok(html.includes("スポット14"));
   assert.ok(!html.includes("根拠"));
+  assert.ok(html.includes("?w=800"), "photos use the light variant");
   assert.ok(!html.includes("本人談"));
 });
 

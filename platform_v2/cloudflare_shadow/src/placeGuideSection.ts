@@ -27,13 +27,13 @@ export function renderPlaceGuideSectionHtml(spots: PublicGuideSpot[]): string {
   if (route.length === 0 && reading.length === 0) return "";
 
   const routePart = route.length > 0
-    ? `${route.length >= 3 ? `<p class="pv4-guide-sub">店舗利用のついでに、10〜15分で歩ける順路です。</p><div class="pv4-guide-map">${renderGuideSchematicSvg(route)}<p class="pv4-guide-mapnote">見取り図です（距離は実際と異なります）</p></div>` : ""}<div class="pv4-guide-cards">${route.map((s, i) => `<article class="pv4-guide-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}" loading="lazy">` : ""}<div class="pv4-guide-body"><h3><span class="pv4-guide-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p></div></article>`).join("")}</div>`
+    ? `${route.length >= 3 ? `<p class="pv4-guide-sub">店舗利用のついでに、10〜15分で歩ける順路です。</p><div class="pv4-guide-map">${renderGuideSchematicSvg(route)}<p class="pv4-guide-mapnote">見取り図です（距離は実際と異なります）</p></div>` : ""}<div class="pv4-guide-cards">${route.map((s, i) => `<article class="pv4-guide-card">${s.photos[0] ? `<img src="${e(s.photos[0].url)}?w=800" alt="${e(s.name)}" loading="lazy">` : ""}<div class="pv4-guide-body"><h3><span class="pv4-guide-num">${i + 1}</span>${e(s.name)}</h3><p>${e(s.body)}</p></div></article>`).join("")}</div>`
     : "";
   const readingPart = reading.length > 0
-    ? `<div class="pv4-guide-read"><h3 class="pv4-guide-subh">読む図鑑</h3><p class="pv4-guide-sub">散策の案内には出てこない、この場所の舞台裏です。</p>${reading.map((s) => `<div class="pv4-guide-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}" loading="lazy">` : ""}<div><h4>${e(s.name)}</h4><p>${e(s.body)}</p></div></div>`).join("")}</div>`
+    ? `<div class="pv4-guide-read"><h3 class="pv4-guide-subh">読む図鑑</h3><p class="pv4-guide-sub">散策の案内には出てこない、この場所の舞台裏です。</p>${reading.map((s) => `<div class="pv4-guide-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}?w=800" alt="${e(s.name)}" loading="lazy">` : ""}<div><h4>${e(s.name)}</h4><p>${e(s.body)}</p></div></div>`).join("")}</div>`
     : "";
   const title = route.length >= 3 ? "見どころと順路" : route.length > 0 ? "見どころ" : "読む図鑑";
-  const body = route.length > 0 ? `${routePart}${readingPart}` : reading.map((s) => `<div class="pv4-guide-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}" alt="${e(s.name)}" loading="lazy">` : ""}<div><h4>${e(s.name)}</h4><p>${e(s.body)}</p></div></div>`).join("");
+  const body = route.length > 0 ? `${routePart}${readingPart}` : reading.map((s) => `<div class="pv4-guide-ritem">${s.photos[0] ? `<img src="${e(s.photos[0].url)}?w=800" alt="${e(s.name)}" loading="lazy">` : ""}<div><h4>${e(s.name)}</h4><p>${e(s.body)}</p></div></div>`).join("");
   return `<section class="pv4-sec" id="pv4-guide" data-pv4-section="guide" aria-labelledby="pv4-guide-h"><h2 class="pv4-h" id="pv4-guide-h">${e(title)}</h2>${body}</section>`;
 }
 
