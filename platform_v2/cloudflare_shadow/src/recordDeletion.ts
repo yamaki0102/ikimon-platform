@@ -277,7 +277,16 @@ export async function executeRecordDeletion(
   ).bind(recordId).all<{ place_id: string }>();
   const placeIds = (placeRows.results ?? []).map((r) => String(r.place_id));
   const pairKeys = Array.from(new Set([recordId, ...foundationKeys, ...(resolved.sourceKey ? [resolved.sourceKey] : [])]));
-  const sensitivePlaceIds = Array.from(new Set((await Promise.all(pairKeys.map((key) => listSensitivePairPlaceIds(db as unknown as PlaceSensitiveFlagsDb, key)))).flat()));
+  const pairAliasKeys: string[] = [];
+  for (const key of pairKeys) {
+    if (key === recordId) continue;
+    const inObservations = await db.prepare(`SELECT observation_id FROM observations WHERE observation_id = ?`).bind(key).first<{ observation_id: string }>();
+    if (inObservations) continue;
+    const inVisits = await db.prepare(`SELECT visit_id FROM production_import_visits WHERE visit_id = ?`).bind(key).first<{ visit_id: string }>();
+    if (inVisits) continue;
+    pairAliasKeys.push(key);
+  }
+  const sensitivePlaceIds = Array.from(new Set((await Promise.all([recordId, ...pairAliasKeys].map((key) => listSensitivePairPlaceIds(db as unknown as PlaceSensitiveFlagsDb, key)))).flat()));
   const guideRows = await db.prepare(
     `SELECT guide_record_id FROM guide_records WHERE ${OCCURRENCE_MATCH}`,
   ).bind(...occurrenceBinds(recordId)).all<{ guide_record_id: string }>();
@@ -404,8 +413,7 @@ export async function executeRecordDeletion(
   for (const table of CASCADE_BY_OBSERVATION_ID) {
     del(`DELETE FROM ${table} WHERE observation_id = ?`, recordId);
   }
-  for (const pairKey of pairKeys) {
-    if (pairKey === recordId) continue;
+  for (const pairKey of pairAliasKeys) {
     del(`DELETE FROM observation_place_sensitive_pairs WHERE observation_id = ?`, pairKey);
   }
   for (const table of CASCADE_BY_RECORD_ID) {
