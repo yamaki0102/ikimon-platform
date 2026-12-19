@@ -70,7 +70,7 @@ function wrapSqlite(sqlite: DatabaseSync) {
 async function backfillAll(db: any) {
   for (let i = 0; i < 20; i++) {
     await runCanonicalize(db, NOW_MS, 10000);
-    const row = await db.prepare("SELECT 1 AS ok FROM ext_event_city_ready WHERE city_unit_id='22130'").first<{ ok: number }>();
+    const row = (await db.prepare("SELECT 1 AS ok FROM ext_event_city_ready WHERE city_unit_id='22130'").first()) as { ok?: number } | null;
     if (row?.ok) return;
   }
   throw new Error("city was not marked ready");
