@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import type { Env, ImagesBinding, R2Bucket } from "./core/env";
@@ -761,12 +761,9 @@ test("account withdrawal withdraws a published public notebook and refuses its p
   `);
   const withdrawCoreSqlite = new DatabaseSync(":memory:");
   t.after(() => withdrawCoreSqlite.close());
-  withdrawCoreSqlite.exec(`
-    CREATE TABLE auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '', role_name TEXT NOT NULL DEFAULT 'member', rank_label TEXT, banned INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, last_used_at TEXT);
-    CREATE TABLE sessions (user_id TEXT);
-    CREATE TABLE user_language_preferences (user_id TEXT);
-    CREATE TABLE users (user_id TEXT);
-  `);
+  for (const file of readdirSync(new URL("../migrations/core/", import.meta.url)).filter((name) => name.endsWith(".sql")).sort()) {
+    withdrawCoreSqlite.exec(readMigration(`core/${file}`));
+  }
   const rawToken = "account-withdraw-notebook-token";
   withdrawCoreSqlite.prepare(
     "INSERT INTO auth_sessions (token_hash, user_id, display_name, role_name, banned, expires_at) VALUES (?, ?, ?, ?, 0, ?)"

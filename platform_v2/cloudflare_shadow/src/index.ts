@@ -43052,6 +43052,20 @@ async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): 
   return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
 }
 
+async function deleteAccountAssetKeyIdempotent(bucket: Env["ASSET_BUCKET"], key: string): Promise<boolean> {
+  try {
+    await bucket.delete(key);
+    return true;
+  } catch {
+    try {
+      const head = await bucket.head(key);
+      return head === null;
+    } catch {
+      return false;
+    }
+  }
+}
+
 async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
   const db = env.OBS_DB;
   const owned = await db.prepare("SELECT observation_id FROM observations WHERE owner_user_id = ?")
@@ -43063,17 +43077,30 @@ async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
   for (let offset = 0; offset < ids.length; offset += 50) chunks.push(ids.slice(offset, offset + 50));
   for (const chunk of chunks) {
     const marks = chunk.map(() => "?").join(", ");
-    try {
-      const assets = await db.prepare(
-        `SELECT object_key, public_derivative_key FROM asset_ledger WHERE observation_id IN (${marks})`
-      ).bind(...chunk).all<{ object_key?: string | null; public_derivative_key?: string | null }>();
-      for (const asset of assets.results ?? []) {
-        if (asset.object_key) assetKeys.add(asset.object_key);
-        if (asset.public_derivative_key) assetKeys.add(asset.public_derivative_key);
-      }
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
+    const assets = await db.prepare(
+      `SELECT object_key, public_derivative_key FROM asset_ledger WHERE observation_id IN (${marks})`
+    ).bind(...chunk).all<{ object_key?: string | null; public_derivative_key?: string | null }>();
+    for (const asset of assets.results ?? []) {
+      if (asset.object_key) assetKeys.add(asset.object_key);
+      if (asset.public_derivative_key) assetKeys.add(asset.public_derivative_key);
     }
+  }
+  if (env.ASSET_BUCKET && assetKeys.size > 0) {
+    const failedKeys: string[] = [];
+    for (const key of assetKeys) {
+      const deleted = await deleteAccountAssetKeyIdempotent(env.ASSET_BUCKET, key);
+      if (!deleted) failedKeys.push(key);
+    }
+    if (failedKeys.length > 0) {
+      console.error(JSON.stringify({
+        event: "account_withdraw_erase_asset_delete_failed",
+        failedKeyCount: failedKeys.length,
+      }));
+      throw new Error(`account_erase_asset_delete_failed:${failedKeys.length}`);
+    }
+  }
+  for (const chunk of chunks) {
+    const marks = chunk.map(() => "?").join(", ");
     const occurrences = chunk.map((id) => `occ:${id}:0`);
     const occMarks = occurrences.map(() => "?").join(", ");
     const statements = [
@@ -43087,56 +43114,29 @@ async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
       db.prepare(`DELETE FROM public_map_snapshot_records_v1 WHERE occurrence_id IN (${occMarks})`).bind(...occurrences),
       db.prepare(`DELETE FROM observations WHERE observation_id IN (${marks})`).bind(...chunk),
     ];
-    await runTolerantWithdrawBatch(db, statements);
+    await runWithdrawBatch(db, statements);
   }
-  try {
-    await runTolerantWithdrawBatch(db, [
-      db.prepare("DELETE FROM field_notebook_entries WHERE owner_user_id = ?").bind(userId),
-    ]);
-  } catch (error) {
-    if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-  }
-  try {
-    await db.prepare(
-      "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
-    ).bind(userId).run();
-    await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
-  } catch (error) {
-    if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
-  }
-  if (env.ASSET_BUCKET && assetKeys.size > 0) {
-    for (const key of assetKeys) {
-      await env.ASSET_BUCKET.delete(key);
-    }
-  }
+  await db.prepare("DELETE FROM field_notebook_entries WHERE owner_user_id = ?").bind(userId).run();
+  await db.prepare(
+    "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
+  ).bind(userId).run();
+  await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
   return ids.length;
 }
 
-async function dbTolerateMissingTable(statement: ReturnType<Env["OBS_DB"]["prepare"]>): Promise<void> {
-  try {
-    await statement.run();
-  } catch (error) {
-    if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-  }
+async function tableExists(db: Env["CORE_DB"] | Env["OBS_DB"], tableName: string): Promise<boolean> {
+  const row = await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?"
+  ).bind(tableName).first<{ name?: string | null }>();
+  return Boolean(row?.name);
 }
 
-async function runTolerantWithdrawBatch(db: Env["OBS_DB"], statements: Array<ReturnType<Env["OBS_DB"]["prepare"]>>): Promise<void> {
-  const batchFn = (db as unknown as { batch?: (prepared: unknown[]) => Promise<unknown> }).batch;
-  if (typeof batchFn === "function") {
-    try {
-      await batchFn.call(db, statements);
-      return;
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-    }
-  }
-  for (const statement of statements) {
-    try {
-      await statement.run();
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-    }
-  }
+async function runWithdrawBatch(db: Env["OBS_DB"], statements: Array<ReturnType<Env["OBS_DB"]["prepare"]>>): Promise<unknown[]> {
+  const batchFn = (db as unknown as { batch?: (prepared: unknown[]) => Promise<unknown[]> }).batch;
+  if (typeof batchFn === "function") return await batchFn.call(db, statements);
+  const results: unknown[] = [];
+  for (const statement of statements) results.push(await statement.run());
+  return results;
 }
 
 async function handleAccountWithdrawRequest(request: Request, env: Env): Promise<Response> {
@@ -43183,14 +43183,12 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
     try {
       erasedObservationCount = await eraseAccountRecords(env, session.userId);
       await incrementPlaceV4PublicEpoch(env.OBS_DB);
-      await dbTolerateMissingTable(
-        env.OBS_DB.prepare(
-          `UPDATE field_notebook_entries
-              SET publication_state = 'withdrawn', visibility_scope = 'private',
-                  withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
-            WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
-        ).bind(session.userId)
-      );
+      await env.OBS_DB.prepare(
+        `UPDATE field_notebook_entries
+            SET publication_state = 'withdrawn', visibility_scope = 'private',
+                withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
+          WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
+      ).bind(session.userId).run();
     } catch (error) {
       console.error(JSON.stringify({ event: "account_withdraw_erase_failed", error: String(error) }));
       return json({ ok: false, error: "withdraw_erase_failed" }, 500, { "cache-control": "no-store" });
@@ -43226,14 +43224,10 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
       ]);
       await incrementPlaceV4PublicEpoch(env.OBS_DB);
       hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
-      try {
-        await env.OBS_DB.prepare(
-          "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
-        ).bind(session.userId).run();
-        await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
-      } catch (error) {
-        if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
-      }
+      await env.OBS_DB.prepare(
+        "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
+      ).bind(session.userId).run();
+      await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
       await env.OBS_DB.prepare(
         "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
       ).bind(session.userId).run();
@@ -43243,9 +43237,64 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
     }
   }
 
-  await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run();
-  await env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId).run();
-  await env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId).run();
+  const accountDeleteTables = [
+    "oauth_accounts",
+    "auth_users",
+    "user_profiles",
+    "user_notification_preferences",
+    "user_saved_items",
+    "user_public_profile_prefs",
+    "remember_tokens",
+    "password_reset_tokens",
+    "user_area_subscriptions",
+    "user_area_subscription_stats",
+    "user_qualifications",
+    "user_qualification_audit",
+    "profile_write_audit",
+    "taxon_alert_subscriptions",
+  ];
+  let visibilitySnapshot: { user_id: string; is_public: number; updated_at: string } | null = null;
+  let visibilityDeleted = false;
+  try {
+    if (await tableExists(env.OBS_DB, "zukan_profile_visibility")) {
+      visibilitySnapshot = await env.OBS_DB.prepare(
+        "SELECT user_id, is_public, updated_at FROM zukan_profile_visibility WHERE user_id = ?"
+      ).bind(session.userId).first<{ user_id: string; is_public: number; updated_at: string }>();
+      if (visibilitySnapshot) {
+        await env.OBS_DB.prepare(
+          "DELETE FROM zukan_profile_visibility WHERE user_id = ?"
+        ).bind(session.userId).run();
+        visibilityDeleted = true;
+      }
+    }
+    const coreStatements = accountDeleteTables.map((table) =>
+      env.CORE_DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(session.userId)
+    );
+    if (await tableExists(env.CORE_DB, "user_language_preferences")) {
+      coreStatements.push(
+        env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId)
+      );
+    }
+    coreStatements.push(
+      env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId),
+      env.CORE_DB.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(session.userId)
+    );
+    await env.CORE_DB.batch(coreStatements);
+  } catch (error) {
+    if (visibilityDeleted && visibilitySnapshot) {
+      try {
+        await env.OBS_DB.prepare(
+          "INSERT OR REPLACE INTO zukan_profile_visibility (user_id, is_public, updated_at) VALUES (?, ?, ?)"
+        ).bind(visibilitySnapshot.user_id, visibilitySnapshot.is_public, visibilitySnapshot.updated_at).run();
+      } catch (restoreError) {
+        console.error(JSON.stringify({
+          event: "account_withdraw_visibility_restore_failed",
+          error: String(restoreError),
+        }));
+      }
+    }
+    throw error;
+  }
 
   const clearedCookie = buildClearedSessionCookie(env);
   if (!isJson) {
