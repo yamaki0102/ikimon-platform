@@ -2,7 +2,7 @@
  "GET /": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "ab02da00b9f7db379dfc03a128784abf27c92571ba58e6dbd461e38c7488aefa"
+  "sha256": "84af46189a6a6ca248510cb03004145e9560239300b08ac59f46ad58b50a4fcc"
  },
  "GET /healthz": {
   "status": 200,
@@ -147,7 +147,7 @@
  "GET /records": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "f5e31fbd02a009bf560aa28e8390d63a58e7b31a1f8f3afad6d11f1b49da82de"
+  "sha256": "0f1415f1d7b8d837cc25aafc04aea4a5674a20b5e0b2b353846dbc61fe82da61"
  },
  "GET /record": {
   "status": 404,
@@ -162,7 +162,7 @@
  "GET /observations/obs_missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "dcf75d639594f8e94030b3cb3cd56520056b55d015bbc29ae63c9fab97e27508"
+  "sha256": "bf432d60192330a4ac93b025331a4ab339308800c95f10aef01a542bb8f7660b"
  },
  "GET /map": {
   "status": 404,
@@ -190,14 +190,14 @@
   "sha256": "d2dfdc9511fbeaa0701d1f8730f4989313b062ca1b61a2bd8bed8f4f5d654b5d"
  },
  "GET /login": {
-  "status": 404,
-  "contentType": "application/json; charset=utf-8",
-  "sha256": "55b45a13a816e30fc4dc68b2b29094bad563b581c0b160c06dc407898918aabb"
+  "status": 200,
+  "contentType": "text/html; charset=utf-8",
+  "sha256": "9b0a99b19da6ab41837cd187794a6945b178dccbf15d57c1cd88df1c4497f553"
  },
  "GET /register": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "561735ecfed313abf7807a7924cac4f38e859070af25e939218b5dbf68a49ed1"
+  "sha256": "966a01a9f85ffe123aacbc1205c76008b098855b9cf7ea72858f40e007626178"
  },
  "GET /about": {
   "status": 404,
@@ -227,17 +227,17 @@
  "GET /en/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "8822073f52ca17fefa6aadb1dad248cf27d9d9a81f9328028e275f79b2d156a9"
+  "sha256": "1aa85768036a37a7d5c1ca7a5c2ee19fae4be953262c19249814cf6e601c6d78"
  },
  "GET /en/records": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "fef7a942283874bafc9b0a185a6068803c14ae37784c862e47259ff6617933bf"
+  "sha256": "7a305f9bed8f700038371e3fb723a8b0ebbabafcc1fa671096fe4d34217367cf"
  },
  "GET /es/": {
   "status": 200,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "c69bb84dbc84420c5bc5855db5212d40f7157c217452bda4b9b1422665a3dce6"
+  "sha256": "64aea6cf133f32c4eafb3180dfecdb71fefe18ddf2301eaef1a88eeb4abeb736"
  },
  "GET /zh-hans/": {
   "status": 404,
@@ -262,7 +262,7 @@
  "GET /places/missing": {
   "status": 404,
   "contentType": "text/html; charset=utf-8",
-  "sha256": "b6d4e86e5e4fa2567596112cabcc5702cb64c877a2b15455f3caa07259115a08"
+  "sha256": "c55557b7b59ec3bbe48e29e8a6fe118a80f5f907ecdc9d5eeeda17bf880bb483"
  },
  "GET /favicon.ico": {
   "status": 404,

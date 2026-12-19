@@ -30727,7 +30727,7 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
   try {
     const checks: Array<{ path: string; expected: string; native?: "profile" | "record" }> = [
       { path: "/ja/profile", expected: "八巻テスト", native: "profile" },
-      { path: "/ja/profile/settings", expected: "ログアウト・退会", native: "profile" },
+      { path: "/ja/profile/settings", expected: "お知らせ・アカウント", native: "profile" },
       { path: "/ja/records", expected: "みんなの記録" },
       { path: "/ja/record", expected: "record-form", native: "record" }
     ];
@@ -30755,8 +30755,9 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
       if (check.path === "/ja/profile/settings") {
         assert.match(body, /action="\/api\/v1\/profile\/language"/);
         assert.match(body, /name="lang"/);
-        assert.match(body, /ログアウト・退会/);
-        assert.match(body, /action="\/api\/v1\/account\/withdraw"/);
+        assert.match(body, /お知らせ・アカウント/);
+        assert.match(body, /href="\/ja\/profile\/settings\/withdraw"/);
+        assert.match(body, /data-account-row="notice-delivery"/);
       }
       if (check.native === "record") {
         assert.equal(response.headers.get("x-ikimon-cloudflare-native"), "record-session", check.path);
@@ -36238,8 +36239,9 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.match(welcomeHtml, /href="\/ja\/welcome\?step=3"/);
   const missingInvite = await worker.fetch(new Request("https://zukan.earth/ja/invite/no-such-code"), prodEnv);
   assert.equal(missingInvite.status, 404);
-  assert.match(await missingInvite.text(), /招待リンクの期限が切れています/);
-  assert.match(await missingInvite.text(), /ウェイティングリストの案内へ/);
+  const missingInviteHtml = await missingInvite.text();
+  assert.match(missingInviteHtml, /招待リンクの期限が切れています/);
+  assert.match(missingInviteHtml, /ウェイティングリストの案内へ/);
 
   const yearAgoGuest = await worker.fetch(new Request("https://zukan.earth/ja/library/year-ago", { redirect: "manual" }), prodEnv);
   assert.equal(yearAgoGuest.status, 302);
@@ -37904,8 +37906,8 @@ test("withdrawal confirmation copy shows what disappears first and withdrawn pub
   assert.equal(settingsRes.status, 200);
   const settingsHtml = await settingsRes.text();
   assert.match(settingsHtml, /data-testid="withdrawal-confirmation"/u);
-  assert.match(settingsHtml, /退会すると、自分の記録[0-9]+件とアカウントが全部消えます/u);
-  assert.match(settingsHtml, /元に戻せません/u);
+  assert.match(settingsHtml, /退会すると、ログインできなくなります。公開した記録の扱いは、退会の画面で選べます。/u);
+  assert.match(settingsHtml, /href="\/ja\/profile\/settings\/withdraw"/u);
 
   const obsId = "obs-withdrawn-public-check";
   await obs.prepare(
@@ -37915,8 +37917,9 @@ test("withdrawal confirmation copy shows what disappears first and withdrawn pub
   const publicRes = await worker.fetch(new Request(`https://ikimon.life/observations/${obsId}`), env);
   assert.equal(publicRes.status, 404);
   const publicHtml = await publicRes.text();
-  assert.match(publicHtml, /公開が取り消されました/u);
-  assert.doesNotMatch(publicHtml, /この観察はまだ取得できません|秘密のメモ|退会テスト/u);
+  assert.match(publicHtml, /data-zukan-error="404"/u);
+  assert.match(publicHtml, /ページが見つかりません/u);
+  assert.doesNotMatch(publicHtml, /公開が取り消されました|この観察はまだ取得できません|秘密のメモ|退会テスト/u);
 });
 
 test("otayori endpoints enforce 401/403 auth, server-side fields, 7 statuses, and reply-only notifications", async (t) => {
@@ -38076,15 +38079,22 @@ test("account withdrawal I12 shows what disappears first, requires confirmation,
   }), env);
   const cookie = issueRes.headers.get("set-cookie") ?? "";
 
-  // Settings page renders form wired to /api/v1/account/withdraw
+  // Account screen links to the withdrawal screen, which renders the form wired to /api/v1/account/withdraw
   const settingsRes = await worker.fetch(new Request("https://ikimon.life/ja/profile/settings", {
     headers: { cookie }
   }), env);
   assert.equal(settingsRes.status, 200);
   const settingsHtml = await settingsRes.text();
-  assert.match(settingsHtml, /action="\/api\/v1\/account\/withdraw"/u);
-  assert.match(settingsHtml, /data-withdrawal-ack/u);
-  assert.match(settingsHtml, /data-withdrawal-submit/u);
+  assert.match(settingsHtml, /href="\/ja\/profile\/settings\/withdraw"/u);
+  const withdrawPageRes = await worker.fetch(new Request("https://ikimon.life/ja/profile/settings/withdraw", {
+    headers: { cookie }
+  }), env);
+  assert.equal(withdrawPageRes.status, 200);
+  const settingsHtml2 = await withdrawPageRes.text();
+  assert.match(settingsHtml2, /action="\/api\/v1\/account\/withdraw"/u);
+  assert.match(settingsHtml2, /data-withdrawal-ack/u);
+  assert.match(settingsHtml2, /data-withdrawal-submit/u);
+  assert.match(settingsHtml2, /role="radiogroup"/u);
 
   // 401 without login
   const unauthRes = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
@@ -38483,6 +38493,160 @@ test("account withdrawal skips hidden records, resumes after a partial failure, 
   assert.equal(ledger[0]!.source_endpoint, "POST /api/v1/observations/:id/hide");
   assert.deepEqual(JSON.parse(ledger[0]!.payload_json!), { observationId: "own-'quoted", ownerUserId: userId, emergencyHidden: true, publicReadmodelDeleted: true });
   assert.equal(ledger[0]!.replay_sql, "UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = 'own-''quoted';");
+});
+
+test("profile notifications route renders the account-family notices panel for the signed-in member", async () => {
+  const { env, core } = createEnv();
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId: "notices-route-user", displayName: "お知らせ太郎", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  core.alertDeliveries.set("notice-route-alert", {
+    delivery_id: "notice-route-alert",
+    occurrence_id: "occ:notice-route-visit:0",
+    user_id: "notices-route-user",
+    trigger_kind: "record_feedback_ready",
+    channel: "none",
+    delivered_at: null,
+    delivery_status: "sent",
+    payload_json: JSON.stringify({ title: "あなたの記録が特集「冬の都田川を歩く」に使われました", visitId: "notice-route-visit", observedAt: "2026-12-19T00:00:00Z" }),
+    acknowledged_at: null,
+    created_at: "2026-12-19T00:00:00.000Z"
+  });
+  const res = await worker.fetch(new Request("https://ikimon.life/ja/profile/notifications", { headers: { cookie } }), env);
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  assert.equal((body.match(/data-state-panel=/g) ?? []).length, 1);
+  assert.match(body, /お知らせ・アカウント/);
+  assert.match(body, /対応が要るもの/);
+  assert.match(body, /あなたの記録が特集「冬の都田川を歩く」に使われました/);
+  assert.match(body, /2026\.12\.19/);
+  assert.match(body, /最終確認：/);
+  assert.match(body, /href="\/ja\/profile\/settings"/);
+  assert.match(body, /アカウントの確認・変更へ/);
+  const unauth = await worker.fetch(new Request("https://ikimon.life/ja/profile/notifications"), env);
+  assert.equal(unauth.status, 302);
+});
+
+test("account withdrawal recordHandling: erase removes records and photos, form keep redirects to the done state with the chosen handling", async (t) => {
+  const { env } = createEnv();
+  const issue = async (userId: string) => {
+    const res = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+      method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+      body: JSON.stringify({ userId, displayName: "退会テスト", ttlHours: 1 })
+    }), env);
+    return res.headers.get("set-cookie") ?? "";
+  };
+  const cookie = await issue("withdraw-erase-choice-user");
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE rollback_write_ledger (ledger_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, target_id TEXT NOT NULL, partition_month TEXT, source_endpoint TEXT NOT NULL, payload_json TEXT NOT NULL, replay_sql TEXT NOT NULL, replay_status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0, public_area_label TEXT);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, object_key TEXT, public_derivative_key TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT);
+    CREATE TABLE record_title_index (observation_id TEXT PRIMARY KEY, custom_title TEXT, signboard_title TEXT);
+    CREATE TABLE observation_write_idempotency (client_submission_id TEXT PRIMARY KEY, visit_id TEXT);
+    CREATE TABLE civic_observation_contexts (context_id TEXT PRIMARY KEY, visit_id TEXT, field_id TEXT);
+    CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT, publication_state TEXT, visibility_scope TEXT, withdrawn_at TEXT, updated_at TEXT);
+    INSERT INTO observations VALUES
+      ('own-erase', 'withdraw-erase-choice-user', '2026-12', 0, '東川'),
+      ('own-private', 'withdraw-erase-choice-user', '2026-12', 1, NULL),
+      ('other-keep', 'someone-else', '2026-12', 0, NULL);
+    INSERT INTO asset_ledger VALUES
+      ('asset-own', 'own-erase', 'original/own.jpg', 'derived/own/display.webp'),
+      ('asset-other', 'other-keep', 'original/other.jpg', 'derived/other/display.webp');
+    INSERT INTO readmodel_public_observations VALUES ('own-erase'), ('other-keep');
+    INSERT INTO public_map_snapshot_records_v1 VALUES
+      ('public-map:v1:global', 'occ:own-erase:0'),
+      ('public-map:v1:global', 'occ:other-keep:0');
+    INSERT INTO observation_data_rights VALUES ('own-erase', 'active'), ('own-private', 'active'), ('other-keep', 'active');
+    INSERT INTO field_notebook_entries VALUES ('nb-own', 'withdraw-erase-choice-user', 'published', 'public', NULL, CURRENT_TIMESTAMP), ('nb-other', 'someone-else', 'published', 'public', NULL, CURRENT_TIMESTAMP);
+  `);
+  const prepare = (query: string) => {
+    let values: string[] = [];
+    return {
+      bind(...input: string[]) { values = input; return this; },
+      async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } }; },
+      async all() { return { results: sqlite.prepare(query).all(...values) }; },
+      async first() { return sqlite.prepare(query).get(...values) ?? null; },
+    };
+  };
+  Object.assign(env, {
+    OBS_DB: {
+      prepare,
+      async batch(statements: ReturnType<typeof prepare>[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      }
+    }
+  });
+  await env.ASSET_BUCKET.put("original/own.jpg", "own");
+  await env.ASSET_BUCKET.put("derived/own/display.webp", "own-derived");
+  await env.ASSET_BUCKET.put("original/other.jpg", "other");
+  await env.ASSET_BUCKET.put("derived/other/display.webp", "other-derived");
+  const column = (query: string) => sqlite.prepare(query).all().map((row) => Object.values(row as object)[0]);
+
+  const invalid = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ recordHandling: "unknown" })
+  }), env);
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { ok: false, error: "invalid_record_handling" });
+
+  const erased = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ recordHandling: "erase" })
+  }), env);
+  assert.equal(erased.status, 200);
+  const erasedBody = await erased.json() as { ok: boolean; withdrawn: boolean; recordHandling: string; erasedObservationCount: number };
+  assert.equal(erasedBody.ok, true);
+  assert.equal(erasedBody.withdrawn, true);
+  assert.equal(erasedBody.recordHandling, "erase");
+  assert.equal(erasedBody.erasedObservationCount, 2);
+  assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["other-keep"]);
+  assert.deepEqual(column("SELECT observation_id FROM asset_ledger ORDER BY observation_id"), ["other-keep"]);
+  assert.deepEqual(column("SELECT observation_id FROM readmodel_public_observations ORDER BY observation_id"), ["other-keep"]);
+  assert.deepEqual(column("SELECT occurrence_id FROM public_map_snapshot_records_v1 ORDER BY occurrence_id"), ["occ:other-keep:0"]);
+  assert.deepEqual(column("SELECT entry_id FROM field_notebook_entries ORDER BY entry_id"), ["nb-other"]);
+  assert.equal((env.ASSET_BUCKET as unknown as { objects: Map<string, unknown> }).objects.has("original/own.jpg"), false);
+  assert.equal((env.ASSET_BUCKET as unknown as { objects: Map<string, unknown> }).objects.has("derived/own/display.webp"), false);
+  assert.equal((env.ASSET_BUCKET as unknown as { objects: Map<string, unknown> }).objects.has("original/other.jpg"), true);
+
+  const cookieKeep = await issue("withdraw-keep-choice-user");
+  sqlite.exec(`INSERT INTO observations VALUES ('keep-row', 'withdraw-keep-choice-user', '2026-12', 0, '東川'); INSERT INTO observation_data_rights VALUES ('keep-row', 'active');`);
+  const keepForm = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://ikimon.life", cookie: cookieKeep },
+    body: "recordHandling=keep&lang=ja"
+  }), env);
+  assert.equal(keepForm.status, 303);
+  assert.equal(keepForm.headers.get("location"), "/ja/profile/settings/withdrawn?handling=keep");
+  assert.equal((sqlite.prepare("SELECT emergency_hidden FROM observations WHERE observation_id = 'keep-row'").get() as { emergency_hidden: number }).emergency_hidden, 1);
+  assert.equal((sqlite.prepare("SELECT withdrawal_status FROM observation_data_rights WHERE visit_id = 'keep-row'").get() as { withdrawal_status: string }).withdrawal_status, "withdrawn");
+  const doneRes = await worker.fetch(new Request("https://ikimon.life/ja/profile/settings/withdrawn?handling=keep"), env);
+  assert.equal(doneRes.status, 200);
+  const doneHtml = await doneRes.text();
+  assert.match(doneHtml, /data-state-panel="withdraw-done"/);
+  assert.match(doneHtml, /公開した記録は、名前を出さない形で残しました。/);
+  assert.doesNotMatch(doneHtml, /すべて消しました/);
+  assert.doesNotMatch(doneHtml, /zt-bottom-nav|app-head|お知らせ・アカウント/);
+  const eraseDoneRes = await worker.fetch(new Request("https://ikimon.life/ja/profile/settings/withdrawn?handling=erase"), env);
+  const eraseDoneHtml = await eraseDoneRes.text();
+  assert.match(eraseDoneHtml, /公開した記録は、すべて消しました。/);
+  assert.doesNotMatch(eraseDoneHtml, /名前を出さない形で残しました/);
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
