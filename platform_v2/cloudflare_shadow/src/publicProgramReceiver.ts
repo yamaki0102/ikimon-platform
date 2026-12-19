@@ -293,6 +293,7 @@ export async function receivePublicProgram(
   }
 
   const config = receiverConfig(program, digest, confirmPublication);
+  const featurePublishedAt = program.feature?.publishedAt;
   const statements = (eventCode: string | null): PublicProgramReceiverStatement[] => {
     const result: PublicProgramReceiverStatement[] = program.feature
       ? [
@@ -303,7 +304,7 @@ export async function receivePublicProgram(
           dependencies.actorUserId,
           program.title,
           program.feature!.slug,
-          program.startsAt || program.feature!.publishedAt || new Date().toISOString(),
+          program.startsAt || featurePublishedAt || new Date().toISOString(),
           JSON.stringify(config),
         ),
       ]
@@ -317,7 +318,7 @@ export async function receivePublicProgram(
         ).bind(
           program.requestId, null, eventCode, program.title, dependencies.actorUserId, null,
           "community", "discovery", JSON.stringify(["discovery"]), null, null, 1000,
-          program.startsAt || program.feature?.publishedAt || new Date().toISOString(), program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
+          program.startsAt || featurePublishedAt || new Date().toISOString(), program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
         ),
       ];
 
