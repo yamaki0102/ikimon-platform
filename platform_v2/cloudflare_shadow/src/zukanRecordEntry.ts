@@ -1,4 +1,5 @@
 import { renderPrevLocationSlotHtml } from "./zukanPrevLocation";
+import { renderRecordDraftResumeHtml, renderRecordMediaAddEntryHtml } from "./zukanRecordInput";
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 
@@ -49,6 +50,11 @@ export type RecordCaptureCopy = {
   savedCardPhotos: string;
   savedCardVideo: string;
   savedPlaceUnset: string;
+  savedVisibilityPublic: string;
+  savedVisibilityPrivate: string;
+  savedVisibilityHeld: string;
+  savedNoCandidates: string;
+  mediaAdd: string;
   again: string;
   view: string;
   back: string;
@@ -115,7 +121,12 @@ export function recordCaptureCopy(lang: RecordCaptureLang): RecordCaptureCopy {
       savedSub: "公開先は、記録の設定でいつでも選べます。",
       savedCardPhotos: "写真 {n}枚の記録",
       savedCardVideo: "動画の記録",
-      savedPlaceUnset: "場所は未設定",
+      savedPlaceUnset: "場所なし",
+      savedVisibilityPublic: "公開する",
+      savedVisibilityPrivate: "自分だけ",
+      savedVisibilityHeld: "確認が終わるまで非公開",
+      savedNoCandidates: "今回は、見方と次の一手は届きませんでした。確かな候補が無いときは、無理に出しません。",
+      mediaAdd: "写真・音声・メモを足す",
       again: "続けて撮る",
       view: "記録を見る",
       back: "元の場所に戻る",
@@ -180,7 +191,12 @@ export function recordCaptureCopy(lang: RecordCaptureLang): RecordCaptureCopy {
     savedSub: "You can choose who sees it in the record settings.",
     savedCardPhotos: "Record of {n} photos",
     savedCardVideo: "Video record",
-    savedPlaceUnset: "Place not set",
+    savedPlaceUnset: "No place",
+    savedVisibilityPublic: "Public",
+    savedVisibilityPrivate: "Only me",
+    savedVisibilityHeld: "Hidden until review",
+    savedNoCandidates: "This time, no viewpoint or next step was available. When there is no reliable candidate, we do not force one.",
+    mediaAdd: "Add photo, voice or memo",
     again: "Keep shooting",
     view: "Open the record",
     back: "Back to where you came from",
@@ -346,11 +362,21 @@ export const ZUKAN_RECORD_ENTRY_STYLES = `
   @keyframes zt-check{from{stroke-dashoffset:60}to{stroke-dashoffset:0}}
   .zt-cap[data-zukan-capture-stage] .zt-sv h2{margin:22px 0 0;font-size:21px;line-height:1.4;font-weight:800}
   .zt-cap[data-zukan-capture-stage] .zt-sv-sub{margin:10px 0 0;font-size:14px;line-height:1.75;color:#55615a}
-  .zt-cap[data-zukan-capture-stage] .zt-sv-card{display:flex;align-items:center;gap:12px;width:100%;margin-top:26px;padding:12px;border:1px solid #dde2dc;border-radius:16px;text-align:left}
-  .zt-cap[data-zukan-capture-stage] .zt-sv-card img,.zt-cap[data-zukan-capture-stage] .zt-sv-card video{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:0 0 auto;background:#222;display:block}
-  .zt-cap[data-zukan-capture-stage] .zt-sv-card strong{display:block;font-size:15.5px;font-weight:800}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card{display:flex;align-items:center;gap:12px;width:100%;margin-top:26px;padding:10px 12px;border:1px solid #dde2dc;border-radius:12px;text-align:left}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card img,.zt-cap[data-zukan-capture-stage] .zt-sv-card video{width:120px;height:90px;border-radius:10px;object-fit:cover;flex:0 0 auto;background:#eef1ec;display:block}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card [data-zt-saved-thumb]{width:120px;height:90px;flex:0 0 auto;border-radius:10px;overflow:hidden;background:#eef1ec;display:flex;align-items:center;justify-content:center;color:#55615a;font-size:13px;font-weight:700}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card strong{display:block;font-size:15.5px;font-weight:800;color:#17211b}
   .zt-cap[data-zukan-capture-stage] .zt-sv-card span{color:#55615a;font-size:13px;line-height:1.6}
-  .zt-cap[data-zukan-capture-stage] .zt-sv-card strong+span{display:block;margin-top:3px}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card .zt-sv-card-text{min-width:0;display:grid;gap:1px}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-card [data-zt-saved-card-meta],.zt-cap[data-zukan-capture-stage] .zt-sv-card [data-zt-saved-card-visibility]{display:block}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-beats{width:100%;display:grid;gap:10px;margin:14px 0 0;text-align:left}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-beat{margin:0;padding:13px 15px;border-radius:10px;background:#eef1ec;color:#17211b;font-size:16px;line-height:1.7}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-beat-src{display:block;margin-top:6px;font-size:13px;line-height:1.6;color:#55615a}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-beat-empty,.zt-cap[data-zukan-capture-stage] .zt-sv-beat-note{margin:0;font-size:15px;line-height:1.8;color:#55615a;text-align:left}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-nav{display:flex;flex-wrap:wrap;gap:14px;margin-top:2px}
+  .zt-cap[data-zukan-capture-stage] .zt-sv-nav a{color:#143f2e;font-weight:700;font-size:15px}
+  .zt-cap[data-zukan-capture-stage] .zt-cap-media-add{min-height:44px;margin-top:8px;padding:0 12px;border:0;background:transparent;color:#e7ede8;font:inherit;font-size:13.5px;font-weight:700;text-decoration:underline;cursor:pointer;align-self:center;order:11}
+  .zt-cap[data-zukan-capture-stage] .zt-draft-resume{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:20;margin:0;text-align:left}
   .zt-cap[data-zukan-capture-stage] .zt-sv-actions{display:grid;gap:12px;width:100%;margin-top:26px}
   .zt-cap[data-zukan-capture-stage] .zt-sv-actions .zt-btn.is-ghost,.zt-cap[data-zukan-capture-stage] .zt-sv-actions a.zt-btn.is-ghost,.zt-cap[data-zukan-capture-stage] .zt-sv-actions a.zt-btn.is-ghost:visited{min-height:52px;padding:13.5px;background:#fff;color:#143f2e;border:1.5px solid #143f2e;font-size:15.5px}
   .zt-cap[data-zukan-capture-stage] .zt-sv-actions a.zt-btn,.zt-cap[data-zukan-capture-stage] .zt-sv-actions a.zt-btn:visited{color:#fff}
@@ -362,6 +388,7 @@ export const ZUKAN_RECORD_ENTRY_STYLES = `
   .zt-cap[data-zukan-capture-stage] .zt-memo textarea{width:100%;min-height:140px;padding:12px;border:1px solid #52685a;border-radius:12px;font:inherit;font-size:16px;color:#17251b;background:#fff;resize:vertical}
   .zt-cap[data-zukan-capture-stage] .zt-memo-row{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:12px;flex-wrap:wrap}
   .zt-cap[data-zukan-capture-stage] .zt-memo .zt-voice-mic-btn{min-height:48px}
+  .zt-cap[data-zukan-capture-stage] .zt-memo-text-entry{min-height:44px;padding:0 10px;border:0;background:transparent;color:#143f2e;font:inherit;font-size:14px;font-weight:700;text-decoration:underline;cursor:pointer}
   .zt-cap[data-zukan-capture-stage] .zt-memo-done{min-height:48px;padding:0 22px;border:0;border-radius:999px;background:#143f2e;color:#fff;font-weight:800;font-size:16px;cursor:pointer}
   .zt-cap[data-zukan-capture-stage] .zt-memo :focus-visible{outline:3px solid #087f7c;outline-offset:2px}
   .zt-cap[data-zukan-capture-stage] .zt-cap-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -418,6 +445,7 @@ export function renderRecordEntryStageHtml(options: {
   const startMode = options.startMode === "video" ? "video" : "standard";
   const deviceLabel = (cls: string) => `<label class="zt-cap-device ${cls}" data-zt-device-photo>${ICON_CAMERA}<span>${e(cls === "is-top" ? c.deviceCamera : c.deviceCameraShoot)}</span><input id="${cls === "is-top" ? "record-media-camera" : "record-media-camera-panel"}" type="file" accept="image/*" capture="environment"></label><label class="zt-cap-device ${cls}" data-zt-device-video for="record-media-video-camera">${ICON_CAMERA}<span>${e(cls === "is-top" ? c.deviceCamera : c.deviceCameraShoot)}</span></label>`;
   return `<section class="zt-cap" data-zukan-capture-stage data-record-stage="capture-v2" data-mode="${startMode}" data-phase="boot" data-live="false" aria-label="${e(c.title)}">
+    ${renderRecordDraftResumeHtml({ lang: options.lang, prefix: options.prefix })}
     <div class="zt-cap-view">
       <div class="zt-cap-frame" data-global-record-camera-preview>
         <video data-global-record-camera-video playsinline muted autoplay></video>
@@ -485,6 +513,7 @@ export function renderRecordEntryStageHtml(options: {
         <button type="button" class="zt-cap-side is-memo" data-zt-memo-open>${ICON_MEMO}<span>${e(c.memo)}</span><span class="zt-cap-memo-dot" data-zt-memo-dot hidden></span></button>
       </div>
       <p class="zt-cap-side-caption">${e(c.sideCaption)}</p>
+      ${renderRecordMediaAddEntryHtml({ lang: options.lang })}
       <p class="zt-cap-auto-hint" data-zt-auto-hint>${e(c.autoHint)}</p>
       <label class="zt-cap-inputs" aria-hidden="true"><input id="record-media-video-camera" type="file" accept="video/*" capture="environment" tabindex="-1"></label>
     </div>
@@ -504,8 +533,21 @@ export function renderRecordEntryStageHtml(options: {
         <svg class="zt-sv-check" viewBox="0 0 144 144" aria-hidden="true" focusable="false"><circle cx="72" cy="72" r="70"/><path d="M46 74l19 19 35-38"/></svg>
         <h2 data-zt-saved-title tabindex="-1">${e(c.savedTitle)}</h2>
         <p class="zt-sv-sub" data-zt-saved-sub>${e(c.savedSub)}</p>
-        <div class="zt-sv-card"><span data-zt-saved-thumb></span><div><strong data-zt-saved-card-title></strong><span data-zt-saved-card-meta></span></div></div>
-        <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${renderPrevLocationSlotHtml({ surface: "saved", lang: options.lang })}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
+        <div class="zt-sv-card" data-zt-saved-card data-record-saved-card>
+          <span data-zt-saved-thumb data-record-saved-photo></span>
+          <div class="zt-sv-card-text">
+            <strong data-zt-saved-card-title data-record-saved-place></strong>
+            <span data-zt-saved-card-meta data-record-saved-datetime></span>
+            <span data-zt-saved-card-visibility data-record-saved-visibility></span>
+          </div>
+        </div>
+        <div class="zt-sv-beats" data-zt-saved-beats id="record-beats"></div>
+        <div class="zt-sv-prevloc" data-zt-sv-prevloc hidden>${renderPrevLocationSlotHtml({
+          surface: "saved",
+          lang: options.lang,
+          openPrev: options.lang === "ja" ? "場所を付ける" : undefined,
+          openUsual: options.lang === "ja" ? "場所を付ける" : undefined,
+        })}<p class="zt-sv-foot" data-zt-sv-prevloc-status role="status" aria-live="polite"></p></div>
         <div class="zt-sv-actions">
           <button type="button" class="zt-btn" data-zt-again>${e(c.again)}</button>
           <a class="zt-btn is-ghost" data-zt-view href="${e(options.prefix)}/records?view=mine">${e(c.view)}</a>
@@ -517,7 +559,7 @@ export function renderRecordEntryStageHtml(options: {
     <dialog class="zt-memo" data-zt-memo aria-labelledby="zt-memo-title">
       <h2 id="zt-memo-title">${e(c.memoTitle)}</h2>
       <textarea name="note" form="record-form" data-zt-memo-text rows="5" placeholder="${e(c.memoPlaceholder)}">${e(options.memoDefault ?? "")}</textarea>
-      <div class="zt-memo-row">${options.voiceButtonHtml}<button type="button" class="zt-memo-done" data-zt-memo-close>${e(c.memoDone)}</button></div>
+      <div class="zt-memo-row">${options.voiceButtonHtml}<button type="button" class="zt-memo-text-entry" data-zt-memo-text-focus aria-label="${options.lang === "ja" ? "文字で入れる" : "Type instead"}">${options.lang === "ja" ? "文字で入れる" : "Type instead"}</button><button type="button" class="zt-memo-done" data-zt-memo-close>${e(c.memoDone)}</button></div>
       <p id="record-voice-status" class="zt-voice-status" aria-live="polite"></p>
     </dialog>
     <span class="zt-cap-sr" data-global-record-camera-status aria-live="polite"></span>
@@ -557,8 +599,10 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         const r = await json("/api/v1/occurrences/" + encodeURIComponent(ztSavedVisitId) + "/location", { latitude: prev.lat, longitude: prev.lng });
         if (!r.ok) throw new Error("location_failed");
         if (prev.placeId) await json("/api/v1/record/links", { observationId: ztSavedVisitId, targets: ["mine_only"], placeId: prev.placeId }).catch(() => null);
+        const title = ztQ("[data-zt-saved-card-title]");
+        if (title) title.textContent = prev.name;
         const meta = ztQ("[data-zt-saved-card-meta]");
-        if (meta) meta.textContent = ztDateLabel(ztSavedInfo ? ztSavedInfo.observedAt : Date.now()) + " ・ " + prev.name;
+        if (meta) meta.textContent = ztDateLabel(ztSavedInfo ? ztSavedInfo.observedAt : Date.now());
         slot.hidden = true;
         if (st) st.textContent = (isJa ? "場所を設定しました：" : "Location set: ") + prev.name;
       } catch (e) {
@@ -1127,8 +1171,14 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       const found = ztLocValue;
       if (form && form.elements) {
         if (found && Number.isFinite(Number(found.latitude)) && Number.isFinite(Number(found.longitude))) {
-          if (form.elements.latitude) form.elements.latitude.value = String(found.latitude);
-          if (form.elements.longitude) form.elements.longitude.value = String(found.longitude);
+          if (form.elements.latitude) {
+            form.elements.latitude.value = String(found.latitude);
+            form.elements.latitude.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          if (form.elements.longitude) {
+            form.elements.longitude.value = String(found.longitude);
+            form.elements.longitude.dispatchEvent(new Event("change", { bubbles: true }));
+          }
         }
         if (form.elements.observedAtLocal) form.elements.observedAtLocal.value = ztLocalInput(ztEarliest());
       }
@@ -1175,7 +1225,7 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         if (progress) for (const button of ztQA("[data-zt-save],[data-zt-review-save]")) button.textContent = ztCopy.saving + " " + progress[1];
       }
     }
-    function stageSaved(visitId, resolvedPlaceId, publicOutcome) {
+    function stageSaved(visitId, resolvedPlaceId, publicOutcome, extra) {
       if (!ztStage) return;
       ztSetPhase("saved");
       const engine = ztEngine();
@@ -1188,12 +1238,22 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       if (holder) {
         holder.replaceChildren();
         if (info.first) holder.appendChild(ztMedia({ file: info.first, kind: info.video ? "video" : "photo" }, ""));
+        else holder.textContent = info.video ? "撮影した動画" : "撮影した写真";
       }
+      const placeInput = form && form.elements ? form.elements.placeId : null;
+      const placeLabelNode = document.getElementById("record-selected-place-label");
+      const labelText = placeLabelNode && placeLabelNode.textContent ? String(placeLabelNode.textContent).replace(/^(?:Selected place|選んだ場所):\s*/, "").trim() : "";
+      const placeName = (extra && extra.placeName) || (placeInput && placeInput.dataset ? String(placeInput.dataset.name || "") : "") || (placeInput && placeInput.value && labelText ? labelText : "") || "";
+      const placed = Boolean((resolvedPlaceId && extra && extra.placeName) || (placeInput && String(placeInput.value || "").trim()) || placeName);
       const title = ztQ("[data-zt-saved-card-title]");
-      if (title) title.textContent = info.video ? ztCopy.savedCardVideo : ztFmt(ztCopy.savedCardPhotos, { n: info.count });
+      if (title) title.textContent = placed && placeName ? placeName : ztCopy.savedPlaceUnset;
       const meta = ztQ("[data-zt-saved-card-meta]");
-      const placed = Boolean(form && form.elements && form.elements.latitude && form.elements.longitude && String(form.elements.latitude.value || "").trim() && String(form.elements.longitude.value || "").trim());
-      if (meta) meta.textContent = ztDateLabel(info.observedAt) + (placed ? "" : " ・ " + ztCopy.savedPlaceUnset);
+      if (meta) meta.textContent = ztDateLabel(info.observedAt);
+      const visibility = ztQ("[data-zt-saved-card-visibility]");
+      const mineOnly = Boolean(form && form.querySelector && form.querySelector('input[name="linkTarget"][value="mine_only"]:checked'));
+      const placeTarget = Boolean(form && form.querySelector && form.querySelector('input[name="linkTarget"][value="place_zukan"]:checked'));
+      const visKey = (extra && extra.visibility) || (publicOutcome === "private" || (mineOnly && !placeTarget) ? "private" : publicOutcome === "held" ? "held" : "public");
+      if (visibility) visibility.textContent = visKey === "private" ? ztCopy.savedVisibilityPrivate : visKey === "held" ? ztCopy.savedVisibilityHeld : ztCopy.savedVisibilityPublic;
       ztSavedVisitId = visitId;
       const pl = ztQ("[data-zt-sv-prevloc]");
       if (pl) pl.hidden = placed;
@@ -1262,6 +1322,14 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
       ztReleaseUrls([]);
       const saved = ztQ("[data-zt-saved]");
       if (saved) { saved.hidden = true; saved.classList.remove("is-anim"); }
+      const beats = ztQ("#record-beats");
+      if (beats) beats.replaceChildren();
+      const savedTitle = ztQ("[data-zt-saved-card-title]");
+      if (savedTitle) savedTitle.textContent = "";
+      const savedMeta = ztQ("[data-zt-saved-card-meta]");
+      if (savedMeta) savedMeta.textContent = "";
+      const savedVis = ztQ("[data-zt-saved-card-visibility]");
+      if (savedVis) savedVis.textContent = "";
       ztHint("");
       ztSetPhase("boot");
       if (ztMode === "video") ztSetMode("standard");
@@ -1330,11 +1398,12 @@ export const ZUKAN_RECORD_CAPTURE_SCRIPT = String.raw`
         pendingVideoIdempotencyKey = newVideoUploadKey();
         reveal("video");
       });
-      const memoOpen = ztQ("[data-zt-memo-open]");
-      if (memoOpen) memoOpen.addEventListener("click", ztOpenMemo);
+      for (const memoOpen of ztQA("[data-zt-memo-open]")) memoOpen.addEventListener("click", ztOpenMemo);
       const memoClose = ztQ("[data-zt-memo-close]");
       const memo = ztQ("[data-zt-memo]");
       if (memoClose && memo) memoClose.addEventListener("click", () => memo.close());
+      const memoTextFocus = ztQ("[data-zt-memo-text-focus]");
+      if (memoTextFocus) memoTextFocus.addEventListener("click", () => { const text = ztQ("[data-zt-memo-text]"); if (text) text.focus(); });
       const memoText = ztQ("[data-zt-memo-text]");
       if (memoText) memoText.addEventListener("input", () => {
         const dot = ztQ("[data-zt-memo-dot]");

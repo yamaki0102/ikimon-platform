@@ -13,7 +13,7 @@ type Statement = PublicProgramReceiverStatement & { sql: string; values: SQLInpu
 
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0154_public_feature_entries.sql"]) {
     sqlite.exec(readFileSync(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   const counts = { batches: 0, sessionReads: 0, codeReads: 0 };
@@ -22,6 +22,10 @@ function fixture() {
   let wrapError: ((error: unknown) => Error) | undefined;
   const load = (column: "session_id" | "event_code", value: string) => {
     const row = sqlite.prepare(`SELECT session_id, organizer_user_id, config_json FROM observation_event_sessions WHERE ${column} = ?`).get(value);
+    return row ? { sessionId: String(row.session_id), organizerUserId: String(row.organizer_user_id), config: JSON.parse(String(row.config_json)) } : null;
+  };
+  const loadFeature = (column: "session_id" | "slug", value: string) => {
+    const row = sqlite.prepare(`SELECT session_id, organizer_user_id, config_json FROM public_feature_entries WHERE ${column} = ?`).get(value);
     return row ? { sessionId: String(row.session_id), organizerUserId: String(row.organizer_user_id), config: JSON.parse(String(row.config_json)) } : null;
   };
   const database = {
@@ -57,10 +61,13 @@ function fixture() {
         .run(id, code, "other-native-organizer", first.startsAt);
     },
     rows() { return sqlite.prepare("SELECT session_id, event_code, organizer_user_id, config_json FROM observation_event_sessions ORDER BY session_id").all(); },
+    featureRows() { return sqlite.prepare("SELECT session_id, organizer_user_id, title, slug, config_json FROM public_feature_entries ORDER BY session_id").all(); },
     receive(program = first, confirmed = true, actorUserId = "local-fixture-actor") {
       return receivePublicProgram({ actorUserId, body: { program, confirmPublication: confirmed }, database,
         async loadSession(id) { counts.sessionReads++; return load("session_id", id); },
+        async loadFeatureSession(id) { counts.sessionReads++; return loadFeature("session_id", id); },
         async loadSessionByEventCode(code) { counts.codeReads++; return load("event_code", code); },
+        async loadSessionByFeatureSlug(slug) { return loadFeature("slug", slug); },
         async loadRally(id) { return sqlite.prepare("SELECT * FROM observation_rally_courses WHERE session_id = ?").get(id); },
       });
     },
@@ -401,6 +408,112 @@ test("public program rejects phone and email canaries in guides before writing",
       assert.equal(result.body.error, "public_program_personal_information");
       assert.equal(f.rows().length, 0);
       assert.equal(f.counts.batches, 0);
+    }
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+function featureProgram(overrides: Record<string, unknown> = {}, featureOverrides: Record<string, unknown> = {}): PublicProgram {
+  return {
+    schema: "ikimon.public-program/v3",
+    requestId: "32345678-1234-4123-8123-123456789abc",
+    profile: "feature",
+    title: "水辺の読み物",
+    feature: {
+      slug: "waterfront-reading",
+      lead: "水辺のいまを読む。",
+      body: [{ type: "paragraph", text: "本文の段落です。" }],
+      author: "編集部",
+      status: "published",
+      publishedAt: "2026-12-01T00:00:00.000Z",
+      sortOrder: 1,
+      references: { places: ["place-1"], records: ["record-1"], species: ["species-1"] },
+      ...featureOverrides,
+    },
+    ...overrides,
+  } as unknown as PublicProgram;
+}
+
+test("v3 feature program persists publicly with its normalized feature config and no invite code", async () => {
+  const f = fixture();
+  try {
+    const value = featureProgram();
+    const result = await f.receive(value, true, "feature-owner");
+    assert.equal(result.status, 201);
+    assert.equal(result.body.publicationState, "public");
+    assert.deepEqual(result.body.feature, value.feature);
+    const row = f.featureRows().find(item => item.session_id === value.requestId);
+    assert.ok(row);
+    assert.equal(f.rows().length, 0);
+    assert.equal(String(row.title), "水辺の読み物");
+    const config = JSON.parse(String(row.config_json));
+    assert.equal(config.profile, "feature");
+    assert.equal(config.publicProgramSchema, "ikimon.public-program/v3");
+    assert.deepEqual(config.feature, value.feature);
+    assert.equal(config.public_listed, true);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("feature private receive stays unlisted and promotion publishes the same slug", async () => {
+  const f = fixture();
+  try {
+    const value = featureProgram();
+    const created = await f.receive(value, false, "feature-owner");
+    assert.equal(created.status, 201);
+    assert.equal(created.body.publicationState, "created_private");
+    const promoted = await f.receive(value, true, "feature-owner");
+    assert.equal(promoted.status, 200);
+    assert.equal(promoted.body.publicationState, "public");
+    const row = f.featureRows().find(item => item.session_id === value.requestId);
+    assert.equal(JSON.parse(String(row!.config_json)).public_listed, true);
+    assert.equal(f.rows().length, 0);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("feature slug duplicates conflict without writing while missing slugs fail validation", async () => {
+  const f = fixture();
+  try {
+    const firstFeature = featureProgram();
+    assert.equal((await f.receive(firstFeature, true, "feature-owner")).status, 201);
+    const duplicate = featureProgram(
+      { requestId: "42345678-1234-4123-8123-123456789abc" },
+      { publishedAt: "2026-12-02T00:00:00.000Z" },
+    );
+    const conflict = await f.receive(duplicate, true, "feature-owner");
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.error, "public_program_slug_conflict");
+    assert.equal(f.featureRows().length, 1);
+    const missing: PublicProgram = featureProgram({ requestId: "52345678-1234-4123-8123-123456789abc" }, { slug: "" });
+    const missingResult = await f.receive(missing, true, "feature-owner");
+    assert.equal(missingResult.status, 400);
+    assert.equal(missingResult.body.error, "public_program_invalid");
+    assert.equal(missingResult.body.field, "slug");
+    assert.equal(f.featureRows().length, 1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("feature personal information canaries are rejected before writing", async () => {
+  const f = fixture();
+  try {
+    for (const data of [
+      { lead: "連絡は 090-5550-0142 まで" },
+      { author: "canary-leak@example.invalid" },
+      { body: [{ type: "paragraph", text: "電話 090-5550-0142" }] },
+      { body: [{ type: "image", url: "https://example.invalid/canary-leak@example.invalid.jpg", alt: "写真" }] },
+      { references: { places: ["090-5550-0142"] } },
+    ]) {
+      const result = await f.receive(featureProgram({ requestId: "62345678-1234-4123-8123-123456789abc" }, data), true, "feature-owner");
+      assert.equal(result.status, 422);
+      assert.equal(result.body.error, "public_program_personal_information");
+      assert.equal(f.rows().length, 0);
+      assert.equal(f.featureRows().length, 0);
     }
   } finally {
     f.sqlite.close();

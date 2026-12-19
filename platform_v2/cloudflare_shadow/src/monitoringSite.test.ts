@@ -140,6 +140,51 @@ test("no records: empty sections, no invented numbers, points without position a
   assert.match(renderMonitoringSitePage({ site: SITE, data: none, lang: "en", authenticated: false }), /not been registered/);
 });
 
+test("site page states put the definition first, link every visit newest-first with 元の記録, use 120x90 photos and offer shoot CTAs", async () => {
+  const definition = "定点は、同じ場所・同じ向きで撮り続ける場所です。前回と同じように撮ると、あとから比べられます。変わっていなくても、それ自体が記録です。";
+  const shots = [
+    { plot_id: "p1", observation_id: "v-old", observed_at: "2026-11-30T00:00:00Z", overlap: null, derivative_key: "derived/old.jpg", taxon_label: "紅葉の終わりごろ" },
+    { plot_id: "p1", observation_id: "v-new", observed_at: "2026-12-18T00:00:00Z", overlap: "scene_changed", derivative_key: "derived/new.jpg", taxon_label: "落葉が進んだ状態" },
+  ];
+  const { db } = fake({ records: [], shots });
+  const normalData = await loadSiteData(db, SITE, NOW);
+  const normal = renderMonitoringSitePage({ site: SITE, data: normalData, lang: "ja", authenticated: true });
+  const defIdx = normal.indexOf(definition);
+  assert.ok(defIdx >= 0);
+  assert.ok(defIdx < normal.indexOf('class="ms-point-block"'));
+  assert.match(normal, /data-ms-definition="1"/);
+  assert.match(normal, /<img class="ms-visit-img" src="\/derived-transform\/w360\/derived\/new\.jpg"[^>]*width="120" height="90"/);
+  assert.match(normal, /\.ms-visit-img,\.ms-visit-ph\{width:120px;height:90px/);
+  const newIdx = normal.indexOf('data-ms-visit="v-new"');
+  const oldIdx = normal.indexOf('data-ms-visit="v-old"');
+  assert.ok(newIdx > 0 && oldIdx > newIdx);
+  assert.match(normal, /href="\/ja\/observations\/v-new"[^>]*>|data-ms-visit="v-new" data-ms-point="p1" href="\/ja\/observations\/v-new"/);
+  assert.match(normal, /落葉が進んだ状態/);
+  assert.ok((normal.match(/ms-visit-cue/g) ?? []).length >= 2);
+  assert.match(normal, /元の記録 ›/);
+  assert.match(normal, /data-ms-all-visits="p1"/);
+  assert.match(normal, /すべての訪問を見る/);
+  assert.match(normal, /data-ms-shoot="p1"[^>]*href="\/ja\/sites\/plc_98aaae2aa4bd02fa\/points\/p1\/shoot\?type=overview"[^>]*>この場所で撮る/);
+  assert.doesNotMatch(normal, /モニタリング/);
+
+  const firstData = await loadSiteData(fake({ records: [] }).db, SITE, NOW);
+  const first = renderMonitoringSitePage({ site: SITE, data: firstData, lang: "ja", authenticated: true });
+  assert.ok(first.indexOf(definition) >= 0);
+  assert.ok(first.indexOf(definition) < first.indexOf('class="ms-point-block"'));
+  assert.match(first, /まだ撮影がありません。最初の1枚が、この場所の基準になります。/);
+  assert.match(first, /最初の1枚を撮る/);
+  assert.doesNotMatch(first, /モニタリング/);
+
+  const noPointsSite = { ...SITE, points: [] };
+  const noPointsData = await loadSiteData(fake({ records: [] }).db, noPointsSite, NOW);
+  const noPoints = renderMonitoringSitePage({ site: noPointsSite, data: noPointsData, lang: "ja", authenticated: true });
+  assert.ok(noPoints.indexOf(definition) >= 0);
+  assert.ok(noPoints.indexOf(definition) < noPoints.indexOf("data-ms-nopoints"));
+  assert.match(noPoints, /この場所には、まだ定点がありません。/);
+  assert.match(noPoints, /data-ms-shoot-place="1"[^>]*href="\/ja\/record\?placeId=plc_98aaae2aa4bd02fa"[^>]*>この場所で撮る/);
+  assert.doesNotMatch(noPoints, /モニタリング/);
+});
+
 test("前原の雑木林の初回公開撮影でサイト点の位置が有効になり、連理の木の未設定点は変わらない", async () => {
   const maehara = MAEHARA;
   assert.ok(maehara.label);

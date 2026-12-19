@@ -58,8 +58,44 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       participantRole: document.body.dataset.eventParticipantRole || ""
     };
     let mediaKind = document.body.dataset.recordStart === "video" ? "video" : "photo";
+    const RECORD_BEAT_SOURCE = {
+      placeRecords: "出典：自動で選んだ場所と、ZUKANに残っている記録から",
+      records: "出典：この場所に残っている記録から",
+      aiCandidate: "見方：AIの候補です。確かとは限りません",
+      aiProposal: "次の一手：AIの提案です",
+      input: "出典：あなたの入力から"
+    };
+    const RECORD_BEAT_COPY = {
+      placeRecord: (place, count, year) => count
+        ? place + "での記録です。この記録を含めて、" + year + "年のこの場所の記録は" + count + "件になりました。"
+        : place + "での記録です。",
+      noPlace: "場所なしの記録です。",
+      noPlaceNote: "場所が付くと、その土地の話も届くようになります。下のボタンから、いま付けることもできます（あとからでも、記録のページで付けられます）。",
+      noCandidate: "今回は、見方と次の一手は届きませんでした。確かな候補が無いときは、無理に出しません。",
+      view: "去年の同じ場所を見る",
+      again: "もう一枚撮る"
+    };
+    function selectedPlaceName(resolvedPlaceId) {
+      const placeEl = document.getElementById("record-place-id");
+      const labelEl = document.getElementById("record-selected-place-label");
+      const datasetName = placeEl && placeEl.dataset ? String(placeEl.dataset.name || "").trim() : "";
+      if (datasetName) return datasetName;
+      const raw = labelEl && labelEl.textContent ? String(labelEl.textContent).trim() : "";
+      const label = raw.replace(/^(?:Selected place|選んだ場所):\s*/, "").trim();
+      if (placeEl && String(placeEl.value || "").trim() && label && !/^(?:No place selected yet\.|まだ場所を選んでいません。)$/.test(label)) return label;
+      return "";
+    }
+    function savedVisibilityValue(publicOutcome) {
+      if (publicOutcome === "private") return "private";
+      if (publicOutcome === "held") return "held";
+      const checked = linkTargetInputs().filter((el) => el.checked).map((el) => el.value);
+      if (checked.length && checked.includes("mine_only") && !checked.includes("place_zukan")) return "private";
+      return "public";
+    }
     function showSavedRecordLinks(visitId, resolvedPlaceId, publicOutcome) {
-      if (typeof stageSaved === "function") stageSaved(visitId, resolvedPlaceId, publicOutcome);
+      const placeName = selectedPlaceName(resolvedPlaceId);
+      const visibility = savedVisibilityValue(publicOutcome);
+      if (typeof stageSaved === "function") stageSaved(visitId, resolvedPlaceId, publicOutcome, { placeName, visibility });
       if (!savedLinks) return;
       savedLinks.textContent = "";
       const isEn = recordPrefix === "/en";
@@ -98,57 +134,101 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
       }
       return panel;
     }
+    function addBeatNode(parent, text, source, kind) {
+      const p = document.createElement("p");
+      p.className = "rb-beat rb-beat-" + (kind || "beat");
+      p.setAttribute("data-rb-beat", kind || "beat");
+      const body = document.createElement("span");
+      body.textContent = text;
+      p.appendChild(body);
+      if (source) {
+        const src = document.createElement("span");
+        src.className = "rb-beat-src";
+        src.setAttribute("data-rb-source", kind || "beat");
+        src.textContent = source;
+        p.appendChild(src);
+      }
+      parent.appendChild(p);
+      return p;
+    }
     function fillBeat3(text) {
       const slot = document.getElementById("record-beat3-slot");
       if (!slot || slot.dataset.filled) return;
       slot.dataset.filled = "1";
-      const p = document.createElement("p");
-      p.className = "rb-beat rb-beat3";
-      p.textContent = text;
-      slot.appendChild(p);
-      requestAnimationFrame(() => slot.classList.add("is-in"));
+      slot.classList.remove("is-empty");
+      const empty = slot.querySelector && slot.querySelector("[data-record-beat-empty]");
+      if (empty && empty.parentNode) empty.parentNode.removeChild(empty);
+      const p = addBeatNode(slot, text, RECORD_BEAT_SOURCE.aiCandidate, "view");
+      p.classList.add("rb-beat3");
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => slot.classList.add("is-in"));
     }
     function renderBeats(beats) {
       const panel = beatsPanel();
       if (!panel) return;
       const isEn = recordPrefix === "/en";
       panel.textContent = "";
+      panel.setAttribute("data-rb-state", !beats.placeId ? "no-place" : beats.beat3 || beats.beat3Pending ? "with-place" : "no-candidate");
       const list = document.createElement("div");
-      const addBeat = (text) => { const p = document.createElement("p"); p.className = "rb-beat"; p.textContent = text; list.appendChild(p); };
       const dateText = beats.observedDate ? String(beats.observedDate).slice(0, 10).replace(/-/g, "/") : "";
-      addBeat(beats.placeName
-        ? (isEn ? "Saved at " + beats.placeName + " — " + dateText + "." : beats.placeName + "に残しました。" + dateText + "の記録です。")
-        : (isEn ? "Saved — " + dateText + "." : "残しました。" + dateText + "の記録です。"));
-      if (beats.beat2) addBeat(beats.beat2.text);
+      if (!beats.placeId) {
+        addBeatNode(list, isEn ? "A record without a place." : RECORD_BEAT_COPY.noPlace, isEn ? "Source: your input" : RECORD_BEAT_SOURCE.input, "receive");
+        const note = document.createElement("p");
+        note.className = "rb-beat-note";
+        note.setAttribute("data-record-beat-note", "no-place");
+        note.textContent = isEn
+          ? "Once a place is attached, stories from that place can reach you too. You can attach one from the button below (or later on the record page)."
+          : RECORD_BEAT_COPY.noPlaceNote;
+        list.appendChild(note);
+        const nav = document.createElement("div");
+        nav.className = "rb-nav";
+        const again = document.createElement("a");
+        again.href = location.pathname + location.search;
+        again.textContent = isEn ? "Take another" : RECORD_BEAT_COPY.again;
+        nav.appendChild(again);
+        list.appendChild(nav);
+        panel.appendChild(list);
+        return;
+      }
+      const year = beats.observedDate ? Number(String(beats.observedDate).slice(0, 4)) : 0;
+      const sentence = beats.timeline && Array.isArray(beats.timeline.years) ? beats.timeline.years.find((y) => Number(y.year) === year) : null;
+      const count = sentence && Number.isFinite(Number(sentence.count)) ? Number(sentence.count) : null;
+      addBeatNode(list,
+        isEn
+          ? (beats.placeName || "") + " (" + dateText + ")" + (count !== null ? " — including this record, " + count + " records at this place in " + year + "." : ".")
+          : RECORD_BEAT_COPY.placeRecord(beats.placeName || "", count, year),
+        isEn ? "Source: the auto-selected place and records kept in ZUKAN" : RECORD_BEAT_SOURCE.placeRecords,
+        "receive");
+      if (beats.beat2) {
+        addBeatNode(list, beats.beat2.text, isEn ? "Source: records kept at this place" : RECORD_BEAT_SOURCE.records, "land");
+      }
       const slot = document.createElement("div");
       slot.className = "rb-beat3-slot";
       slot.id = "record-beat3-slot";
       list.appendChild(slot);
-      if (beats.beat3) fillBeat3(beats.beat3.text);
-      else if (!beats.beat3Pending) slot.classList.add("is-gone");
+      if (beats.beat3) {
+        fillBeat3(beats.beat3.text);
+      } else if (!beats.beat3Pending) {
+        slot.classList.add("is-gone", "is-empty");
+        const empty = document.createElement("p");
+        empty.className = "rb-beat-empty";
+        empty.setAttribute("data-record-beat-empty", "1");
+        empty.textContent = isEn ? "This time, no viewpoint or next step was available. When there is no reliable candidate, we do not force one." : ztCopyData && ztCopyData.savedNoCandidates ? ztCopyData.savedNoCandidates : RECORD_BEAT_COPY.noCandidate;
+        slot.appendChild(empty);
+      }
       const nav = document.createElement("div");
       nav.className = "rb-nav";
       if (beats.pastRecordHref) {
         const a = document.createElement("a");
         a.href = recordPrefix + beats.pastRecordHref;
-        a.textContent = isEn ? "See this place last year" : "去年の同じ場所を見る";
+        a.textContent = isEn ? "See this place last year" : RECORD_BEAT_COPY.view;
         nav.appendChild(a);
       }
       const again = document.createElement("a");
       again.href = location.pathname + location.search;
-      again.textContent = isEn ? "Take another" : "もう一枚撮る";
+      again.textContent = isEn ? "Take another" : RECORD_BEAT_COPY.again;
       nav.appendChild(again);
       list.appendChild(nav);
       panel.appendChild(list);
-      const tl = document.createElement("p");
-      tl.className = "rb-timeline";
-      if (beats.timeline && beats.timeline.years && beats.timeline.years.length) {
-        tl.textContent = beats.timeline.years.map((y) => y.year + (isEn ? ": " : "年 ") + y.count + (isEn ? "" : "件")).join(isEn ? " · " : " ・ ");
-        panel.appendChild(tl);
-      } else if (beats.placeId) {
-        tl.textContent = isEn ? "This record joined the place's timeline." : "この場所の時間軸に載りました。";
-        panel.appendChild(tl);
-      }
     }
     async function loadBeats(visitId, attempt) {
       try {
@@ -163,7 +243,16 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
             window.setTimeout(() => loadBeats(visitId, attempt + 1), attempt === 0 ? 2000 : 2500);
           } else {
             const slot = document.getElementById("record-beat3-slot");
-            if (slot && !slot.dataset.filled) slot.classList.add("is-gone");
+            if (slot && !slot.dataset.filled) {
+              slot.classList.add("is-gone", "is-empty");
+              if (!slot.querySelector || !slot.querySelector("[data-record-beat-empty]")) {
+                const empty = document.createElement("p");
+                empty.className = "rb-beat-empty";
+                empty.setAttribute("data-record-beat-empty", "1");
+                empty.textContent = recordPrefix === "/en" ? "This time, no viewpoint or next step was available. When there is no reliable candidate, we do not force one." : RECORD_BEAT_COPY.noCandidate;
+                slot.appendChild(empty);
+              }
+            }
           }
         }
       } catch { /* the beats face is additive; stay silent on failure */ }
@@ -453,6 +542,24 @@ ${ZUKAN_PREV_LOCATION_SCRIPT}
         req.onerror = () => reject(req.error);
       }); } finally { db.close(); }
       if (existing && existing.ownerKey !== draftOwnerKey) throw new Error("draft_owner_mismatch");
+      if (existing && window.__ztDraftKeepExisting) {
+        window.__ztDraftKeepExisting = false;
+        try {
+          const backupDb = await openRecordDraftDb();
+          try {
+            await new Promise((resolve, reject) => {
+              const tx = backupDb.transaction("drafts", "readwrite");
+              tx.objectStore("drafts").put(existing, "previous:" + draftOwnerKey + ":" + String(existing.savedAt || Date.now()));
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => reject(tx.error || new Error("draft_backup_failed"));
+            });
+          } finally {
+            backupDb.close();
+          }
+        } catch (_) {}
+        draftClaimed = true;
+        return true;
+      }
       if (existing && !window.confirm(copy.replaceDraft)) { draftClaimDeclined = true; return false; }
       draftClaimed = true;
       return true;

@@ -40,8 +40,20 @@ export const ZUKAN_RECORD_INPUT_STYLES = `
   .zt-voice-mic-btn{min-height:44px;min-width:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--teal);background:var(--mint);color:var(--teal);font:inherit;font-size:14px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
   .zt-voice-mic-btn[aria-pressed="true"]{background:#b42318;border-color:#b42318;color:#fff}
   .zt-voice-status{margin:6px 0 0;font-size:13px;color:var(--muted);min-height:20px}
+  .zt-draft-resume{position:relative;z-index:30;margin:12px 0 4px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--mint)}
+  .zt-draft-resume[hidden]{display:none!important}
+  .zt-draft-title{margin:0;font-size:15.5px;font-weight:700;color:var(--ink)}
+  .zt-draft-title span{font-weight:700}
+  .zt-draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:8px 0 0}
+  .zt-draft-link{min-height:44px;display:inline-flex;align-items:center;background:transparent;border:0;padding:0;color:var(--teal);font:inherit;font-size:15px;font-weight:700;text-decoration:underline;cursor:pointer}
+  .zt-draft-link.is-strong{font-weight:800}
+  .zt-saved-card{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 14px;background:#fff}
+  .zt-saved-card img,.zt-saved-card video,.zt-saved-card-photo{width:120px;height:90px;border-radius:10px;object-fit:cover;flex:none;background:var(--mint);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;font-weight:700}
+  .zt-saved-card-text{min-width:0;font-size:14.5px;line-height:1.6;display:grid;gap:1px}
+  .zt-saved-card-text strong{font-weight:800}
+  .zt-saved-card-text span{color:var(--muted)}
   @media (prefers-reduced-motion:reduce){
-    .zt-mode-bar,.zt-mode-bar *,.zt-voice-mic-btn{transition:none!important;animation:none!important}
+    .zt-mode-bar,.zt-mode-bar *,.zt-voice-mic-btn,.zt-draft-resume,.zt-saved-card{transition:none!important;animation:none!important}
   }
 `;
 
@@ -71,8 +83,60 @@ export function renderRecordVoiceButtonHtml(options: {
   lang: "ja" | "en" | "es" | "pt-br";
 }): string {
   const isEn = options.lang === "en";
-  const label = isEn ? "Voice input" : "声で入力";
-  return `<button type="button" class="zt-voice-mic-btn" data-voice-mic-target="${escapeHtml(options.targetSelector)}" aria-pressed="false">${escapeHtml(label)}</button>`;
+  const label = isEn ? "Voice input" : "音声で入れる";
+  const aria = isEn ? "Voice input" : "声で入力";
+  return `<button type="button" class="zt-voice-mic-btn" data-voice-mic-target="${escapeHtml(options.targetSelector)}" data-record-voice-entry="memo" aria-label="${escapeHtml(aria)}" aria-pressed="false">${escapeHtml(label)}</button>`;
+}
+
+export function renderRecordDraftResumeHtml(options: {
+  lang: "ja" | "en" | "es" | "pt-br";
+  prefix: string;
+  draftDateLabel?: string | null;
+}): string {
+  const isEn = options.lang !== "ja";
+  const date = options.draftDateLabel ? `（${escapeHtml(options.draftDateLabel)}）` : "";
+  return `<div class="zt-draft-resume" data-record-draft-resume data-draft-continue-href="${escapeHtml(`${options.prefix}/record?draft=1`)}" hidden>
+    <p class="zt-draft-title">${isEn ? "A draft is waiting" : "下書きがあります"}<span data-zt-draft-date>${date}</span></p>
+    <p class="zt-draft-actions"><a class="zt-draft-link is-strong" href="${escapeHtml(`${options.prefix}/record?draft=1`)}" data-zt-draft-continue>${isEn ? "Continue writing" : "続きを書く"}</a><button type="button" class="zt-draft-link" data-zt-draft-new>${isEn ? "Keep the draft and shoot a new one" : "下書きを残して新しく撮る"}</button><button type="button" class="zt-draft-link" data-zt-draft-delete>${isEn ? "Discard the draft" : "下書きを消す"}</button></p>
+  </div>`;
+}
+
+export function renderRecordSavedCardHtml(options: {
+  lang: "ja" | "en" | "es" | "pt-br";
+  photoUrl?: string | null;
+  mediaKind?: "photo" | "video";
+  placeName?: string | null;
+  observedDate?: string | null;
+  visibility?: "public" | "private" | "held";
+}): string {
+  const isEn = options.lang !== "ja";
+  const place = options.placeName
+    ? escapeHtml(options.placeName)
+    : isEn ? "No place" : "場所なし";
+  const date = escapeHtml(options.observedDate ?? "");
+  const visibility = options.visibility === "private"
+    ? isEn ? "Only me" : "自分だけ"
+    : options.visibility === "held"
+      ? isEn ? "Hidden until review" : "確認が終わるまで非公開"
+      : isEn ? "Public" : "公開する";
+  const media = options.photoUrl && /^(?:\/|https?:\/\/)/.test(options.photoUrl)
+    ? `<img src="${escapeHtml(options.photoUrl)}" alt="" width="120" height="90">`
+    : `<span class="zt-saved-card-photo" data-record-saved-photo-placeholder>${isEn ? (options.mediaKind === "video" ? "Video" : "Photo") : (options.mediaKind === "video" ? "撮影した動画" : "撮影した写真")}</span>`;
+  return `<div class="zt-sv-card zt-saved-card" data-zt-saved-card data-record-saved-card>
+    <span data-zt-saved-thumb data-record-saved-photo>${media}</span>
+    <div class="zt-sv-card-text">
+      <strong data-zt-saved-card-title data-record-saved-place>${place}</strong>
+      <span class="zt-sv-card-meta" data-zt-saved-card-meta data-record-saved-datetime>${date}</span>
+      <span class="zt-sv-card-visibility" data-zt-saved-card-visibility data-record-saved-visibility>${visibility}</span>
+    </div>
+  </div>`;
+}
+
+export function renderRecordMediaAddEntryHtml(options: {
+  lang: "ja" | "en" | "es" | "pt-br";
+}): string {
+  const isEn = options.lang !== "ja";
+  return `<button type="button" class="zt-cap-media-add" data-zt-memo-open data-zt-voice-from-photo data-record-voice-entry="photo">${isEn ? "Add photo, voice or memo" : "写真・音声・メモを足す"}</button>`;
 }
 
 export const ZUKAN_RECORD_INPUT_SCRIPT = `
@@ -81,6 +145,76 @@ export const ZUKAN_RECORD_INPUT_SCRIPT = `
     if (mode === "memo" || mode === "voice") window.__ztMemoOpenMode = mode;
     const statusEl = document.getElementById("record-voice-status");
     const micButtons = document.querySelectorAll("[data-voice-mic-target]");
+    (() => {
+      const banner = document.querySelector("[data-record-draft-resume]");
+      if (!banner || !("indexedDB" in window)) return;
+      const formEl = document.getElementById("record-form");
+      const userId = formEl && formEl.dataset ? formEl.dataset.userId : "";
+      const draftKey = userId ? "latest:user:" + userId : "";
+      if (!draftKey) return;
+      const openDb = () => new Promise((resolve, reject) => {
+        try {
+          const req = indexedDB.open("ikimon-record-draft", 1);
+          req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("drafts")) req.result.createObjectStore("drafts"); };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        } catch (err) { reject(err); }
+      });
+      const closeDb = (db) => { try { db.close(); } catch (_) {} };
+      const isJa = (document.documentElement && document.documentElement.lang) !== "en";
+      const formatDraftDate = (draft) => {
+        const savedAt = Number(draft && (draft.savedAt || (draft.metadata && draft.metadata.savedAt) || draft.createdAt));
+        if (!Number.isFinite(savedAt) || savedAt <= 0) return "";
+        const d = new Date(savedAt);
+        return isJa
+          ? d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日の記録"
+          : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      };
+      void openDb().then((db) => new Promise((resolve) => {
+        try {
+          const tx = db.transaction("drafts", "readonly");
+          const req = tx.objectStore("drafts").get(draftKey);
+          req.onsuccess = () => {
+            const draft = req.result;
+            if (draft && !window.__ztDraftKeepExisting) {
+              const dateEl = banner.querySelector("[data-zt-draft-date]");
+              const label = formatDraftDate(draft);
+              if (dateEl && label) dateEl.textContent = isJa ? "（" + label + "）" : " (" + label + ")";
+              banner.hidden = false;
+              banner.setAttribute("data-record-draft-present", "1");
+            }
+          };
+          tx.oncomplete = () => { closeDb(db); resolve(); };
+          tx.onerror = () => { closeDb(db); resolve(); };
+        } catch (_) { closeDb(db); resolve(); }
+      })).catch(() => {});
+      for (const btn of document.querySelectorAll("[data-zt-draft-new]")) {
+        btn.addEventListener("click", () => {
+          window.__ztDraftKeepExisting = true;
+          if (banner) { banner.hidden = true; banner.removeAttribute("data-record-draft-present"); }
+        });
+      }
+      for (const btn of document.querySelectorAll("[data-zt-draft-delete]")) {
+        btn.addEventListener("click", async () => {
+          const ok = typeof window.confirm === "function" ? window.confirm(isJa ? "下書きを消しますか？" : "Discard the draft?") : true;
+          if (!ok) return;
+          try {
+            const db = await openDb();
+            await new Promise((resolve) => {
+              try {
+                const tx = db.transaction("drafts", "readwrite");
+                tx.objectStore("drafts").delete(draftKey);
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+              } catch (_) { resolve(false); }
+            });
+            closeDb(db);
+          } catch (_) {}
+          if (banner) { banner.hidden = true; banner.removeAttribute("data-record-draft-present"); }
+          window.__ztDraftKeepExisting = false;
+        });
+      }
+    })();
     let activeRecorder = null;
     let activeStream = null;
     let activeSpeechRec = null;

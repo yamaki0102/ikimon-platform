@@ -64,6 +64,8 @@ export const ZUKAN_RECORD_PLACE_TIME_STYLES = `
   .zt-nearby-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
   .zt-nearby-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border:0;border-bottom:1px solid var(--line);background:transparent;min-width:0}
   .zt-nearby-item button{min-height:44px;padding:6px 12px;border-radius:14px;border:1.5px solid var(--teal);background:#fff;color:var(--teal);font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .zt-nearby-item.is-auto{background:var(--mint);border-radius:10px;padding:8px 10px}
+  .zt-nearby-item.is-auto button{background:var(--teal);color:#fff}
   .zt-new-place-box{display:grid;gap:8px;padding-top:8px;border-top:1px dashed var(--line)}
   .zt-datetime-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
   .zt-datetime-row input{min-height:48px;padding:8px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:inherit}
@@ -81,14 +83,15 @@ export function renderRecordPlaceAndTimeHtml(options: {
   const isEn = options.lang === "en";
   return `<section class="zt-place-time-card" data-record-place-time="c4-c5-c6">
     <h2>${isEn ? "Place & Date/Time" : "場所と日時"}</h2>
-    <input type="hidden" name="placeId" id="record-place-id" value="${escapeHtml(options.initialPlaceId)}">
-    <p id="record-selected-place-label" class="zt-voice-status">${
+    <input type="hidden" name="placeId" id="record-place-id" value="${escapeHtml(options.initialPlaceId)}" data-place-name="${escapeHtml(options.initialPlaceName || "")}" data-auto-selected="${options.initialPlaceId ? "1" : "0"}">
+    <p id="record-selected-place-label" class="zt-voice-status" data-record-selected-place>${
       options.initialPlaceId
         ? `${isEn ? "Selected place" : "選んだ場所"}: ${escapeHtml(options.initialPlaceName || options.initialPlaceId)}`
         : isEn
           ? "No place selected yet."
           : "まだ場所を選んでいません。"
     }</p>
+    <p class="zt-voice-status" data-record-place-chain-note style="margin:0">${isEn ? "Photo location suggests the place candidates first. Change it only when it is different. Detailed coordinates stay with ZUKAN and only the place name is public." : "写真の位置から、候補を先に選んであります。違うときだけ変えてください。場所は名前で選びます。くわしい位置はZUKANが保管し、公開は場所の名前までです。"}</p>
     <div class="zt-place-search-row">
       <input type="search" id="record-place-query" placeholder="${isEn ? "Search park or area" : "公園や場所の名前で探す"}" aria-label="${isEn ? "Search place" : "場所を探す"}">
       <button type="button" id="record-find-nearby-places" class="zt-place-btn">${isEn ? "Nearby places" : "近くの場所を探す"}</button>
@@ -147,46 +150,80 @@ export const ZUKAN_RECORD_PLACE_TIME_SCRIPT = `
       chip.addEventListener("click", () => selectPlaceKind(chip.dataset.placeKind));
     }
 
-    function selectPlace(id, name) {
-      if (placeIdInput) placeIdInput.value = id;
+    function selectPlace(id, name, auto) {
+      if (placeIdInput) {
+        placeIdInput.value = id;
+        if (placeIdInput.dataset) {
+          placeIdInput.dataset.name = name;
+          placeIdInput.dataset.autoSelected = auto ? "1" : "0";
+        }
+      }
       if (placeLabel) placeLabel.textContent = "選んだ場所: " + name;
     }
 
-    if (nearbyBtn && nearbyList) {
-      nearbyBtn.addEventListener("click", async () => {
-        const latInput = document.querySelector('input[name="latitude"]');
-        const lngInput = document.querySelector('input[name="longitude"]');
-        const params = new URLSearchParams();
-        if (placeQuery && placeQuery.value.trim()) params.set("q", placeQuery.value.trim());
-        if (latInput && latInput.value.trim()) params.set("lat", latInput.value.trim());
-        if (lngInput && lngInput.value.trim()) params.set("lng", lngInput.value.trim());
-        nearbyList.textContent = "";
-        const resp = await fetch("/api/v1/record/places/nearby?" + params.toString());
-        const data = await resp.json().catch(() => null);
-        if (!resp.ok || !data || !Array.isArray(data.places) || data.places.length === 0) {
-          const li = document.createElement("li");
-          li.className = "zt-nearby-item";
-          li.textContent = "近くの場所が見つかりませんでした。";
-          nearbyList.appendChild(li);
-          return;
-        }
-        for (const p of data.places) {
-          const li = document.createElement("li");
-          li.className = "zt-nearby-item";
-          const span = document.createElement("span");
-          span.textContent =
-            (p.localityLabel ? p.name + "（" + p.localityLabel + "）" : p.name) +
-            (typeof p.distanceKm === "number" || typeof p.recordCount === "number" ? "（" + (typeof p.distanceKm === "number" ? "現在地から " + p.distanceKm + "km" : "") + (typeof p.distanceKm === "number" && typeof p.recordCount === "number" ? " ・ " : "") + (typeof p.recordCount === "number" ? "記録 " + p.recordCount + "件" : "") + "）" : "");
-          const pick = document.createElement("button");
-          pick.type = "button";
-          pick.textContent = "ここを選ぶ";
-          pick.addEventListener("click", () => selectPlace(p.placeId, p.name));
-          li.appendChild(span);
-          li.appendChild(pick);
-          nearbyList.appendChild(li);
-        }
-      });
+    async function loadNearbyPlaces(options) {
+      if (!nearbyList) return;
+      const auto = Boolean(options && options.auto);
+      const latInput = document.querySelector('input[name="latitude"]');
+      const lngInput = document.querySelector('input[name="longitude"]');
+      const params = new URLSearchParams();
+      if (placeQuery && placeQuery.value.trim()) params.set("q", placeQuery.value.trim());
+      if (latInput && latInput.value.trim()) params.set("lat", latInput.value.trim());
+      if (lngInput && lngInput.value.trim()) params.set("lng", lngInput.value.trim());
+      nearbyList.textContent = "";
+      const resp = await fetch("/api/v1/record/places/nearby?" + params.toString());
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !Array.isArray(data.places) || data.places.length === 0) {
+        if (auto) return;
+        const li = document.createElement("li");
+        li.className = "zt-nearby-item";
+        li.textContent = "近くの場所が見つかりませんでした。";
+        nearbyList.appendChild(li);
+        return;
+      }
+      const list = data.places.slice(0, auto ? 3 : data.places.length);
+      if (auto && !(placeIdInput && placeIdInput.value) && list[0]) selectPlace(list[0].placeId, list[0].name, true);
+      for (const p of list) {
+        const li = document.createElement("li");
+        const selected = Boolean(placeIdInput && placeIdInput.value === p.placeId);
+        li.className = "zt-nearby-item" + (auto && selected ? " is-auto" : "");
+        const span = document.createElement("span");
+        span.textContent =
+          (p.localityLabel ? p.name + "（" + p.localityLabel + "）" : p.name) +
+          (typeof p.distanceKm === "number" || typeof p.recordCount === "number" ? "（" + (typeof p.distanceKm === "number" ? "現在地から " + p.distanceKm + "km" : "") + (typeof p.distanceKm === "number" && typeof p.recordCount === "number" ? " ・ " : "") + (typeof p.recordCount === "number" ? "記録 " + p.recordCount + "件" : "") + "）" : "");
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.textContent = selected && auto ? "選んであります" : "ここを選ぶ";
+        pick.setAttribute("aria-pressed", selected ? "true" : "false");
+        pick.addEventListener("click", () => selectPlace(p.placeId, p.name, false));
+        li.appendChild(span);
+        li.appendChild(pick);
+        nearbyList.appendChild(li);
+      }
     }
+
+    if (nearbyBtn && nearbyList) {
+      nearbyBtn.addEventListener("click", () => { void loadNearbyPlaces({ auto: false }); });
+    }
+    let autoNearbyKey = "";
+    async function autoPickNearbyPlace() {
+      const latInput = document.querySelector('input[name="latitude"]');
+      const lngInput = document.querySelector('input[name="longitude"]');
+      if (!latInput || !lngInput) return;
+      const lat = latInput.value.trim(), lng = lngInput.value.trim();
+      if (!lat || !lng) return;
+      if (placeIdInput && placeIdInput.value && placeIdInput.dataset && placeIdInput.dataset.autoSelected !== "1") return;
+      const key = lat + "," + lng;
+      if (key === autoNearbyKey) return;
+      autoNearbyKey = key;
+      await loadNearbyPlaces({ auto: true });
+    }
+    document.addEventListener("change", (event) => {
+      const target = event.target;
+      if (!target || !target.name) return;
+      if (target.name === "latitude" || target.name === "longitude") void autoPickNearbyPlace();
+    });
+    document.addEventListener("zt-prevloc-apply", () => { window.setTimeout(() => { void autoPickNearbyPlace(); }, 0); });
 
     if (createPlaceBtn && newPlaceName) {
       createPlaceBtn.addEventListener("click", async () => {

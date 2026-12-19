@@ -156,17 +156,21 @@ const PREV_LOCATION_COPY: Record<"ja" | "en", PrevLocationCopy> = {
   },
 };
 
-export function renderPrevLocationSlotHtml(options: { surface: string; lang?: string; latSelector?: string; lngSelector?: string }): string {
+export function renderPrevLocationSlotHtml(options: { surface: string; lang?: string; latSelector?: string; lngSelector?: string; openPrev?: string; openUsual?: string; apply?: string; cancel?: string }): string {
   const copy = options.lang && options.lang !== "ja" ? PREV_LOCATION_COPY.en : PREV_LOCATION_COPY.ja;
+  const openPrev = options.openPrev ?? copy.openPrev;
+  const openUsual = options.openUsual ?? copy.openUsual;
+  const applyLabel = options.apply ?? copy.apply;
+  const cancelLabel = options.cancel ?? copy.cancel;
   const attr = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
-  return `<span class="zt-pl" data-zt-prev-loc="${attr(options.surface)}" data-lang="${copy.lang}" data-lat-selector="${attr(options.latSelector ?? "")}" data-lng-selector="${attr(options.lngSelector ?? "")}" data-label-prev="${attr(copy.openPrev)}" data-label-usual="${attr(copy.openUsual)}" data-label-time-prefix="${attr(copy.timePrefix)}" data-label-time-unknown="${attr(copy.timeUnknown)}" data-label-dist-prefix="${attr(copy.distPrefix)}" data-label-dist-suffix="${attr(copy.distSuffix)}" data-label-far-warn="${attr(copy.farWarn)}" data-label-fallback-name="${attr(copy.fallbackName)}" hidden>
-    <button type="button" class="zt-pl-open" data-zt-pl-open aria-expanded="false">${attr(copy.openPrev)}</button>
+  return `<span class="zt-pl" data-zt-prev-loc="${attr(options.surface)}" data-lang="${copy.lang}" data-lat-selector="${attr(options.latSelector ?? "")}" data-lng-selector="${attr(options.lngSelector ?? "")}" data-label-prev="${attr(openPrev)}" data-label-usual="${attr(openUsual)}" data-label-time-prefix="${attr(copy.timePrefix)}" data-label-time-unknown="${attr(copy.timeUnknown)}" data-label-dist-prefix="${attr(copy.distPrefix)}" data-label-dist-suffix="${attr(copy.distSuffix)}" data-label-far-warn="${attr(copy.farWarn)}" data-label-fallback-name="${attr(copy.fallbackName)}" hidden>
+    <button type="button" class="zt-pl-open" data-zt-pl-open aria-expanded="false">${attr(openPrev)}</button>
     <div class="zt-pl-card" data-zt-pl-card role="group" aria-label="${attr(copy.cardAria)}" hidden>
       <p class="zt-pl-name" data-zt-pl-name></p>
       <p class="zt-pl-meta" data-zt-pl-time></p>
       <p class="zt-pl-meta" data-zt-pl-dist hidden></p>
       <p class="zt-pl-warn" data-zt-pl-warn hidden></p>
-      <div class="zt-pl-row"><button type="button" class="is-primary" data-zt-pl-apply>${attr(copy.apply)}</button><button type="button" data-zt-pl-cancel>${attr(copy.cancel)}</button></div>
+      <div class="zt-pl-row"><button type="button" class="is-primary" data-zt-pl-apply>${attr(applyLabel)}</button><button type="button" data-zt-pl-cancel>${attr(cancelLabel)}</button></div>
     </div>
   </span>`;
 }

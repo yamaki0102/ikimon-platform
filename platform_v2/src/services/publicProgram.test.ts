@@ -247,6 +247,102 @@ test("guides are accepted on v2 programs alongside public_page", () => {
   assert.equal(parsed.public_page?.audience, "親子");
 });
 
+function feature(overrides: Record<string, unknown> = {}, data: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schema: "ikimon.public-program/v3",
+    requestId: "12345678-1234-4123-8123-123456789abc",
+    profile: "feature",
+    title: "水辺の読み物",
+    feature: {
+      slug: "waterfront-reading",
+      lead: "水辺のいまを読む。",
+      body: [{ type: "paragraph", text: "本文です。" }],
+      author: "編集部",
+      status: "published",
+      publishedAt: "2026-12-01T00:00:00.000Z",
+      sortOrder: 2,
+      references: { places: ["place-1"], records: ["record-1"], species: ["species-1"] },
+      ...data,
+    },
+    ...overrides,
+  };
+}
+
+test("v3 feature programs parse structured reading fields and normalize references", () => {
+  const parsed = parsePublicProgram(feature({}, {
+    body: [
+      { type: "heading", text: "見出し", level: 3 },
+      { type: "paragraph", text: " 本文 " },
+      { type: "quote", text: "引用", attribution: "出典" },
+      { type: "list", ordered: true, items: ["一", "二"] },
+      { type: "image", url: "https://example.invalid/a.jpg", alt: "写真", caption: "説明" },
+    ],
+  }));
+  assert.equal(parsed.schema, "ikimon.public-program/v3");
+  assert.equal(parsed.profile, "feature");
+  assert.equal(parsed.feature?.slug, "waterfront-reading");
+  assert.equal(parsed.feature?.lead, "水辺のいまを読む。");
+  assert.equal(parsed.feature?.author, "編集部");
+  assert.equal(parsed.feature?.status, "published");
+  assert.equal(parsed.feature?.publishedAt, "2026-12-01T00:00:00.000Z");
+  assert.equal(parsed.feature?.sortOrder, 2);
+  assert.deepEqual(parsed.feature?.references, { places: ["place-1"], records: ["record-1"], species: ["species-1"] });
+  assert.deepEqual(parsed.feature?.body, [
+    { type: "heading", text: "見出し", level: 3 },
+    { type: "paragraph", text: "本文" },
+    { type: "quote", text: "引用", attribution: "出典" },
+    { type: "list", ordered: true, items: ["一", "二"] },
+    { type: "image", url: "https://example.invalid/a.jpg", alt: "写真", caption: "説明" },
+  ]);
+  const minimal = parsePublicProgram(feature({}, { references: undefined, sortOrder: undefined }));
+  assert.deepEqual(minimal.feature?.references, { places: [], records: [], species: [] });
+  assert.equal(minimal.feature?.sortOrder, 0);
+});
+
+test("v3 feature programs reject missing or malformed slug, status and publishedAt", () => {
+  for (const data of [{ slug: "" }, { slug: " Water " }, { slug: "a/b" }, { slug: "あいう" }]) {
+    assert.throws(() => parsePublicProgram(feature({}, data)), (error: unknown) => error instanceof ProgramInputError && error.field === "slug");
+  }
+  assert.throws(() => parsePublicProgram(feature({}, { status: "archived" })), (error: unknown) => error instanceof ProgramInputError && error.field === "status");
+  assert.throws(() => parsePublicProgram(feature({}, { publishedAt: "" })), (error: unknown) => error instanceof ProgramInputError && error.field === "publishedAt");
+  const draft = parsePublicProgram(feature({}, { status: "draft", publishedAt: undefined, lead: undefined, author: undefined, body: undefined }), false);
+  assert.equal(draft.feature?.status, "draft");
+  assert.equal(draft.feature?.publishedAt, "");
+  assert.equal(draft.feature?.lead, "");
+  assert.deepEqual(draft.feature?.body, []);
+});
+
+test("v3 feature programs reject unknown fields, invalid blocks, references and non-feature profiles", () => {
+  assert.throws(() => parsePublicProgram(feature({}, { unknown: true })), (error: unknown) => error instanceof ProgramInputError && error.field === "feature");
+  assert.throws(() => parsePublicProgram(feature({ stations: [] })), (error: unknown) => error instanceof ProgramInputError && error.field === "fields");
+  assert.throws(() => parsePublicProgram(feature({ profile: "event" })), (error: unknown) => error instanceof ProgramInputError && error.field === "schema");
+  for (const body of [
+    [{ type: "video" }],
+    [{ type: "image", url: "javascript:alert(1)" }],
+    [{ type: "list", items: ["ok", 1] }],
+    [{ type: "heading", text: "見出し", level: 4 }],
+  ]) {
+    assert.throws(() => parsePublicProgram(feature({}, { body })), ProgramInputError);
+  }
+  for (const references of [
+    { places: ["bad slug"] },
+    { places: ["same", "same"] },
+    { records: "record-1" },
+    { species: ["ok"], extra: [] },
+  ]) {
+    assert.throws(() => parsePublicProgram(feature({}, { references })), ProgramInputError);
+  }
+});
+
+test("v3 feature digest is stable and includes reading content", async () => {
+  const input = feature();
+  const first = await programDigest(parsePublicProgram(input));
+  assert.match(first, /^[a-f0-9]{64}$/u);
+  assert.equal(await programDigest(parsePublicProgram(structuredClone(input))), first);
+  assert.notEqual(await programDigest(parsePublicProgram(feature({}, { slug: "another-reading" }))), first);
+  assert.notEqual(await programDigest(parsePublicProgram(feature({}, { body: [{ type: "paragraph", text: "別の本文" }] }))), first);
+});
+
 test("guide content and order participate in the normalized digest", async () => {
   const input = program({ guides: [{ name: "A" }, { name: "B" }] });
   const first = await programDigest(parsePublicProgram(input));

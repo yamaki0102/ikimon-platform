@@ -1,6 +1,6 @@
 import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
-import type { SiteData } from "./monitoringSiteData";
+import type { SiteData, SiteVisit } from "./monitoringSiteData";
 import type { MonitoringShotType, MonitoringSite } from "./monitoringSites";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -42,6 +42,22 @@ export const MONITORING_SITE_CSS = `
 .ms-tl li:first-child{border-top:none}
 .ms-tl time{flex:none;color:var(--ms-faint);min-width:7.5em}
 .ms-wide{grid-column:1/-1}
+.ms-def{font-size:14.5px;color:var(--ms-sub);line-height:1.75;margin:6px 0 0}
+.ms-place-link{color:inherit;text-decoration:none}
+.ms-point-block{padding:14px 16px 6px;border-top:1px solid var(--ms-line);min-width:0}
+.ms-point-block:first-child{border-top:none}
+.ms-point-heading{font-size:17px;font-weight:800;margin:0 0 8px;line-height:1.4}
+.ms-visit{display:flex;gap:12px;padding:13px 0;border-bottom:1px solid var(--ms-line);align-items:center;min-height:44px;color:inherit;text-decoration:none;min-width:0}
+.ms-visit-img,.ms-visit-ph{width:120px;height:90px;border-radius:10px;flex:none;object-fit:cover;background:var(--ms-soft);display:flex;align-items:center;justify-content:center;color:var(--ms-sub);font-size:13px;font-weight:700;overflow:hidden}
+.ms-visit-body{flex:1;min-width:0}
+.ms-visit-date{font-weight:700;font-size:15.5px;margin:0;line-height:1.4}
+.ms-visit-note{font-size:13.5px;color:var(--ms-sub);margin:2px 0 0;line-height:1.5;overflow-wrap:anywhere}
+.ms-visit-cue{margin-left:auto;flex:none;font-size:13.5px;color:var(--ms-brand2);font-weight:700;white-space:nowrap}
+.ms-see-all{display:inline-flex;margin:4px 0 0;min-height:44px}
+.ms-cta{margin:12px 0 6px}
+.ms-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 20px;border-radius:999px;border:0;background:var(--ms-brand);color:#fff;font-weight:800;font-size:15px;text-decoration:none;white-space:nowrap}
+.ms-state-msg{font-size:16.5px;margin:12px 0 0;line-height:1.6}
+.ms-state-note{font-size:15px;color:var(--ms-sub);line-height:1.8;margin:8px 0 0}
 @media (min-width:900px){.ms{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:8px 28px 60px}.ms h1{font-size:32px}}
 `;
 
@@ -54,6 +70,10 @@ const shortDate = (iso: string | null | undefined, lang: Lang): string => {
   const x = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
   if (!x) return "";
   return lang === "ja" ? `${Number(x[2])}月${Number(x[3])}日` : `${x[2]}-${x[3]}`;
+};
+const visitDate = (iso: string | null | undefined): string => {
+  const x = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? "");
+  return x ? `${x[1]}.${x[2]}.${x[3]}` : "";
 };
 
 export function renderSiteMap(boundary: PlaceBoundaryGeometry | null, points: SiteData["points"], lang: Lang): string {
@@ -91,15 +111,68 @@ export function renderMonitoringSitePage(options: {
   const { site, data } = options;
   const L = options.lang;
   const prefix = `/${L}`;
-  const pointRows = data.points.map((p) => {
+  const siteBase = `${prefix}/sites/${encodeURIComponent(site.siteId)}`;
+  const definition = tr(
+    L,
+    "定点は、同じ場所・同じ向きで撮り続ける場所です。前回と同じように撮ると、あとから比べられます。変わっていなくても、それ自体が記録です。",
+    "Fixed points are places you keep shooting in the same direction from the same place. Shooting the same way as last time lets you compare later. Even when nothing has changed, that itself is a record.",
+  );
+  const visitsByPoint = new Map<string, SiteVisit[]>();
+  for (const visit of data.visits ?? []) {
+    const list = visitsByPoint.get(visit.pointId) ?? [];
+    list.push(visit);
+    visitsByPoint.set(visit.pointId, list);
+  }
+  const visitPhotoUsed = new Set<string>();
+  const pointBlocks = data.points.map((p) => {
     const types = p.shotTypes.map((t) => `<span class="ms-type">${esc(L === "ja" ? SHOT_JA[t] : SHOT_EN[t])}</span>`).join("");
+    const visits = (visitsByPoint.get(p.id) ?? []).slice().sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.observationId).localeCompare(String(a.observationId)));
+    const pointHref = `${siteBase}/points/${encodeURIComponent(p.id)}`;
+    const shotType = p.shotTypes[0] ?? "overview";
+    const canShoot = p.hasPosition || Boolean(site.allowBaselineFromFirstShot);
+    const shootHref = canShoot
+      ? `${pointHref}/shoot?type=${encodeURIComponent(shotType)}`
+      : `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`;
     const fact = !p.hasPosition
-      ? tr(L, "位置未設定", "Location not set")
-      : p.lastShotAt
-        ? tr(L, `前回は${shortDate(p.lastShotAt, L)}。`, `Last shot ${shortDate(p.lastShotAt, L)}.`)
-        : tr(L, "まだ撮影の記録はありません。", "No shots yet.");
-    return `<div class="ms-row" data-ms-point="${esc(p.id)}"><div class="ms-pin${p.hasPosition ? "" : " off"}">${p.seq}</div><div class="ms-body"><p class="ms-name">${esc(p.label)}</p><div class="ms-types">${types}</div><p class="ms-fact">${esc(fact)}</p></div></div>`;
+      ? `<p class="ms-fact" data-ms-point-fact="1">${tr(L, "位置未設定", "Location not set")}</p>`
+      : "";
+    if (visits.length === 0) {
+      const ctaLabel = canShoot ? tr(L, "最初の1枚を撮る", "Take the first shot") : tr(L, "この場所で撮る", "Shoot here");
+      return `<div class="ms-point-block" data-ms-point="${esc(p.id)}" data-ms-point-state="first">
+        <h3 class="ms-point-heading" data-ms-point-title="${esc(p.id)}">${esc(p.label)}（${tr(L, "定点", "Point")}）</h3>
+        ${fact}
+        <p class="ms-state-msg" data-ms-first-shot="${esc(p.id)}">${tr(L, "まだ撮影がありません。最初の1枚が、この場所の基準になります。", "No shots yet. The first photo becomes the baseline for this place.")}</p>
+        <p class="ms-cta"><a class="ms-btn" data-ms-shoot="${esc(p.id)}" href="${esc(shootHref)}">${esc(ctaLabel)}</a></p>
+      </div>`;
+    }
+    const visitRows = visits.slice(0, 3).map((visit) => {
+      const photo = visit.photoUrl && !visitPhotoUsed.has(visit.photoUrl)
+        ? (visitPhotoUsed.add(visit.photoUrl), `<img class="ms-visit-img" src="${esc(visit.photoUrl)}" alt="" loading="lazy" width="120" height="90">`)
+        : `<div class="ms-visit-ph" data-ms-visit-photo-placeholder="1">${tr(L, "その日の写真", "Photo from that day")}</div>`;
+      const note = visit.note ? `<p class="ms-visit-note">${esc(visit.note)}</p>` : "";
+      return `<a class="ms-visit" data-ms-visit="${esc(visit.observationId)}" data-ms-point="${esc(p.id)}" href="${esc(`${prefix}/observations/${encodeURIComponent(visit.observationId)}`)}">
+        ${photo}
+        <div class="ms-visit-body"><p class="ms-visit-date">${esc(visitDate(visit.observedAt))}</p>${note}</div>
+        <span class="ms-visit-cue">${tr(L, "元の記録 ›", "Original record ›")}</span>
+      </a>`;
+    }).join("");
+    return `<div class="ms-point-block" data-ms-point="${esc(p.id)}" data-ms-point-state="normal">
+      <h3 class="ms-point-heading" data-ms-point-title="${esc(p.id)}">${esc(p.label)}（${tr(L, "定点", "Point")}）</h3>
+      ${fact}
+      <p class="ms-fact">${esc(p.lastShotAt ? tr(L, `前回は${shortDate(p.lastShotAt, L)}。`, `Last shot ${shortDate(p.lastShotAt, L)}.`) : tr(L, "まだ撮影の記録はありません。", "No shots yet."))}</p>
+      <div class="ms-types">${types}</div>
+      ${visitRows}
+      <a class="ms-link ms-see-all" data-ms-all-visits="${esc(p.id)}" href="${esc(pointHref)}">${tr(L, "すべての訪問を見る", "See all visits")}</a>
+      <p class="ms-cta"><a class="ms-btn" data-ms-shoot="${esc(p.id)}" href="${esc(shootHref)}">${tr(L, "この場所で撮る", "Shoot here")}</a></p>
+    </div>`;
   }).join("");
+  const fixedPointsSection = data.points.length === 0
+    ? `<section class="ms-wide" data-ms-nopoints="1"><h2>${tr(L, "定点", "Fixed points")}</h2><div class="ms-card">
+        <p class="ms-state-msg" style="padding:14px 16px 0">${tr(L, "この場所には、まだ定点がありません。", "There are no fixed points at this place yet.")}</p>
+        <p class="ms-state-note" style="padding:0 16px">${tr(L, "定点がなくても、記録は残せます。定点は、場所の管理をする人が決めます。", "You can still keep records without a fixed point. Fixed points are chosen by the people managing the place.")}</p>
+        <p class="ms-cta" style="padding:0 16px 14px"><a class="ms-btn" data-ms-shoot-place="1" href="${esc(`${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`)}">${tr(L, "この場所で撮る", "Shoot here")}</a></p>
+      </div></section>`
+    : `<section class="ms-wide" data-ms-fixed-points="1"><h2>${tr(L, "定点", "Fixed points")}<span class="ms-count">${tr(L, `${data.points.length}つ`, String(data.points.length))}</span></h2><div class="ms-card">${pointBlocks}</div></section>`;
   const speciesRows = data.species.length
     ? data.species.map((s) => `<div class="ms-row" data-ms-species="${esc(s.name)}"><div class="ms-body"><p class="ms-name">${esc(s.name)}</p><p class="ms-fact">${tr(L, `初めての確認 ${dateText(s.firstConfirmedAt, L)}`, `First confirmed ${dateText(s.firstConfirmedAt, L)}`)}${s.locationHidden ? tr(L, "（場所は表示しません）", " (location withheld)") : ""}</p></div><a class="ms-link" data-ms-evidence="${esc(s.evidenceId)}" href="${esc(`${prefix}/sites/${encodeURIComponent(site.siteId)}/species/${encodeURIComponent(s.name)}`)}">${tr(L, "根拠の記録 ›", "Evidence ›")}</a></div>`).join("") + `<div class="ms-row"><div class="ms-body"><p class="ms-fact">${tr(L, "人が確認した記録だけを数えています。", "Only records confirmed by people are counted.")}</p></div></div>`
     : `<p class="ms-empty" data-ms-empty="species">${tr(L, "確認済みの種はまだありません。", "No confirmed species yet.")}</p>`;
@@ -115,9 +188,9 @@ export function renderMonitoringSitePage(options: {
     : `<p class="ms-empty" data-ms-empty="timeline">${tr(L, "年表に載る出来事はまだありません。", "No events on the timeline yet.")}</p>`;
   const pinCount = data.points.length;
   const body = `<div class="iv-col">${headBar(`${prefix}/`, L)}</div><div class="ms" data-monitoring-site="${esc(site.siteId)}">
-    <div class="ms-wide"><h1>${esc(site.label)}</h1><span class="ms-chip">${tr(L, "範囲のある場所（サイト）", "A place with a boundary (site)")}</span></div>
+    <div class="ms-wide"><h1>${esc(site.label)}</h1><span class="ms-chip">${tr(L, "範囲のある場所（サイト）", "A place with a boundary (site)")}</span><p class="ms-def" data-ms-definition="1">${esc(definition)}</p></div>
+    ${fixedPointsSection}
     <section class="ms-wide"><h2>${tr(L, "範囲と定点", "Boundary and fixed points")}</h2><div class="ms-card"><div class="ms-map">${renderSiteMap(data.boundary, data.points, L)}</div><div class="ms-legend"><span><b>${tr(L, "囲い", "Outline")}</b> ${tr(L, "サイトの範囲", "site boundary")}</span><span><b>1〜${pinCount}</b> ${tr(L, "定点", "fixed points")}</span></div></div></section>
-    <section><h2>${tr(L, "定点", "Fixed points")}<span class="ms-count">${tr(L, `${pinCount}つ`, String(pinCount))}</span></h2><div class="ms-card">${pointRows}</div></section>
     <section class="ms-species"><h2>${tr(L, "確認済みの種", "Confirmed species")}<span class="ms-count">${tr(L, `${data.species.length}種`, String(data.species.length))}</span></h2><div class="ms-card">${speciesRows}</div></section>
     <section><h2>${tr(L, "最近の変化", "Recent changes")}</h2><div class="ms-card">${changeRows}</div></section>
     <section><h2>${tr(L, "年表", "Timeline")}</h2><div class="ms-card">${timeline}</div></section>
