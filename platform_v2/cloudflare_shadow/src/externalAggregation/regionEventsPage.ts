@@ -34,6 +34,7 @@ type Lang = "ja" | "en" | "es" | "pt-br";
 type Db = { prepare(sql: string): { bind(...v: unknown[]): { all<T>(): Promise<{ results?: T[] }>; first<T>(): Promise<T | null> } } };
 
 export const EVENT_LIST_PAGE_SIZE = 30;
+export const EVENT_LIST_WINDOW = 300;
 
 export type RegionEventListItem = ExtEventCard & {
   tags?: EventPurposeFilter[];
@@ -56,6 +57,8 @@ export type RegionEventList = {
   ward: string | null;
   f?: string | null;
   feeUnknown?: number;
+  truncated: boolean;
+  listableTotal: number;
   wards: { code: string; name: string }[];
   sources: string[];
   fetched: string;
@@ -111,8 +114,13 @@ type Row = {
   category_key?: string | null; ward_code?: string | null; topic?: string | null;
 };
 
+const windowMeta = (total: number): { truncated: boolean; listableTotal: number } => ({
+  truncated: total > EVENT_LIST_WINDOW,
+  listableTotal: Math.min(total, EVENT_LIST_WINDOW),
+});
+
 const emptyList = (page = 1, cat: string | null = null, ward: string | null = null, f: string | null = null): RegionEventList =>
-  ({ items: [], total: 0, page, pages: 1, cat, ward, f, wards: [], sources: [], fetched: "" });
+  ({ items: [], total: 0, page, pages: 1, cat, ward, f, wards: [], sources: [], fetched: "", ...windowMeta(0) });
 
 type AggRow = {
   topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number;
@@ -445,23 +453,6 @@ async function finishBoundedV2(
   return { items, sources, fetched };
 }
 
-function boundedPurposeSql(
-  b: unknown[],
-  fs: readonly EventPurposeFilter[],
-): string[] {
-  const out: string[] = [];
-  for (const key of fs) {
-    if (key === "today" || key === "weekend") continue;
-    if (key === "free") out.push(`e.fee_state='free'`);
-    else if (key === "nopaid") out.push(`e.fee_state IN ('free','unknown')`);
-    else if (key === "kids") out.push(`e.kids_flag=1`);
-    else if (key === "rain") out.push(`e.rain_flag=1`);
-    else if (key === "noreserve") out.push(`e.noreserve_flag=1`);
-    void b;
-  }
-  return out;
-}
-
 async function loadBoundedRegionEventsV2(
   db: Db,
   cityCode: string,
@@ -570,9 +561,15 @@ async function loadBoundedRegionEventsV2(
     } else {
       newCount = await computeBoundedNewCount(db, cityCode, scope, ward, opts.catChip, filteredRows, opts.count.since, dateWindow);
     }
-    return { ...emptyList(1, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, total, newCount };
+    return { ...emptyList(1, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, total, newCount, ...windowMeta(total) };
   }
   if (total <= 0) return { ...emptyList(page, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, wards: wardRows, feeUnknown };
+
+  const requestedOffset = (page0 - 1) * EVENT_LIST_PAGE_SIZE;
+  if (requestedOffset >= EVENT_LIST_WINDOW) {
+    return { items: [], total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: [], fetched: "", feeUnknown, ...windowMeta(total) };
+  }
+  const offset = (page - 1) * EVENT_LIST_PAGE_SIZE;
 
   if (hasDatePurpose) {
     const pageDays = weekdayUnionDays
@@ -582,7 +579,6 @@ async function loadBoundedRegionEventsV2(
         : day === weekend.sun
           ? [day]
           : [weekend.sat, weekend.sun];
-    const offset = (page - 1) * EVENT_LIST_PAGE_SIZE;
     const need = offset + EVENT_LIST_PAGE_SIZE;
     const candidates: { event_id: string; starts_at: string }[] = [];
     for (const targetDay of pageDays) {
@@ -616,7 +612,7 @@ async function loadBoundedRegionEventsV2(
       distinct.push(c);
     }
     const pageIds = distinct.slice(offset, offset + EVENT_LIST_PAGE_SIZE).map((c) => c.event_id);
-    if (pageIds.length === 0) return { ...emptyList(page, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, wards: wardRows, feeUnknown };
+    if (pageIds.length === 0) return { items: [], total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: [], fetched: "", feeUnknown, ...windowMeta(total) };
     const placeholders = pageIds.map((_, i) => `?${i + 1}`).join(",");
     const fullRows = (await db.prepare(
       `SELECT ${BOUNDED_COLUMNS} FROM ext_events e WHERE e.event_id IN (${placeholders})`,
@@ -625,27 +621,50 @@ async function loadBoundedRegionEventsV2(
     const ordered = pageIds.map((id) => byId.get(id)).filter((r): r is Row => Boolean(r));
     const items = ordered.map((r) => mapBoundedV2Item(r, now));
     const done = await finishBoundedV2(db, items, opts);
-    return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown };
+    return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown, ...windowMeta(total) };
   }
 
-  const binds: unknown[] = [cityCode];
-  const conds: string[] = [`e.city_unit_id=?1`, `e.status='active'`, "e.sourced=1"];
-  if (opts.catChip) {
-    const p = opts.catChip.values.map((v) => { binds.push(v); return `?${binds.length}`; }).join(",");
-    conds.push(`e.category_key IN (${p})`);
+  const family = opts.catChip ? (ward ? "cw" : "c") : opts.topic ? (ward ? "tw" : "t") : ward ? "w" : "b";
+  const indexName = `ext_events_list_${family}_f${mask}`;
+  const need = offset + EVENT_LIST_PAGE_SIZE;
+  const catBranches: (string | null)[] = opts.catChip ? opts.catChip.values : [null];
+  const candidates: Row[] = [];
+  for (const catValue of catBranches) {
+    for (const feeState of feeBranches) {
+      const binds: unknown[] = [cityCode];
+      const conds: string[] = [`e.city_unit_id=?1`, `e.status='active'`, "e.sourced=1"];
+      const add = (col: string, value: unknown) => {
+        binds.push(value);
+        conds.push(`${col}=?${binds.length}`);
+      };
+      if (family === "c" || family === "cw") add("e.category_key", catValue ?? "");
+      if (family === "t" || family === "tw") add("e.topic", opts.topic ?? "");
+      if (family === "w" || family === "tw" || family === "cw") add("e.ward_code", ward ?? "");
+      if (feeState !== null) add("e.fee_state", feeState);
+      if (kidsOn) add("e.kids_flag", 1);
+      if (rainOn) add("e.rain_flag", 1);
+      if (noreserveOn) add("e.noreserve_flag", 1);
+      binds.push("");
+      conds.push(`e.starts_at>=?${binds.length}`);
+      const rows = (await db.prepare(
+        `SELECT ${BOUNDED_COLUMNS} FROM ext_events e INDEXED BY ${indexName} WHERE ${conds.join(" AND ")}
+         ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${need}`,
+      ).bind(...binds).all<Row>()).results ?? [];
+      for (const r of rows) candidates.push(r);
+    }
   }
-  if (ward) { binds.push(ward); conds.push(`e.ward_code=?${binds.length}`); }
-  if (opts.topic) { binds.push(opts.topic); conds.push(`e.topic=?${binds.length}`); }
-  for (const extra of boundedPurposeSql(binds, opts.purposeSet)) conds.push(extra);
-  binds.push("");
-  conds.push(`e.starts_at>=?${binds.length}`);
-  const pageRows = (await db.prepare(
-    `SELECT ${BOUNDED_COLUMNS} FROM ext_events e WHERE ${conds.join(" AND ")}
-     ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${EVENT_LIST_PAGE_SIZE} OFFSET ${(page - 1) * EVENT_LIST_PAGE_SIZE}`,
-  ).bind(...binds).all<Row>()).results ?? [];
+  candidates.sort((a, b) => (a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0));
+  const seenIds = new Set<string>();
+  const orderedRows: Row[] = [];
+  for (const r of candidates) {
+    if (seenIds.has(r.event_id)) continue;
+    seenIds.add(r.event_id);
+    orderedRows.push(r);
+  }
+  const pageRows = orderedRows.slice(offset, offset + EVENT_LIST_PAGE_SIZE);
   const items = pageRows.map((r) => mapBoundedV2Item(r, now));
   const done = await finishBoundedV2(db, items, opts);
-  return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown };
+  return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown, ...windowMeta(total) };
 }
 
 export async function loadRegionEventList(
@@ -786,10 +805,14 @@ export async function loadRegionEventList(
       if (opts.count) {
         const since = opts.count.since;
         const newCount = since ? filtered.filter((item) => (firstSeenById.get(item.event_id) ?? "") > since).length : 0;
-        return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount };
+        return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount, ...windowMeta(total) };
       }
       if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, wards: wardRows, feeUnknown };
-      const items = filtered.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
+      const legacyOffset = (page - 1) * EVENT_LIST_PAGE_SIZE;
+      const requestedOffset = (page0 - 1) * EVENT_LIST_PAGE_SIZE;
+      const items = requestedOffset >= EVENT_LIST_WINDOW
+        ? []
+        : filtered.slice(0, EVENT_LIST_WINDOW).slice(legacyOffset, legacyOffset + EVENT_LIST_PAGE_SIZE);
       const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
       const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
         photoLoader: opts.photoLoader,
@@ -800,7 +823,7 @@ export async function loadRegionEventList(
       }
       const sources = [...new Set(items.map((c) => c.source_name.trim()))];
       const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
-      return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ...qExtra, ward, f, wards: wardRows, sources, fetched, feeUnknown };
+      return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ...qExtra, ward, f, wards: wardRows, sources, fetched, feeUnknown, ...windowMeta(total) };
     }
 
     const totalRow = await db.prepare(`SELECT COUNT(*) AS n ${from}`).bind(...binds).first<{ n: number }>();
@@ -808,11 +831,15 @@ export async function loadRegionEventList(
     const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
     const page = Math.min(page0, pages);
     if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward), wards: wardRows };
+    const legacyOffset = (page - 1) * EVENT_LIST_PAGE_SIZE;
+    if ((page0 - 1) * EVENT_LIST_PAGE_SIZE >= EVENT_LIST_WINDOW) {
+      return { items: [], total, page, pages, cat: catChip?.key ?? null, ward, wards: wardRows, sources: [], fetched: "", ...windowMeta(total) };
+    }
     const rows = (await db.prepare(
       `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, p.name AS place_name, w.name_ja AS ward_name, o.display_name AS organizer_name,
               rr.url AS url, ss.name AS source_name, rr.last_seen_at AS fetched_at
        ${from}
-       ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${EVENT_LIST_PAGE_SIZE} OFFSET ${(page - 1) * EVENT_LIST_PAGE_SIZE}`,
+       ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${EVENT_LIST_PAGE_SIZE} OFFSET ${legacyOffset}`,
     ).bind(...binds).all<Row>()).results ?? [];
     const items: ExtEventCard[] = rows.map((r) => ({
       event_id: r.event_id,
@@ -828,7 +855,7 @@ export async function loadRegionEventList(
     }));
     const sources = [...new Set(items.map((c) => c.source_name.trim()))];
     const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
-    return { items, total, page, pages, cat: catChip?.key ?? null, ward, wards: wardRows, sources, fetched };
+    return { items, total, page, pages, cat: catChip?.key ?? null, ward, wards: wardRows, sources, fetched, ...windowMeta(total) };
   } catch {
     return emptyList(page0, catChip?.key ?? null, null, f);
   }
