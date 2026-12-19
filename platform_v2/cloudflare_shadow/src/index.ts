@@ -20,7 +20,7 @@ import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiti
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
-import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { backfillOwnerAreaLabels, clearOwnerAreaLabel, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { runScheduledAreaLabelBackfill } from "./areaLabelWriter";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
@@ -148,6 +148,8 @@ import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
+import { handleMyStatsApi } from "./zukanMyStats";
+import { handlePublicProfileApi } from "./zukanPublicProfile";
 import {
   handleMapFilteredPinsApi,
   handleMapFiltersRoute,
@@ -5971,6 +5973,30 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/profile/my-records") {
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handleMyRecordsApi(url, session, env.OBS_DB);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/profile/my-stats") {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        return handleMyStatsApi(url, session, env.OBS_DB);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/public-profile") {
+        return handlePublicProfileApi(
+          url,
+          { userId: url.searchParams.get("userId"), name: url.searchParams.get("name") },
+          env.OBS_DB,
+          env.CORE_DB
+        );
+      }
+
+      const publicProfileApiMatch = url.pathname.match(/^\/api\/v1\/u\/([^/]+)$/);
+      if (request.method === "GET" && publicProfileApiMatch?.[1]) {
+        return handlePublicProfileApi(
+          url,
+          { key: decodeURIComponent(publicProfileApiMatch[1]) },
+          env.OBS_DB,
+          env.CORE_DB
+        );
       }
 
       const notificationsMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/notifications(?:\/([^/]+))?$/);
@@ -33044,6 +33070,7 @@ export async function updateCompatibleOccurrenceLocation(
     ...observationDualWriteStatements(env, ownerPlan),
     ...observationDualWriteStatements(env, editPlan),
   ]);
+  await clearOwnerAreaLabel(env, occurrenceId);
   if (safetyGate.action !== "publish") await incrementPlaceV4PublicEpoch(env.OBS_DB);
   return json({
     ok: true,
@@ -34120,6 +34147,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   ];
   observationBatchIssued = true;
   await env.OBS_DB.batch(observationBatch);
+  await clearOwnerAreaLabel(env, visitId);
   if (visibility === "private" && !locationUnset) {
     // 非公開で保存される記録は入力由来の市区町村ラベルだけを使い、座標を外部送信しない。
     await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input, { isPublic: false }));
