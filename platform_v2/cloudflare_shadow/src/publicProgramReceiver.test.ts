@@ -506,6 +506,7 @@ test("feature personal information canaries are rejected before writing", async 
       { lead: "連絡は 090-5550-0142 まで" },
       { author: "canary-leak@example.invalid" },
       { body: [{ type: "paragraph", text: "電話 090-5550-0142" }] },
+      { body: [{ type: "image", url: "https://example.invalid/canary-leak@example.invalid.jpg", alt: "写真" }] },
       { references: { places: ["090-5550-0142"] } },
     ]) {
       const result = await f.receive(featureProgram({ requestId: "62345678-1234-4123-8123-123456789abc" }, data), true, "feature-owner");

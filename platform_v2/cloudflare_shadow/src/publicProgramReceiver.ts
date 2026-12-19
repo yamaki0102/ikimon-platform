@@ -65,6 +65,36 @@ function featureBlockTexts(block: PublicFeatureBlock): string[] {
   return [block.text];
 }
 
+const featureUrlEmailPattern = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:@[^\s@/]{3,})/iu;
+const featureUrlTelephonePrefixPattern = /(?:\b(?:tel(?:ephone)?|phone|mobile|cell)\s*[:：]?\s*|電話\s*[:：]?\s*|携帯(?:電話)?\s*[:：]?\s*|連絡先\s*[:：]?\s*)/iu;
+const featureUrlTelephoneCandidatePattern = /[+\d][\d\s().+\-/‐‑‒–—―−]*\d/gu;
+
+function featureImageUrlContainsPersonalInformation(url: string): boolean {
+  let path = url;
+  if (/^https:\/\//iu.test(url)) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.username || parsed.password) return true;
+      path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return true;
+  }
+  if (featureUrlEmailPattern.test(path)) return true;
+  const hasTelephonePrefix = featureUrlTelephonePrefixPattern.test(path);
+  for (const match of path.matchAll(featureUrlTelephoneCandidatePattern)) {
+    const candidate = match[0];
+    const digits = candidate.replace(/\D/gu, "").length;
+    if (hasTelephonePrefix ? digits >= 7 : digits >= 9 && /[^\d]/u.test(candidate)) return true;
+  }
+  return false;
+}
+
 function isFeatureSlugUniqueFailure(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const messages = [error.message];
@@ -212,7 +242,9 @@ export async function receivePublicProgram(
           ...program.feature.body.flatMap(featureBlockTexts),
         ]
       : [])]
-    .some(containsDiscoveryPersonalInformation)) {
+    .some(containsDiscoveryPersonalInformation)
+    || (program.feature !== undefined
+      && program.feature.body.some((block) => block.type === "image" && featureImageUrlContainsPersonalInformation(block.url)))) {
     return { status: 422, body: { error: "public_program_personal_information" } };
   }
 
