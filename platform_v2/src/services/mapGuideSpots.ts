@@ -5,6 +5,7 @@ export type MapGuideSourceLink = {
 
 export type MapGuideSpot = {
   id: string;
+  placeId: string | null;
   title: string;
   subtitle: string;
   lat: number;
@@ -48,7 +49,7 @@ type Bbox = [number, number, number, number];
 
 export type MapGuideSpotFeature = {
   type: "Feature";
-  properties: Omit<MapGuideSpot, "lat" | "lng">;
+  properties: Omit<MapGuideSpot, "lat" | "lng" | "placeId">;
   geometry: {
     type: "Point";
     coordinates: [number, number];
@@ -95,6 +96,7 @@ export const MAP_GUIDE_PROGRAMS: MapGuideProgram[] = [
 export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   {
     id: "aikan-renri-lenri-tree",
+    placeId: "plc_98aaae2aa4bd02fa",
     title: "Cafe & Restaurant LENRIと連理の木",
     subtitle: "愛管の自然共生サイトで、食・農・設備技術と土地の関係を聞く",
     lat: 34.81435,
@@ -132,6 +134,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-shijimizuka-site",
+    placeId: "plc_63feda2dc103f6a8",
     title: "蜆塚遺跡",
     subtitle: "縄文時代の集落と貝塚を、今の公園で見る",
     lat: 34.713292,
@@ -167,6 +170,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-nakamurake-house",
+    placeId: "plc_7cbde98c5eee3e24",
     title: "中村家住宅",
     subtitle: "宇布見に残る大規模な近世住宅",
     lat: 34.6974944,
@@ -202,6 +206,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-maisaka-wakihonjin",
+    placeId: null,
     title: "旧舞坂脇本陣",
     subtitle: "東海道舞坂宿と今切渡しの記憶",
     lat: 34.68472,
@@ -237,6 +242,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-castle-ruins",
+    placeId: "plc_2bed946617d0d889",
     title: "浜松城跡",
     subtitle: "街なかに残る城郭の石垣と地形",
     lat: 34.7117306,
@@ -272,6 +278,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-ryotanji-garden",
+    placeId: "plc_b197708d4fe398c8",
     title: "龍潭寺庭園",
     subtitle: "井伊谷の歴史と庭園を見る",
     lat: 34.8286004,
@@ -308,6 +315,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-makaya-temple-garden",
+    placeId: "plc_535f4fecdca5e20d",
     title: "摩訶耶寺庭園",
     subtitle: "湖北に残る古庭園の時間",
     lat: 34.8176672,
@@ -343,6 +351,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-hourinji-temple",
+    placeId: null,
     title: "初山宝林寺",
     subtitle: "浜松にもたらされた黄檗文化",
     lat: 34.8170097,
@@ -379,6 +388,7 @@ export const MAP_GUIDE_SPOTS: MapGuideSpot[] = [
   },
   {
     id: "hamamatsu-heritage-system",
+    placeId: null,
     title: "浜松地域遺産認定制度",
     subtitle: "地域で受け継がれてきた文化資源を見る入口",
     lat: 34.710834,
@@ -420,7 +430,7 @@ function inBbox(spot: MapGuideSpot, bbox: Bbox): boolean {
 }
 
 function toFeature(spot: MapGuideSpot): MapGuideSpotFeature {
-  const { lat: _lat, lng: _lng, ...properties } = spot;
+  const { lat: _lat, lng: _lng, placeId: _placeId, ...properties } = spot;
   return {
     type: "Feature",
     properties,
@@ -431,11 +441,41 @@ function toFeature(spot: MapGuideSpot): MapGuideSpotFeature {
   };
 }
 
-export function listMapGuideSpotsForBbox(options: { bbox: Bbox; limit?: number }): MapGuideSpotFeatureCollection {
+export const GUIDE_SPOT_PUBLIC_LOCATION_MODE = "place";
+
+export function guideSpotLocationModeExposesCoordinate(mode: string | null | undefined): boolean {
+  return mode === GUIDE_SPOT_PUBLIC_LOCATION_MODE;
+}
+
+export function guideSpotLocationExposed(
+  spot: Pick<MapGuideSpot, "placeId">,
+  locationModes: ReadonlyMap<string, string | null | undefined>,
+): boolean {
+  if (!spot.placeId) return false;
+  return guideSpotLocationModeExposesCoordinate(locationModes.get(spot.placeId));
+}
+
+export function listGuideSpotPlaceIds(): string[] {
+  return [
+    ...new Set(
+      MAP_GUIDE_SPOTS
+        .map((spot) => spot.placeId)
+        .filter((placeId): placeId is string => typeof placeId === "string" && placeId.length > 0),
+    ),
+  ];
+}
+
+export function listMapGuideSpotsForBbox(options: {
+  bbox: Bbox;
+  limit?: number;
+  locationModes?: ReadonlyMap<string, string | null | undefined>;
+}): MapGuideSpotFeatureCollection {
   const limit = Math.max(1, Math.min(120, options.limit ?? 80));
+  const locationModes = options.locationModes ?? new Map<string, string | null | undefined>();
   return {
     type: "FeatureCollection",
     features: MAP_GUIDE_SPOTS
+      .filter((spot) => guideSpotLocationExposed(spot, locationModes))
       .filter((spot) => inBbox(spot, options.bbox))
       .slice(0, limit)
       .map(toFeature),

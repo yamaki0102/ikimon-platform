@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots, resolveGuidePhotoObject } from "./placeGuideSpots";
+import { getPublicGuidePhoto, guidePhotoSmallKey, guidePlacePublicationBlocks, listAllGuideSpots, listPublicGuideSpots, loadGuideSpotLocationModes, resolveGuidePhotoObject } from "./placeGuideSpots";
+import { listGuideSpotPlaceIds, listMapGuideSpotsForBbox } from "../../src/services/mapGuideSpots";
 
 function wrapSqlite(db: DatabaseSync) {
   return {
@@ -167,4 +168,33 @@ test("guide photo delivery serves the original when no width is requested", asyn
   const object = await resolveGuidePhotoObject(bucket as never, "guide/renri/s2/a.jpg", false);
   assert.equal((object as unknown as { body: string }).body, "full");
   assert.deepEqual(bucket.requested, ["guide/renri/s2/a.jpg"]);
+});
+
+test("guide spot location policy loader fails closed when the D1 policy read throws or is missing", async () => {
+  const failingDb = {
+    prepare() {
+      throw new Error("d1_unavailable");
+    },
+  } as unknown as import("./core/env").Env["OBS_DB"];
+  const failedModes = await loadGuideSpotLocationModes(failingDb, listGuideSpotPlaceIds());
+  assert.equal(failedModes.size, 0);
+  assert.deepEqual(
+    listMapGuideSpotsForBbox({
+      bbox: [137.55, 34.60, 137.88, 34.85],
+      limit: 20,
+      locationModes: failedModes,
+    }).features,
+    [],
+  );
+
+  const missingModes = await loadGuideSpotLocationModes(undefined as never, listGuideSpotPlaceIds());
+  assert.equal(missingModes.size, 0);
+  assert.deepEqual(
+    listMapGuideSpotsForBbox({
+      bbox: [137.55, 34.60, 137.88, 34.85],
+      limit: 20,
+      locationModes: missingModes,
+    }).features,
+    [],
+  );
 });

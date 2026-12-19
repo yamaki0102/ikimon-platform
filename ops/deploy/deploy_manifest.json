@@ -71,7 +71,7 @@
       "materialize": {
         "marker": "ikimon.production-phase/v1:materialize",
         "entrypoint": "scripts/run_cloudflare_production_materialization.sh",
-        "secretAllowlist": ["IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET"],
+        "secretAllowlist": ["IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET", "IKIMON_GUIDE_POLICY_D1_READ_TOKEN"],
         "nonSecretInputAllowlist": [
           "PATH",
           "HOME",
@@ -82,7 +82,8 @@
           "IKIMON_PRODUCTION_SOURCE_DIR",
           "IKIMON_EXPECTED_GIT_SHA",
           "IKIMON_OPS_JOB_ID",
-          "IKIMON_R2_MATERIALIZATION_API_URL"
+          "IKIMON_R2_MATERIALIZATION_API_URL",
+          "CLOUDFLARE_ACCOUNT_ID"
         ]
       },
       "deploy": {

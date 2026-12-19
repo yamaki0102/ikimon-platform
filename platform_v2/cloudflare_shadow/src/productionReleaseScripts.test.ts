@@ -35,6 +35,12 @@ test("original UI materializer pins discovery documents to the public canonical 
   assert.match(materializer, /delete process\.env\.IKIMON_STAGING_MATERIALIZATION_JOB_SECRET/);
   assert.match(materializer, /delete process\.env\.IKIMON_AUTOMATION_PUSH_SECRET/);
   assert.doesNotMatch(materializer, /OPS_PRODUCTION_MATERIALIZATION_HMAC_SECRET/);
+  assert.match(materializer, /const guidePolicyD1ReadToken = String\(process\.env\.IKIMON_GUIDE_POLICY_D1_READ_TOKEN \|\| ""\)\.trim\(\)/);
+  assert.match(materializer, /delete process\.env\.IKIMON_GUIDE_POLICY_D1_READ_TOKEN/);
+  assert.match(materializer, /configureGuideSpotLocationPolicyD1/);
+  assert.match(materializer, /entry\?\.binding === "OBS_DB"/);
+  assert.match(materializer, /guide_policy_d1_binding_missing/);
+  assert.match(materializer, /await configureGuidePolicyD1Source\(\)/);
   assert.match(materializer, /checkpointInterval = 25/);
   assert.match(materializer, /gatewayMaxAttempts = 5/);
   assert.match(materializer, /signed r2 gateway/);
@@ -66,6 +72,8 @@ test("original UI materializer pins discovery documents to the public canonical 
   const productionMaterialization = await source("../../../scripts/run_cloudflare_production_materialization.sh");
   assert.match(productionMaterialization, /exec \.\/node_modules\/\.bin\/tsx scripts\/materialize-original-ui-html\.mjs --execute --approval APPROVE_IKIMON_CF_PRODUCTION_WORKER_DEPLOY --target-env production --scope core --skip-if-unchanged --concurrency 8 --phase-result/);
   assert.doesNotMatch(productionMaterialization, /direct-staging-r2/);
+  assert.match(productionMaterialization, /IKIMON_GUIDE_POLICY_D1_READ_TOKEN is required/);
+  assert.match(productionMaterialization, /CLOUDFLARE_ACCOUNT_ID must be an exact lowercase 32-character account id/);
   assert.match(materializer, /\.deploy\/production-phase-materialize\.json/);
   assert.match(materializer, /schema:\s*"ikimon\.production-phase-result\/v1"/);
   assert.match(materializer, /bundle_hash:\s*bundleHash/);

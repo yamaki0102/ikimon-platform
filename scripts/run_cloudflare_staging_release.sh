@@ -25,6 +25,21 @@ case "${SYNC_STAGING_WRITE_SECRET}" in true|false) ;; *) echo "SYNC_STAGING_WRIT
 case "${APPLY_STAGING_MIGRATIONS}" in true|false) ;; *) echo "APPLY_STAGING_MIGRATIONS must be true or false" >&2; exit 2 ;; esac
 case "${PLAYWRIGHT_INSTALL_WITH_DEPS}" in true|false) ;; *) echo "PLAYWRIGHT_INSTALL_WITH_DEPS must be true or false" >&2; exit 2 ;; esac
 
+if [[ "${DEPLOY_STAGING}" == "true" ]]; then
+  if [[ -z "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN:-}" ]]; then
+    echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN is required for staging materialization" >&2
+    exit 2
+  fi
+  if [[ ! "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN}" =~ ^[A-Za-z0-9_-]{16,}$ ]]; then
+    echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN must be a read-only D1 policy token" >&2
+    exit 2
+  fi
+  if [[ ! "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[a-f0-9]{32}$ ]]; then
+    echo "CLOUDFLARE_ACCOUNT_ID must be an exact lowercase 32-character account id" >&2
+    exit 2
+  fi
+fi
+
 if [[ "${BROWSER_QA}" != "none" && -z "${V2_PRIVILEGED_WRITE_API_KEY:-}" ]]; then
   echo "V2_PRIVILEGED_WRITE_API_KEY is required when BROWSER_QA is targeted or full." >&2
   exit 2

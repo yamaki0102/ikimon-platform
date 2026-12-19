@@ -27,13 +27,15 @@ test("chrome: avatarUrl undefined keeps the legacy loader fallback", () => {
   assert.match(c.bottomNavHtml, /avatar\/loader\.js/);
 });
 
-test("profile hub: hasAvatar renders the image, otherwise the initial", () => {
+test("profile hub: avatar state stays inside the shared chrome without the hub-only avatar", () => {
   const base = { displayName: "まっきー", bio: "", recordCount: 0, publicRecordCount: 0, savedPlaceCount: 0, joinedEventCount: 0, unreadCount: 0, records: [] };
   const withAvatar = renderProfileHub("ja", { ...base, hasAvatar: true });
-  assert.match(withAvatar, /zt-ph-av" style="background-image:url\(&quot;\/api\/v1\/profile\/avatar\/me&quot;\)/);
-  assert.doesNotMatch(withAvatar, /<span class="zt-ph-av" aria-hidden="true">ま<\/span>/);
+  assert.match(withAvatar, /zt-avatar/);
+  assert.doesNotMatch(withAvatar, /zt-ph-av/);
+  assert.doesNotMatch(withAvatar, /avatar\/loader\.js/);
   const without = renderProfileHub("ja", { ...base, hasAvatar: false });
-  assert.match(without, /<span class="zt-ph-av" aria-hidden="true">ま<\/span>/);
+  assert.match(without, /zt-avatar/);
+  assert.doesNotMatch(without, /avatar\/loader\.js/);
 });
 
 test("settings hub: hasAvatar renders the image, otherwise the initial", () => {

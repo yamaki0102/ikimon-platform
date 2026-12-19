@@ -20,7 +20,8 @@ export const MONITORING_SITE_CSS = `
 .ms-card{background:#fff;border:1px solid var(--ms-line);border-radius:16px;overflow:hidden}
 .ms-map{padding:10px 10px 4px}
 .ms-map svg{display:block;width:100%;height:auto}
-.ms-legend{display:flex;gap:16px;padding:8px 14px 12px;font-size:13px;color:var(--ms-sub);flex-wrap:wrap}
+.ms-legend{display:flex;gap:16px;padding:8px 14px 4px;font-size:13px;color:var(--ms-sub);flex-wrap:wrap}
+.ms-legend-note{font-size:13px;color:var(--ms-sub);margin:0;padding:0 14px 12px}
 .ms-row{display:flex;gap:12px;padding:14px 16px;border-top:1px solid var(--ms-line);align-items:flex-start;min-height:44px}
 .ms-row:first-child{border-top:none}
 .ms-pin{flex:none;width:30px;height:30px;border-radius:50%;background:var(--ms-brand);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:15px;margin-top:2px}
@@ -96,7 +97,7 @@ export function renderSiteMap(boundary: PlaceBoundaryGeometry | null, points: Si
     const [x, y] = proj(p.lng!, p.lat!);
     return `<circle cx="${f(x)}" cy="${f(y)}" r="11" fill="#143F2E" data-ms-pin="${esc(p.id)}"/><text x="${f(x)}" y="${f(y + 4)}">${p.seq}</text>`;
   }).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr(lang, "サイトの範囲と定点の地図", "Map of the site boundary and fixed points")}"><rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="#E9EFE3"/><path d="${path}" fill="rgba(36,92,58,0.14)" stroke="#245C3A" stroke-width="2.5" fill-rule="evenodd" data-ms-boundary="1"/><g font-size="12" font-weight="800" fill="#fff" text-anchor="middle">${pins}</g></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${tr(lang, "サイトの範囲と定点の地図", "Map of the site boundary and fixed points")}"><rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="#E9EFE3"/><path d="${path}" fill="rgba(36,92,58,0.05)" stroke="#245C3A" stroke-width="1.5" fill-rule="evenodd" data-ms-boundary="1"/><g font-size="12" font-weight="800" fill="#fff" text-anchor="middle">${pins}</g></svg>`;
 }
 
 export function renderMonitoringSitePage(options: {
@@ -124,7 +125,14 @@ export function renderMonitoringSitePage(options: {
     visitsByPoint.set(visit.pointId, list);
   }
   const visitPhotoUsed = new Set<string>();
-  const pointBlocks = data.points.map((p) => {
+  const pointMeta = new Map(site.points.map((p) => [p.id, p]));
+  const registeredPoints = data.points.filter((p) => {
+    if (!p.hasPosition || p.lat === null || p.lng === null) return false;
+    if (p.lastShotAt) return true;
+    const refs = pointMeta.get(p.id)?.referenceObservationIds ?? {};
+    return Object.values(refs).some((id) => typeof id === "string" && id.trim() !== "");
+  });
+  const pointBlocks = registeredPoints.map((p) => {
     const types = p.shotTypes.map((t) => `<span class="ms-type">${esc(L === "ja" ? SHOT_JA[t] : SHOT_EN[t])}</span>`).join("");
     const visits = (visitsByPoint.get(p.id) ?? []).slice().sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.observationId).localeCompare(String(a.observationId)));
     const pointHref = `${siteBase}/points/${encodeURIComponent(p.id)}`;
@@ -166,13 +174,13 @@ export function renderMonitoringSitePage(options: {
       <p class="ms-cta"><a class="ms-btn" data-ms-shoot="${esc(p.id)}" href="${esc(shootHref)}">${tr(L, "この場所で撮る", "Shoot here")}</a></p>
     </div>`;
   }).join("");
-  const fixedPointsSection = data.points.length === 0
+  const fixedPointsSection = registeredPoints.length === 0
     ? `<section class="ms-wide" data-ms-nopoints="1"><h2>${tr(L, "定点", "Fixed points")}</h2><div class="ms-card">
         <p class="ms-state-msg" style="padding:14px 16px 0">${tr(L, "この場所には、まだ定点がありません。", "There are no fixed points at this place yet.")}</p>
         <p class="ms-state-note" style="padding:0 16px">${tr(L, "定点がなくても、記録は残せます。定点は、場所の管理をする人が決めます。", "You can still keep records without a fixed point. Fixed points are chosen by the people managing the place.")}</p>
         <p class="ms-cta" style="padding:0 16px 14px"><a class="ms-btn" data-ms-shoot-place="1" href="${esc(`${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`)}">${tr(L, "この場所で撮る", "Shoot here")}</a></p>
       </div></section>`
-    : `<section class="ms-wide" data-ms-fixed-points="1"><h2>${tr(L, "定点", "Fixed points")}<span class="ms-count">${tr(L, `${data.points.length}つ`, String(data.points.length))}</span></h2><div class="ms-card">${pointBlocks}</div></section>`;
+    : `<section class="ms-wide" data-ms-fixed-points="1"><h2>${tr(L, "定点", "Fixed points")}<span class="ms-count">${tr(L, `${registeredPoints.length}つ`, String(registeredPoints.length))}</span></h2><div class="ms-card">${pointBlocks}</div></section>`;
   const speciesRows = data.species.length
     ? data.species.map((s) => `<div class="ms-row" data-ms-species="${esc(s.name)}"><div class="ms-body"><p class="ms-name">${esc(s.name)}</p><p class="ms-fact">${tr(L, `初めての確認 ${dateText(s.firstConfirmedAt, L)}`, `First confirmed ${dateText(s.firstConfirmedAt, L)}`)}${s.locationHidden ? tr(L, "（場所は表示しません）", " (location withheld)") : ""}</p></div><a class="ms-link" data-ms-evidence="${esc(s.evidenceId)}" href="${esc(`${prefix}/sites/${encodeURIComponent(site.siteId)}/species/${encodeURIComponent(s.name)}`)}">${tr(L, "根拠の記録 ›", "Evidence ›")}</a></div>`).join("") + `<div class="ms-row"><div class="ms-body"><p class="ms-fact">${tr(L, "人が確認した記録だけを数えています。", "Only records confirmed by people are counted.")}</p></div></div>`
     : `<p class="ms-empty" data-ms-empty="species">${tr(L, "確認済みの種はまだありません。", "No confirmed species yet.")}</p>`;
@@ -186,11 +194,12 @@ export function renderMonitoringSitePage(options: {
   const timeline = data.timeline.length
     ? `<ul class="ms-tl">${data.timeline.map((t) => `<li data-ms-tl="${t.kind}"><time>${esc(dateText(t.at, L))}</time><span>${esc(t.kind === "shot" ? tr(L, `${t.text}を撮影`, `Shot at ${t.text}`) : tr(L, `${t.text}を初めて確認`, `${t.text} first confirmed`))}</span></li>`).join("")}</ul>`
     : `<p class="ms-empty" data-ms-empty="timeline">${tr(L, "年表に載る出来事はまだありません。", "No events on the timeline yet.")}</p>`;
-  const pinCount = data.points.length;
+  const pinCount = registeredPoints.length;
+  const pinLegend = pinCount > 0 ? `<span><b>1〜${pinCount}</b> ${tr(L, "定点", "fixed points")}</span>` : "";
   const body = `<div class="iv-col">${headBar(`${prefix}/`, L)}</div><div class="ms" data-monitoring-site="${esc(site.siteId)}">
     <div class="ms-wide"><h1>${esc(site.label)}</h1><span class="ms-chip">${tr(L, "範囲のある場所（サイト）", "A place with a boundary (site)")}</span><p class="ms-def" data-ms-definition="1">${esc(definition)}</p></div>
     ${fixedPointsSection}
-    <section class="ms-wide"><h2>${tr(L, "範囲と定点", "Boundary and fixed points")}</h2><div class="ms-card"><div class="ms-map">${renderSiteMap(data.boundary, data.points, L)}</div><div class="ms-legend"><span><b>${tr(L, "囲い", "Outline")}</b> ${tr(L, "サイトの範囲", "site boundary")}</span><span><b>1〜${pinCount}</b> ${tr(L, "定点", "fixed points")}</span></div></div></section>
+    <section class="ms-wide"><h2>${tr(L, "範囲と定点", "Boundary and fixed points")}</h2><div class="ms-card"><div class="ms-map">${renderSiteMap(data.boundary, registeredPoints, L)}</div><div class="ms-legend"><span><b>${tr(L, "場所の範囲", "Place boundary")}</b></span>${pinLegend}</div><p class="ms-legend-note" data-ms-boundary-note="1">${tr(L, "線の内側が、この場所の範囲です。", "The area inside the line is the boundary of this place.")}</p></div></section>
     <section class="ms-species"><h2>${tr(L, "確認済みの種", "Confirmed species")}<span class="ms-count">${tr(L, `${data.species.length}種`, String(data.species.length))}</span></h2><div class="ms-card">${speciesRows}</div></section>
     <section><h2>${tr(L, "最近の変化", "Recent changes")}</h2><div class="ms-card">${changeRows}</div></section>
     <section><h2>${tr(L, "年表", "Timeline")}</h2><div class="ms-card">${timeline}</div></section>
