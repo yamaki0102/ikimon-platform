@@ -59,7 +59,8 @@ test("event pages render on the production table shape (no place_id column)", as
   const db = prodDb(t, "2099-12-13T08:00:00+09:00");
   const pre = await (await handleEventsV2Detail("evt-1", "ja", null, db)).text();
   assert.match(pre, /みなと通り 朝市/);
-  assert.match(pre, /参加を受け付けています/);
+  assert.match(pre, /data-event-state="open"/);
+  assert.match(pre, />行事</);
   assert.match(pre, /2人が参加します/);
   assert.match(pre, /href="\/ja\/login\?redirect=%2Fja%2Fevents%2Fevt-1%2Fconfirm"/);
   assert.match(pre, />参加する</);

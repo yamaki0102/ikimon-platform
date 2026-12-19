@@ -48,6 +48,7 @@ type SettingsRow = {
   notify_saved_places: number;
   notify_org_link_results: number;
   notify_email: number;
+  default_record_visibility?: string | null;
 };
 
 const NOTIFY_COLUMNS = [
@@ -70,6 +71,7 @@ async function ensureTable(db: Env["OBS_DB"]) {
         notify_saved_places INTEGER NOT NULL DEFAULT 1,
         notify_org_link_results INTEGER NOT NULL DEFAULT 1,
         notify_email INTEGER NOT NULL DEFAULT 1,
+        default_record_visibility TEXT NOT NULL DEFAULT 'public',
         updated_at TEXT NOT NULL
       )`
     )
@@ -81,6 +83,10 @@ async function ensureTable(db: Env["OBS_DB"]) {
       .run()
       .catch(() => null);
   }
+  await db
+    .prepare(`ALTER TABLE user_account_settings ADD COLUMN default_record_visibility TEXT NOT NULL DEFAULT 'public'`)
+    .run()
+    .catch(() => null);
 }
 
 export async function handleSaveAccountSettingsDetail(
@@ -102,6 +108,7 @@ export async function handleSaveAccountSettingsDetail(
     notifySavedPlaces?: unknown;
     notifyOrgLinkResults?: unknown;
     notifyEmail?: unknown;
+    defaultRecordVisibility?: unknown;
   } | null;
 
   const section =
@@ -112,9 +119,7 @@ export async function handleSaveAccountSettingsDetail(
   await ensureTable(db);
   const existing = await db
     .prepare(
-      `SELECT display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email
-         FROM user_account_settings
-        WHERE user_id = ?`
+      `SELECT * FROM user_account_settings WHERE user_id = ?`
     )
     .bind(session.userId)
     .first<SettingsRow>()
@@ -146,11 +151,19 @@ export async function handleSaveAccountSettingsDetail(
   const notifySavedPlaces = boolOr(payload?.notifySavedPlaces, existing?.notify_saved_places);
   const notifyOrgLinkResults = boolOr(payload?.notifyOrgLinkResults, existing?.notify_org_link_results);
   const notifyEmail = boolOr(payload?.notifyEmail, existing?.notify_email);
+  const defaultRecordVisibility =
+    payload?.defaultRecordVisibility === "private"
+      ? "private"
+      : payload?.defaultRecordVisibility === "public"
+        ? "public"
+        : existing?.default_record_visibility === "private"
+          ? "private"
+          : "public";
 
   await db
     .prepare(
-      `INSERT INTO user_account_settings (user_id, display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_account_settings (user_id, display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email, default_record_visibility, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          display_name = excluded.display_name,
          bio = excluded.bio,
@@ -160,9 +173,10 @@ export async function handleSaveAccountSettingsDetail(
          notify_saved_places = excluded.notify_saved_places,
          notify_org_link_results = excluded.notify_org_link_results,
          notify_email = excluded.notify_email,
+         default_record_visibility = excluded.default_record_visibility,
          updated_at = excluded.updated_at`
     )
-    .bind(session.userId, displayName, bio, notifyComments, notifyEvents, notifyNameProposals, notifySavedPlaces, notifyOrgLinkResults, notifyEmail, new Date().toISOString())
+    .bind(session.userId, displayName, bio, notifyComments, notifyEvents, notifyNameProposals, notifySavedPlaces, notifyOrgLinkResults, notifyEmail, defaultRecordVisibility, new Date().toISOString())
     .run();
 
   const syncDisplayName = typeof payload?.displayName === "string" && Boolean(displayName);
@@ -221,9 +235,7 @@ export async function handleAccountSettingsDetailRoute(
 
   const row = await db
     .prepare(
-      `SELECT display_name, bio, notify_comments, notify_events, notify_name_proposals, notify_saved_places, notify_org_link_results, notify_email
-         FROM user_account_settings
-        WHERE user_id = ?`
+      `SELECT * FROM user_account_settings WHERE user_id = ?`
     )
     .bind(session.userId)
     .first<SettingsRow>()
@@ -231,6 +243,7 @@ export async function handleAccountSettingsDetailRoute(
 
   const displayName = row?.display_name || session.displayName || "";
   const bio = row?.bio || "";
+  const defaultRecordVisibility = row?.default_record_visibility === "private" ? "private" : "public";
   const notifyEvents = (row?.notify_events ?? 1) === 1;
   const notifyNameProposals = (row?.notify_name_proposals ?? 1) === 1;
   const notifySavedPlaces = (row?.notify_saved_places ?? 1) === 1;
@@ -286,6 +299,14 @@ export async function handleAccountSettingsDetailRoute(
         <span>自己紹介</span>
         <textarea class="zt-sp-input" name="bio" rows="4" maxlength="400">${escapeHtml(bio)}</textarea>
       </label>
+      <label class="zt-sp-field" id="record-default">
+        <span>記録の既定</span>
+        <select class="zt-sp-input" name="defaultRecordVisibility">
+          <option value="public"${defaultRecordVisibility !== "private" ? " selected" : ""}>公開する</option>
+          <option value="private"${defaultRecordVisibility === "private" ? " selected" : ""}>非公開にする</option>
+        </select>
+        <small class="zt-sp-lead">新しく記録するときの既定です。1件ずつ変えることもできます。</small>
+      </label>
       <ul class="zt-sp-list">${linkRow(`/${lang}/profile/public-settings`, "公開の範囲", "ほかの人に何が見えるかを決めます")}</ul>
       <button class="zt-sp-primary" type="submit">保存する</button>
       <p class="zt-sp-lead" data-settings-status role="status" aria-live="polite"></p>
@@ -294,7 +315,7 @@ export async function handleAccountSettingsDetailRoute(
     heading = "通知";
     panelHtml = `<form class="zt-sp" data-settings-form="notifications" style="gap:12px">
       <label class="zt-sp-toggle">
-        <span><strong>自分の記録への名前の提案</strong><small>提案があったら知らせます</small></span>
+        <span><strong>自分の記録への名前の提案</strong><small>提案があったら知らせます（受け取るかどうかは任意です）</small></span>
         <input type="checkbox" name="notifyNameProposals"${notifyNameProposals ? " checked" : ""} />
       </label>
       <label class="zt-sp-toggle">
@@ -336,11 +357,11 @@ export async function handleAccountSettingsDetailRoute(
     <ul class="zt-sp-list">
       ${linkRow(`/${lang}/terms`, "利用規約", "ご利用にあたってのお約束")}
       ${linkRow(`/${lang}/privacy`, "プライバシーポリシー", "写真や位置の扱い")}
-      ${linkRow(`/${lang}/profile/settings`, "退会する", "記録とアカウントを消します")}
+      ${linkRow(`/${lang}/profile/settings/withdraw`, "退会する", "記録の扱いを選んで退会します")}
     </ul>`;
   }
 
-  const settingsScript = `<script>(()=>{document.querySelectorAll("[data-settings-form]").forEach((form)=>{form.addEventListener("submit",async(e)=>{e.preventDefault();const kind=form.getAttribute("data-settings-form");const status=form.querySelector("[data-settings-status]");const button=form.querySelector("button[type=submit]");const body=kind==="notifications"?{section:"notifications",notifyNameProposals:form.elements.notifyNameProposals.checked,notifySavedPlaces:form.elements.notifySavedPlaces.checked,notifyEvents:form.elements.notifyEvents.checked,notifyOrgLinkResults:form.elements.notifyOrgLinkResults.checked,notifyEmail:form.elements.notifyEmail.checked}:{section:"profile",displayName:form.elements.displayName.value,bio:form.elements.bio.value};if(button)button.disabled=true;try{const res=await fetch("/api/v1/profile/settings-detail",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(body)});if(!res.ok)throw new Error("failed");if(status)status.textContent="保存しました。";}catch{if(status)status.textContent="保存できませんでした。もう一度試してください。";}finally{if(button)button.disabled=false;}});});})();</script>`;
+  const settingsScript = `<script>(()=>{document.querySelectorAll("[data-settings-form]").forEach((form)=>{form.addEventListener("submit",async(e)=>{e.preventDefault();const kind=form.getAttribute("data-settings-form");const status=form.querySelector("[data-settings-status]");const button=form.querySelector("button[type=submit]");const body=kind==="notifications"?{section:"notifications",notifyNameProposals:form.elements.notifyNameProposals.checked,notifySavedPlaces:form.elements.notifySavedPlaces.checked,notifyEvents:form.elements.notifyEvents.checked,notifyOrgLinkResults:form.elements.notifyOrgLinkResults.checked,notifyEmail:form.elements.notifyEmail.checked}:{section:"profile",displayName:form.elements.displayName.value,bio:form.elements.bio.value,defaultRecordVisibility:form.elements.defaultRecordVisibility?form.elements.defaultRecordVisibility.value:undefined};if(button)button.disabled=true;try{const res=await fetch("/api/v1/profile/settings-detail",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify(body)});if(!res.ok)throw new Error("failed");if(status)status.textContent="保存しました。";}catch{if(status)status.textContent="保存できませんでした。もう一度試してください。";}finally{if(button)button.disabled=false;}});});})();</script>`;
 
   const avatarScript = section === "edit" ? `<script>(()=>{const pick=document.querySelector("[data-avatar-pick]");const input=document.querySelector("[data-avatar-input]");const status=document.querySelector("[data-avatar-status]");if(!pick||!input)return;const say=(m)=>{if(status)status.textContent=m;};pick.addEventListener("click",()=>input.click());input.addEventListener("change",()=>{const file=input.files&&input.files[0];if(!file)return;if(file.type.indexOf("image/")!==0){say(${JSON.stringify(isEn ? "Please choose an image." : "画像を選んでください。")});return;}if(file.size>5*1024*1024){say(${JSON.stringify(isEn ? "Choose an image under 5 MB." : "アイコンは5MB以下の画像にしてください。")});return;}const url=URL.createObjectURL(file);const img=new Image();img.onload=async()=>{try{const side=Math.min(img.naturalWidth,img.naturalHeight);const canvas=document.createElement("canvas");canvas.width=256;canvas.height=256;const ctx=canvas.getContext("2d");ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,256,256);const dataUrl=canvas.toDataURL("image/png");const res=await fetch("/api/v1/profile/avatar",{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({avatar:{mimeType:"image/png",base64Data:dataUrl.split(",")[1]}})});if(!res.ok)throw new Error("failed");const preview=document.querySelector("[data-avatar-preview]");if(preview){preview.style.backgroundImage="url("+dataUrl+")";preview.style.backgroundSize="cover";preview.style.backgroundPosition="center";preview.style.color="transparent";}say(${JSON.stringify(isEn ? "Icon updated." : "アイコンを変えました。")});}catch{say(${JSON.stringify(isEn ? "Could not update the icon." : "アイコンを変えられませんでした。")});}finally{URL.revokeObjectURL(url);input.value="";}};img.onerror=()=>{say(${JSON.stringify(isEn ? "Could not read the image." : "画像を読み込めませんでした。")});URL.revokeObjectURL(url);};img.src=url;});})();</script>` : "";
 

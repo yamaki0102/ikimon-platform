@@ -7,7 +7,7 @@ import type { Env } from "./core/env";
 import { publicMediaNotWithheldSql } from "./publicSafetyGate";
 import { escapeHtml } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { ZUKAN_EVENT_CSS, eventTiming, phaseChip, renderEventHero, EVENT_ICON_CAMERA, EVENT_ICON_SHARE, type EventPhase } from "./zukanEventUi";
+import { ZUKAN_EVENT_CSS, eventTiming, EVENT_ICON_CAMERA, EVENT_ICON_SHARE, type EventPhase } from "./zukanEventUi";
 import { canViewEventRecord, isSensitiveOrRareEventRecord, resolveEventRecordVisibility } from "./programs/eventRecordVisibility";
 import { isObservationEventQaFixture, isObservationEventUnlisted } from "./programs/rally";
 import { mapObservationEventSession, type ObservationEventSessionD1Row } from "./programs/runtime";
@@ -41,6 +41,12 @@ export type EventsV2Event = {
   cost: string | null;
   kind: string | null;
   capacity: number | null;
+  deadline: string | null;
+  source: string | null;
+  sourceCheckedAt: string | null;
+  audience: string | null;
+  applyUrl: string | null;
+  capacityNote: string | null;
   config?: Record<string, unknown>;
 };
 
@@ -56,23 +62,53 @@ export type EventsV2Record = {
 
 export type EventsV2Records = { records: EventsV2Record[]; recordCount: number; speciesCount: number; speciesNames: string[] };
 
-const PLACE_KEYS = ["placeName", "locationName", "venueName", "venue", "siteName"];
-const MEETING_KEYS = ["meetingPoint", "meetingPlace", "assemblyPoint", "gatherPlace"];
+const PLACE_KEYS = ["placeName", "placeLabel", "place_label", "locationName", "venueName", "venue", "siteName"];
+const MEETING_KEYS = ["meetingPoint", "meeting_point", "meetingPlace", "assemblyPoint", "gatherPlace"];
 const RECEPTION_KEYS = ["reception", "receptionPlace", "receptionPoint", "receptionDesk", "checkinPlace"];
-const ORGANIZER_KEYS = ["organizerName", "hostName", "host", "issuerName", "issuer"];
+const ORGANIZER_KEYS = ["organizerName", "organizer_name", "hostName", "host", "issuerName", "issuer"];
 const SUMMARY_KEYS = ["summary", "description", "overview", "lead"];
-const BRING_KEYS = ["bring", "whatToBring", "belongings"];
+const BRING_KEYS = ["bring", "belongings", "whatToBring"];
 const STATION_KEYS = ["nearestStation", "station", "access"];
 const PARKING_KEYS = ["parking", "parkingInfo"];
 const CAUTION_KEYS = ["cautions", "caution", "notes", "precautions", "safety"];
-const RAIN_KEYS = ["rain", "rainPolicy", "weatherPolicy", "ifRain"];
+const RAIN_KEYS = ["rain", "rainPolicy", "rain_rule", "weatherPolicy", "ifRain"];
 const COST_KEYS = ["cost", "fee", "price"];
 const KIND_KEYS = ["eventKind", "eventType", "category", "kind"];
 const SCHEDULE_KEYS = ["schedule", "program", "flow", "agenda", "timeline"];
+const AUDIENCE_KEYS = ["audience", "target", "whoCanJoin", "対象"];
+const DEADLINE_KEYS = [
+  "applicationDeadline", "application_deadline", "applicationDeadlineAt", "application_deadline_at",
+  "applyDeadline", "apply_deadline", "applyDeadlineAt", "apply_deadline_at",
+  "deadline", "deadlineAt", "deadline_at", "signupDeadline", "signup_deadline",
+  "signupEndsAt", "signup_ends_at", "registrationDeadline", "registration_deadline",
+  "entryDeadline", "entry_deadline", "acceptUntil", "accept_until", "closesAt", "closes_at",
+  "close_at", "申し込み締切", "申込締切",
+];
+const SOURCE_KEYS = [
+  "sourceNote", "source_note", "source", "sourceLabel", "source_label",
+  "informationSource", "information_source", "evidence", "出典",
+];
+const SOURCE_DATE_KEYS = [
+  "sourceCheckedAt", "source_checked_at", "checkedAt", "checked_at", "confirmedAt", "confirmed_at",
+  "sourceDate", "source_date", "lastConfirmedAt", "last_confirmed_at", "verifiedAt", "verified_at",
+];
+const APPLY_URL_KEYS = [
+  "applicationUrl", "application_url", "externalApplyUrl", "external_apply_url",
+  "applicationPageUrl", "application_page_url", "applyUrl", "apply_url", "applyPageUrl", "apply_page_url",
+  "signupUrl", "signup_url", "signupPageUrl", "signup_page_url",
+  "registrationUrl", "registration_url", "registrationPageUrl", "registration_page_url",
+  "externalUrl", "external_url", "officialUrl", "official_url", "officialPageUrl", "official_page_url",
+  "websiteUrl", "website_url", "pageUrl", "page_url", "linkUrl", "link_url", "url",
+];
+const CAPACITY_NOTE_KEYS = ["capacityNote", "capacity_note", "capacityLabel", "capacity_label"];
+const STATUS_KEYS = ["status", "state", "eventStatus", "event_status", "eventState", "event_state"];
+const CANCELLED_KEYS = ["cancelled", "canceled", "isCancelled", "isCanceled", "is_cancelled", "is_canceled"];
+const POSTPONED_KEYS = ["postponed", "postpone", "isPostponed", "is_postponed", "postponedAt", "postponed_at", "delayed", "rescheduled"];
+const CLOSED_FOR_SIGNUP_KEYS = ["applicationsClosed", "applications_closed", "registrationClosed", "registration_closed", "deadlinePassed", "deadline_passed"];
 
 function configSources(config: Record<string, unknown>): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [config];
-  for (const nested of ["detail", "info", "participation"]) {
+  for (const nested of ["detail", "info", "participation", "public_page"]) {
     const value = config[nested];
     if (value && typeof value === "object" && !Array.isArray(value)) out.push(value as Record<string, unknown>);
   }
@@ -205,6 +241,12 @@ function mapRow(row: Record<string, unknown>, participants: number, placeNames: 
     cost: configText(config, COST_KEYS, 80),
     kind: configText(config, KIND_KEYS, 12),
     capacity: configCapacity(config),
+    deadline: configText(config, DEADLINE_KEYS, 120) ?? (typeof row.deadline_at === "string" && row.deadline_at.trim() ? row.deadline_at.trim() : null),
+    source: configText(config, SOURCE_KEYS, 300) ?? (typeof row.source_note === "string" && row.source_note.trim() ? row.source_note.trim() : null),
+    sourceCheckedAt: configText(config, SOURCE_DATE_KEYS, 60) ?? (typeof row.source_checked_at === "string" && row.source_checked_at.trim() ? row.source_checked_at.trim() : null),
+    audience: configText(config, AUDIENCE_KEYS, 240),
+    applyUrl: configText(config, APPLY_URL_KEYS, 400),
+    capacityNote: configText(config, CAPACITY_NOTE_KEYS, 80),
     config,
   };
 }
@@ -398,6 +440,35 @@ a.zev-rec,a.zev-rec:visited{text-decoration:none}
 .zev-checkin p{margin:0;color:#55615a;line-height:1.7}
 .zev-checkin p.ze-status{color:#143F2E}
 .zev-msg{color:#b42318;min-height:0}
+.zev{--ev-danger:#a32920;--zk-line:#e4e8e2;--zk-sub:#5a6a60;--zk-band:#f6f7f4}
+.zk-breadcrumb{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;font-size:13.5px;color:#5a6a60;min-height:44px}
+.zk-breadcrumb a,.zk-breadcrumb a:visited{display:inline-flex;align-items:center;min-height:44px;color:#143F2E;text-decoration:none;font-weight:700}
+.zk-crumb-sep{color:#8a948d}
+.zk-feature-tag{display:inline-block;margin-top:14px;padding:3px 10px;border-radius:999px;background:#e8f0ea;color:#143F2E;font-size:12.5px;font-weight:700}
+.zk-place-title{margin:8px 0 0;font-size:26px;line-height:1.35;font-weight:800;overflow-wrap:anywhere;color:#17251b}
+.zk-h{margin:24px 0 2px;font-size:18px;line-height:1.4;font-weight:800;color:#17251b}
+.zk-btn,.zk-btn:visited{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:48px;max-width:100%;padding:8px 16px;border-radius:999px;border:1.5px solid #143F2E;background:#fff;color:#143F2E;font:inherit;font-weight:800;font-size:15px;line-height:1.4;text-align:center;text-decoration:none;cursor:pointer;white-space:normal}
+.zk-btn-primary,.zk-btn-primary:visited{background:#143F2E;border-color:#143F2E;color:#fff}
+.zk-link,.zk-link:visited{display:inline-flex;align-items:center;min-height:44px;color:#143F2E;font-weight:700;font-size:15px;text-decoration:underline}
+.zk-record-row,.zk-record-row:visited{display:flex;align-items:center;gap:14px;min-height:76px;padding:12px 0;border-bottom:1px solid #e4e8e2;color:#17251b;text-decoration:none}
+.zk-thumb{flex:none;width:64px;height:64px;border-radius:12px;overflow:hidden;background:#f6f7f4;display:flex;align-items:center;justify-content:center;color:#5a6a60;font-size:12.5px;text-align:center;line-height:1.35}
+.zk-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.zk-row-main{flex:1;min-width:0;display:block}
+.zk-row-title{display:block;font-size:16.5px;line-height:1.45;font-weight:700;overflow-wrap:anywhere}
+.zk-row-meta{display:block;margin-top:2px;font-size:14px;color:#5a6a60}
+.zk-closing{margin:22px 0 0;padding-top:16px;border-top:1px solid #e4e8e2;font-size:14px;color:#5a6a60;text-align:center}
+.ev-facts{border-top:1px solid #e4e8e2;margin-top:14px}
+.ev-facts .ev-row{display:flex;gap:16px;padding:11px 0;border-bottom:1px solid #e4e8e2}
+.ev-facts .ev-label{flex:none;width:104px;font-size:14px;color:#5a6a60;padding-top:2px}
+.ev-facts .ev-value{min-width:0;font-size:16.5px;font-weight:600;overflow-wrap:anywhere}
+.ev-facts .ev-value a{color:#143F2E}
+.ev-closed{padding:14px 16px;background:#f6f7f4;border-radius:10px;font-weight:700;margin-top:16px;color:#17251b}
+.ev-mark{display:inline-block;background:var(--ev-danger,#a32920);color:#fff;font-size:12.5px;font-weight:700;border-radius:6px;padding:1px 8px;margin-right:8px;vertical-align:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ev-record-link{margin:10px 0 0}
+.ev-empty{margin:8px 0 0;font-size:16px;color:#17251b}
+.ev-actions{display:grid;gap:12px;align-content:start}
+.ev-page .zev-sec>h2{margin-top:24px}
 @media(min-width:960px){.zev-recs{grid-template-columns:repeat(4,minmax(0,1fr))}}
 `;
 
@@ -608,6 +679,148 @@ function renderEventHosts(hosts: EventPublicOrganizerSection | null, en: boolean
   </section>`;
 }
 
+type EventDisplayState = "open" | "closed" | "cancelled" | "full" | "afterdeadline" | "postponed";
+
+function configFlag(config: Record<string, unknown>, keys: string[]): boolean {
+  for (const source of configSources(config)) {
+    for (const key of keys) {
+      const value = source[key];
+      if (value === true || value === 1) return true;
+      if (typeof value === "string" && ["true", "1", "yes", "on"].includes(value.trim().toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+function configStatus(config: Record<string, unknown>): string {
+  for (const source of configSources(config)) {
+    for (const key of STATUS_KEYS) {
+      const value = source[key];
+      if (typeof value === "string" && value.trim()) return value.trim().toLowerCase();
+    }
+  }
+  return "";
+}
+
+function parseDeadlineValue(raw: string | null): { display: string; at: number | null } | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (!s) return null;
+  const dateOnly = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u) ?? s.match(/^(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日(?:まで)?$/u);
+  if (dateOnly) {
+    const y = Number(dateOnly[1]);
+    const m = Number(dateOnly[2]);
+    const d = Number(dateOnly[3]);
+    const at = Date.parse(`${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}T23:59:59.999+09:00`);
+    return { display: `${y}年${m}月${d}日まで`, at: Number.isFinite(at) ? at : null };
+  }
+  const jpTime = s.match(/^(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日\s*(\d{1,2}):(\d{2})$/u);
+  if (jpTime) {
+    const y = Number(jpTime[1]);
+    const m = Number(jpTime[2]);
+    const d = Number(jpTime[3]);
+    const hh = Number(jpTime[4]);
+    const mm = Number(jpTime[5]);
+    const at = Date.parse(`${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}T${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:00+09:00`);
+    return { display: `${y}年${m}月${d}日 ${hh}:${String(mm).padStart(2, "0")}まで`, at: Number.isFinite(at) ? at : null };
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/u.test(s) || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/u.test(s)) {
+    const parsed = Date.parse(s.includes("T") || s.includes("Z") ? s : `${s.replace(" ", "T")}+09:00`);
+    if (Number.isFinite(parsed)) {
+      const parts: Record<string, string> = {};
+      for (const part of new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(parsed))) parts[part.type] = part.value;
+      return { display: `${Number(parts.year)}年${Number(parts.month)}月${Number(parts.day)}日 ${Number(parts.hour)}:${parts.minute}まで`, at: parsed };
+    }
+  }
+  return { display: s.endsWith("まで") ? s : `${s}まで`, at: null };
+}
+
+function safeExternalUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function dotDateValue(raw: string | null): string {
+  if (!raw) return "";
+  const s = raw.trim();
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/u);
+  if (iso) return `${iso[1]}.${String(Number(iso[2])).padStart(2, "0")}.${String(Number(iso[3])).padStart(2, "0")}`;
+  const jp = s.match(/^(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/u);
+  if (jp) return `${jp[1]}.${String(Number(jp[2])).padStart(2, "0")}.${String(Number(jp[3])).padStart(2, "0")}`;
+  return s;
+}
+
+function longDateNoWeekday(iso: string, en: boolean): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  if (en) return new Intl.DateTimeFormat("en", { timeZone: "Asia/Tokyo", year: "numeric", month: "short", day: "numeric" }).format(date);
+  const parts: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date)) parts[part.type] = part.value;
+  return `${Number(parts.year)}年${Number(parts.month)}月${Number(parts.day)}日`;
+}
+
+function detailWhenLabel(ev: EventsV2Event, en: boolean, timing: ReturnType<typeof eventTiming>): string {
+  const date = new Date(ev.startedAt);
+  if (!ev.startedAt || Number.isNaN(date.getTime())) return timing.whenLabel;
+  const long = longDateNoWeekday(ev.startedAt, en);
+  const dateLabel = timing.dateLabel;
+  let dated = dateLabel;
+  if (en) {
+    const match = dateLabel.match(/^.+?(\s*\([^)]*\))$/u);
+    dated = match ? `${long}${match[1]}` : long;
+  } else {
+    const match = dateLabel.match(/^\d+月\d+日(.+)$/u);
+    dated = match ? `${long}${match[1]}` : long;
+  }
+  return timing.timeLabel ? (en ? `${dated} ${timing.timeLabel}` : `${dated}${timing.timeLabel}`) : dated;
+}
+
+function resolveEventDisplayState(ev: EventsV2Event, phase: EventPhase, now: Date): EventDisplayState {
+  const config = ev.config ?? {};
+  const status = configStatus(config);
+  const cancelled = configFlag(config, CANCELLED_KEYS) || ["cancelled", "canceled", "中止"].includes(status);
+  if (cancelled) return "cancelled";
+  const postponed = configFlag(config, POSTPONED_KEYS) || ["postponed", "delayed", "延期"].includes(status);
+  if (postponed) return "postponed";
+  if (phase === "past") return "closed";
+  if (["full", "capacity_full", "capacity_reached", "定員到達"].includes(status)) return "full";
+  if (ev.capacity !== null && ev.participants >= ev.capacity) return "full";
+  if (["afterdeadline", "after_deadline", "deadline_passed", "closed_for_signup", "受付終了", "申込終了", "申込締切後", "締切後"].includes(status) || configFlag(config, CLOSED_FOR_SIGNUP_KEYS)) return "afterdeadline";
+  const deadline = parseDeadlineValue(ev.deadline);
+  if (deadline?.at !== null && deadline?.at !== undefined && now.getTime() > deadline.at) return "afterdeadline";
+  return "open";
+}
+
+function detailSourceText(ev: EventsV2Event, en: boolean): string {
+  const base = (ev.source ?? "").trim() || (en ? "Organizer's information" : "主催の案内");
+  const checked = dotDateValue(ev.sourceCheckedAt);
+  if (!checked) return base;
+  if (base.includes(checked) || base.includes("確認")) return base;
+  return en ? `${base} (checked ${checked})` : `${base}（${checked}に確認）`;
+}
+
+function capacityText(ev: EventsV2Event, en: boolean): string {
+  if (ev.capacity === null) return "";
+  if (en) {
+    const unit = ev.capacity === 1 ? "person" : "people";
+    const note = ev.capacityNote ? ` (${ev.capacityNote})` : " (first come, first served)";
+    return `${ev.capacity} ${unit}${note}`;
+  }
+  return `${ev.capacity}名${ev.capacityNote ?? "（先着順）"}`;
+}
+
+function placeRecordsLink(ev: EventsV2Event, placeHref: string | null, en: boolean): string {
+  if (!placeHref) return "";
+  const place = ev.placeName ?? (en ? "this place" : "この場所");
+  const label = en ? `See records at ${place}` : `${place}の記録を見る`;
+  return `<p class="ev-record-link" data-event-place-records="1"><a class="zk-link" href="${escapeHtml(placeHref)}">${escapeHtml(label)}</a></p>`;
+}
+
 export type EventsV2DetailDeps = {
   coreDb?: Env["CORE_DB"];
   env?: Env;
@@ -694,6 +907,10 @@ export async function handleEventsV2Detail(
   const userId = authed ? session!.userId : null;
   const timing = eventTiming(ev, en ? "en" : "ja");
   const phase = timing.phase;
+  const now = new Date();
+  const state = resolveEventDisplayState(ev, phase, now);
+  const detailWhen = detailWhenLabel(ev, en, timing);
+  const deadline = parseDeadlineValue(ev.deadline);
   let joined = false;
   // Access to a non-public event follows rally.ts: only rows with an active
   // participation status count. Kept separate from `joined` because the
@@ -730,105 +947,173 @@ export async function handleEventsV2Detail(
   const member = activeParticipant || isOrganizer;
   const recs = phase === "upcoming" ? null : await loadEventsV2Records(db, ev, userId, member);
   const placeHref = ev.fieldId ? `${prefix}/places/${encodeURIComponent(ev.fieldId)}` : null;
+  const hostsData = coreDb ? await loadEventPublicHosts(db, coreDb, eventId, lang) : null;
+  const hostsHtml = renderEventHosts(hostsData, en);
+  const organizerLabel = hostsData?.organizerName ?? ev.organizerLabel;
 
-  const facts: Array<[string, string]> = [[t("日時", "Date and time"), timing.whenLabel]];
-  if (ev.placeName) facts.push([t("場所", "Place"), ev.placeName]);
-  if (ev.cost) facts.push([t("費用", "Cost"), ev.cost]);
-  const ppl = peopleText(ev, phase, en);
-  if (ppl && ev.participants > 0) facts.push([t("参加", "Participants"), ppl]);
-  const hostsHtml = coreDb ? renderEventHosts(await loadEventPublicHosts(db, coreDb, eventId, lang), en) : "";
-  if (!hostsHtml && ev.organizerLabel) facts.push([t("主催", "Organizer"), ev.organizerLabel]);
-  const factsHtml = `<dl class="ze-facts" data-event-facts="1">${facts.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`;
-  const factsAndHostsHtml = `<section class="zev-sec">${factsHtml}</section>${hostsHtml}`;
+  const openish = state === "open" || state === "full" || state === "afterdeadline";
+  const factRow = (label: string, valueHtml: string): string =>
+    `<div class="ev-row"><span class="ev-label">${escapeHtml(label)}</span><span class="ev-value">${valueHtml}</span></div>`;
+  const factsRows: string[] = [];
+  const whenHtml = state === "cancelled"
+    ? `<span class="ev-mark" data-event-mark="cancelled">${t("中止", "Cancelled")}</span>${escapeHtml(detailWhen)}`
+    : state === "postponed"
+      ? `<span class="ev-mark" data-event-mark="postponed">${t("延期", "Postponed")}</span><s>${escapeHtml(detailWhen)}</s> ${escapeHtml(t("新しい日時は未定", "new date to be announced"))}`
+      : escapeHtml(detailWhen);
+  factsRows.push(factRow(t("日時", "Date and time"), whenHtml));
+  if (openish && deadline) factsRows.push(factRow(t("申し込み締切", "Sign-up deadline"), escapeHtml(deadline.display)));
+  if (ev.placeName) {
+    const placeValue = placeHref ? `<a href="${escapeHtml(placeHref)}">${escapeHtml(ev.placeName)}</a>` : escapeHtml(ev.placeName);
+    factsRows.push(factRow(t("場所", "Place"), placeValue));
+  }
+  if (state !== "closed" && ev.meetingPoint) factsRows.push(factRow(t("集合", "Meeting point"), escapeHtml(ev.meetingPoint)));
+  if (openish && ev.rain) factsRows.push(factRow(t("雨天時", "If it rains"), escapeHtml(ev.rain)));
+  if (openish && ev.audience) factsRows.push(factRow(t("対象", "Who can join"), escapeHtml(ev.audience)));
+  if (openish && ev.capacity !== null) factsRows.push(factRow(t("定員", "Capacity"), escapeHtml(capacityText(ev, en))));
+  if (organizerLabel) factsRows.push(factRow(t("主催", "Organizer"), escapeHtml(organizerLabel)));
+  if (openish && ev.cost) factsRows.push(factRow(t("費用", "Cost"), escapeHtml(ev.cost)));
+  if (openish && ev.bring) factsRows.push(factRow(t("持ち物", "What to bring"), escapeHtml(ev.bring)));
+  factsRows.push(factRow(t("出典", "Source"), escapeHtml(detailSourceText(ev, en))));
+  const participantsNote = openish && ev.participants > 0
+    ? `<p class="ze-note" data-event-participants="1" style="margin-top:8px">${escapeHtml(peopleText(ev, phase, en))}</p>`
+    : "";
+  const factsHtml = `<section class="zev-sec" data-event-facts-section="1"><div class="ev-facts" data-event-facts="1">${factsRows.join("")}</div>${participantsNote}</section>`;
+
+  const statusMessage = state === "closed"
+    ? (en ? `This event has ended (held on ${longDateNoWeekday(ev.startedAt, true)}).` : `この行事は終わりました（${longDateNoWeekday(ev.startedAt, false)}に実施）。`)
+    : state === "cancelled"
+      ? t("この行事は中止になりました。", "This event has been cancelled.")
+      : state === "full"
+        ? t("定員に達したため、申し込みは締め切りました。", "This event is full, so sign-up is closed.")
+        : state === "afterdeadline"
+          ? t("申し込みは締め切りました。行事は予定どおり開催します。", "Sign-up has closed. The event will go ahead as planned.")
+          : state === "postponed"
+            ? t("開催を延期します。新しい日時は、決まり次第、主催から連絡があります。", "This event has been postponed. The organizer will announce the new date once it is decided.")
+            : "";
+  const stateBanner = state === "open" ? "" : `<div class="ev-closed" data-event-status="${state}">${escapeHtml(statusMessage)}</div>`;
+  const headerHtml = `<nav class="zk-breadcrumb"><a href="${escapeHtml(`${prefix}/community/events`)}">${t("行事", "Events")}</a>${ev.placeName ? `<span class="zk-crumb-sep">＞</span>${placeHref ? `<a href="${escapeHtml(placeHref)}">${escapeHtml(ev.placeName)}</a>` : `<span>${escapeHtml(ev.placeName)}</span>`}` : ""}</nav>
+    <span class="zk-feature-tag">${t("行事", "Event")}</span>
+    <h1 class="zk-place-title">${escapeHtml(ev.title)}</h1>
+    ${stateBanner}`;
+
   const flowHtml = ev.schedule.length > 0
     ? `<section class="zev-sec" data-event-flow="1"><h2>${t("当日の流れ", "Schedule")}</h2><ol class="zev-flow">${ev.schedule.map((s) => `<li>${s.time ? `<time>${escapeHtml(s.time)}</time>` : "<span></span>"}<span>${escapeHtml(s.title)}</span></li>`).join("")}</ol></section>`
     : "";
-  const summaryHtml = ev.summary ? `<section class="zev-sec"><h2>${t("内容", "About")}</h2><p class="ze-text">${escapeHtml(ev.summary)}</p></section>` : "";
+  const summaryHtml = ev.summary ? `<section class="zev-sec"><h2 class="zk-h">${t("内容", "About")}</h2><p class="ze-text">${escapeHtml(ev.summary)}</p></section>` : "";
 
   let primary = "";
   let secondaryExtra = "";
   const loginHref = `${prefix}/login?redirect=${encodeURIComponent(`${prefix}/events/${eventId}/confirm`)}`;
-  const joinBtn = `<a class="ze-btn" data-event-cta="join" href="${escapeHtml(authed ? `${prefix}/events/${enc}/confirm` : loginHref)}">${t("参加する", "Join")}</a>`;
+  const joinBtn = `<a class="zk-btn zk-btn-primary" data-event-cta="join" href="${escapeHtml(authed ? `${prefix}/events/${enc}/confirm` : loginHref)}">${t("参加する", "Join")}</a>`;
   const recordHref = `${prefix}/record?eventSessionId=${enc}`;
-  const statusHtml = joined && phase !== "today" ? `<p class="ze-status" data-event-joined="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${t("参加予定です", "You are going")}</p>` : "";
+  const statusHtml = state === "open" && joined && phase !== "today" ? `<p class="ze-status" data-event-joined="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${t("参加予定です", "You are going")}</p>` : "";
   let sectionsHtml = "";
-  let footNote = joined || phase === "past" ? "" : t("主催者に伝わるのはフィールドネームまでです。", "The organizer only sees your field name.");
+  let footNote = joined || state !== "open" ? "" : t("主催者に伝わるのはフィールドネームまでです。", "The organizer only sees your field name.");
 
-  if (phase === "upcoming") {
-    primary = member ? "" : joinBtn;
-    const prev = await loadPreviousEvent(db, ev);
-    let prevHtml = "";
-    if (prev) {
-      let prevMember = isOrganizer;
-      if (userId && !prevMember) {
-        try {
-          const p = await db
-            .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? AND status IN ('registered', 'checked_in') LIMIT 1")
-            .bind(prev.sessionId, userId)
-            .first<{ ok: number }>();
-          prevMember = Boolean(p);
-        } catch { /* optional */ }
-      }
-      const prevRecs = await loadEventsV2Records(db, prev, userId, prevMember);
-      const photoCount = prevRecs.records.filter((r) => r.photoUrl).length;
-      if (prevRecs.recordCount > 0) {
-        const prevTiming = eventTiming(prev, en ? "en" : "ja");
-        const meta = [
-          prevTiming.dateLabel,
-          en ? `${photoCount} ${photoCount === 1 ? "photo" : "photos"}` : `写真 ${photoCount}枚`,
-          prev.participants > 0 ? (en ? `${prev.participants} ${prev.participants === 1 ? "participant" : "participants"}` : `参加 ${prev.participants}人`) : "",
-        ].filter(Boolean).join(en ? " · " : " ・ ");
-        prevHtml = `<section class="zev-sec" data-event-previous="1"><h2>${t("前回のアルバム", "From last time")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(prev.sessionId)}/album`)}"><span class="ze-row-body"><strong>${escapeHtml(prev.title)}</strong><small>${escapeHtml(meta)}</small></span>${CHEV}</a></section>`;
-      }
-    }
-    sectionsHtml = `${factsAndHostsHtml}${guideHtml(ev, en)}${flowHtml}${summaryHtml}${prevHtml}`;
-  } else if (phase === "today") {
-    const startMs = Date.parse(ev.startedAt);
-    const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
-    const now = Date.now();
-    const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : now;
-    const canWalkIn = Boolean(resolvedEnv) && !member && !session?.banned && isWalkinCheckinEnabled(resolvedEnv!, session);
-    let controlsAvailable = false;
-    let walkinStopped = false;
-    try {
-      if (member || canWalkIn) {
-        const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
-          .bind(eventId).first<{ walkin_stopped: number }>();
-        walkinStopped = controls?.walkin_stopped === 1;
-        controlsAvailable = true;
-      }
-    } catch { /* New controls are optional until migration 0108 is applied. */ }
-    const windowOpen = isEventWalkinCheckinWindowOpen({ ...ev, walkinStopped }, now);
-    const fmt = (ms: number) => new Intl.DateTimeFormat(en ? "en" : "ja", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
-    const r = recs!;
-    const meetNotes = [en ? `Walking at ${timing.timeLabel}` : `${timing.timeLabel}に歩きます`, ev.station ? (en ? `Nearest station: ${ev.station}` : `最寄り駅は${ev.station}`) : "", ev.parking ? (en ? `Parking: ${ev.parking}` : `駐車場：${ev.parking}`) : ""].filter(Boolean).join(en ? " / " : " ／ ");
-    const meetHtml = `<section class="zev-meet" data-event-meet="1"><small>${t("集合場所", "Meeting point")}</small><strong>${ev.meetingPoint ? escapeHtml(ev.meetingPoint) : `<span class="zev-pending">${en ? PENDING_EN : PENDING}</span>`}</strong><p>${escapeHtml(meetNotes)}</p></section>`;
-    let checkHtml = "";
-    if (member && checkedIn) {
-      checkHtml = `<section class="zev-checkin" data-event-checkin="done"><p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${t("チェックインしました", "You have checked in")}</p><p>${t("来たことが記録されています。見つけた生きものは、この企画の記録に残せます。", "Your visit is recorded. Add the creatures you find to this event’s records.")}</p></section>`;
-      primary = `<a class="ze-btn" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
-    } else if (member) {
-      if (windowOpen) {
-        checkHtml = `<section class="zev-checkin" data-event-checkin="open"><h2>${t("チェックイン", "Check in")}</h2><p>${en ? `When you arrive at the meeting point, please check in. Your visit will be recorded and begin. You can check in today from ${escapeHtml(fmt(opensAt))} to ${Number.isFinite(endMs) ? escapeHtml(fmt(endMs)) : "the end"}.` : `集合場所についたら、チェックインしてください。来たことが記録されて、あなたの「訪問」が始まります。今日の${escapeHtml(fmt(opensAt))}〜${Number.isFinite(endMs) ? escapeHtml(fmt(endMs)) : "終わり"}にできます。`}</p><p class="zev-msg" id="zev-checkin-msg" role="status"></p><p>${t("チェックインしなくても、後からこの日の記録を足せます。", "Even without checking in, you can add records for this day later.")}</p></section>
-          <script>(()=>{const b=document.getElementById("zev-checkin-btn");const m=document.getElementById("zev-checkin-msg");if(!b)return;b.addEventListener("click",async()=>{b.disabled=true;try{const r=await fetch(${JSON.stringify(`/api/v1/observation-events/${eventId}/checkin`)},{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({display_name:b.dataset.name||""})});if(r.ok){location.reload();return;}m.textContent=${JSON.stringify(t("チェックインできませんでした。もう一度お試しください。", "Could not check in. Please try again."))};}catch(e){m.textContent=${JSON.stringify(t("通信できませんでした。電波のよいところでもう一度お試しください。", "Could not connect. Please try again with a better signal."))};}b.disabled=false;});})();</script>`;
-        primary = `<button type="button" class="ze-btn" id="zev-checkin-btn" data-event-cta="checkin" data-name="${escapeHtml(myName)}">${t("チェックインする", "Check in")}</button>`;
-        secondaryExtra = `<a class="ze-btn is-outline" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
-      } else {
-        checkHtml = `<section class="zev-checkin" data-event-checkin="later"><h2>${t("チェックイン", "Check in")}</h2><p>${en ? `You can check in from ${escapeHtml(fmt(opensAt))} today. Even without checking in, you can add records for this day later.` : `今日の${escapeHtml(fmt(opensAt))}からチェックインできます。チェックインしなくても、後からこの日の記録を足せます。`}</p></section>`;
+  const externalApplyUrl = safeExternalUrl(ev.applyUrl);
+  const organizerName = organizerLabel ?? (en ? "the organizer" : "主催");
+  const quietLink = state === "cancelled" || state === "postponed" || state === "full" || state === "afterdeadline"
+    ? placeRecordsLink(ev, placeHref, en)
+    : "";
+
+  if (state === "open") {
+    if (phase === "today") {
+      const startMs = Date.parse(ev.startedAt);
+      const endMs = ev.endedAt ? Date.parse(ev.endedAt) : NaN;
+      const nowMs = Date.now();
+      const opensAt = Number.isFinite(startMs) ? startMs - 3600000 : nowMs;
+      const canWalkIn = Boolean(resolvedEnv) && !member && !session?.banned && isWalkinCheckinEnabled(resolvedEnv!, session);
+      let controlsAvailable = false;
+      let walkinStopped = false;
+      try {
+        if (member || canWalkIn) {
+          const controls = await db.prepare("SELECT walkin_stopped FROM event_checkin_controls WHERE session_id = ?")
+            .bind(eventId).first<{ walkin_stopped: number }>();
+          walkinStopped = controls?.walkin_stopped === 1;
+          controlsAvailable = true;
+        }
+      } catch { /* New controls are optional until migration 0108 is applied. */ }
+      const windowOpen = isEventWalkinCheckinWindowOpen({ ...ev, walkinStopped }, nowMs);
+      const fmt = (ms: number) => new Intl.DateTimeFormat(en ? "en" : "ja", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+      const r = recs!;
+      const meetNotes = [en ? `Walking at ${timing.timeLabel}` : `${timing.timeLabel}に歩きます`, ev.station ? (en ? `Nearest station: ${ev.station}` : `最寄り駅は${ev.station}`) : "", ev.parking ? (en ? `Parking: ${ev.parking}` : `駐車場：${ev.parking}`) : ""].filter(Boolean).join(en ? " / " : " ／ ");
+      const meetHtml = `<section class="zev-meet" data-event-meet="1"><small>${t("集合場所", "Meeting point")}</small><strong>${ev.meetingPoint ? escapeHtml(ev.meetingPoint) : `<span class="zev-pending">${en ? PENDING_EN : PENDING}</span>`}</strong><p>${escapeHtml(meetNotes)}</p></section>`;
+      let checkHtml = "";
+      if (member && checkedIn) {
+        checkHtml = `<section class="zev-checkin" data-event-checkin="done"><p class="ze-status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>${t("チェックインしました", "You have checked in")}</p><p>${t("来たことが記録されています。見つけた生きものは、この企画の記録に残せます。", "Your visit is recorded. Add the creatures you find to this event’s records.")}</p></section>`;
         primary = `<a class="ze-btn" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
+      } else if (member) {
+        if (windowOpen) {
+          checkHtml = `<section class="zev-checkin" data-event-checkin="open"><h2>${t("チェックイン", "Check in")}</h2><p>${en ? `When you arrive at the meeting point, please check in. Your visit will be recorded and begin. You can check in today from ${escapeHtml(fmt(opensAt))} to ${Number.isFinite(endMs) ? escapeHtml(fmt(endMs)) : "the end"}.` : `集合場所についたら、チェックインしてください。来たことが記録されて、あなたの「訪問」が始まります。今日の${escapeHtml(fmt(opensAt))}〜${Number.isFinite(endMs) ? escapeHtml(fmt(endMs)) : "終わり"}にできます。`}</p><p class="zev-msg" id="zev-checkin-msg" role="status"></p><p>${t("チェックインしなくても、後からこの日の記録を足せます。", "Even without checking in, you can add records for this day later.")}</p></section>
+            <script>(()=>{const b=document.getElementById("zev-checkin-btn");const m=document.getElementById("zev-checkin-msg");if(!b)return;b.addEventListener("click",async()=>{b.disabled=true;try{const r=await fetch(${JSON.stringify(`/api/v1/observation-events/${eventId}/checkin`)},{method:"POST",headers:{"content-type":"application/json"},credentials:"same-origin",body:JSON.stringify({display_name:b.dataset.name||""})});if(r.ok){location.reload();return;}m.textContent=${JSON.stringify(t("チェックインできませんでした。もう一度お試しください。", "Could not check in. Please try again."))};}catch(e){m.textContent=${JSON.stringify(t("通信できませんでした。電波のよいところでもう一度お試しください。", "Could not connect. Please try again with a better signal."))};}b.disabled=false;});})();</script>`;
+          primary = `<button type="button" class="ze-btn" id="zev-checkin-btn" data-event-cta="checkin" data-name="${escapeHtml(myName)}">${t("チェックインする", "Check in")}</button>`;
+          secondaryExtra = `<a class="ze-btn is-outline" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
+        } else {
+          checkHtml = `<section class="zev-checkin" data-event-checkin="later"><h2>${t("チェックイン", "Check in")}</h2><p>${en ? `You can check in from ${escapeHtml(fmt(opensAt))} today. Even without checking in, you can add records for this day later.` : `今日の${escapeHtml(fmt(opensAt))}からチェックインできます。チェックインしなくても、後からこの日の記録を足せます。`}</p></section>`;
+          primary = `<a class="ze-btn" data-event-cta="capture" href="${escapeHtml(recordHref)}">${EVENT_ICON_CAMERA}${t("この企画の記録を残す", "Add a record to this event")}</a>`;
+        }
+      } else {
+        if (canWalkIn && controlsAvailable && windowOpen) checkHtml = renderEventWalkinCheckinSection(eventId, lang);
+        primary = joinBtn;
       }
+      const dayHtml = `<section class="zev-sec" data-event-day="1"><h2>${t("みんなの記録", "Everyone’s records")}</h2>${r.recordCount > 0 ? `<p class="ze-note">${en ? `${r.recordCount} ${r.recordCount === 1 ? "record" : "records"} · ${r.speciesCount} species` : `記録 ${r.recordCount}件・${r.speciesCount}種`}</p>${recordsGrid(r.records, prefix, en)}` : `<p class="ze-empty">${t("まだ記録はありません。最初の1枚を加えてみましょう。", "No records yet. Add the first photo.")}</p>`}</section>`;
+      sectionsHtml = `${factsHtml}${hostsHtml}${meetHtml}${checkHtml}${guideHtml(ev, en)}${dayHtml}${flowHtml}${summaryHtml}`;
+      footNote = "";
     } else {
-      if (canWalkIn && controlsAvailable && windowOpen) checkHtml = renderEventWalkinCheckinSection(eventId, lang);
-      primary = joinBtn;
+      let prevHtml = "";
+      const prev = await loadPreviousEvent(db, ev);
+      if (prev) {
+        let prevMember = isOrganizer;
+        if (userId && !prevMember) {
+          try {
+            const p = await db
+              .prepare("SELECT 1 AS ok FROM observation_event_participants WHERE session_id = ? AND user_id = ? AND status IN ('registered', 'checked_in') LIMIT 1")
+              .bind(prev.sessionId, userId)
+              .first<{ ok: number }>();
+            prevMember = Boolean(p);
+          } catch { /* optional */ }
+        }
+        const prevRecs = await loadEventsV2Records(db, prev, userId, prevMember);
+        const photoCount = prevRecs.records.filter((r) => r.photoUrl).length;
+        if (prevRecs.recordCount > 0) {
+          const prevTiming = eventTiming(prev, en ? "en" : "ja");
+          const meta = [
+            prevTiming.dateLabel,
+            en ? `${photoCount} ${photoCount === 1 ? "photo" : "photos"}` : `写真 ${photoCount}枚`,
+            prev.participants > 0 ? (en ? `${prev.participants} ${prev.participants === 1 ? "participant" : "participants"}` : `参加 ${prev.participants}人`) : "",
+          ].filter(Boolean).join(en ? " · " : " ・ ");
+          prevHtml = `<section class="zev-sec" data-event-previous="1"><h2>${t("前回のアルバム", "From last time")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(prev.sessionId)}/album`)}"><span class="ze-row-body"><strong>${escapeHtml(prev.title)}</strong><small>${escapeHtml(meta)}</small></span>${CHEV}</a></section>`;
+        }
+      }
+      let signupHtml = "";
+      if (!member) {
+        const intro = externalApplyUrl
+          ? t(`申し込みは、主催の${organizerName}のページで受け付けています。ボタンを押すと、外部のサイトへ移ります。`, `Sign-up is handled on the ${organizerName} page. The button takes you to an external site.`)
+          : t("申し込みは、このページで受け付けています。", "Sign-up is handled on this page.");
+        const action = externalApplyUrl
+          ? `<a class="zk-btn zk-btn-primary" data-event-cta="external-signup" href="${escapeHtml(externalApplyUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t(`${organizerName}のページで申し込む`, `Apply on the ${organizerName} page`))} <span aria-hidden="true">↗</span><span class="vh">${t("（外部サイト）", "(external site)")}</span></a>`
+          : joinBtn;
+        signupHtml = `<section class="zev-sec" data-event-signup="1"><h2 class="zk-h">${t("申し込み", "Sign-up")}</h2><p class="ze-text">${escapeHtml(intro)}</p><p>${action}</p></section>`;
+      }
+      sectionsHtml = `${factsHtml}${hostsHtml}${summaryHtml}${flowHtml}${guideHtml(ev, en)}${prevHtml}${signupHtml}`;
     }
-    sectionsHtml = `${meetHtml}${checkHtml}${guideHtml(ev, en)}
-      <section class="zev-sec" data-event-day="1"><h2>${t("みんなの記録", "Everyone’s records")}</h2>${r.recordCount > 0 ? `<p class="ze-note">${en ? `${r.recordCount} ${r.recordCount === 1 ? "record" : "records"} · ${r.speciesCount} species` : `記録 ${r.recordCount}件・${r.speciesCount}種`}</p>${recordsGrid(r.records, prefix, en)}` : `<p class="ze-empty">${t("まだ記録はありません。最初の1枚を加えてみましょう。", "No records yet. Add the first photo.")}</p>`}</section>
-      ${factsAndHostsHtml}${flowHtml}${summaryHtml}`;
-    footNote = "";
-  } else {
+  } else if (state === "closed") {
     const r = recs!;
-    const mine = r.records.filter((x) => x.mine);
-    primary = placeHref ? `<a class="ze-btn" data-event-cta="place" href="${escapeHtml(placeHref)}">${en ? `See records at ${escapeHtml(ev.placeName ?? "this place")}` : `${escapeHtml(ev.placeName ?? "この場所")}の記録を見る`}</a>` : "";
+    const recordRows = r.records.slice(0, 24).map((rr) => {
+      const label = rr.taxon || (en ? "Name to be decided" : "名前はこれから");
+      const meta = [ev.placeName ?? "", dotDateValue(rr.at)].filter(Boolean).join(en ? " · " : "・");
+      const thumb = rr.photoUrl
+        ? `<span class="zk-thumb"><img src="${escapeHtml(rr.photoUrl)}" alt="${escapeHtml(label)}" loading="lazy"></span>`
+        : `<span class="zk-thumb">${t("写真なし", "No photo")}</span>`;
+      const inner = `${thumb}<span class="zk-row-main"><span class="zk-row-title">${escapeHtml(label)}</span><span class="zk-row-meta">${escapeHtml(meta)}</span></span>`;
+      return rr.mine && rr.observationId
+        ? `<a class="zk-record-row" data-event-record-row="1" href="${escapeHtml(`${prefix}/observations/${encodeURIComponent(rr.observationId)}`)}">${inner}</a>`
+        : `<div class="zk-record-row" data-event-record-row="1">${inner}</div>`;
+    }).join("");
+    const recordsContent = r.recordCount > 0
+      ? `${recordRows}<p class="ze-note" style="margin-top:10px" data-event-record-summary="1">${en ? `The ${r.recordCount} public ${r.recordCount === 1 ? "record" : "records"} and ${r.speciesCount} species found are kept as this day’s record.` : `公開された記録 ${r.recordCount}件 ・ 見つかった生きもの ${r.speciesCount}種が、この日の記録として残っています。`}</p>${r.speciesNames.length > 0 ? `<p class="zev-names">${r.speciesNames.map(escapeHtml).join("・")}</p>` : ""}`
+      : `<p class="ev-empty" data-event-day-record-empty="1">${t("当日の記録はありません。", "There are no records from this day.")}</p>${placeRecordsLink(ev, placeHref, en)}`;
+    const recordsSection = `<section class="zev-sec" data-event-after="1" data-event-day-record="1"><h2 class="zk-h">${t("当日の記録", "Records from this day")}</h2>${recordsContent}</section>`;
     const [next, notebooks] = await Promise.all([
       loadNextEvent(db, ev),
       loadEventsV2Notebooks(db, eventId, lang, session, coreDb),
@@ -838,28 +1123,30 @@ export async function handleEventsV2Detail(
     const notebooksHtml = notebooks.count > 0 && firstNotebook
       ? `<section class="zev-sec" data-event-notebooks="1"><h2>${t("野帳で残された記録", "Field notebook records")}</h2><a class="ze-row" data-event-notebooks-link="1" href="${escapeHtml(`${prefix}/events/${enc}/notebooks`)}"><span class="ze-row-body"><strong>${en ? `See field notebook records (${notebooks.count})` : `野帳で残された記録を見る（${notebooks.count}件）`}</strong><small data-notebook-provenance="1" data-event-notebooks-provenance="1">${escapeHtml(notebooks.count > 1 ? (en ? `${firstNotebook.provenanceLine} (+${notebooks.count - 1} more)` : `${firstNotebook.provenanceLine} ほか${notebooks.count - 1}件`) : firstNotebook.provenanceLine)}</small></span>${CHEV}</a></section>`
       : "";
-    sectionsHtml = `<section class="zev-sec" data-event-after="1"><h2>${t("この日に集まった記録", "Records from this day")}</h2>
-        ${r.recordCount > 0 ? `${recordsGrid(r.records, prefix, en)}<p class="ze-note" style="margin-top:10px">${en ? `${r.recordCount} public ${r.recordCount === 1 ? "record" : "records"} and ${r.speciesCount} species found are kept as this day’s record.` : `公開された記録 ${r.recordCount}件 ・ 見つかった生きもの ${r.speciesCount}種が、この日の記録として残っています。`}</p>${r.speciesNames.length > 0 ? `<p class="zev-names">${r.speciesNames.map(escapeHtml).join("・")}</p>` : ""}` : `<p class="ze-empty">${t("この日の公開された記録は、まだありません。", "There are no public records from this day yet.")}</p>`}
-      </section>
-      ${notebooksHtml}
-      ${member && mine.length > 0 ? `<section class="zev-sec" data-event-mine="1"><h2>${t("あなたの記録", "Your records")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/library`)}"><span class="ze-row-body"><strong>${en ? `${escapeHtml(timing.dateLabel)}: ${mine.length} ${mine.length === 1 ? "record" : "records"}` : `${escapeHtml(timing.dateLabel)}の記録 ${mine.length}件`}</strong><small>${t("参加の記録と、あなたが残した記録は、ライブラリに入っています", "Your attendance and the records you added are in your library")}</small></span>${CHEV}</a></section>` : ""}
-      ${factsAndHostsHtml}${summaryHtml}
-      ${next && nextTiming ? `<section class="zev-sec" data-event-next="1"><h2>${t("次の行事", "Next event")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(next.sessionId)}/preview`)}"><span class="ze-row-body"><strong>${escapeHtml(next.title)}</strong><small>${escapeHtml(nextTiming.whenLabel)}</small></span>${CHEV}</a></section>` : ""}`;
+    const mine = r.records.filter((x) => x.mine);
+    const mineHtml = member && mine.length > 0
+      ? `<section class="zev-sec" data-event-mine="1"><h2>${t("あなたの記録", "Your records")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/library`)}"><span class="ze-row-body"><strong>${en ? `${escapeHtml(timing.dateLabel)}: ${mine.length} ${mine.length === 1 ? "record" : "records"}` : `${escapeHtml(timing.dateLabel)}の記録 ${mine.length}件`}</strong><small>${t("参加の記録と、あなたが残した記録は、ライブラリに入っています", "Your attendance and the records you added are in your library")}</small></span>${CHEV}</a></section>`
+      : "";
+    const nextHtml = next && nextTiming
+      ? `<section class="zev-sec" data-event-next="1"><h2>${t("次の行事", "Next event")}</h2><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(next.sessionId)}/preview`)}"><span class="ze-row-body"><strong>${escapeHtml(next.title)}</strong><small>${escapeHtml(nextTiming.whenLabel)}</small></span>${CHEV}</a></section>`
+      : "";
+    sectionsHtml = `${factsHtml}${hostsHtml}${recordsSection}${notebooksHtml}${mineHtml}${summaryHtml}${nextHtml}`;
+  } else {
+    sectionsHtml = `${factsHtml}${hostsHtml}${summaryHtml}${flowHtml}${quietLink}`;
   }
 
   const secondary = [
     secondaryExtra,
-    phase === "past" && (member || isAcceptedHost) ? `<a class="ze-btn is-outline" data-event-notebook-add="1" href="${escapeHtml(`${prefix}/events/${enc}/notebooks/new`)}">${t("この日の野帳を足す", "Add a field notebook")}</a>` : "",
-    phase === "past" && member ? `<a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${enc}/take`)}">${t("図鑑に載せる", "Add to field guide")}</a>` : "",
+    state === "closed" && (member || isAcceptedHost) ? `<a class="ze-btn is-outline" data-event-notebook-add="1" href="${escapeHtml(`${prefix}/events/${enc}/notebooks/new`)}">${t("この日の野帳を足す", "Add a field notebook")}</a>` : "",
+    state === "closed" && member ? `<a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${enc}/take`)}">${t("図鑑に載せる", "Add to field guide")}</a>` : "",
     `<a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${enc}/share`)}">${EVENT_ICON_SHARE}${t("共有する", "Share")}</a>`,
   ].join("");
-  const heroChip = en ? (phase === "today" ? "Today" : phase === "past" ? `Ended ${timing.dateLabel}` : "Open for sign-up") : (phase === "today" ? "今日です" : phase === "past" ? `終わりました ${timing.dateLabel}` : "参加を受け付けています");
-  const heroSub = phase === "upcoming" ? [timing.whenLabel, ev.placeName ?? ""].filter(Boolean).join(" ・ ") : ev.placeName ?? "";
-  const bodyHtml = `<div class="ze zev" data-event-view="v2-detail" data-event-phase="${phase}">
+  const bodyHtml = `<div class="ze zev ev-page" data-event-view="v2-detail" data-event-phase="${phase}" data-event-state="${state}">
     <div class="ze-main">
-      ${renderEventHero({ title: ev.title, chip: heroChip, sub: heroSub, backHref: `${prefix}/community/events`, backLabel: t("イベント一覧へ", "Back to events"), shareHref: `${prefix}/events/${enc}/share`, shareLabel: t("共有する", "Share") })}
+      ${headerHtml}
       ${sectionsHtml}
-      <aside class="ze-cta">${statusHtml}${primary}${secondary}<p class="ze-note">${footNote}</p></aside>
+      <aside class="ze-cta ev-actions">${statusHtml}${primary}${secondary}<p class="ze-note">${footNote}</p></aside>
+      <p class="zk-closing" data-event-closing="1">${t("この行事の案内はここまで", "That is all for this event")}</p>
       <p class="ze-note">${en ? FOOTNOTE_EN : FOOTNOTE}</p>
     </div>
   </div>`;

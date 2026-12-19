@@ -203,6 +203,28 @@ async function loadNearbyPlaces(env: Env, prefix: string): Promise<ActivityHomeD
   return out;
 }
 
+async function loadOwnVisibleRecordCount(env: Env, userId: string): Promise<number | null> {
+  const rows = await safeAll<{ n?: number | null }>(
+    env.OBS_DB,
+    `SELECT COUNT(*) AS n FROM observations o
+      WHERE o.owner_user_id = ?
+        AND COALESCE(o.emergency_hidden, 0) = 0
+        AND NOT EXISTS (SELECT 1 FROM observation_data_rights rt
+          WHERE rt.visit_id = o.observation_id
+            AND rt.withdrawal_status IS NOT NULL
+            AND rt.withdrawal_status <> 'active')`,
+    [userId]
+  );
+  if (rows !== null) return Number(rows[0]?.n ?? 0) || 0;
+  const fallback = await safeAll<{ n?: number | null }>(
+    env.OBS_DB,
+    `SELECT COUNT(*) AS n FROM observations o
+      WHERE o.owner_user_id = ? AND COALESCE(o.emergency_hidden, 0) = 0`,
+    [userId]
+  );
+  return fallback !== null ? Number(fallback[0]?.n ?? 0) || 0 : null;
+}
+
 async function loadRecentOwnRecords(env: Env, userId: string, prefix: string): Promise<ActivityHomeRecord[]> {
   type Row = {
     observation_id: string;
@@ -218,6 +240,10 @@ async function loadRecentOwnRecords(env: Env, userId: string, prefix: string): P
             (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' ORDER BY COALESCE(a.public_ready_at, a.uploaded_at, '') DESC LIMIT 1) AS asset_id
        FROM observations o
       WHERE o.owner_user_id = ? AND COALESCE(o.emergency_hidden, 0) = 0
+        AND NOT EXISTS (SELECT 1 FROM observation_data_rights rt
+          WHERE rt.visit_id = o.observation_id
+            AND rt.withdrawal_status IS NOT NULL
+            AND rt.withdrawal_status <> 'active')
       ORDER BY o.observed_at DESC, o.observation_id DESC LIMIT 5`,
     [userId]
   );
@@ -225,7 +251,13 @@ async function loadRecentOwnRecords(env: Env, userId: string, prefix: string): P
     rows = (await safeAll<Row>(
       env.OBS_DB,
       `SELECT observation_id, observed_at, taxon_label, note, public_area_label
-         FROM observations WHERE owner_user_id = ? ORDER BY observed_at DESC, observation_id DESC LIMIT 5`,
+         FROM observations
+        WHERE owner_user_id = ? AND COALESCE(emergency_hidden, 0) = 0
+          AND NOT EXISTS (SELECT 1 FROM observation_data_rights rt
+            WHERE rt.visit_id = observation_id
+              AND rt.withdrawal_status IS NOT NULL
+              AND rt.withdrawal_status <> 'active')
+        ORDER BY observed_at DESC, observation_id DESC LIMIT 5`,
       [userId]
     )) ?? [];
   }
@@ -298,9 +330,10 @@ export async function loadActivityHomeData(env: Env, userId: string, options: { 
       ORDER BY updated_at DESC, subscription_id ASC LIMIT 5`,
     [userId]
   )) ?? [];
-  const [todayRows, recentRecords] = await Promise.all([
+  const [todayRows, recentRecords, ownVisibleCount] = await Promise.all([
     subs.length > 0 ? loadTodayPublicRows(env, env.OBS_DB, today) : Promise.resolve([] as PublicDayRow[]),
     loadRecentOwnRecords(env, userId, prefix),
+    loadOwnVisibleRecordCount(env, userId),
   ]);
   const bySub = new Map<string, Set<string>>();
   const urlBySub = new Map<string, string>();
@@ -337,8 +370,9 @@ export async function loadActivityHomeData(env: Env, userId: string, options: { 
       summary: info?.summary ?? null,
     };
   });
-  const nearbyPlaces = recentRecords.length === 0 ? await loadNearbyPlaces(env, prefix) : [];
-  const state: ActivityHomeData["state"] = recentRecords.length === 0
+  const hasOwnRecords = ownVisibleCount === null ? recentRecords.length > 0 : ownVisibleCount > 0;
+  const nearbyPlaces = hasOwnRecords ? [] : await loadNearbyPlaces(env, prefix);
+  const state: ActivityHomeData["state"] = !hasOwnRecords
     ? "new"
     : watchedPlaces.length === 0
       ? "nowatch"
@@ -445,7 +479,7 @@ export function renderActivityHomePage(options: {
   const identifyHtml = identifyCount >= 1 ? renderIdentifyHomeEntry(identifyCount, lang) : "";
   const body = `<style>${ZUKAN_SUBPAGE_CSS}${ACTIVITY_HOME_CSS}</style>
     <section class="ah" data-activity-home="1" data-home-state="${esc(data.state)}">
-      <header class="ah-head"><span class="ah-title">${t("ホーム", "Home")}</span><span class="ah-right"><a href="${esc(`${prefix}/notices`)}">${t("お知らせ", "Notices")}</a><a href="${esc(`${prefix}/profile/settings`)}">${t("アカウント", "Account")}</a></span></header>
+      <header class="ah-head"><span class="ah-title">${t("ホーム", "Home")}</span><span class="ah-right"><a href="${esc(`${prefix}/profile/notifications`)}">${t("お知らせ", "Notices")}</a><a href="${esc(`${prefix}/profile/settings`)}">${t("アカウント", "Account")}</a></span></header>
       ${identifyHtml}
       ${sections.join("\n")}
       ${exportHtml}

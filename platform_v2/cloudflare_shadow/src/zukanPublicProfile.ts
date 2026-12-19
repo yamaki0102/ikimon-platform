@@ -1,6 +1,8 @@
 import type { Env } from "./core/env";
 import { json } from "./core/http";
+import { formatPublicDateOnly } from "./locationPrivacy";
 import { publicMediaNotWithheldSql, publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicDateJst } from "./recordPublicLocation";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 type MonthCount = { month: string; count: number };
@@ -167,7 +169,7 @@ async function queryPublicRecords(userId: string, db: Env["OBS_DB"]) {
     return {
       observationId: row.observation_id,
       taxonDisplayName,
-      observedAt: row.observed_at,
+      observedAt: publicDateJst(row.observed_at) ?? formatPublicDateOnly(row.observed_at),
       areaLabel: row.public_area_label ?? null,
       assetId: row.asset_id ?? null,
     };

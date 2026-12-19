@@ -40,9 +40,10 @@ test("profile hub: avatar state stays inside the shared chrome without the hub-o
 
 test("settings hub: hasAvatar renders the image, otherwise the initial", () => {
   const withAvatar = renderProfileSettingsHub("ja", { displayName: "まっきー", email: null, recordCount: 0, flash: null, hasAvatar: true });
-  assert.match(withAvatar, /zt-ps-av" style="background-image:url\(&quot;\/api\/v1\/profile\/avatar\/me&quot;\)/);
+  assert.match(withAvatar, /zt-avatar-img/);
+  assert.match(withAvatar, /background-image:url\(&quot;\/api\/v1\/profile\/avatar\/me&quot;\)/);
   const without = renderProfileSettingsHub("ja", { displayName: "まっきー", email: null, recordCount: 0, flash: null });
-  assert.match(without, /<span class="zt-ps-av" aria-hidden="true">ま<\/span>/);
+  assert.match(without, /<span class="zt-avatar" aria-hidden="true">ま<\/span>/);
 });
 
 test("profile hub document: no loader script once the avatar state is known", () => {

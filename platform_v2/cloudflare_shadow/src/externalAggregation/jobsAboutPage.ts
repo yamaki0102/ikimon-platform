@@ -34,7 +34,7 @@ const QA: { q: [string, string]; a: [string, string] }[] = [
   },
   {
     q: ["表示順はどう決めていますか", "How is the order of openings decided?"],
-    a: ["締切が近い順に並べています。並びを決めるのは求人側の情報だけで、個人の希望や資格、閲覧の履歴に合わせた並べ替え（「合う順」）はしません。", "Openings are ordered by deadline, soonest first. Only the openings' own information decides the order. We never reorder by a person's wishes, qualifications or browsing history (no \u201Cbest fit\u201D ordering)."],
+    a: ["最近確認できたものから並べています（求人が出された日の順ではありません）。確認日が同じ求人は、題の読みの五十音順です。並びを決めるのは求人側の情報だけで、個人の希望や資格、閲覧の履歴に合わせた並べ替え（「合う順」）はしません。現在地は自動で取得しません。", "Openings are ordered by the most recent confirmation date, not by the date they were posted. Openings with the same confirmation date are ordered by title reading. Only the openings' own information decides the order. We never reorder by a person's wishes, qualifications or browsing history (no \u201Cbest fit\u201D ordering), and we do not obtain your location automatically."],
   },
   {
     q: ["ここから応募できますか", "Can I apply from here?"],
@@ -57,7 +57,8 @@ export function renderJobsAboutPage(options: {
   const L = options.lang;
   const self = `/${L}/jobs/about`;
   const pick = (pair: [string, string]): string => (L === "ja" ? pair[0] : pair[1]);
-  const sections = QA.map((item) => `<section class="ja-sec"><h2>${esc(pick(item.q))}</h2><p>${esc(pick(item.a))}</p></section>`).join("");
+  const sectionIds: Record<number, string> = { 4: "corrections", 7: "operator" };
+  const sections = QA.map((item, i) => `<section class="ja-sec"${sectionIds[i] ? ` id="${sectionIds[i]}"` : ""}><h2>${esc(pick(item.q))}</h2><p>${esc(pick(item.a))}</p></section>`).join("");
   const body = `<div class="iv-col rs-col" data-jobs-about="1">
     ${headBar(`/${L}/regions`, L)}
     <h1 class="iv-title">${tr(L, "募集の掲載について", "About the openings listed here")}</h1>

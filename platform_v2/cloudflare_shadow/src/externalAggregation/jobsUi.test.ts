@@ -8,6 +8,7 @@ import { extractHamamatsuOdpfJobs, HAMAMATSU_JOBS_FALLBACK_URL } from "./extract
 import { ingestFacts } from "./ingest";
 import { JOB_CSS, loadExtJobDetail, loadRegionJobShelf, renderJobCard, renderRegionJobShelf } from "./jobs";
 import { JOB_DETAIL_CSS, renderExtJobDetailPage } from "./jobDetailPage";
+import { renderJobAd, renderRegionJobsPage } from "./regionJobsPage";
 import { extSeedDay, seedExt } from "./regionShelf.testkit";
 import { migratedDb } from "./sqliteDb.testkit";
 import type { ExtractedFact } from "./types";
@@ -22,7 +23,7 @@ const rollouts = (jobs: string) => JSON.stringify({ REGION_SURFACE_V1_ENABLED: {
 const envFor = (db: unknown, jobs: string) => ({ ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db, ZUKAN_FEATURE_ROLLOUTS: rollouts(jobs) }) as unknown as Env;
 const stripNonce = (html: string): string => html.replace(/nonce="[^"]*"/g, 'nonce=""');
 
-type Seed = { id: string; title: string; deadline: string | null; employment?: string; pay?: string; refs: { source: string; deadline?: string; pay?: string; hours?: string; url?: string }[]; org?: string };
+type Seed = { id: string; title: string; deadline: string | null; employment?: string; pay?: string; refs: { source: string; deadline?: string; pay?: string; hours?: string; url?: string; seen?: string }[]; org?: string };
 
 function seedJobs(sqlite: any, jobs: Seed[]) {
   sqlite.prepare("INSERT OR IGNORE INTO ext_sources (source_id,name,listing_url,method,enabled) VALUES ('S2','求人サイトの募集ページ','https://y/','csv',1)").run();
@@ -33,7 +34,7 @@ function seedJobs(sqlite: any, jobs: Seed[]) {
     for (const r of j.refs) {
       const rid = `r-${j.id}-${r.source}`;
       sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
-        .run(rid, r.source, rid, r.url ?? `https://src.example/${j.id}/${r.source}`, "job", JSON.stringify({ starts_at: "2026-11-20", apply_deadline: r.deadline ?? j.deadline, pay_text: r.pay ?? null, work_hours: r.hours ?? null, description: "BODYCOPY", image_url: "https://ext.example/leak.jpg" }), "h", "2026-11-20", `${day(-6)}T01:00:00Z`);
+        .run(rid, r.source, rid, r.url ?? `https://src.example/${j.id}/${r.source}`, "job", JSON.stringify({ starts_at: "2026-11-20", apply_deadline: r.deadline ?? j.deadline, pay_text: r.pay ?? null, work_hours: r.hours ?? null, description: "BODYCOPY", image_url: "https://ext.example/leak.jpg" }), "h", "2026-11-20", r.seen ?? `${day(-6)}T01:00:00Z`);
       sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('job',?,?,'official')").run(j.id, rid);
     }
   }
@@ -401,7 +402,7 @@ test("region page shelf links to the jobs list and the list shows every active o
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /data-region-jobs-list="1"/);
-  assert.match(html, /浜松市の募集/);
+  assert.match(html, /浜松市の求人/);
   for (const seed of SEEDS.filter((s) => s.id !== "xj_past")) assert.ok(html.includes(`data-job-id="${seed.id}"`), seed.id);
   assert.ok(!html.includes("xj_past"));
   assert.match(html, /ZUKANは職業紹介の仲介はしません/);
@@ -427,13 +428,14 @@ test("prefecture jobs page lists every opening in the prefecture and links down 
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /data-region-jobs-page="静岡県"/);
-  assert.match(html, /静岡県の募集/);
-  assert.match(html, /class="rj-city" href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs">浜松市（/);
+  assert.match(html, /静岡県の求人/);
+  assert.match(html, /<a href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs" data-region-jobs-city="浜松市">浜松市<\/a>/);
   for (const seed of SEEDS.filter((x) => x.id !== "xj_past")) assert.ok(html.includes(`data-job-id="${seed.id}"`), seed.id);
   assert.ok(html.includes(`/regions/jp/shizuoka/hamamatsu/jobs/${SEEDS[0]!.id}`), "card links to the city detail path");
   const city = await worker.fetch(new Request(REGION + "/jobs"), envFor(db, "all"));
   const cityHtml = await city.text();
-  assert.match(cityHtml, /data-region-jobs-pref="1" href="[^"]*\/regions\/jp\/shizuoka\/jobs">静岡県の募集をすべて見る</);
+  assert.match(cityHtml, /<a href="[^"]*\/regions\/jp\/shizuoka">静岡県<\/a>/);
+  assert.match(cityHtml, /<a href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs" class="is-on" aria-current="true" data-region-jobs-city="浜松市">浜松市<\/a>/);
 });
 
 test("volunteer openings are marked as such and never dressed as employment", () => {
@@ -510,6 +512,137 @@ test("jobs list narrows to a chosen district (ward)", async (t) => {
   assert.match(html, /中央区（6）/);
 });
 
+test("jobs list applies the confirmed design: breadcrumb, place picker, notes, count, rows and source links", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22','pref',NULL,'静岡県','t')").run();
+  seedExt(sqlite);
+  seedJobs(sqlite, [
+    { id: "xj_w", title: "農園スタッフ（野菜の栽培・収穫）", deadline: day(13), employment: "正社員", refs: [{ source: "S1", seen: `${day(-3)}T01:00:00Z` }] },
+    { id: "xj_v", title: "里山の保全活動ボランティア", deadline: day(15), employment: "ボランティア", refs: [{ source: "S1", seen: `${day(-4)}T01:00:00Z` }, { source: "S2", seen: `${day(-5)}T01:00:00Z` }] },
+  ]);
+  sqlite.prepare("UPDATE ext_jobs SET category='ボランティア募集' WHERE job_id='xj_v'").run();
+  const res = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const d3 = day(-3).replace(/-/g, ".");
+  const d4 = day(-4).replace(/-/g, ".");
+  const d5 = day(-5).replace(/-/g, ".");
+  assert.match(html, /<nav class="zk-breadcrumb"[^>]*><a href="[^"]*\/regions\/jp\/shizuoka">静岡県<\/a>.*<a href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu">浜松市<\/a>.*<span>求人<\/span><\/nav>/);
+  assert.match(html, /<h1 class="zk-place-title">浜松市の求人<\/h1>/);
+  assert.match(html, /<h2 class="zk-h-small">場所から探す<\/h2>/);
+  assert.match(html, /<a href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs" class="is-on" aria-current="true" data-region-jobs-city="浜松市">浜松市<\/a>/);
+  assert.match(html, /並びは、最近確認できたものから並べています（求人が出された日の順ではありません）。確認日が同じ求人は、題の読みの五十音順です。場所は、選んだ市区町村で絞ります。現在地は自動で取得しません。/);
+  assert.match(html, /出典の確認日（最後に取得できた日）から7日を過ぎた求人は表示しません。出典が複数ある場合は、いちばん新しい確認日で数えます。応募は、各求人の出典のページから行ってください。/);
+  assert.match(html, /<p class="job-count" data-region-jobs-count="2">浜松市の求人 2件<\/p>/);
+  const ids = [...html.matchAll(/data-job-id="(xj_[^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ["xj_w", "xj_v"]);
+  assert.match(html, /<article class="job-row" data-job-id="xj_w"><span class="job-kind">雇用<\/span><a class="job-row-link" href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\/xj_w"><div class="job-title">.*<\/div><div class="job-org">株式会社 遠州製作所<\/div><div class="job-meta">浜松市中央区／正社員<\/div><\/a>/);
+  assert.ok(html.includes(`出典：<a href="https://src.example/xj_w/S1" target="_blank" rel="noopener nofollow">浜松市オープンデータ（イベント情報）</a>（外部のサイト）｜確認日：${d3}`));
+  assert.match(html, /<article class="job-row" data-job-id="xj_v"><span class="job-kind job-kind-vol">ボランティア（雇用ではありません）<\/span>/);
+  assert.match(html, /<div class="job-meta">浜松市中央区／ボランティア<\/div>/);
+  assert.ok(html.includes(`<a href="https://src.example/xj_v/S1" target="_blank" rel="noopener nofollow">浜松市オープンデータ（イベント情報）</a>（外部のサイト、${d4}）・<a href="https://src.example/xj_v/S2" target="_blank" rel="noopener nofollow">求人サイトの募集ページ</a>（外部のサイト、${d5}）｜いちばん新しい確認日：${d4}`));
+  assert.doesNotMatch(html, /ほか1件/);
+  assert.match(html, /求人の内容についての苦情・訂正の申し出はこちら/);
+  assert.match(html, /この求人情報について（事業者の情報）/);
+  assert.match(html, /data-region-jobs-closing="1">求人の一覧はここまで<\/p>/);
+  assert.match(html, /data-job-ad-slot="1" hidden/);
+  assert.doesNotMatch(html, /合う順|○○ダイニング/);
+  assert.doesNotMatch(html, /\son[a-z]+\s*=\s*"/i);
+});
+
+test("jobs list orders by the newest confirmation date, then by title reading", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  seedJobs(sqlite, [
+    { id: "xj_ri", title: "りんごの収穫", deadline: day(10), refs: [{ source: "S1", seen: `${day(-5)}T01:00:00Z` }] },
+    { id: "xj_a", title: "あんずの収穫", deadline: day(11), refs: [{ source: "S1", seen: `${day(-5)}T02:00:00Z` }] },
+    { id: "xj_bu", title: "ぶどうの収穫", deadline: day(12), refs: [{ source: "S1", seen: `${day(-3)}T01:00:00Z` }] },
+    { id: "xj_ka", title: "かきの収穫", deadline: day(13), refs: [{ source: "S1", seen: `${day(-4)}T01:00:00Z` }] },
+  ]);
+  const html = await (await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"))).text();
+  const ids = [...html.matchAll(/data-job-id="(xj_[^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ["xj_bu", "xj_ka", "xj_a", "xj_ri"]);
+});
+
+test("jobs list shows eight rows per page with the total and a next-page link", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedExt(sqlite);
+  const many: Seed[] = Array.from({ length: 10 }, (_, i) => ({
+    id: `xj_${String(i + 1).padStart(2, "0")}`,
+    title: `求人タイトル${String(i + 1).padStart(2, "0")}`,
+    deadline: day(10 + i),
+    refs: [{ source: "S1", seen: `${day(-6)}T01:00:00Z` }],
+  }));
+  seedJobs(sqlite, many);
+  const first = await (await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"))).text();
+  const firstIds = [...first.matchAll(/data-job-id="(xj_[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(firstIds.length, 8);
+  assert.match(first, /<p class="job-count" data-region-jobs-count="10">浜松市の求人 10件<\/p>/);
+  assert.match(first, /<p class="job-page-note" data-job-page-note="1">10件のうち、確認日の新しい8件を表示しています。<\/p>/);
+  assert.match(first, /<a class="zk-link job-next" rel="next" href="\/ja\/regions\/jp\/shizuoka\/hamamatsu\/jobs\?page=2">次の8件を見る<\/a>/);
+  const second = await (await worker.fetch(new Request(`${REGION}/jobs?page=2`), envFor(db, "all"))).text();
+  const secondIds = [...second.matchAll(/data-job-id="(xj_[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(secondIds.length, 2);
+  assert.equal(new Set([...firstIds, ...secondIds]).size, 10);
+  assert.match(second, /10件のうち、9〜10件目を表示しています。/);
+  assert.match(second, /前の8件を見る/);
+  assert.doesNotMatch(second, /次の8件を見る/);
+});
+
+test("zero-job city page explains the state and links to the prefecture and nearby cities", async (t) => {
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22','pref',NULL,'静岡県','t')").run();
+  seedExt(sqlite);
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22211','city','22','磐田市','t')").run();
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22221','city','22','湖西市','t')").run();
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22100','city','22','静岡市','t')").run();
+  seedJobs(sqlite, [
+    { id: "xj_h", title: "浜松の求人", deadline: day(10), refs: [{ source: "S1", seen: `${day(-4)}T01:00:00Z` }] },
+    { id: "xj_i", title: "磐田の求人", deadline: day(11), refs: [{ source: "S1", seen: `${day(-4)}T01:00:00Z` }] },
+  ]);
+  sqlite.prepare("UPDATE ext_jobs SET city_unit_id='22211' WHERE job_id='xj_i'").run();
+  const res = await worker.fetch(new Request("https://zukan.earth/ja/regions/jp/shizuoka/kosai/jobs"), envFor(db, "all"));
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /<h1 class="zk-place-title">湖西市の求人<\/h1>/);
+  assert.match(html, /<a href="[^"]*\/regions\/jp\/shizuoka\/kosai\/jobs" class="is-on" aria-current="true" data-region-jobs-city="湖西市">湖西市<\/a>/);
+  assert.match(html, /<p class="job-count" data-region-jobs-count="0">湖西市の求人 0件<\/p>/);
+  assert.match(html, /data-region-empty="1">湖西市では、いま確認できている求人はありません。<\/p>/);
+  assert.match(html, /data-region-jobs-pref="1" style="font-weight:700" href="[^"]*\/regions\/jp\/shizuoka\/jobs">静岡県全体の求人を見る<\/a>/);
+  assert.match(html, /data-region-jobs-sibling="浜松市" href="[^"]*\/regions\/jp\/shizuoka\/hamamatsu\/jobs">浜松市の求人を見る<\/a>/);
+  assert.match(html, /data-region-jobs-sibling="磐田市" href="[^"]*\/regions\/jp\/shizuoka\/iwata\/jobs">磐田市の求人を見る<\/a>/);
+  assert.match(html, /data-region-jobs-closing="1">求人の一覧はここまで<\/p>/);
+  assert.doesNotMatch(html, /data-job-id=/);
+});
+
+test("job ad slot follows the advertising contract and stays hidden without a served ad", () => {
+  const ad = renderJobAd("ja", { title: "調理スタッフ募集", advertiser: "○○ダイニング", advertiserUrl: "https://advertiser.example/", periodStart: "2026-12-19", periodEnd: "2027-01-18" });
+  assert.match(ad, /class="job-ad" data-job-ad="1"/);
+  assert.match(ad, /<div class="ad-label">広告<\/div>/);
+  assert.match(ad, /<div class="job-ad-title">調理スタッフ募集<\/div>/);
+  assert.match(ad, /種別：求人広告／広告主：○○ダイニング/);
+  assert.match(ad, /掲載期間：2026\.12\.19〜2027\.01\.18/);
+  assert.match(ad, /href="https:\/\/advertiser\.example\/" target="_blank" rel="noopener nofollow">○○ダイニングのページへ（外部のサイト）<\/a>/);
+  assert.match(ad, /報告・リクエスト<\/a>から受け付けます（応募の窓口ではありません。応募は広告主へ直接お願いします）/);
+  assert.doesNotMatch(ad, /<form|type="submit"|応募する|data-job-apply/);
+  assert.match(ad, /job-ad/);
+  const page = renderRegionJobsPage({
+    list: { items: [], total: 0 }, area: "湖西市", lang: "ja", authenticated: false,
+    cities: [{ name: "湖西市", href: "/ja/regions/jp/shizuoka/kosai/jobs" }],
+    ads: [{ title: "調理スタッフ募集", advertiser: "○○ダイニング", advertiserUrl: "https://advertiser.example/", periodStart: "2026-12-19", periodEnd: "2027-01-18" }],
+  });
+  assert.match(page, /data-job-ad-slot="1"[^>]*><aside class="job-ad" data-job-ad="1"/);
+  assert.match(page, /\.job-ad-title\{font-weight:400/);
+  assert.match(page, /\.job-ad \.ad-label\{[^}]*color:var\(--ink\)/);
+  const bare = renderRegionJobsPage({ list: { items: [], total: 0 }, area: "湖西市", lang: "ja", authenticated: false, cities: [{ name: "湖西市", href: "/ja/regions/jp/shizuoka/kosai/jobs" }] });
+  assert.match(bare, /data-job-ad-slot="1" hidden><\/div>/);
+  assert.doesNotMatch(bare, /class="job-ad"/);
+});
+
 test("jobs about page answers the public questions and carries the business information", async (t) => {
   const { db, sqlite } = migratedDb();
   t.after(() => sqlite.close());
@@ -531,5 +664,5 @@ test("jobs about page answers the public questions and carries the business info
   assert.match(html, /ノコシルから/);
   const list = await worker.fetch(new Request(`${REGION}/jobs`), envFor(db, "all"));
   const listHtml = await list.text();
-  assert.match(listHtml, /href="\/ja\/jobs\/about"/);
+  assert.match(listHtml, /href="\/ja\/jobs\/about(?:#[^"]*)?"/);
 });

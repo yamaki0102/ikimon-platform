@@ -118,7 +118,7 @@ function hostFixture(t: test.TestContext, show: 0 | 1) {
 test("detail hosts: public guide details follow facts and precede participation", async (t) => {
   const { db, coreDb, env } = hostFixture(t, 1);
   const html = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb, env)).text();
-  assert.match(html, /data-event-facts="1"[\s\S]*?<\/dl><\/section><section[^>]*data-event-hosts="1"/);
+  assert.match(html, /data-event-facts="1"[\s\S]*?<\/section><section[^>]*data-event-hosts="1"/);
   assert.match(html, /<h2>主催：みどりの会<\/h2>[\s\S]*?<strong>もり<\/strong>[\s\S]*?<h2 class="zev-host-guides">案内する人<\/h2>/);
   assert.match(html, /<img[^>]+src="\/api\/v1\/events\/up2\/hosts\/host-guide\/avatar\?v=abcdef01"/);
   assert.match(html, /<a href="\/ja\/u\/guide">カワセミ<\/a>[\s\S]*?野鳥担当/);
@@ -131,7 +131,7 @@ test("detail hosts: public guide details follow facts and precede participation"
   assert.match(english, /Organizer: みどりの会[\s\S]*?<h2 class="zev-host-guides">Guides<\/h2>[\s\S]*?href="\/en\/u\/guide"[\s\S]*?自然観察協会 · Verified/);
   for (const id of ["td", "pa"]) {
     const otherPhase = await (await handleEventsV2Detail(id, "ja", null, db, coreDb, env)).text();
-    assert.match(otherPhase, /data-event-facts="1"[\s\S]*?<\/dl><\/section><section[^>]*data-event-hosts="1">\s*<h2>主催：みどりの会<\/h2>/);
+    assert.match(otherPhase, /data-event-facts="1"[\s\S]*?<\/section><section[^>]*data-event-hosts="1">\s*<h2>主催：みどりの会<\/h2>/);
     assert.doesNotMatch(otherPhase, /<dt>主催<\/dt>|zev-host-guides">/);
   }
 });
@@ -147,7 +147,7 @@ test("detail hosts: disabled profile fields do not appear", async (t) => {
 test("detail hosts: empty results preserve the legacy organizer fact", async (t) => {
   const { db, coreDb, sqlite, env } = fixture(t);
   const empty = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb, env)).text();
-  assert.doesNotMatch(empty, /data-event-hosts="1"|<dt>主催<\/dt>/);
+  assert.doesNotMatch(empty, /data-event-hosts="1"|<span class="ev-label">主催<\/span>/);
 
   sqlite.exec(`UPDATE observation_event_sessions SET config_json = '{"organizerName":"従来の主催者"}' WHERE session_id = 'up2'`);
   const withoutHostResult: Env["OBS_DB"] = {
@@ -159,7 +159,7 @@ test("detail hosts: empty results preserve the legacy organizer fact", async (t)
     },
   };
   const legacy = await (await handleEventsV2Detail("up2", "ja", null, withoutHostResult, coreDb, env)).text();
-  assert.match(legacy, /<dt>主催<\/dt><dd>従来の主催者<\/dd>/);
+  assert.match(legacy, /<span class="ev-label">主催<\/span><span class="ev-value">従来の主催者<\/span>/);
   assert.doesNotMatch(legacy, /data-event-hosts="1"/);
 });
 
@@ -482,4 +482,140 @@ test("upcoming detail shows the previous event's album row when the same host ra
 
   const guest = await (await handleEventsV2Detail("up2", "ja", null, db, coreDb, env)).text();
   assert.doesNotMatch(guest, /data-event-previous="1"/);
+});
+
+
+const MOCK_EVENT_CONFIG = {
+  placeName: "連理の木の下で",
+  cost: "無料",
+  sourceNote: "主催の案内（2026.12.19に確認）",
+  public_page: {
+    audience: "どなたでも（子どもは保護者と一緒に）",
+    capacity: 20,
+    belongings: "歩きやすい靴・飲み物",
+    rain_rule: "小雨でも行います。大雨のときは中止し、主催が前日の18時までに参加者へ連絡します",
+    organizer_name: "はままつネイチャークラブ",
+    meeting_point: "連理の木の下で 門の前（9:50まで）",
+  },
+};
+
+function insertStateEvent(
+  stores: ReturnType<typeof fixture>,
+  id: string,
+  config: Record<string, unknown>,
+  startedAt: string,
+  endedAt: string | null,
+  options: { participants?: number } = {},
+) {
+  stores.sqlite.prepare(
+    "INSERT INTO observation_event_sessions (session_id, event_code, title, organizer_user_id, location_lat, location_lng, started_at, ended_at, config_json, field_id) VALUES (?,?,?,?,?,?,?,?,?,?)"
+  ).run(id, `c-${id}`, "冬の観察会", "org", 35.0, 139.0, startedAt, endedAt, JSON.stringify(config), "pl1");
+  const part = stores.sqlite.prepare(
+    "INSERT INTO observation_event_participants (participant_id, session_id, user_id, party_size) VALUES (?,?,?,?)"
+  );
+  for (let i = 0; i < (options.participants ?? 0); i += 1) part.run(`${id}-p${i}`, id, `${id}-u${i}`, 1);
+}
+
+function factLabels(html: string): string[] {
+  return [...html.matchAll(/<span class="ev-label">([^<]+)<\/span>/g)].map((m) => m[1] ?? "");
+}
+
+test("detail states: open facts follow the mock order and keep the external-link marker", async (t) => {
+  const stores = fixture(t);
+  const config = { ...MOCK_EVENT_CONFIG, applicationDeadline: day(5).slice(0, 10), public_page: { ...MOCK_EVENT_CONFIG.public_page, capacity: 20 }, applyUrl: "https://example.com/apply" };
+  insertStateEvent(stores, "openmock", config, day(10), day(10, 12));
+  const html = await (await handleEventsV2Detail("openmock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(html, /data-event-state="open"/);
+  assert.deepEqual(factLabels(html), ["日時", "申し込み締切", "場所", "集合", "雨天時", "対象", "定員", "主催", "費用", "持ち物", "出典"]);
+  assert.match(html, /20名（先着順）/);
+  assert.match(html, /申し込みは、主催のはままつネイチャークラブのページで受け付けています。ボタンを押すと、外部のサイトへ移ります。/);
+  assert.match(html, /data-event-cta="external-signup"[^>]*href="https:\/\/example\.com\/apply"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  assert.match(html, /はままつネイチャークラブのページで申し込む/);
+  assert.match(html, /（外部サイト）/);
+  assert.match(html, /主催が前日の18時までに参加者へ連絡します/);
+  assert.match(html, /<p class="zk-closing"[^>]*>この行事の案内はここまで<\/p>/);
+  assert.ok(!html.includes('data-event-cta="join"'));
+});
+
+test("detail states: full is derived from capacity and suppresses signup, keeping the unified quiet link", async (t) => {
+  const stores = fixture(t);
+  const config = { ...MOCK_EVENT_CONFIG, applicationDeadline: day(5).slice(0, 10), public_page: { ...MOCK_EVENT_CONFIG.public_page, capacity: 2 } };
+  insertStateEvent(stores, "fullmock", config, day(10), day(10, 12), { participants: 2 });
+  const html = await (await handleEventsV2Detail("fullmock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(html, /data-event-state="full"/);
+  assert.match(html, /定員に達したため、申し込みは締め切りました。/);
+  assert.doesNotMatch(html, /data-event-cta="join"|data-event-cta="external-signup"|\/events\/fullmock\/confirm/);
+  assert.match(html, /data-event-place-records="1"><a class="zk-link" href="\/ja\/places\/pl1">連理の木の下での記録を見る<\/a>/);
+  assert.deepEqual(factLabels(html), ["日時", "申し込み締切", "場所", "集合", "雨天時", "対象", "定員", "主催", "費用", "持ち物", "出典"]);
+});
+
+test("detail states: after deadline suppresses signup and keeps the quiet link", async (t) => {
+  const stores = fixture(t);
+  const config = { ...MOCK_EVENT_CONFIG, applicationDeadline: day(-1).slice(0, 10) };
+  insertStateEvent(stores, "deadmock", config, day(10), day(10, 12));
+  const html = await (await handleEventsV2Detail("deadmock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(html, /data-event-state="afterdeadline"/);
+  assert.match(html, /申し込みは締め切りました。行事は予定どおり開催します。/);
+  assert.doesNotMatch(html, /data-event-cta="join"|data-event-cta="external-signup"|\/events\/deadmock\/confirm/);
+  assert.match(html, /data-event-place-records="1"/);
+  assert.match(html, /連理の木の下での記録を見る/);
+});
+
+test("detail states: cancelled and postponed use the same ev-mark and --ev-danger token, no signup, quiet link", async (t) => {
+  const stores = fixture(t);
+  insertStateEvent(stores, "cancelmock", { ...MOCK_EVENT_CONFIG, cancelled: true }, day(10), day(10, 12));
+  insertStateEvent(stores, "postponemock", { ...MOCK_EVENT_CONFIG, postponed: true }, day(10), day(10, 12));
+  const cancelled = await (await handleEventsV2Detail("cancelmock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  const postponed = await (await handleEventsV2Detail("postponemock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(cancelled, /data-event-state="cancelled"/);
+  assert.match(cancelled, /この行事は中止になりました。/);
+  assert.match(cancelled, /<span class="ev-mark" data-event-mark="cancelled">中止<\/span>/);
+  assert.match(postponed, /data-event-state="postponed"/);
+  assert.match(postponed, /開催を延期します。新しい日時は、決まり次第、主催から連絡があります。/);
+  assert.match(postponed, /<span class="ev-mark" data-event-mark="postponed">延期<\/span><s>/);
+  for (const html of [cancelled, postponed]) {
+    assert.match(html, /--ev-danger:#a32920/);
+    assert.match(html, /\.ev-mark\{[^}]*background:var\(--ev-danger/);
+    assert.doesNotMatch(html, /data-event-cta="join"|data-event-cta="external-signup"|\/confirm"/);
+    assert.match(html, /data-event-place-records="1"/);
+    assert.deepEqual(factLabels(html), ["日時", "場所", "集合", "主催", "出典"]);
+  }
+});
+
+test("detail states: closed shows day records without meeting row, and closed with no record shows only the empty note and quiet link", async (t) => {
+  const stores = fixture(t);
+  insertStateEvent(stores, "closedmock", MOCK_EVENT_CONFIG, day(-20), day(-20, 12));
+  insertStateEvent(stores, "closednorec", MOCK_EVENT_CONFIG, day(-20), day(-20, 12));
+  stores.sqlite.prepare("INSERT INTO observation_event_live_events (live_event_id, session_id, type, actor_user_id, payload_json) VALUES (?,?, 'observation_added', ?, ?)")
+    .run("closed-live", "closedmock", "u1", JSON.stringify({ observation_id: "o1", taxon_name: "アオサギ", observed_at: day(-20, 9), visibility: "public" }));
+  const closed = await (await handleEventsV2Detail("closedmock", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(closed, /data-event-state="closed"/);
+  assert.match(closed, /この行事は終わりました（/);
+  assert.match(closed, /当日の記録/);
+  assert.match(closed, /アオサギ/);
+  assert.doesNotMatch(closed, /data-event-cta="join"|data-event-cta="external-signup"/);
+  assert.deepEqual(factLabels(closed), ["日時", "場所", "主催", "出典"]);
+  assert.doesNotMatch(closed, /<span class="ev-label">集合<\/span>/);
+
+  const noRec = await (await handleEventsV2Detail("closednorec", "ja", null, stores.db, stores.coreDb, stores.env)).text();
+  assert.match(noRec, /data-event-state="closed"/);
+  assert.match(noRec, /data-event-day-record-empty="1">当日の記録はありません。/);
+  assert.match(noRec, /data-event-place-records="1"/);
+});
+
+test("detail states: all non-open states have no join CTA and all labels stay localized", async (t) => {
+  const stores = fixture(t);
+  insertStateEvent(stores, "cancelmock", { ...MOCK_EVENT_CONFIG, cancelled: true }, day(10), day(10, 12));
+  insertStateEvent(stores, "postponemock", { ...MOCK_EVENT_CONFIG, postponed: true }, day(10), day(10, 12));
+  insertStateEvent(stores, "deadmock", { ...MOCK_EVENT_CONFIG, applicationDeadline: day(-1).slice(0, 10) }, day(10), day(10, 12));
+  insertStateEvent(stores, "fullmock", { ...MOCK_EVENT_CONFIG, public_page: { ...MOCK_EVENT_CONFIG.public_page, capacity: 1 } }, day(10), day(10, 12), { participants: 1 });
+  for (const id of ["cancelmock", "postponemock", "deadmock", "fullmock", "up2", "td", "pa"]) {
+    for (const lang of ["en", "es", "pt-br"] as const) {
+      const html = await (await handleEventsV2Detail(id, lang, null, stores.db, stores.coreDb, stores.env)).text();
+      assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>/g, ""), /参加する|申し込み|当日の記録|定員に達した|この行事は|連理の木の下ででの記録|雨天時|申し込み締切/, `${lang}/${id}`);
+      for (const m of html.matchAll(/<script\b(?![^>]*\btype=["'](?:speculationrules|application\/json)["'])[^>]*>([\s\S]*?)<\/script>/g)) {
+        assert.doesNotThrow(() => new Function(m[1] ?? ""), `${lang}/${id}`);
+      }
+    }
+  }
 });
