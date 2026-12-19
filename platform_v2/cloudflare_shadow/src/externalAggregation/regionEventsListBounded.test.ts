@@ -79,7 +79,7 @@ async function backfillAll(db: any, nowMs = NOW_MS) {
   throw new Error("city was not marked ready");
 }
 
-type ScanRecord = { sql: string; table: string; index: string; scanned: number; range: number; shape: string; limit: number | null };
+type ScanRecord = { sql: string; table: string; index: string; scanned: number; range: number; shape: string; limit: number | null; order: string; orderGuaranteed: boolean };
 
 const SQL_KEYWORDS = new Set(["where", "on", "group", "order", "limit", "left", "join", "using", "and", "inner", "cross", "from", "union", "having", "offset", "indexed", "by", "as", "set", "values"]);
 
@@ -176,6 +176,26 @@ function extractWhere(sql: string): string {
   return m ? m[1]!.trim() : "";
 }
 
+function extractOrderBy(sql: string): string {
+  const m = /\bORDER\s+BY\b([\s\S]*?)(?:\bLIMIT\b|\bOFFSET\b|$)/i.exec(sql);
+  return m ? m[1]!.trim() : "";
+}
+
+type OrderTerm = { col: string; dir: "ASC" | "DESC" };
+
+function parseOrderTerms(orderText: string): OrderTerm[] | null {
+  if (!orderText) return [];
+  const out: OrderTerm[] = [];
+  for (const raw of orderText.split(",")) {
+    const term = raw.trim();
+    if (!term) continue;
+    const m = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*|rowid)(?:\s+(ASC|DESC))?$/i.exec(term);
+    if (!m) return null;
+    out.push({ col: m[2]!.toLowerCase(), dir: (m[3]?.toUpperCase() as "ASC" | "DESC") ?? "ASC" });
+  }
+  return out;
+}
+
 function createCountingDb(sqlite: DatabaseSync) {
   const records: ScanRecord[] = [];
   const measure = (sql: string, binds: unknown[]): number => {
@@ -212,27 +232,48 @@ function createCountingDb(sqlite: DatabaseSync) {
     const constraints = parseWhereConstraints(whereText);
     const rangeParts: string[] = [];
     let rangeCountBound = 0;
+    let equalityCount = 0;
     for (const col of cols) {
       const found = constraints.find((c) => c.col === col.toLowerCase());
       if (!found) break;
       if (found.op === "=" || found.op === "IN") {
         rangeParts.push(found.text);
         rangeCountBound++;
+        equalityCount++;
         continue;
       }
       rangeParts.push(found.text);
       rangeCountBound++;
       break;
     }
-    const orderCols = cols.map((c) => c === "rowid" ? "rowid" : c);
+    const indexOrderCols = [...cols, ...(cols.map((c) => c.toLowerCase()).includes("rowid") ? [] : ["rowid"])];
+    const orderTerms = parseOrderTerms(extractOrderBy(sql));
+    const remainingIndexOrder = indexOrderCols.slice(equalityCount).map((c) => c.toLowerCase());
+    let orderGuaranteed = true;
+    let scanForward = true;
+    if (orderTerms === null) {
+      orderGuaranteed = false;
+    } else if (orderTerms.length > 0) {
+      const dirs = new Set(orderTerms.map((t) => t.dir));
+      const matchesIndex = orderTerms.length <= remainingIndexOrder.length
+        && orderTerms.every((t, i) => t.col === remainingIndexOrder[i]);
+      if (matchesIndex && dirs.size === 1) {
+        scanForward = orderTerms[0]!.dir === "ASC";
+      } else {
+        orderGuaranteed = false;
+        scanForward = dirs.size === 1 && orderTerms[0]!.dir === "DESC";
+      }
+    }
     const rangeWhere = rangeParts.length ? `WHERE ${rangeParts.join(" AND ")}` : "";
     const whereExpr = whereText || "1";
-    const probeSql = `SELECT CASE WHEN (${whereExpr}) THEN 1 ELSE 0 END AS matched FROM ${table} AS ${alias} ${rangeWhere} ORDER BY ${orderCols.join(",")}, rowid`;
+    const direction = scanForward ? "ASC" : "DESC";
+    const probeSql = `SELECT CASE WHEN (${whereExpr}) THEN 1 ELSE 0 END AS matched FROM ${table} AS ${alias} ${rangeWhere} ORDER BY ${indexOrderCols.map((c) => `${c} ${direction}`).join(",")}`;
     const limitMatch = /\bLIMIT\s+(\d+)(?:\s+OFFSET\s+(\d+))?/i.exec(sql);
     const isAggregate = /^\s*SELECT\s+(?:DISTINCT\s+)?(?:COUNT|MIN|MAX|SUM|AVG|TOTAL)\s*\(/i.test(sql);
     const limit = limitMatch ? Number(limitMatch[1]) : null;
     const offset = limitMatch ? Number(limitMatch[2] ?? 0) : 0;
-    const needMatches = limit !== null && !isAggregate && !fullScan ? limit + offset : Infinity;
+    const canStopAtLimit = limit !== null && !isAggregate && !fullScan && orderGuaranteed;
+    const needMatches = canStopAtLimit ? limit + offset : Infinity;
     let scanned = 0;
     let matched = 0;
     const probeStmt: any = sqlite.prepare(probeSql);
@@ -253,6 +294,8 @@ function createCountingDb(sqlite: DatabaseSync) {
       range: rangeTotal,
       shape: `${cols.slice(0, rangeCountBound).join("=")}+${limit !== null ? `LIMIT ${limit}${offset ? ` OFFSET ${offset}` : ""}` : "ALL"}`,
       limit,
+      order: direction,
+      orderGuaranteed,
     });
     return scanned;
   };
@@ -624,4 +667,28 @@ test("counting harness counts predicate rejections without min(range, limit) and
   await assert.rejects(() => counter.db.prepare(
     "SELECT e.event_id FROM ext_events e JOIN ext_places p ON p.place_id=e.place_id WHERE e.city_unit_id=?1 LIMIT 1",
   ).bind("22130").all());
+});
+
+test("counting harness follows ORDER BY direction and counts DESC index scans against the budget", async (t) => {
+  const { sqlite, counter } = await withFixture({ count: 7000, rareKids: true });
+  t.after(() => sqlite.close());
+  counter.reset();
+  await counter.db.prepare(
+    "SELECT e.event_id FROM ext_events e WHERE e.city_unit_id=?1 AND e.status='active' AND e.sourced=1 AND e.title LIKE '野鳥観察会%' AND CAST(substr(e.event_id,2) AS INTEGER) < 200 ORDER BY e.starts_at DESC, e.event_id DESC LIMIT 30",
+  ).bind("22130").all();
+  const desc = counter.records();
+  assert.equal(desc.length, 1);
+  assert.equal(desc[0]!.order, "DESC");
+  assert.equal(desc[0]!.orderGuaranteed, true);
+  assert.equal(desc[0]!.scanned, 6889);
+  assert.ok(desc[0]!.scanned > 300, `DESC query must exceed the 300-row budget: ${desc[0]!.scanned}`);
+  counter.reset();
+  await counter.db.prepare(
+    "SELECT e.event_id FROM ext_events e WHERE e.city_unit_id=?1 AND e.status='active' AND e.sourced=1 ORDER BY e.starts_at ASC, e.event_id DESC LIMIT 30",
+  ).bind("22130").all();
+  const mixed = counter.records();
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0]!.orderGuaranteed, false);
+  assert.equal(mixed[0]!.scanned, 7000);
+  console.log("SCAN desc-order", desc[0]!.scanned, "mixed-order", mixed[0]!.scanned);
 });
