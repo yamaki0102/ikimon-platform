@@ -245,7 +245,7 @@ export async function handlePublicUserProfileRoute(
           .catch(() => null)
       : null;
     const fieldName = profileRow?.display_name?.trim() || authRow?.display_name?.trim() || "";
-    let rows = await safePublicProfileRows<PublicProfileRecordRow>(
+    const rows = await safePublicProfileRows<PublicProfileRecordRow>(
       db,
       `SELECT o.observation_id, o.observed_at, o.taxon_label, o.visibility,
               r.public_area_label AS area_label, r.asset_count,
@@ -268,27 +268,6 @@ export async function handlePublicUserProfileRoute(
         ORDER BY o.observed_at DESC, o.observation_id DESC LIMIT 100`,
       [targetUserId]
     );
-    if (rows.length === 0) {
-      rows = await safePublicProfileRows<PublicProfileRecordRow>(
-        db,
-        `SELECT o.observation_id, o.observed_at, o.taxon_label, o.visibility,
-                o.public_area_label AS area_label, r.asset_count, NULL AS place_id, NULL AS place_name, NULL AS place_summary, NULL AS photo_key
-           FROM observations o JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
-          WHERE o.owner_user_id = ? AND o.visibility = 'public'
-          ORDER BY o.observed_at DESC LIMIT 100`,
-        [targetUserId]
-      );
-    }
-    if (rows.length === 0) {
-      rows = await safePublicProfileRows<PublicProfileRecordRow>(
-        db,
-        `SELECT o.observation_id, '' AS observed_at, o.taxon_label, o.visibility,
-                NULL AS area_label, 0 AS asset_count, NULL AS place_id, NULL AS place_name, NULL AS place_summary, NULL AS photo_key
-           FROM observations o JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
-          WHERE o.owner_user_id = ? AND o.visibility = 'public' LIMIT 100`,
-        [targetUserId]
-      );
-    }
     const publicRows = rows
       .filter((r) => r.visibility === "public" && Number(r.emergency_hidden ?? 0) !== 1)
       .filter((r) => r.withdrawal_status == null || r.withdrawal_status === "active")
