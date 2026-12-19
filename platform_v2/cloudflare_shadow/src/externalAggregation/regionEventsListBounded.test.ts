@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { runCanonicalize } from "./canonicalize";
+import { EVENT_PURPOSE_FILTERS } from "./eventFacts";
 import { loadRegionEventList } from "./regionEventsPage";
 import { migratedDb } from "./sqliteDb.testkit";
 
@@ -37,7 +38,7 @@ function seedCity(sqlite: DatabaseSync, opts: FixtureOpts) {
     const cat = opts.distinctCategories
       ? `cat-${i}`
       : opts.rareKids || opts.todayWindow
-        ? (kind === 0 ? "かんきょう" : "イベント")
+        ? (kind === 0 ? "かんきょう" : opts.todayWindow && kind === 1 ? "講座・教室" : "イベント")
         : kind === 0 ? "かんきょう" : kind === 1 ? "こそだて" : "イベント";
     const starts = opts.todayWindow
       ? "2026-11-28T20:00:00+09:00"
@@ -353,7 +354,10 @@ test("aggregate row count does not grow with distinct first_seen_at values", asy
   assert.equal(list.total, 7000);
   assert.equal(list.items.length, 30);
   assert.equal(list.pages, 234);
+  assert.equal(list.truncated, true);
+  assert.equal(list.listableTotal, 300);
   assert.deepEqual(list.topics && list.topics.map((x) => x.key), ["nature"]);
+  assert.equal(list.topics && list.topics.reduce((n, x) => n + x.count, 0), 7000);
   assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
   console.log("SCAN unique-first list", counter.total(), JSON.stringify(counter.records()));
   counter.reset();
@@ -407,6 +411,22 @@ test("period window packed with non-matching rows still stays bounded through th
   assert.deepEqual(comboKids.items.map((i) => i.event_id), ["e6999"]);
   assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
   console.log("SCAN today-window-today-weekend-kids", counter.total(), JSON.stringify(counter.records()));
+  counter.reset();
+  const deep = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, page: 12 });
+  assert.equal(deep.total, 7000);
+  assert.equal(deep.truncated, true);
+  assert.equal(deep.listableTotal, 300);
+  assert.equal(deep.page, 12);
+  assert.equal(deep.items.length, 0);
+  assert.ok(counter.total() <= 300, `page12 scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN today-window-page12-normal", counter.total(), JSON.stringify(counter.records()));
+  counter.reset();
+  const deepToday = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, f: "today", page: 12 });
+  assert.equal(deepToday.total, 7000);
+  assert.equal(deepToday.truncated, true);
+  assert.equal(deepToday.items.length, 0);
+  assert.ok(counter.total() <= 300, `page12 today scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN today-window-page12-today", counter.total(), JSON.stringify(counter.records()));
 });
 
 test("0153 applies to a populated 0152 database and the image matches the legacy path before and after backfill", async (t) => {
@@ -827,4 +847,86 @@ test("counting harness follows ORDER BY direction and counts DESC index scans ag
   assert.equal(mixed[0]!.orderGuaranteed, false);
   assert.equal(mixed[0]!.scanned, 7000);
   console.log("SCAN desc-order", desc[0]!.scanned, "mixed-order", mixed[0]!.scanned);
+});
+
+test("window truncation flag and listableTotal report exact totals over 300", async (t) => {
+  const over = await withFixture({ count: 301 });
+  t.after(() => over.sqlite.close());
+  over.counter.reset();
+  const list = await loadRegionEventList(over.db, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+  assert.equal(list.total, 301);
+  assert.equal(list.items.length, 30);
+  assert.equal(list.pages, 11);
+  assert.equal(list.truncated, true);
+  assert.equal(list.listableTotal, 300);
+  assert.equal(list.topics && list.topics.reduce((n, x) => n + x.count, 0), 301);
+  const counted = await loadRegionEventList(over.db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, count: { since: "2026-11-19T00:00:00.000Z" } });
+  assert.equal(counted.total, 301);
+  assert.equal(counted.truncated, true);
+  assert.equal(counted.listableTotal, 300);
+  assert.equal(counted.newCount, 301);
+  const page10 = await loadRegionEventList(over.db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, page: 10 });
+  assert.equal(page10.items.length, 30);
+  assert.equal(page10.truncated, true);
+  const page11 = await loadRegionEventList(over.db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, page: 11 });
+  assert.equal(page11.items.length, 0);
+  assert.equal(page11.total, 301);
+  assert.equal(page11.truncated, true);
+  assert.ok(over.counter.total() <= 300 * 4, `scanned=${over.counter.total()}`);
+
+  const under = await withFixture({ count: 300 });
+  t.after(() => under.sqlite.close());
+  const exact = await loadRegionEventList(under.db, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+  assert.equal(exact.total, 300);
+  assert.equal(exact.items.length, 30);
+  assert.equal(exact.pages, 10);
+  assert.equal(exact.truncated, false);
+  assert.equal(exact.listableTotal, 300);
+  assert.equal(exact.topics && exact.topics.reduce((n, x) => n + x.count, 0), 300);
+  console.log("WINDOW over300", JSON.stringify({ total: list.total, truncated: list.truncated, listableTotal: list.listableTotal, topics: list.topics }), "at300", JSON.stringify({ total: exact.total, truncated: exact.truncated, listableTotal: exact.listableTotal }));
+});
+
+test("all filter, purpose, topic and page combinations stay within 300 scanned rows", async (t) => {
+  const { sqlite, db, counter } = await withFixture({ count: 400, todayWindow: true });
+  t.after(() => sqlite.close());
+  const purposeCombos: (string | null)[] = [];
+  for (let mask = 0; mask < (1 << EVENT_PURPOSE_FILTERS.length); mask++) {
+    const chosen = EVENT_PURPOSE_FILTERS.filter((_, i) => (mask & (1 << i)) !== 0);
+    purposeCombos.push(chosen.length ? chosen.join(",") : null);
+  }
+  const pages = [1, 2, 12];
+  const topicChoices: (string | null)[] = [null, "nature", "festival"];
+  const catChoices: (string | null)[] = [null, "かんきょう", "イベント", "講座", "スポーツ"];
+  const wardChoices: (string | null)[] = [null, "22131"];
+  let checks = 0;
+  let worst = 0;
+  const check = async (opts: Record<string, unknown>, label: string) => {
+    counter.reset();
+    const list = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, ...opts });
+    const scanned = counter.total();
+    assert.ok(scanned <= 300, `${label} scanned=${scanned} :: ${JSON.stringify(counter.records())}`);
+    assert.equal(list.truncated, list.total > 300, `${label} truncated`);
+    assert.equal(list.listableTotal, Math.min(list.total, 300), `${label} listableTotal`);
+    if (scanned > worst) worst = scanned;
+    checks++;
+  };
+  for (const f of purposeCombos) {
+    for (const topic of topicChoices) {
+      for (const ward of wardChoices) {
+        for (const page of pages) {
+          await check({ topicsV1: true, f, topic, ward, page }, `topics f=${f} topic=${topic} ward=${ward} page=${page}`);
+        }
+      }
+    }
+  }
+  for (const f of purposeCombos) {
+    for (const cat of catChoices) {
+      for (const ward of wardChoices) {
+        for (const page of pages) {
+          await check({ cat, ward, f, page }, `cat f=${f} cat=${cat} ward=${ward} page=${page}`);
+        }
+      }
+    }
+  }
+  console.log("SCAN all-combinations", JSON.stringify({ checks, worst }));
 });
