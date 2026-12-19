@@ -15,6 +15,7 @@ type FixtureOpts = {
   uniqueFirstSeen?: boolean;
   allSameTopic?: boolean;
   todayWindow?: boolean;
+  distinctCategories?: boolean;
 };
 
 function seedCity(sqlite: DatabaseSync, opts: FixtureOpts) {
@@ -33,9 +34,11 @@ function seedCity(sqlite: DatabaseSync, opts: FixtureOpts) {
     const title = opts.allSameTopic || opts.rareKids || opts.todayWindow
       ? (opts.allSameTopic ? `野鳥観察会${i}` : kind === 0 ? `野鳥観察会${i}` : `地域まつり${i}`)
       : kind === 0 ? `野鳥観察会${i}` : kind === 1 ? `親子工作教室${i}` : `地域まつり${i}`;
-    const cat = opts.rareKids || opts.todayWindow
-      ? (kind === 0 ? "かんきょう" : "イベント")
-      : kind === 0 ? "かんきょう" : kind === 1 ? "こそだて" : "イベント";
+    const cat = opts.distinctCategories
+      ? `cat-${i}`
+      : opts.rareKids || opts.todayWindow
+        ? (kind === 0 ? "かんきょう" : "イベント")
+        : kind === 0 ? "かんきょう" : kind === 1 ? "こそだて" : "イベント";
     const starts = opts.todayWindow
       ? "2026-11-28T20:00:00+09:00"
       : new Date(Date.UTC(2026, 11, 1, 0, 0) + i * 60000).toISOString();
@@ -76,118 +79,182 @@ async function backfillAll(db: any) {
   throw new Error("city was not marked ready");
 }
 
-function aliasMap(sql: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const keywords = new Set(["where", "on", "group", "order", "limit", "left", "join", "using", "and", "inner", "cross", "from", "union", "having", "offset", "indexed", "by"]);
-  const re = /(?:from|join)\s+([A-Za-z_][A-Za-z0-9_]*)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(sql))) {
-    const table = m[1]!;
-    const tail = sql.slice(m.index + m[0].length);
-    const am = /^\s+(?:as\s+)?([A-Za-z_][A-Za-z0-9_]*)/i.exec(tail);
-    const next = am?.[1]?.toLowerCase();
-    const alias = next && !keywords.has(next) ? am![1]! : table;
-    map.set(alias.toLowerCase(), table);
-    map.set(table.toLowerCase(), table);
-  }
-  return map;
+type ScanRecord = { sql: string; table: string; index: string; scanned: number; range: number; shape: string; limit: number | null };
+
+const SQL_KEYWORDS = new Set(["where", "on", "group", "order", "limit", "left", "join", "using", "and", "inner", "cross", "from", "union", "having", "offset", "indexed", "by", "as", "set", "values"]);
+
+function sqlLiteral(value: unknown): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "boolean") return value ? "1" : "0";
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-type ScanRecord = { sql: string; table: string; index: string; scanned: number; range: number; shape: string };
+function substituteBinds(sql: string, binds: unknown[]): string {
+  let cursor = 0;
+  return sql.replace(/\?(\d+)?/g, (_m, num?: string) => {
+    if (num !== undefined) return sqlLiteral(binds[Number(num) - 1]);
+    const value = binds[cursor++];
+    return sqlLiteral(value);
+  });
+}
+
+function stripOuterParens(text: string): string {
+  let out = text.trim();
+  for (;;) {
+    if (!(out.startsWith("(") && out.endsWith(")"))) return out;
+    let depth = 0;
+    let wraps = true;
+    for (let i = 0; i < out.length; i++) {
+      const ch = out[i]!;
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (depth === 0 && i < out.length - 1) { wraps = false; break; }
+      if (depth < 0) { wraps = false; break; }
+    }
+    if (!wraps) return out;
+    out = out.slice(1, -1).trim();
+  }
+}
+
+function splitTopLevelAnd(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let inQuote = false;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "'") {
+      if (inQuote && text[i + 1] === "'") { i++; continue; }
+      inQuote = !inQuote;
+      continue;
+    }
+    if (inQuote) continue;
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && /\s/.test(ch)) {
+      const rest = text.slice(i);
+      const m = /^\s+AND\s+/i.exec(rest);
+      if (m) {
+        parts.push(text.slice(start, i).trim());
+        i += m[0].length - 1;
+        start = i + 1;
+      }
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+type WhereConstraint = { col: string; op: string; text: string };
+
+function parseWhereConstraints(whereText: string): WhereConstraint[] {
+  const out: WhereConstraint[] = [];
+  if (!whereText.trim()) return out;
+  for (const rawPart of splitTopLevelAnd(whereText)) {
+    const part = rawPart.trim();
+    const inner = stripOuterParens(part);
+    const m = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(=|>=|<=|>|<|IN)\s*(.+)$/i.exec(inner);
+    if (!m) continue;
+    const op = m[3]!.toUpperCase();
+    out.push({ col: m[2]!.toLowerCase(), op, text: inner });
+  }
+  return out;
+}
+
+function parseFrom(sql: string): { table: string; alias: string } {
+  const m = /\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?/i.exec(sql);
+  if (!m) throw new Error(`uncountable statement without FROM: ${sql}`);
+  const table = m[1]!;
+  const next = m[2]?.toLowerCase();
+  const alias = next && !SQL_KEYWORDS.has(next) ? m[2]! : table;
+  return { table, alias };
+}
+
+function extractWhere(sql: string): string {
+  const m = /\bWHERE\b([\s\S]*?)(?:\bORDER\s+BY\b|\bGROUP\s+BY\b|\bLIMIT\b|\bOFFSET\b|$)/i.exec(sql);
+  return m ? m[1]!.trim() : "";
+}
 
 function createCountingDb(sqlite: DatabaseSync) {
   const records: ScanRecord[] = [];
-  const resolveValue = (token: string, binds: unknown[], cursor: { next: number }): unknown => {
-    const t = token.trim();
-    if (/^\?\d+$/.test(t)) return binds[Number(t.slice(1)) - 1];
-    if (t === "?") return binds[cursor.next++];
-    if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1).replace(/''/g, "'");
-    if (/^-?\d+(?:\.\d+)?$/.test(t)) return Number(t);
-    if (/^NULL$/i.test(t)) return null;
-    return t;
-  };
   const measure = (sql: string, binds: unknown[]): number => {
-    const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(binds as never[])) as Array<{ detail: string }>;
-    const aliases = aliasMap(sql);
-    const whereMatch = /\bWHERE\b([\s\S]*?)(?:\bORDER\s+BY\b|\bGROUP\s+BY\b|\bLIMIT\b|$)/i.exec(sql);
-    const whereText = whereMatch ? whereMatch[1]!.trim() : "";
-    const parts = whereText ? whereText.split(/\s+AND\s+/i) : [];
-    const limitMatch = /\bLIMIT\s+(\d+)(?:\s+OFFSET\s+(\d+))?/i.exec(sql);
-    const isCount = /^\s*SELECT\s+COUNT\(\*\)/i.test(sql);
-    let scannedTotal = 0;
-    for (const node of plan) {
-      const detail = node.detail;
-      const pm = /^(SCAN|SEARCH)\s+(\S+)(?:\s+USING\s+(?:COVERING\s+)?(?:INDEX\s+)?(\S+))?/i.exec(detail);
-      if (!pm) continue;
-      const kind = pm[1]!.toUpperCase();
-      const token = pm[2]!;
-      const table = aliases.get(token.toLowerCase()) ?? token;
-      if (table !== "ext_events" && table !== "ext_event_counts") {
-        const cost = kind === "SCAN" ? Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n) : 1;
-        scannedTotal += cost;
-        records.push({ sql: sql.replace(/\s+/g, " ").trim(), table, index: pm[3] ?? "", scanned: cost, range: 0, shape: "control" });
+    const rawPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...(binds as never[])) as Array<{ detail: string }>;
+    const plan = rawPlan.map((r) => r.detail ?? "");
+    let fullScan = false;
+    for (const detail of plan) {
+      if (/TEMP B-TREE/i.test(detail)) fullScan = true;
+      if (/SUBQUERY|CO-ROUTINE|MATERIALIZE|COMPOUND|UNION/i.test(detail)) {
+        throw new Error(`read statement requires non-indexed work: ${sql} :: ${detail}`);
+      }
+    }
+    const planNodes = plan.map((detail) => {
+      const m = /^(SCAN|SEARCH)\s+(\S+)(?:\s+USING\s+(?:(?:COVERING|AUTOMATIC)\s+)?(?:INDEX\s+)?(\S+))?/i.exec(detail);
+      return m ? { kind: m[1]!.toUpperCase(), token: m[2]!, index: m[3] ?? "" } : { kind: "", token: "", index: "", detail };
+    }).filter((n) => n.kind !== "" || !/^(?:USE TEMP|SCAN CONSTANT|SEARCH CONSTANT)/i.test(n.detail ?? ""));
+    const tableNodes = planNodes.filter((n) => n.kind === "SCAN" || n.kind === "SEARCH");
+    if (tableNodes.length !== 1) {
+      throw new Error(`uncountable statement (expected one indexed table node): ${sql} :: ${plan.join(" | ")}`);
+    }
+    const node = tableNodes[0]!;
+    const { table, alias } = parseFrom(sql);
+    const indexName = node.index;
+    let cols: string[];
+    if (!indexName) {
+      cols = ["rowid"];
+    } else {
+      cols = (sqlite.prepare(`PRAGMA index_info('${indexName.replace(/'/g, "''")}')`).all() as Array<{ name: string | null }>)
+        .map((r) => r.name ?? "");
+      if (cols.some((c) => !c)) throw new Error(`uncountable expression index: ${sql} :: ${indexName}`);
+      if (cols.length === 0) cols = ["rowid"];
+    }
+    const whereText = substituteBinds(extractWhere(sql), binds).trim();
+    const constraints = parseWhereConstraints(whereText);
+    const rangeParts: string[] = [];
+    let rangeCountBound = 0;
+    for (const col of cols) {
+      const found = constraints.find((c) => c.col === col.toLowerCase());
+      if (!found) break;
+      if (found.op === "=" || found.op === "IN") {
+        rangeParts.push(found.text);
+        rangeCountBound++;
         continue;
       }
-      if (kind !== "SEARCH" || !pm[3]) throw new Error(`read statement is not an index search: ${sql} :: ${detail}`);
-      const index = pm[3];
-      const cols = (sqlite.prepare(`PRAGMA index_info(${index})`).all() as Array<{ name: string }>).map((r) => r.name);
-      const eq = new Map<string, unknown[]>();
-      const range = new Map<string, { op: string; value: unknown }>();
-      const cursor = { next: 0 };
-      for (let part of parts) {
-        part = part.trim();
-        while (part.startsWith("(") && part.endsWith(")")) part = part.slice(1, -1).trim();
-        const m2 = /^(?:([A-Za-z_][A-Za-z0-9_]*)\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(=|>=|<=|>|<|IN)\s*(.+)$/i.exec(part);
-        if (!m2) continue;
-        const alias = m2[1];
-        if (alias && aliases.get(alias.toLowerCase()) !== table) continue;
-        const col = m2[2]!;
-        const op = m2[3]!.toUpperCase();
-        const rhs = m2[4]!.trim();
-        if (op === "IN") {
-          const inner = rhs.replace(/^\(/, "").replace(/\)$/, "");
-          const vals = inner.split(",").map((v) => resolveValue(v, binds, cursor));
-          eq.set(col, vals);
-        } else if (op === "=") {
-          eq.set(col, [resolveValue(rhs, binds, cursor)]);
-        } else {
-          const val = resolveValue(rhs, binds, cursor);
-          range.set(col, { op, value: val });
-        }
-      }
-      let idx = 0;
-      const prefixCols: string[] = [];
-      while (idx < cols.length && eq.has(cols[idx]!)) { prefixCols.push(cols[idx]!); idx++; }
-      const rangeCol = cols[idx];
-      if (!rangeCol || !range.has(rangeCol)) throw new Error(`statement does not have an index prefix followed by a range column: ${sql} :: index=${index} cols=${cols.join(",")}`);
-      for (const key of eq.keys()) if (!prefixCols.includes(key)) throw new Error(`equality filter is not in the chosen index prefix: ${key} :: ${sql} :: index=${index}`);
-      for (const key of range.keys()) if (key !== rangeCol) throw new Error(`extra range filter outside the index range column: ${key} :: ${sql} :: index=${index}`);
-      if (!limitMatch) throw new Error(`read statement is missing LIMIT: ${sql}`);
-      const countSqlParts: string[] = [];
-      const countBinds: unknown[] = [];
-      for (const col of prefixCols) {
-        const vals = eq.get(col)!;
-        if (vals.length === 1) { countSqlParts.push(`${col}=?`); countBinds.push(vals[0]); }
-        else { countSqlParts.push(`${col} IN (${vals.map(() => "?").join(",")})`); countBinds.push(...vals); }
-      }
-      const r = range.get(rangeCol)!;
-      countSqlParts.push(`${rangeCol} ${r.op} ?`);
-      countBinds.push(r.value);
-      const rangeCount = Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${countSqlParts.join(" AND ")}`).get(...(countBinds as never[])) as { n: number }).n);
-      const limit = Number(limitMatch[1]);
-      const offset = Number(limitMatch[2] ?? 0);
-      const scanned = isCount ? rangeCount : Math.min(rangeCount, limit + offset);
-      scannedTotal += scanned;
-      records.push({
-        sql: sql.replace(/\s+/g, " ").trim(),
-        table,
-        index,
-        scanned,
-        range: rangeCount,
-        shape: `${prefixCols.join("=")}+${rangeCol}${r.op}+LIMIT`,
-      });
+      rangeParts.push(found.text);
+      rangeCountBound++;
+      break;
     }
-    return scannedTotal;
+    const orderCols = cols.map((c) => c === "rowid" ? "rowid" : c);
+    const rangeWhere = rangeParts.length ? `WHERE ${rangeParts.join(" AND ")}` : "";
+    const whereExpr = whereText || "1";
+    const probeSql = `SELECT CASE WHEN (${whereExpr}) THEN 1 ELSE 0 END AS matched FROM ${table} AS ${alias} ${rangeWhere} ORDER BY ${orderCols.join(",")}, rowid`;
+    const limitMatch = /\bLIMIT\s+(\d+)(?:\s+OFFSET\s+(\d+))?/i.exec(sql);
+    const isAggregate = /^\s*SELECT\s+(?:DISTINCT\s+)?(?:COUNT|MIN|MAX|SUM|AVG|TOTAL)\s*\(/i.test(sql);
+    const limit = limitMatch ? Number(limitMatch[1]) : null;
+    const offset = limitMatch ? Number(limitMatch[2] ?? 0) : 0;
+    const needMatches = limit !== null && !isAggregate && !fullScan ? limit + offset : Infinity;
+    let scanned = 0;
+    let matched = 0;
+    const probeStmt: any = sqlite.prepare(probeSql);
+    const iter = probeStmt.iterate();
+    for (const row of iter as Iterable<{ matched: number }>) {
+      scanned++;
+      if (Number(row.matched)) {
+        matched++;
+        if (matched >= needMatches) break;
+      }
+    }
+    const rangeTotal = scanned;
+    records.push({
+      sql: sql.replace(/\s+/g, " ").trim(),
+      table,
+      index: indexName || "rowid",
+      scanned,
+      range: rangeTotal,
+      shape: `${cols.slice(0, rangeCountBound).join("=")}+${limit !== null ? `LIMIT ${limit}${offset ? ` OFFSET ${offset}` : ""}` : "ALL"}`,
+      limit,
+    });
+    return scanned;
   };
   const statement = (query: string, values: unknown[] = []): any => ({
     bind: (...v: unknown[]) => statement(query, v),
@@ -270,12 +337,21 @@ test("period window packed with non-matching rows still stays bounded through th
   counter.reset();
   const list = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, f: "today" });
   assert.equal(list.total, 7000);
+  assert.equal(list.items.length, 30);
+  assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN today-window-today", counter.total(), JSON.stringify(counter.records()));
   counter.reset();
   const kids = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, f: "today,kids" });
   assert.equal(kids.total, 1);
   assert.deepEqual(kids.items.map((i) => i.event_id), ["e6999"]);
   assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
   console.log("SCAN today-window-kids", counter.total(), JSON.stringify(counter.records()));
+  counter.reset();
+  const weekendKids = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true, f: "weekend,kids" });
+  assert.equal(weekendKids.total, 1);
+  assert.deepEqual(weekendKids.items.map((i) => i.event_id), ["e6999"]);
+  assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN today-window-weekend-kids", counter.total(), JSON.stringify(counter.records()));
 });
 
 test("0153 applies to a populated 0152 database and the image matches the legacy path before and after backfill", async (t) => {
@@ -330,4 +406,158 @@ test("bounded list matches legacy for topics, purposes, counts and topic filters
     const bounded = await loadRegionEventList(legacyDb, "浜松市", NOW, cases[i]);
     assert.deepEqual(bounded, legacyResults[i], JSON.stringify(cases[i]));
   }
+});
+
+test("date purpose ordering and totals match legacy for spanning events", async (t) => {
+  const { sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22131','ward','22130','中央区','t')").run();
+  sqlite.prepare("INSERT INTO ext_places (place_id,name,admin_unit_id,city_unit_id,created_at) VALUES ('p1','市民会館','22131','22130','x')").run();
+  sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,enabled) VALUES ('S1','浜松市','https://x/','csv',1)").run();
+  const ev = sqlite.prepare("INSERT INTO ext_events (event_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')");
+  const rec = sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)");
+  const item = sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')");
+  const specs = [
+    { id: "oA", title: "野鳥観察会A", cat: "かんきょう", starts: "2026-11-28T08:00:00+09:00", ends: "2026-11-29T18:00:00+09:00", kids: false },
+    { id: "oB", title: "地域まつりB", cat: "イベント", starts: "2026-11-28T09:00:00+09:00", ends: "2026-11-28T18:00:00+09:00", kids: true },
+  ];
+  sqlite.exec("BEGIN");
+  for (const sp of specs) {
+    ev.run(sp.id, "p1", sp.title, sp.cat, sp.starts, sp.ends, "active", "22130");
+    const raw = JSON.stringify({
+      kind: "event", source_id: "S1", external_ref: sp.id, url: `https://x/${sp.id}`, title: sp.title,
+      starts_at: sp.starts, ends_at: sp.ends, all_day: false, venue_name: "市民会館", category: sp.cat,
+      fee_basic: null, fee_free: false, kids: sp.kids, indoor: true, apply_required: true, capacity_text: null,
+    });
+    rec.run(`r-${sp.id}`, "S1", sp.id, `https://x/${sp.id}`, "event", raw, "h", "2026-11-20T00:00:00.000Z", "2026-11-27T01:00:00Z");
+    item.run(sp.id, `r-${sp.id}`);
+  }
+  sqlite.exec("COMMIT");
+  const legacyDb = wrapSqlite(sqlite);
+  const cases = [
+    { extEventsV2: true, topicsV1: true, f: "today" },
+    { extEventsV2: true, topicsV1: true, f: "today,kids" },
+    { extEventsV2: true, topicsV1: true, f: "weekend" },
+    { extEventsV2: true, topicsV1: true, f: "weekend,kids" },
+    { extEventsV2: true, topicsV1: true, f: "today", topic: "nature" },
+    { extEventsV2: true, f: "today", cat: "かんきょう" },
+  ];
+  const before = [];
+  for (const opts of cases) before.push(await loadRegionEventList(legacyDb, "浜松市", NOW, opts));
+  assert.deepEqual(before[0]!.items.map((i) => i.event_id), ["oA", "oB"]);
+  await backfillAll(legacyDb);
+  for (let i = 0; i < cases.length; i++) {
+    const bounded = await loadRegionEventList(legacyDb, "浜松市", NOW, cases[i]);
+    assert.deepEqual(bounded, before[i], JSON.stringify(cases[i]));
+  }
+  const counter = createCountingDb(sqlite);
+  counter.reset();
+  const bounded = await loadRegionEventList(counter.db, "浜松市", NOW, cases[0]);
+  assert.deepEqual(bounded.items.map((i) => i.event_id), ["oA", "oB"]);
+  assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN spanning-today", counter.total(), JSON.stringify(counter.records()));
+});
+
+test("aggregate key design keeps row count bounded and total exact for 1001 distinct categories", async (t) => {
+  const { sqlite, db, counter } = await withFixture({ count: 1001, distinctCategories: true, allSameTopic: true });
+  t.after(() => sqlite.close());
+  counter.reset();
+  const list = await loadRegionEventList(db, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+  assert.equal(list.total, 1001);
+  assert.equal(list.items.length, 30);
+  assert.equal(list.topics?.reduce((sum, x) => sum + x.count, 0), 1001);
+  assert.ok(list.topics?.some((x) => x.key === "nature" && x.count === 1001));
+  const baseRows = Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n);
+  const dayRows = Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_day_counts WHERE city_unit_id='22130'").get() as { n: number }).n);
+  const categoryRows = Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_category_counts WHERE city_unit_id='22130'").get() as { n: number }).n);
+  assert.ok(baseRows <= 300, `base aggregate rows=${baseRows}`);
+  assert.ok(dayRows <= 300, `day aggregate rows=${dayRows}`);
+  assert.ok(categoryRows <= 300, `category aggregate rows=${categoryRows}`);
+  const storedTotal = Number((sqlite.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n);
+  assert.equal(storedTotal, 1001);
+  assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
+  console.log("SCAN aggregate-1001", counter.total(), `baseRows=${baseRows} dayRows=${dayRows} catRows=${categoryRows} total=${storedTotal}`);
+});
+
+test("ready flag is written last and concurrent reads during the transition never see total 0", async (t) => {
+  const { sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  seedCity(sqlite, { count: 500 });
+  const plain = wrapSqlite(sqlite);
+  const base = wrapSqlite(sqlite);
+  let preTotal = -1;
+  let preAgg = -1;
+  let postTotal = -1;
+  let postReady = -1;
+  const guarded = {
+    prepare: (query: string) => {
+      const baseStmt = base.prepare(query);
+      if (!/INSERT INTO ext_event_city_ready/i.test(query)) return baseStmt;
+      const chained = (values: unknown[] = []): any => ({
+        bind: (...v: unknown[]) => chained(v),
+        first: async () => baseStmt.bind(...values).first(),
+        all: async () => baseStmt.bind(...values).all(),
+        run: async () => {
+          const before = await loadRegionEventList(plain, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+          preTotal = before.total;
+          preAgg = Number((sqlite.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n);
+          const res = await baseStmt.bind(...values).run();
+          const after = await loadRegionEventList(plain, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+          postTotal = after.total;
+          postReady = Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_city_ready WHERE city_unit_id='22130'").get() as { n: number }).n);
+          return res;
+        },
+      });
+      return chained();
+    },
+    batch: base.batch,
+  };
+  await backfillAll(guarded);
+  assert.equal(preTotal, 500);
+  assert.equal(preAgg, 500);
+  assert.equal(postTotal, 500);
+  assert.equal(postReady, 1);
+
+  const { sqlite: sqlite2 } = migratedDb();
+  t.after(() => sqlite2.close());
+  seedCity(sqlite2, { count: 200 });
+  const plain2 = wrapSqlite(sqlite2);
+  const base2 = wrapSqlite(sqlite2);
+  const failing = {
+    prepare: (query: string) => {
+      const st = base2.prepare(query);
+      if (!/INSERT INTO ext_event_day_counts/i.test(query)) return st;
+      const chained = (values: unknown[] = []): any => ({
+        bind: (...v: unknown[]) => chained(v),
+        first: async () => st.bind(...values).first(),
+        all: async () => st.bind(...values).all(),
+        run: async () => { throw new Error("forced aggregate rebuild failure"); },
+      });
+      return chained();
+    },
+    batch: base2.batch,
+  };
+  await assert.rejects(async () => {
+    for (let i = 0; i < 20; i++) await runCanonicalize(failing, NOW_MS, 10000);
+  });
+  const readyCount = Number((sqlite2.prepare("SELECT COUNT(*) AS n FROM ext_event_city_ready WHERE city_unit_id='22130'").get() as { n: number }).n);
+  assert.equal(readyCount, 0);
+  const fallback = await loadRegionEventList(plain2, "浜松市", NOW, { extEventsV2: true, topicsV1: true });
+  assert.equal(fallback.total, 200);
+});
+
+test("counting harness counts predicate rejections without min(range, limit) and rejects uncountable statements", async (t) => {
+  const { sqlite, counter } = await withFixture({ count: 7000, rareKids: true });
+  t.after(() => sqlite.close());
+  counter.reset();
+  await counter.db.prepare(
+    "SELECT e.event_id FROM ext_events e WHERE e.city_unit_id=?1 AND e.status='active' AND e.sourced=1 AND e.all_day=1 AND e.starts_at>=?2 ORDER BY e.starts_at ASC, e.event_id ASC LIMIT 30",
+  ).bind("22130", "").all();
+  const rows = counter.records();
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0]!.scanned > 2000, `harness should count non-matching index entries: ${rows[0]!.scanned}`);
+  await assert.rejects(() => counter.db.prepare(
+    "SELECT e.event_id FROM ext_events e JOIN ext_places p ON p.place_id=e.place_id WHERE e.city_unit_id=?1 LIMIT 1",
+  ).bind("22130").all());
 });

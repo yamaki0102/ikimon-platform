@@ -405,7 +405,7 @@ async function adjustAgg(db: ExtDb, basis: AggBasis, scope: AggScope, f: FactVie
   const cols = aggTableColumns(basis, scope);
   const vals = aggTableValues(f, basis, scope, day);
   const where = cols.map((c) => `${c}=?`).join(" AND ");
-  const hasWardName = scope === "ward" || scope === "ward_category";
+  const hasWardName = basis === "all" && scope === "ward";
   const existing = await db.prepare(`SELECT n,min_first_seen_at,max_first_seen_at FROM ${table} WHERE ${where}`).bind(...vals).first<{ n: number; min_first_seen_at: string; max_first_seen_at: string }>();
   const fs = f.firstSeen ?? "";
   if (delta > 0) {
@@ -586,7 +586,7 @@ async function rebuildCityDerived(db: ExtDb, city: string): Promise<void> {
   for (const def of AGG_DEFS) {
     const table = aggTableName(def.basis, def.scope);
     const cols = aggTableColumns(def.basis, def.scope);
-    const hasWardName = def.scope === "ward" || def.scope === "ward_category";
+    const hasWardName = def.basis === "all" && def.scope === "ward";
     const insertCols = [...cols, ...(hasWardName ? ["ward_name"] : []), "n", "min_first_seen_at", "max_first_seen_at"];
     const stmt = db.prepare(`INSERT INTO ${table} (${insertCols.join(",")}) VALUES (${insertCols.map(() => "?").join(",")})`);
     for (const acc of maps.get(`${def.basis}|${def.scope}`)!.values()) {
@@ -659,6 +659,7 @@ async function cityIsReady(db: ExtDb, city: string): Promise<boolean> {
 }
 
 async function markCityReady(db: ExtDb, city: string, nowIso: string): Promise<void> {
+  if (await cityIsReady(db, city)) return;
   await rebuildCityDerived(db, city);
   await verifyCityDerived(db, city);
   await db.prepare("INSERT INTO ext_event_city_ready (city_unit_id,ready_at) VALUES (?,?) ON CONFLICT(city_unit_id) DO UPDATE SET ready_at=excluded.ready_at")
