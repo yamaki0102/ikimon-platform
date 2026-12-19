@@ -1,65 +1,83 @@
-# RESULT — 単位⑦ 求人（一覧）
+# RESULT — 単位6-participation（行事・募集詳細）
 
 ## 特定した描画ファイル（実コード実測・本番経路）
 
-- 求人一覧（市区町村: `/{lang}/regions/jp/shizuoka/<city>/jobs`、都道府県: `/ja/regions/jp/shizuoka/jobs`）
-  - ルーティング: `platform_v2/cloudflare_shadow/src/index.ts`
-    - 都道府県: `slugMatch` の `resolved.level === "pref" && slugSuffix === "/jobs"` から `handleRegionJobsRoute(..., "pref")`
-    - 市区町村: `resolved.level === "city" && slugSuffix === "/jobs"` から `handleRegionJobsRoute(...)`
-    - `handleRegionJobsRoute` で `page` クエリを読み、一覧データと都市ナビを渡して `renderRegionJobsPage` を呼ぶ。
-  - 描画: `platform_v2/cloudflare_shadow/src/externalAggregation/regionJobsPage.ts`
-    - `renderRegionJobsPage`（通常／0件／多数、市区町村／都道府県）
-    - `renderJobRow`（求人の行）、`renderJobAd`（広告枠）
-  - データ読み込み・並び・出典: `platform_v2/cloudflare_shadow/src/externalAggregation/jobs.ts`
-    - `loadRegionJobList` / `loadPrefectureJobList`（一覧用。確認日順＋題の五十音順）
-    - `loadJobCityNav`（「場所から探す」の市区町村ナビ）
-    - `loadRefs`（出典ごとの URL・名前・確認日）、`jobCardSources`、`sortJobListItems`、`sourceConfirmedDay`
-    - 既存の地域トップ／フロント／町ページの棚は `loadRegionJobShelf`・`renderRegionJobShelf`・`renderJobCard` のまま（今回の対象外として描画変更なし）。
-  - 関連ページ: `platform_v2/cloudflare_shadow/src/externalAggregation/jobsAboutPage.ts`
-    - 表示順の説明を新しい並びに合わせ、一覧の下部リンク先アンカー `#corrections` / `#operator` を追加。
+- 対象の面: 自前の行事詳細（`/ja/events/<id>/preview`、`/ja/events/<id>/details`）
+- ルーティング: `platform_v2/cloudflare_shadow/src/index.ts`
+  - `/events/:id/preview`（5512行付近）: `handleEventsV2Detail` を直接呼ぶ。
+  - `/events/:id/details`（6031〜6036行付近）: `EVENTS_V2_ENABLED` 有効時は `handleEventsV2Detail`、無効時のみ旧 `handleEventDetailsRoute`。
+  - `platform_v2/cloudflare_shadow/wrangler.jsonc:348` の `ZUKAN_FEATURE_ROLLOUTS` で `EVENTS_V2_ENABLED` は `state: "all"`。したがって本番の実経路は `handleEventsV2Detail`。
+  - `/events/:id/(day|album|take)` もフラグ有効時は同じ `handleEventsV2Detail` を使う（5526行付近。当日・アルバム・図鑑側の既存機能は維持）。
+- 描画本体: `platform_v2/cloudflare_shadow/src/zukanEventsV2.ts`
+  - `handleEventsV2Detail`（890行付近）: 状態判定・事実行・記録・申し込み・案内のHTML。
+  - `V2_CSS`（同ファイル）: 確定見本の `ev-facts` / `ev-row` / `ev-closed` / `ev-mark` / `zk-*` 部品と `--ev-danger` トークン。
+  - 共通シェルは `renderZukanCommonShell`（`zukanLibraryAndProfile.ts`）を既存どおり使用。
+  - ヘルパー: `resolveEventDisplayState` / `parseDeadlineValue` / `detailWhenLabel` / `placeRecordsLink`。
+- 対象外（brief の配線どおり）:
+  - 外部集約行事の詳細 `platform_v2/cloudflare_shadow/src/externalAggregation/eventDetailPage.ts` は触っていない。
+  - 旧フォールバック `zukanEventsNearbyAndDetails.ts` の `handleEventDetailsRoute` も触っていない（本番はフラグallで上記V2経路）。
 
-## 見本・briefとの差分で適用したもの
+## 見本・briefとの差分のうち適用したもの
 
-- ヘッダーを `静岡県 ＞ 浜松市 ＞ 求人` のパンくず、h1「浜松市の求人」に変更（都道府県面は h1「静岡県の求人」）。
-- 「場所から探す」の市区町村ピルを追加。選択中の市区町村に `is-on` と `aria-current="true"` を付け、件数はピルに出さない。並びは実データの有効求人数順＋現在の市区町村。
-- 説明文を公開文言どおり適用:
-  - 「並びは、最近確認できたものから並べています（求人が出された日の順ではありません）。確認日が同じ求人は、題の読みの五十音順です。場所は、選んだ市区町村で絞ります。現在地は自動で取得しません。」
-  - 「出典の確認日（最後に取得できた日）から7日を過ぎた求人は表示しません。出典が複数ある場合は、いちばん新しい確認日で数えます。応募は、各求人の出典のページから行ってください。」
-- 件数行「浜松市の求人 N件」を追加し、行は見本の構成に変更:
-  - 種別の印は「雇用」／「ボランティア（雇用ではありません）」。
-  - 題は ZUKAN 内の求人詳細（`/ja/regions/.../jobs/<job_id>`）へリンク。
-  - 組織名、勤務地と形態を `浜松市中央区／正社員` の形で全状態共通に表示（勤務地は市区町村＋区を連結）。
-  - 出典行に、出典ごとの外部リンク（`target="_blank" rel="noopener nofollow"`）を名前つきで全件並べる。複数出典は「ほか1件」でまとめず、各リンクに「（外部のサイト、YYYY.MM.DD）」、末尾に「いちばん新しい確認日：YYYY.MM.DD」。単一出典は「（外部のサイト）｜確認日：YYYY.MM.DD」。
-  - 給与・締切の出典間の食い違い表示は、安全性を残すため行内に維持。
-- 並びを「最新の出典確認日の新しい順、同じ確認日は題の日本語照合順（五十音）順」に変更（`loadRegionJobList` / `loadPrefectureJobList`）。7日ルールの判定 SQL（`JOB_SOURCED`）は既存の正本どおりのまま。
-- 多数状態は 8件ずつ表示し、`N件のうち、確認日の新しい8件を表示しています。`／`次の8件を見る`（`?page=2`）を追加。2ページ目以降は前ページリンクと表示範囲を出す。
-- 0件状態は `湖西市では、いま確認できている求人はありません。`、`静岡県全体の求人を見る`、他の市区町村の `○○市の求人を見る` を表示。
-- 一覧下部に「求人の内容についての苦情・訂正の申し出はこちら」「この求人情報について（事業者の情報）」「求人の一覧はここまで」を追加。既存の「ZUKANは職業紹介の仲介はしません」も維持。
-- 広告枠は `renderJobAd` を実装: 本文色の「広告」表示、一段弱い書体（font-weight:400）の題、種別・広告主・掲載期間、広告主ページへの外部リンク、`報告・リクエスト` の照会先と「応募の窓口ではありません。応募は広告主へ直接お願いします」。広告枠内に個別の募集要項や応募フォームは置かない。実配信データがない間は `data-job-ad-slot="1" hidden` の置き場のみで、見本の架空広告は本番に出さない。
+- 情報構造を確定見本へ寄せた: パンくず、タグ「行事」、大見出し、状態の帯、事実行、内容、申し込み、当日の記録、閉じ文「この行事の案内はここまで」。
+- 状態の導出（追加のみ・既存互換。API・DBマイグレーション・新規フラグなし。既存 `config_json` の読み取りのみ）:
+  - 募集中・終了: 既存の `eventTiming` の今後／当日／過去から導出。
+  - 定員到達: `public_page.capacity` または `capacity` と参加人数（party_size、主催・取消除外）から導出を追加。
+  - 締切後: `applicationDeadline` / `deadline` / `deadline_at` 等の追加項目を読み、期限超過で導出。
+  - 中止・延期: 既存の `cancelled` 系（`cancelled` / `status: "cancelled"` 等）に加え、`postponed` 系の追加項目と状態を追加。いずれも `config_json` 直下・`detail` / `info` / `participation` / `public_page` の既存探索と同じ形で読める。
+- 状態の印: 中止・延期とも同じ `.ev-mark` 部品・同じ `var(--ev-danger)`（本番トークン `--ev-danger:#a32920` を `V2_CSS` に定義）で日時行の先頭に表示。延期は元日時を `<s>` で打ち消し「新しい日時は未定」を併記。
+- 事実行の並びを状態で統一:
+  - 募集中／定員到達／締切後: 日時・申し込み締切・場所・集合・雨天時・対象・定員・主催・費用・持ち物・出典（存在する項目のみ）。
+  - 中止／延期: 日時・場所・集合・主催・出典。
+  - 終了: 日時・場所・主催・出典（終了した行事に集合行は出さない）。
+- お知らせの主語: 延期の帯を「新しい日時は、決まり次第、主催から連絡があります。」に統一。雨天時は設定文言をそのまま表示（見本データでも主催が連絡する文面）。
+- 申し込めない状態（中止・延期・定員到達・締切後）すべてに、静かな導線「<場所>の記録を見る」（モックでは「連理の木の下での記録を見る」、`/ja/places/<id>`）を統一配置し、申し込みボタン（`data-event-cta="join"` / 外部申し込み / `/confirm` リンク）を出さない。
+- 終了状態の「当日の記録」は行事当日のライブ記録（`observation_event_live_events`）だけを別枠で表示し、場所側の既存記録を流用しない。記録0件は「当日の記録はありません。」＋場所の記録への静かな導線。
+- 外部リンク: 申し込み先URLが設定されている場合は `target="_blank" rel="noopener noreferrer"` の外部ボタンにし、「（外部サイト）」を明示（英語圏は `(external site)`）。URL未設定時は既存の内部 `/confirm` 参加導線を維持。
+- 既存機能は維持: 当日の集合・チェックイン・ウォークイン・みんなの記録、前回アルバム、野帳、あなたの記録、次の行事、主催者プロフィール、図鑑に載せる、共有、参加人数の注記、多言語（ja/en/es/pt-br）。
+- 描画変更に合わせて既存テストの期待値を実態へ更新し、7状態（募集中・終了・終了記録なし・中止・定員到達・締切後・延期）の新テストを追加した。
 
-## 見送った差分・理由
+## 見送った差分（理由）
 
-- 広告の実配信・広告データの読み込み: brief どおりこの単位の外（置き場の実装まで）。実在の広告主データがないため、架空の「○○ダイニング」等は本番 HTML に書き込まず、`ads` を渡したときだけ広告契約どおりに描画する部品と置き場にした。
-- 既存の絞り込み UI（検索・求人/ボランティア・分類・地区）: 見本には非表示だが、既存の一覧機能とテストを弱めないため残した。文言は「求人」に合わせた。
-- 題の読みの五十音順: `ext_jobs` に読み（かな）カラムがなく、brief で許可された以上に DB スキーマ／取り込みデータモデルを変えないため、題（NFKC 正規化）の日本語照合（`Intl.Collator("ja")`）で並べた。読みデータが入る将来は読みでの照合に差し替え可能。
-- 市区町村ピルの4市固定表示: 見本の例示都市ではなく、実データの同一都道府県内で有効な求人がある市区町村＋現在の市区町村を表示する。
-- 見本専用の状態切替バー・「部品（申請中）」注記: 見本確認用のメタであり本番の利用者向け文言ではないため写していない。
-- 新規フラグ・DB スキーマ・公開 API の変更: なし。求人一覧の内部読み取り型 `JobCard` に `sources`（出典名・URL・確認日）を追加し、一覧 URL に `page` を追加したのみ。
-- 本番実データ・スマホ390px実寸の実ブラウザ確認、push・リリース: この作業はローカル作業ツリー内の実装とテストに限定し、push とリリース操作は指示されていないため未実施。
+- 見本内の「部品（申請中）」「注記：…」のようなデザイン確認用メタ注記: 見本専用の注記であり本番の利用者向け文言ではないため、本番HTMLには写していない（契約内容はテストで確認）。
+- 見本の共通ヘッダー／フッターそのものの置換: ZUKAN の既存共通シェル（`renderZukanCommonShell`）を維持した。本文の情報構造と文言を適用する範囲に限定。
+- 本番実データ・スマホ390px実寸の実ブラウザ確認、デプロイ: この作業はローカル作業ツリー内の実装・テストに限定され、push／リリースは指示されていないため未実施。CSSでは <960px を1カラム、`ev-facts` の値を折り返し、長い申し込みボタンを折り返し可能にして横溢れを避ける実装にしている。
+- 旧フォールバック経路（`zukanEventsNearbyAndDetails.ts`）と外部集約イベント詳細（`externalAggregation/eventDetailPage.ts`）の見本適用: 本番は `EVENTS_V2_ENABLED: all` で V2 経路が使われ、brief の配線も「自前の行事だけ（外部の行事は対象外）」のため対象外。
+- API・DBスキーマ・新規フラグの変更: 不要。既存 `config_json` の追加入力を読むだけで済ませ、既存の導出・状態と互換を保った。
 
-## 受け入れチェック結果（作業ディレクトリ `platform_v2/cloudflare_shadow`）
+## 受け入れチェック結果
 
-- 変更ファイル同階層・関連テスト（`npx tsx --test`）:
-  - `src/externalAggregation/jobsUi.test.ts`: **34 tests / 34 pass / 0 fail**
-  - 関連回帰: `src/externalAggregation/canonicalizeJobsMerge.test.ts`, `src/externalAggregation/eventV2Ui.test.ts`, `src/regionTownPage.test.ts`, `src/regionSurfaceV1.test.ts`, `src/externalAggregation/regionShelf.test.ts`, `src/externalAggregation/facilityPage.test.ts`: **64 tests / 64 pass / 0 fail**
-- 型チェック:
-  - `npx tsc -p tsconfig.check.json --noEmit` → 終了コード 2。既存の無関係ファイルのエラー計20行のみで、変更ファイル（`jobs.ts`, `jobsAboutPage.ts`, `regionJobsPage.ts`, `jobsUi.test.ts`, `index.ts`）のエラーは **0件**（`jobs.ts` に元からあった `frows.results` の optional エラーは同ファイル変更時に `?? []` で解消）。
-- 追加した主な検証:
-  - パンくず・場所から探す・説明文・件数・行構成・単一出典／複数出典の全件リンクと確認日・ボランティア表記・下部リンク・広告置き場。
-  - 確認日降順＋同一確認日の五十音順、8件ページングと次ページリンク、0件状態の案内と都道府県／近隣市区町村リンク。
-  - 広告枠の法的表示契約（広告表示・広告主リンク・掲載期間・照会先・応募導線なし）と未配信時の非表示。
+### テスト（作業ディレクトリ `platform_v2/cloudflare_shadow`）
 
-## コミット
+対象（変更ソースの同階層テスト＋依存テスト）:
 
-- 実装コミット: `d19f82bd`（`単位⑦ 求人一覧へ確定デザインを適用する`、`ai/unit7-jobs` 枝、push なし）
+```bash
+npx tsx --test \
+  src/zukanEventsV2.test.ts \
+  src/zukanEventSchemaContract.test.ts \
+  src/fieldNotebookPages.test.ts
+```
+
+結果: **42 tests / 42 pass / 0 fail / 0 skip**。
+追加で `src/zukanEventConfirmAndJoined.test.ts` も含めた実行: **57 tests / 57 pass / 0 fail / 0 skip**。
+
+追加した主なテスト（`src/zukanEventsV2.test.ts`）:
+- 募集中の事実行順・定員表記・外部リンクの「（外部サイト）」・閉じ文・主催の連絡主語。
+- 定員到達の導出・申し込み導線非表示・記録への静かな導線。
+- 締切後の状態・申し込み非表示・静かな導線。
+- 中止／延期の同一 `.ev-mark` 部品と `--ev-danger` トークン、事実行順、申し込み非表示、静かな導線。
+- 終了の当日の記録（集合行なし）と終了・記録なし（空文言＋静かな導線）。
+- 全非募集中状態の申し込みCTA非表示と多言語ラベルの日本語漏れなし・スクリプト構文。
+
+### 型チェック（作業ディレクトリ `platform_v2/cloudflare_shadow`）
+
+```bash
+npx tsc -p tsconfig.check.json --noEmit
+```
+
+結果: 終了コード 2。出力は既存の無関係ファイル（`externalAggregation/*`, `placeChroniclePage.test.ts`, `placeFixedPoint.test.ts`, `publicPageEdgeCache.test.ts`, `regionPublicPageEdgeCache.test.ts`, `userLibrarySnapshot.test.ts`）の既存エラー33行のみで、変更ファイル（`zukanEventsV2.ts`, `zukanEventsV2.test.ts`, `zukanEventSchemaContract.test.ts`）の新規エラーは **0件**。
+
+### コミット
+
+- 実装コミット: `1a2b02e7`（`単位⑥「参加」（行事詳細）の描画に確定デザインを適用する`、`ai/unit6-participation` 枝、push なし）
 - この `RESULT.md` は同枝への追加コミット（push なし）
