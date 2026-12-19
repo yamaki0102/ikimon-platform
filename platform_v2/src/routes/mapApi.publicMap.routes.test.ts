@@ -366,6 +366,52 @@ test("public map guide spots hide coordinates outside place mode and for places 
   }
 });
 
+test("public map guide spots fail closed when the place policy query throws", async () => {
+  const app = buildApp();
+  dbTest.setPool({
+    query: async () => {
+      throw new Error("place_policies_unavailable");
+    },
+  } as never);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/map/guide-spots?bbox=137.55,34.60,137.88,34.85&limit=20",
+    });
+    assert.equal(response.statusCode, 200);
+    const payload = response.json() as Record<string, unknown>;
+    assert.equal(payload.type, "FeatureCollection");
+    assert.deepEqual(payload.features, []);
+    const serialized = JSON.stringify(payload);
+    assert.doesNotMatch(serialized, /34\.81435|137\.7327|34\.8286004|137\.6679167/);
+  } finally {
+    dbTest.setPool(null);
+    await app.close();
+  }
+});
+
+test("public map guide spots fail closed when no database or policy source is configured", async () => {
+  const app = buildApp();
+  const previousDatabaseUrl = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  dbTest.setPool(null);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/map/guide-spots?bbox=137.55,34.60,137.88,34.85&limit=20",
+    });
+    assert.equal(response.statusCode, 200);
+    const payload = response.json() as Record<string, unknown>;
+    assert.equal(payload.type, "FeatureCollection");
+    assert.deepEqual(payload.features, []);
+  } finally {
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+    dbTest.setPool(null);
+    await app.close();
+  }
+});
+
 test("ops public map snapshot endpoint exposes freshness metadata only", async () => {
   const app = buildApp();
   try {
