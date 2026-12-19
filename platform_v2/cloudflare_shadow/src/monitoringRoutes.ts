@@ -9,6 +9,7 @@ import { loadPointPageData, renderPointPage, type PhotoLoader } from "./monitori
 import { renderShootPage } from "./monitoringShootPage";
 import { buildStampRows, loadMonitoringShots, renderStampBookPage } from "./monitoringStamps";
 import { renderWalkPage } from "./monitoringWalkPage";
+import { loadWalkExperienceView, type WalkExperienceState } from "./walkExperienceView";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
 
 export type MonitoringRouteDeps = {
@@ -27,6 +28,7 @@ const POINT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/?$/;
 const SHOOT_PATH = /^\/sites\/([^/]+)\/points\/([^/]+)\/shoot\/?$/;
 const SPECIES_PATH = /^\/sites\/([^/]+)\/species\/([^/]+)\/?$/;
 const WALK_PATH = /^\/sites\/([^/]+)\/walk\/?$/;
+const WALK_SUB_PATH = /^\/sites\/([^/]+)\/walk\/(after|point)(?:\/([^/]+))?\/?$/;
 const REPORT_PATH =/^\/sites\/([^/]+)\/report\/?$/;
 const notFound = (): Response => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const dec = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -36,8 +38,9 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
   const rm = REPORT_PATH.exec(pathname);
   const sm = SPECIES_PATH.exec(pathname);
   const wm = WALK_PATH.exec(pathname);
+  const wsm = WALK_SUB_PATH.exec(pathname);
   const st = STAMP_PATH.exec(pathname), sh = SHOOT_PATH.exec(pathname), pm = POINT_PATH.exec(pathname);
-  const m = sm ?? rm ?? wm ?? st ?? sh ?? pm ?? SITE_PATH.exec(pathname);
+  const m = sm ?? rm ?? wm ?? wsm ?? st ?? sh ?? pm ?? SITE_PATH.exec(pathname);
   if (!m?.[1]) return null;
   const session = await deps.readSession().catch(() => null);
   const now = deps.now ?? new Date();
@@ -52,9 +55,16 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
   const lang = /^\/(ja|en)(\/|$)/.exec(urlPath)?.[1];
   const prefix = lang ? `/${lang}` : "";
   const respond = (html: string): Response => new Response(request.method === "HEAD" ? null : html, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
-  if (wm) {
+  if (wm || wsm) {
     if (!session?.userId || session.banned) return notFound();
-    const whtml = renderWalkPage({ site, userId: session.userId, lang: siteLang, authenticated: true, displayName: session.displayName ?? null, cspNonce: nonce });
+    const walkData = await loadSiteData(deps.obsDb, site, now).catch(() => null);
+    const view = walkData
+      ? await loadWalkExperienceView({ db: deps.obsDb as never, site, data: walkData, photoLoader: deps.photoLoader, userId: session.userId, now })
+      : null;
+    const asked = new URL(request.url).searchParams.get("state");
+    const subState: WalkExperienceState | undefined = wsm ? (wsm[2] as WalkExperienceState) : (asked === "point" || asked === "after" || asked === "quiet" || asked === "walk" ? asked : undefined);
+    const pointId = wsm?.[3] ? dec(wsm[3]) : new URL(request.url).searchParams.get("point");
+    const whtml = renderWalkPage({ site, userId: session.userId, lang: siteLang, authenticated: true, displayName: session.displayName ?? null, cspNonce: nonce, view, state: subState, pointId, now });
     return new Response(request.method === "HEAD" ? null : whtml, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
   }
   if (sm?.[2]) {
@@ -86,5 +96,8 @@ export async function handleMonitoringRoute(request: Request, pathname: string, 
     return respond(renderShootPage({ site, point: data.point, shotType, userId, referenceUrl: data.reference?.url ?? null, revisitOfVisitId: latest?.observationId ?? null, remaining: data.remaining, allTypes: data.point.shotTypes }, prefix, nonce));
   }
   const data = await loadSiteData(deps.obsDb, site, deps.now);
-  return respond(renderMonitoringSitePage({ site, data, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce }));
+  const walkView = await loadWalkExperienceView({ db: deps.obsDb as never, site, data, photoLoader: deps.photoLoader, userId, now });
+  const askedState = new URL(request.url).searchParams.get("state");
+  const walkState: WalkExperienceState | undefined = askedState === "point" || askedState === "after" || askedState === "quiet" || askedState === "walk" ? askedState : undefined;
+  return respond(renderMonitoringSitePage({ site, data, lang: siteLang, authenticated: Boolean(session && !session.banned), displayName: session?.displayName ?? null, cspNonce: nonce, walk: walkView, walkState, now }));
 }

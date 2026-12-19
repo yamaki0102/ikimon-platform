@@ -2,6 +2,7 @@ import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { placeBoundaryPolygons, type PlaceBoundaryGeometry } from "./placeBoundary";
 import type { SiteData, SiteVisit } from "./monitoringSiteData";
 import type { MonitoringShotType, MonitoringSite } from "./monitoringSites";
+import { WALK_EXPERIENCE_CSS, renderWalkAfterBlock, renderWalkPointMomentBlock, renderWalkQuietSection, renderWalkWalkingSection, type WalkExperienceState, type WalkExperienceView, type WalkStop } from "./walkExperienceView";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 
@@ -108,6 +109,9 @@ export function renderMonitoringSitePage(options: {
   displayName?: string | null;
   cspNonce?: string | null;
   origin?: string;
+  walk?: WalkExperienceView | null;
+  walkState?: WalkExperienceState;
+  now?: Date;
 }): string {
   const { site, data } = options;
   const L = options.lang;
@@ -132,6 +136,78 @@ export function renderMonitoringSitePage(options: {
     const refs = pointMeta.get(p.id)?.referenceObservationIds ?? {};
     return Object.values(refs).some((id) => typeof id === "string" && id.trim() !== "");
   });
+  const visitList = data.visits ?? [];
+  const metaByPoint = new Map(site.points.map((p) => [p.id, p]));
+  const builtStops: WalkStop[] = registeredPoints.map((p) => {
+    const meta = metaByPoint.get(p.id);
+    const refs = meta?.referenceObservationIds ?? {};
+    const configured = Object.values(refs).find((id) => typeof id === "string" && id.trim() !== "");
+    const visitsAsc = visitList.filter((v) => v.pointId === p.id).sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
+    const baseVisit = configured ? visitsAsc.find((v) => v.observationId === configured) : visitsAsc[0];
+    const latest = visitsAsc[visitsAsc.length - 1];
+    return {
+      id: p.id,
+      label: p.label,
+      lat: p.lat,
+      lng: p.lng,
+      baselineObservationId: configured ?? baseVisit?.observationId ?? null,
+      baselinePhotoUrl: baseVisit?.photoUrl ?? null,
+      baselineObservedAt: baseVisit?.observedAt ?? null,
+      baselineAuthorName: null,
+      todayPhotoUrl: latest?.photoUrl ?? null,
+      todayObservedAt: latest?.observedAt ?? null,
+    };
+  });
+  const walkView: WalkExperienceView = options.walk ?? {
+    guideSpots: [],
+    stops: builtStops,
+    quietRecords: visitList.slice().sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)).map((v) => ({
+      title: String(v.note || v.pointId).trim(),
+      placeName: site.label,
+      observedAt: v.observedAt,
+      photoUrl: v.photoUrl,
+    })).filter((r) => r.title !== ""),
+  };
+  const guideSpots = walkView.guideSpots ?? [];
+  const stops = walkView.stops ?? builtStops;
+  const walkState: WalkExperienceState = options.walkState
+    ?? (guideSpots.length > 0 || stops.length > 0 ? "walk" : "quiet");
+  const recordHref = `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`;
+  const voiceHref = `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}&voice=1`;
+  const walkStop = stops[0] ?? null;
+  const pointHref = walkStop ? `${siteBase}/points/${encodeURIComponent(walkStop.id)}` : null;
+  const shootHref = walkStop
+    ? `${siteBase}/points/${encodeURIComponent(walkStop.id)}/shoot?type=${encodeURIComponent(site.points.find((p) => p.id === walkStop.id)?.shotTypes[0] ?? "overview")}`
+    : recordHref;
+  let walkHtml = "";
+  if (walkState === "quiet") {
+    walkHtml = renderWalkQuietSection({ siteLabel: site.label, siteId: site.siteId, lang: L, rows: walkView.quietRecords ?? [], recordHref, voiceHref });
+  } else if (walkState === "point") {
+    walkHtml = walkStop
+      ? `<div class="wk-page wk-point" data-walk-experience="1" data-walk-state="point">${renderWalkPointMomentBlock({ stop: walkStop, lang: L, shootHref, voiceHref, recordHref })}</div>`
+      : renderWalkQuietSection({ siteLabel: site.label, siteId: site.siteId, lang: L, rows: walkView.quietRecords ?? [], recordHref, voiceHref });
+  } else if (walkState === "after") {
+    walkHtml = renderWalkAfterBlock({
+      after: walkView.after ?? null,
+      stops,
+      guideSpots,
+      siteLabel: site.label,
+      dateIso: (options.now ?? new Date()).toISOString().slice(0, 10),
+      lang: L,
+      recordHref,
+      voiceHref,
+    });
+  } else {
+    walkHtml = renderWalkWalkingSection({
+      siteLabel: site.label,
+      siteId: site.siteId,
+      lang: L,
+      view: { ...walkView, guideSpots, stops },
+      recordHref,
+      voiceHref,
+      pointHref: pointHref ?? undefined,
+    });
+  }
   const pointBlocks = registeredPoints.map((p) => {
     const types = p.shotTypes.map((t) => `<span class="ms-type">${esc(L === "ja" ? SHOT_JA[t] : SHOT_EN[t])}</span>`).join("");
     const visits = (visitsByPoint.get(p.id) ?? []).slice().sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt) || String(b.observationId).localeCompare(String(a.observationId)));
@@ -196,7 +272,7 @@ export function renderMonitoringSitePage(options: {
     : `<p class="ms-empty" data-ms-empty="timeline">${tr(L, "年表に載る出来事はまだありません。", "No events on the timeline yet.")}</p>`;
   const pinCount = registeredPoints.length;
   const pinLegend = pinCount > 0 ? `<span><b>1〜${pinCount}</b> ${tr(L, "定点", "fixed points")}</span>` : "";
-  const body = `<div class="iv-col">${headBar(`${prefix}/`, L)}</div><div class="ms" data-monitoring-site="${esc(site.siteId)}">
+  const body = `<div class="iv-col">${headBar(`${prefix}/`, L)}</div><div class="app-head" data-walk-head="1"><span class="ah-title">${tr(L, "ガイド", "Guide")}</span></div>${walkHtml}<div class="ms" data-monitoring-site="${esc(site.siteId)}">
     <div class="ms-wide"><h1>${esc(site.label)}</h1><span class="ms-chip">${tr(L, "範囲のある場所（サイト）", "A place with a boundary (site)")}</span><p class="ms-def" data-ms-definition="1">${esc(definition)}</p></div>
     ${fixedPointsSection}
     <section class="ms-wide"><h2>${tr(L, "範囲と定点", "Boundary and fixed points")}</h2><div class="ms-card"><div class="ms-map">${renderSiteMap(data.boundary, registeredPoints, L)}</div><div class="ms-legend"><span><b>${tr(L, "場所の範囲", "Place boundary")}</b></span>${pinLegend}</div><p class="ms-legend-note" data-ms-boundary-note="1">${tr(L, "線の内側が、この場所の範囲です。", "The area inside the line is the boundary of this place.")}</p></div></section>
@@ -208,7 +284,7 @@ export function renderMonitoringSitePage(options: {
   return shell({
     seo: { title: `${title} | ZUKAN`, description: tr(L, `${title}の範囲と定点、確認済みの種。`, `Boundary, fixed points and confirmed species of ${title}.`), origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: `/sites/${encodeURIComponent(site.siteId)}`, image: null },
     title,
-    extraCss: MONITORING_SITE_CSS,
+    extraCss: `${MONITORING_SITE_CSS}${WALK_EXPERIENCE_CSS}`,
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,

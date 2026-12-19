@@ -4,6 +4,8 @@ import { MONITORING_SITE_CSS } from "./monitoringSitePage";
 import { monitoringFlagAllows, type MonitoringSite } from "./monitoringSites";
 import { listMonitoringSites } from "./monitoringSiteStore";
 import type { FeatureRolloutEnvironment, ViewerIdentity } from "./prototype-flags";
+import { WALK_EXPERIENCE_CSS, loadWalkExperienceView, renderWalkAfterBlock, type WalkAfterView } from "./walkExperienceView";
+import { loadSiteData } from "./monitoringSiteData";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 type Stmt = { bind(...values: unknown[]): { all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>; run(): Promise<unknown> } };
@@ -13,7 +15,7 @@ export type AudioRow = { segment_id: string; recorded_at: string; duration_sec: 
 export type PhotoRow = { observation_id: string; observed_at: string; trigger: string | null; emergency_hidden?: number | null };
 export type Decision = "keep" | "later" | "drop";
 export type WalkCandidate =
-  | { kind: "audio"; id: string; at: string; durationSec: number; decision: Decision | null; playUrl: string }
+  | { kind: "audio"; id: string; at: string; durationSec: number; decision: Decision | null; playUrl: string; placeLabel?: string | null }
   | { kind: "photo"; id: string; at: string; trigger: string; decision: Decision | null; openHref: string };
 
 const esc = (v: unknown): string => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -40,7 +42,10 @@ export function buildWalkCandidates(audio: readonly AudioRow[], photos: readonly
     const meta = parse(r.meta_json);
     const d = decisionOf(meta);
     if (d === "drop") continue;
-    out.push({ kind: "audio", id: r.segment_id, at: r.recorded_at, durationSec: Number(r.duration_sec ?? 0), decision: d, playUrl: `/api/v1/fieldscan/audio/segment/${encodeURIComponent(r.segment_id)}` });
+    const walkMeta = meta.monitoringWalk && typeof meta.monitoringWalk === "object" ? meta.monitoringWalk as Record<string, unknown> : {};
+    const placeRaw = meta.placeLabel ?? meta.place_label ?? walkMeta.placeLabel ?? walkMeta.place_label;
+    const placeLabel = typeof placeRaw === "string" && placeRaw.trim() !== "" ? placeRaw.trim() : null;
+    out.push({ kind: "audio", id: r.segment_id, at: r.recorded_at, durationSec: Number(r.duration_sec ?? 0), decision: d, playUrl: `/api/v1/fieldscan/audio/segment/${encodeURIComponent(r.segment_id)}`, placeLabel });
   }
   const seen = new Set<string>();
   for (const r of photos) {
@@ -76,7 +81,7 @@ export const walkAccessFromStore = async (db: WalkDb | null | undefined, env: Fe
   return sites[0] ?? null;
 };
 
-const CSS = `${MONITORING_SITE_CSS}
+const CSS = `${MONITORING_SITE_CSS}${WALK_EXPERIENCE_CSS}
 .zc{max-width:480px;margin:0 auto;padding:4px 16px 48px}
 .zc h1{font-size:24px;font-weight:800;line-height:1.35;margin:6px 0 0}
 .zc h2{font-size:17px;font-weight:800;margin:0 0 10px}
@@ -109,7 +114,7 @@ const dayText = (iso: string, lang: Lang): string => { const x = /^(\d{4})-(\d{2
 const TRIGGER_JA: Record<string, string> = { motion: "動きを検知して撮った写真", onset: "音の立ち上がりで撮った写真", scene: "景色の変化で撮った写真", interval: "間隔で撮った環境の写真" };
 const TRIGGER_EN: Record<string, string> = { motion: "Photo taken on motion", onset: "Photo taken when a sound started", scene: "Photo taken when the view changed", interval: "Interval photo of the surroundings" };
 
-export function renderCandidatesPage(options: { site: MonitoringSite; sessionId: string; items: readonly WalkCandidate[]; lang: Lang; authenticated: boolean; displayName?: string | null; cspNonce?: string | null; origin?: string }): string {
+export function renderCandidatesPage(options: { site: MonitoringSite; sessionId: string; items: readonly WalkCandidate[]; lang: Lang; authenticated: boolean; displayName?: string | null; cspNonce?: string | null; origin?: string; after?: WalkAfterView | null }): string {
   const L = options.lang;
   const prefix = `/${L}`;
   const siteHref = `${prefix}/sites/${encodeURIComponent(options.site.siteId)}`;
@@ -123,7 +128,16 @@ export function renderCandidatesPage(options: { site: MonitoringSite; sessionId:
   const photoCard = (i: Extract<WalkCandidate, { kind: "photo" }>): string => `<div class="zc-card" data-zc-card="${esc(i.id)}" data-zc-kind="photo" data-zc-done="${esc(done)}"><div class="zc-meta"><span class="zc-kind">${tr(L, "写真の候補", "Photo")}</span><span class="zc-when">${esc(timeText(i.at))}</span></div><p class="zc-ttl">${esc(tr(L, TRIGGER_JA[i.trigger] ?? TRIGGER_JA.motion!, TRIGGER_EN[i.trigger] ?? TRIGGER_EN.motion!))}</p><p class="zc-fact">${tr(L, "開くと同定の画面につながります。名前は人が確認するまで決まりません。", "Opens the identification view. Names are only set after people confirm.")}</p><div class="zc-acts"><a class="keep" data-zc-open="1" href="${esc(i.openHref)}">${tr(L, "開いて確かめる", "Open and check")}</a><button type="button" data-zc-act="later">${tr(L, "あとで", "Later")}</button><button type="button" class="drop" data-zc-act="drop">${tr(L, "残さない", "Discard")}</button></div></div>`;
   const sec = (title: string, cards: string): string => cards ? `<section><h2>${title}</h2>${cards}</section>` : "";
   const empty = options.items.length === 0 ? `<section><p class="zc-empty" data-zc-empty="1">${tr(L, "この歩きで取れた候補はありません。", "No candidates were captured on this walk.")}</p></section>` : "";
-  const body = `<div class="iv-col">${headBar(siteHref, L)}</div><div class="zc" data-monitoring-candidates="${esc(options.sessionId)}">
+  const audioMemo = options.after?.audioMemo ?? (audio[0] ? { placeLabel: (audio[0] as Extract<WalkCandidate, { kind: "audio" }>).placeLabel ?? options.site.label, durationSec: (audio[0] as Extract<WalkCandidate, { kind: "audio" }>).durationSec, recordedAt: (audio[0] as Extract<WalkCandidate, { kind: "audio" }>).at } : null);
+  const afterView: WalkAfterView = {
+    dateIso: options.after?.dateIso ?? (options.items[0] ? options.items[0].at.slice(0, 10) : new Date().toISOString().slice(0, 10)),
+    stop: options.after?.stop ?? null,
+    photoRow: options.after?.photoRow ?? null,
+    audioMemo,
+    prevAuthorName: options.after?.prevAuthorName ?? null,
+  };
+  const afterHtml = renderWalkAfterBlock({ after: afterView, stops: afterView.stop ? [afterView.stop] : [], guideSpots: [], siteLabel: options.site.label, dateIso: afterView.dateIso, lang: L });
+  const body = `<div class="iv-col">${headBar(siteHref, L)}</div>${afterHtml}<div class="zc" data-monitoring-candidates="${esc(options.sessionId)}">
     <a class="ms-link" href="${esc(siteHref)}">‹ ${esc(options.site.label)}</a>
     <h1>${tr(L, "候補の確認", "Review candidates")}</h1>
     <p class="zc-sub" data-zc-sub="1">${tr(L, `${day ? `${day}の` : ""}歩くだけモードで取れた${options.items.length}件のうち、未確認は${pending}件です`, `${options.items.length} captured on this walk, ${pending} not yet reviewed`)}</p>
@@ -179,6 +193,12 @@ export async function handleWalkRoute(request: Request, pathname: string, deps: 
   try { sessionId = decodeURIComponent(cm![1]!); } catch { return jsonRes(404, { error: "not_found" }); }
   const lang = (publicLangFromPath(new URL(request.url).pathname) ?? "ja") as Lang;
   const items = await loadWalkCandidates(deps.obsDb, session.userId, sessionId, `/${lang}`);
-  const html = renderCandidatesPage({ site, sessionId, items, lang, authenticated: true, displayName: session.displayName ?? null, cspNonce: deps.cspNonce ?? null });
+  let after = null;
+  try {
+    const siteData = await loadSiteData(deps.obsDb as never, site, deps.now ?? new Date());
+    const view = await loadWalkExperienceView({ db: deps.obsDb as never, site, data: siteData, userId: session.userId, now: deps.now ?? new Date() });
+    after = view.after ?? null;
+  } catch { after = null; }
+  const html = renderCandidatesPage({ site, sessionId, items, lang, authenticated: true, displayName: session.displayName ?? null, cspNonce: deps.cspNonce ?? null, after });
   return new Response(request.method === "HEAD" ? null : html, { status: 200, headers: { ...deps.headers(), "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "vary": "cookie, authorization", "x-ikimon-cloudflare-native": "monitoring-v1" } });
 }

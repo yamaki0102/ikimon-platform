@@ -83,12 +83,19 @@ test("client script: no continuous recording, wake lock, endpoints", () => {
   assert.doesNotMatch(WALK_CLIENT_SCRIPT, /\\'/);
 });
 
-test("walk page: switches, underwater intervals, 404 for non-allowlisted", async () => {
+test("walk page: guide card, map, actions and 404 for non-allowlisted", async () => {
   const html = renderWalkPage({ site: SITE, userId: OWNER, lang: "ja", authenticated: true });
   assert.match(html, /data-monitoring-walk="1"/);
-  assert.match(html, /data-zw-opt="underwater"/);
-  assert.match(html, /data-zw-int="30"/);
-  assert.match(html, /data-zw-go="1"/);
+  assert.match(html, /data-walk-experience="1"/);
+  assert.match(html, /data-walk-state="walk"/);
+  assert.match(html, /連理 を歩く/);
+  assert.match(html, /class="guide-card"/);
+  assert.match(html, /class="guide-map"/);
+  assert.match(html, /次の止まり木：連理の木（定点）/);
+  assert.match(html, /ついでに撮る/);
+  assert.match(html, /音声メモを残す/);
+  assert.match(html, /ポケットに入れたままで大丈夫です。止まり木が近づくと、音で知らせます/);
+  assert.match(html, /<p class="zk-closing">ここまで<\/p>/);
   assert.doesNotMatch(html, /ZUKANの|ズカン/);
   const path = `/sites/${SITE.siteId}/walk`;
   const run = (userId: string | null, allow: string[]) => handleMonitoringRoute(new Request(`https://example.invalid${path}`), path, { env: rollout(allow), readSession: async () => (userId ? { userId } : null), headers: () => ({}), now: NOW, obsDb: storeDb as never });

@@ -1,6 +1,7 @@
 import { SEO_DEFAULT_ORIGIN, headBar, shell, tr } from "./invasiveMapV1";
 import { MONITORING_SITE_CSS } from "./monitoringSitePage";
-import type { MonitoringSite } from "./monitoringSites";
+import { pointHasPosition, type MonitoringSite } from "./monitoringSites";
+import { WALK_EXPERIENCE_CSS, renderWalkAfterBlock, renderWalkPointMomentBlock, renderWalkQuietSection, renderWalkWalkingSection, walkExperienceClient, walkDotDate, pickCurrentGuideSpot, type WalkExperienceView, type WalkExperienceState } from "./walkExperienceView";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 const esc = (v: unknown): string => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -53,7 +54,7 @@ el('zw-go').addEventListener('click',start);el('zw-end').addEventListener('click
 
 export const WALK_CLIENT_SCRIPT = `${WALK_CLIENT_LIB}${WALK_CLIENT_MAIN}`;
 
-export const MONITORING_WALK_CSS = `${MONITORING_SITE_CSS}
+export const MONITORING_WALK_CSS = `${MONITORING_SITE_CSS}${WALK_EXPERIENCE_CSS}
 .zw{--zw-accent:#B4492B;max-width:480px;margin:0 auto;padding:4px 16px 48px}
 .zw h1{font-size:25px;font-weight:800;line-height:1.35;margin:6px 0 0}
 .zw h2{font-size:17px;font-weight:800;margin:0 0 10px}
@@ -98,47 +99,96 @@ const OPTIONS: ReadonlyArray<{ key: string; ja: string; en: string; fja: string;
   { key: "underwater", ja: "水中モード", en: "Underwater mode", fja: "始めてから沈めると、水の中の動きや音の変化を見て撮ります。", fen: "Start, then submerge. It shoots on changes.", on: false, group: "water" },
 ];
 
-export function renderWalkPage(options: { site: MonitoringSite; userId: string; lang: Lang; authenticated: boolean; displayName?: string | null; cspNonce?: string | null; origin?: string }): string {
+export function renderWalkPage(options: {
+  site: MonitoringSite;
+  userId: string;
+  lang: Lang;
+  authenticated: boolean;
+  displayName?: string | null;
+  cspNonce?: string | null;
+  origin?: string;
+  view?: WalkExperienceView | null;
+  state?: WalkExperienceState;
+  pointId?: string | null;
+  now?: Date;
+}): string {
   const { site } = options;
   const L = options.lang;
   const prefix = `/${L}`;
-  const siteHref = `${prefix}/sites/${encodeURIComponent(site.siteId)}`;
-  const candidatesHref = `${prefix}/walks/__SESSION__/candidates`;
-  const sw = (o: typeof OPTIONS[number]): string => `<button type="button" role="switch" class="zw-opt" data-zw-opt="${o.key}" aria-checked="${o.on ? "true" : "false"}"><span class="b"><span class="n">${tr(L, o.ja, o.en)}</span><span class="f">${tr(L, o.fja, o.fen)}</span></span><span class="zw-sw"></span></button>`;
-  const group = (g: "auto" | "photo" | "water"): string => OPTIONS.filter((o) => o.group === g).map(sw).join("");
-  const body = `<div class="iv-col">${headBar(siteHref, L)}</div><div class="zw" id="zw" data-monitoring-walk="1" data-site="${esc(site.siteId)}" data-user="${esc(options.userId)}" data-candidates="${esc(candidatesHref)}">
-  <div id="zw-start">
-    <a class="ms-link" href="${esc(siteHref)}">‹ ${esc(site.label)}</a>
-    <h1>${tr(L, "歩くだけモード", "Walk mode")}</h1>
-    <p class="zw-sub">${tr(L, "掲げて歩くと、音・写真・軌跡が自動で残ります", "Hold up your phone and walk. Sounds, photos and your route are kept.")}</p>
-    <section><h2>${tr(L, "自動で取るもの", "What is collected")}</h2><div class="zw-card">${group("auto")}</div></section>
-    <section><h2>${tr(L, "写真は「判断して」撮ります", "Photos are taken on judgement")}</h2><div class="zw-card">${group("photo")}</div>
-      <p class="zw-note">${tr(L, "やみくもには撮りません。何もいない写真が大量にたまらず、電池と容量も節約できます。", "No blind shooting. Fewer empty photos, less battery and storage.")}</p></section>
-    <section><h2>${tr(L, "水中で使う", "Underwater")}</h2><div class="zw-card">${group("water")}
-      <div class="zw-seg" data-zw-intervals="1"><button type="button" class="on" data-zw-int="0">${tr(L, "間隔なし", "No interval")}</button><button type="button" data-zw-int="10">${tr(L, "10秒ごと", "10 s")}</button><button type="button" data-zw-int="30">${tr(L, "30秒ごと", "30 s")}</button><button type="button" data-zw-int="60">${tr(L, "1分ごと", "1 min")}</button></div></div>
-      <p class="zw-note">${tr(L, "間隔で撮るのは、水位・濁り・植生の移り変わりを残す補助です（水中モードのときだけ）。", "Interval shots are only an aid for recording water level, turbidity and vegetation (underwater only).")}</p></section>
-    <div class="zw-cta"><button type="button" id="zw-go" data-zw-go="1">${tr(L, "はじめる", "Start")}</button><p class="zw-note" style="text-align:center">${tr(L, "終わるときは「終わる」を押します。取れたものは後で一緒に確認できます。", "Press End when you finish. You review what was captured afterwards.")}</p></div>
-  </div>
-  <div id="zw-active" hidden>
-    <div class="zw-head"><span class="zw-rec" data-zw-rec="1"></span><h1 style="margin:0;font-size:20px">${tr(L, "歩くだけモード・記録中", "Walk mode: recording")}</h1></div>
-    <div class="zw-stats"><div class="zw-stat"><b id="zw-time">0分</b><span>${tr(L, "歩いた時間", "Time")}</span></div><div class="zw-stat"><b id="zw-dist">0m</b><span>${tr(L, "歩いた距離", "Distance")}</span></div><div class="zw-stat"><b id="zw-n">0件</b><span>${tr(L, "取れた候補", "Candidates")}</span></div></div>
-    <section><h2>${tr(L, "いま取れた候補", "Captured so far")}</h2><div class="zw-card" id="zw-list"></div>
-      <p class="zw-note">${tr(L, "取れたものは候補のまま残ります。記録になるのは、終わったあとに確認したものだけです。", "Everything stays a candidate until you review it.")}</p></section>
-    <p class="zw-err" id="zw-err" role="status"></p>
-    <button type="button" class="zw-end" id="zw-end" data-zw-end="1">${tr(L, "終わる（候補を確認する）", "End and review candidates")}</button>
-  </div>
-  <video id="zw-video" class="zw-video" playsinline muted></video><canvas id="zw-cv" width="32" height="24" hidden></canvas>
-</div>`;
+  const siteBase = `${prefix}/sites/${encodeURIComponent(site.siteId)}`;
+  const siteHref = siteBase;
+  const defaultStops = site.points.filter(pointHasPosition).map((p) => ({
+    id: p.id, label: p.label, lat: p.lat, lng: p.lng,
+    baselineObservationId: null, baselinePhotoUrl: null, baselineObservedAt: null, baselineAuthorName: null, todayPhotoUrl: null, todayObservedAt: null,
+  }));
+  const guideSpots = options.view?.guideSpots ?? [];
+  const stops = options.view?.stops ?? defaultStops;
+  const hasGuide = guideSpots.length > 0;
+  const registeredStops = stops.length > 0;
+  const requestedState = options.state;
+  const state: WalkExperienceState = requestedState === "quiet"
+    ? "quiet"
+    : requestedState ?? ((hasGuide || registeredStops) ? "walk" : "quiet");
+  const view: WalkExperienceView = options.view ?? { guideSpots, stops };
+  const recordHref = `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`;
+  const voiceHref = `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}&voice=1`;
+  const stop = options.pointId ? (stops.find((s) => s.id === options.pointId) ?? stops[0] ?? null) : (stops[0] ?? null);
+  const shootHref = stop
+    ? `${siteBase}/points/${encodeURIComponent(stop.id)}/shoot?type=${encodeURIComponent(site.points.find((p) => p.id === stop.id)?.shotTypes[0] ?? "overview")}`
+    : recordHref;
+  const pointHref = stop ? `${siteBase}/points/${encodeURIComponent(stop.id)}` : null;
+  const pointLabel = stop?.label ?? "";
+  let body = "";
+  let script: string | null = null;
+  const clientCfg = (over: Partial<Parameters<typeof walkExperienceClient>[0]> = {}): Parameters<typeof walkExperienceClient>[0] => ({
+    lang: L, siteId: site.siteId, siteLabel: site.label, nextStopId: null, nextStopLat: null, nextStopLng: null,
+    guideTitle: "", guideScript: "", totalSec: 40, remainingSec: 40, audioUrl: null, nextStopLabel: null,
+    ...over,
+  });
+  const withCfg = (html: string, cfg: Parameters<typeof walkExperienceClient>[0]): string => `${html}<script id="wk-cfg" type="application/json">${JSON.stringify({
+    lang: cfg.lang, siteId: cfg.siteId, siteLabel: cfg.siteLabel, nextStopId: cfg.nextStopId, nextStopLat: cfg.nextStopLat, nextStopLng: cfg.nextStopLng,
+    guideTitle: cfg.guideTitle, guideScript: cfg.guideScript, totalSec: cfg.totalSec, remainingSec: cfg.remainingSec, audioUrl: cfg.audioUrl, nextStopLabel: cfg.nextStopLabel,
+  }).replace(/</g, "\\u003c")}</script>`;
+  if (state === "quiet") {
+    const cfg = clientCfg();
+    body = `<div class="iv-col">${headBar(siteHref, L)}</div>${withCfg(renderWalkQuietSection({ siteLabel: site.label, siteId: site.siteId, lang: L, rows: view.quietRecords ?? [], recordHref, voiceHref }), cfg)}`;
+    script = walkExperienceClient(cfg);
+  } else if (state === "point") {
+    const cfg = clientCfg();
+    const section = stop
+      ? `<div class="wk-page wk-point" data-walk-experience="1" data-walk-state="point">${renderWalkPointMomentBlock({ stop, lang: L, shootHref, voiceHref, recordHref })}</div>`
+      : renderWalkQuietSection({ siteLabel: site.label, siteId: site.siteId, lang: L, rows: view.quietRecords ?? [], recordHref, voiceHref });
+    body = `<div class="iv-col">${headBar(siteHref, L)}</div>${withCfg(section, cfg)}`;
+    script = walkExperienceClient(cfg);
+  } else if (state === "after") {
+    body = `<div class="iv-col">${headBar(siteHref, L)}</div>${renderWalkAfterBlock({ after: view.after ?? null, stops, guideSpots, siteLabel: site.label, dateIso: (options.now ?? new Date()).toISOString().slice(0, 10), lang: L, recordHref, voiceHref })}`;
+    script = null;
+  } else {
+    const spot = pickCurrentGuideSpot(guideSpots, stop);
+    const remainingSec = typeof view.remainingSec === "number" && Number.isFinite(view.remainingSec)
+      ? Math.max(0, Math.round(view.remainingSec))
+      : 40;
+    const totalSec = Math.max(1, typeof view.totalSec === "number" && Number.isFinite(view.totalSec) ? Math.round(view.totalSec) : Math.max(remainingSec, Math.round(remainingSec / 0.62)));
+    const guideTitle = spot ? (L === "ja" ? `${spot.name}について` : `About ${spot.name}`) : (L === "ja" ? "この場所の案内について" : "About this place");
+    const cfg = clientCfg({
+      nextStopId: stop?.id ?? null, nextStopLat: stop?.lat ?? null, nextStopLng: stop?.lng ?? null,
+      guideTitle, guideScript: spot?.script ?? spot?.body ?? "", totalSec, remainingSec, audioUrl: view.audioUrl ?? null,
+      nextStopLabel: stop ? `${stop.label}（${L === "ja" ? "定点" : "Point"}）` : null,
+    });
+    body = `<div class="iv-col">${headBar(siteHref, L)}</div>${withCfg(renderWalkWalkingSection({ siteLabel: site.label, siteId: site.siteId, lang: L, view: { ...view, guideSpots, stops }, recordHref, voiceHref, pointHref: pointHref ?? undefined }), cfg)}`;
+    script = walkExperienceClient(cfg);
+  }
+  const pageTitle = state === "quiet" ? `${site.label} ${L === "ja" ? "を歩く" : "walk"}` : state === "after" ? (L === "ja" ? "今日の歩行" : "Today's walk") : state === "point" ? `${pointLabel}（${L === "ja" ? "定点" : "Point"}）` : `${site.label} ${L === "ja" ? "を歩く" : "walk"}`;
   return shell({
-    seo: { title: `${tr(L, "歩くだけモード", "Walk mode")} | ${site.label} | ZUKAN`, description: tr(L, `${site.label}を歩くだけで、音・写真・軌跡を候補として残します。`, `Walk ${site.label} and keep sounds, photos and your route as candidates.`), origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: `/sites/${encodeURIComponent(site.siteId)}/walk`, image: null },
-    title: tr(L, "歩くだけモード", "Walk mode"),
+    seo: { title: `${pageTitle} | ${site.label} | ZUKAN`, description: tr(L, `${site.label}を歩くための案内です。`, `A guide for walking ${site.label}.`), origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: `/sites/${encodeURIComponent(site.siteId)}/walk`, image: null },
+    title: pageTitle,
     extraCss: MONITORING_WALK_CSS,
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
     pathname: `${prefix}/sites/${encodeURIComponent(site.siteId)}/walk`,
-    body,
+    body: `<div class="app-head" data-walk-head="1"><span class="ah-title">${L === "ja" ? "ガイド" : "Guide"}</span></div>${body}`,
     cspNonce: options.cspNonce,
-    script: WALK_CLIENT_SCRIPT,
+    script: script ?? undefined,
   });
 }

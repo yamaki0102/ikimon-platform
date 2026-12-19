@@ -65,10 +65,11 @@ export function renderShootPage(d: ShootPageData, prefix: string, nonce: string 
   const dirHint = d.point.headingDeg !== null ? `（向き目安 ${Math.round(d.point.headingDeg)}°）` : "";
   const refHint = d.referenceUrl ? `白っぽいのが見本の写真です${dirHint}。形が重なったら撮れます` : "最初の1枚が見本になります。この場所をそのまま撮ってください";
   const refEls = d.referenceUrl ? `<img id="refimg" alt="" crossorigin="anonymous" src="${esc(d.referenceUrl)}"><canvas id="refcanvas" hidden></canvas>` : "";
+  const baselineHint = d.referenceUrl ? `<div class="baseline-hint" data-shoot-baseline-hint="1" data-walk-overlay-hint="1" style="position:absolute;left:0;right:0;top:54px;text-align:center;z-index:5"><p style="display:inline-block;background:rgba(23,33,27,.66);border-radius:8px;padding:5px 11px;font-size:13px;font-weight:700">前の人の1枚を重ねています</p></div>` : "";
   const ctl = d.referenceUrl ? `<div class="ctl" role="group" aria-label="見本の見せ方"><button type="button" data-mode="photo" class="on">見本を重ねる</button><button type="button" data-mode="lines">線だけ</button><button type="button" data-mode="off">消す</button></div><div class="opa"><span>濃さ</span><input id="opa" type="range" min="10" max="90" value="48" aria-label="見本の濃さ"></div>` : "";
   const body = `<div class="app"><video id="cam" playsinline muted autoplay></video>${refEls}
 <div class="top"><a class="x" href="${esc(base)}/points/${esc(d.point.id)}" aria-label="閉じる">✕</a><div class="chip">${esc(d.point.label)}（定点${d.point.seq}）・${esc(SHOT_LABEL[d.shotType])}</div><span class="x" id="dist" aria-live="polite" style="font-size:12px"></span></div>
-${ctl}<div class="hint"><p id="hint">${esc(refHint)}</p></div><div class="types">${types}</div>
+${baselineHint}${ctl}<div class="hint"><p id="hint">${esc(refHint)}</p></div><div class="types">${types}</div>
 <div class="shutter"><button type="button" id="shutter" aria-label="撮る"><i></i></button></div>
 <div class="sheet" id="sheet" role="dialog" aria-label="見本との重なり"><h2 id="sh-title">見本と重なりましたか？</h2><p id="sh-sub">どれを選んでも記録は残ります。</p><div id="sh-body"><button type="button" class="primary" data-ov="matched">重なった</button><button type="button" data-ov="other_angle">同じ場所・別の角度</button><button type="button" data-ov="scene_changed">景色が変わっていた</button></div><p class="msg" id="msg" aria-live="polite"></p></div></div>
 <script id="shoot-cfg" type="application/json">${cfgJson}</script><script>${SHOOT_CLIENT}</script>`;
