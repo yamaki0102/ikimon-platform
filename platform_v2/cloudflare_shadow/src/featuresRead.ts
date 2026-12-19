@@ -98,12 +98,7 @@ async function loadFeatureRows(db: Env["OBS_DB"], slug?: string): Promise<Featur
 }
 
 export async function loadPublicFeatures(db: Env["OBS_DB"], nowMs = Date.now()): Promise<PublicFeatureEntry[]> {
-  let rows: FeatureRow[];
-  try {
-    rows = await loadFeatureRows(db);
-  } catch {
-    return [];
-  }
+  const rows = await loadFeatureRows(db);
   const entries = sortFeatureEntries(rows.map((row) => toFeatureEntry(row, nowMs)).filter((entry): entry is PublicFeatureEntry => entry !== null));
   const seen = new Set<string>();
   return entries.filter((entry) => {
@@ -114,12 +109,7 @@ export async function loadPublicFeatures(db: Env["OBS_DB"], nowMs = Date.now()):
 }
 
 export async function loadPublicFeatureBySlug(db: Env["OBS_DB"], slug: string, nowMs = Date.now()): Promise<PublicFeatureEntry | null> {
-  let rows: FeatureRow[];
-  try {
-    rows = await loadFeatureRows(db, slug);
-  } catch {
-    return null;
-  }
+  const rows = await loadFeatureRows(db, slug);
   const entries = sortFeatureEntries(rows.map((row) => toFeatureEntry(row, nowMs)).filter((entry): entry is PublicFeatureEntry => entry !== null));
   return entries[0] ?? null;
 }
@@ -234,6 +224,18 @@ function featureShell(
   });
 }
 
+function featureUnavailableResponse(lang: Lang): Response {
+  const en = lang !== "ja";
+  return new Response(en ? "Features are temporarily unavailable." : "特集を読み込めませんでした。しばらくしてからお試しください。", {
+    status: 503,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "private, no-store",
+      "x-ikimon-cloudflare-native": "zukan-features",
+    },
+  });
+}
+
 function featurePrefix(lang: Lang): string {
   return lang === "ja" ? "/ja" : `/${lang}`;
 }
@@ -245,7 +247,12 @@ export async function handleFeaturesListPage(
 ): Promise<Response> {
   const prefix = featurePrefix(lang);
   const en = lang !== "ja";
-  const entries = await loadPublicFeatures(db);
+  let entries: PublicFeatureEntry[];
+  try {
+    entries = await loadPublicFeatures(db);
+  } catch {
+    return featureUnavailableResponse(lang);
+  }
   const itemsHtml = entries.length === 0
     ? `<p class="zf-empty" data-features-empty="1">${en ? "There are no published features yet." : "公開中の特集はまだありません。"}</p>`
     : `<ul class="zf-list" data-feature-list="1">${entries.map((entry) => {
@@ -272,7 +279,12 @@ export async function handleFeatureDetailPage(
   session: SessionLike,
   db: Env["OBS_DB"],
 ): Promise<Response> {
-  const entry = await loadPublicFeatureBySlug(db, slug);
+  let entry: PublicFeatureEntry | null;
+  try {
+    entry = await loadPublicFeatureBySlug(db, slug);
+  } catch {
+    return featureUnavailableResponse(lang);
+  }
   if (!entry) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
   const prefix = featurePrefix(lang);
   const en = lang !== "ja";
