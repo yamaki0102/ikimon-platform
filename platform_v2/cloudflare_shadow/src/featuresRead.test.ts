@@ -457,7 +457,7 @@ test("feature migrations tolerate existing malformed JSON rows in event sessions
     obs.exec(readFileSync(new URL("0019_observation_event_core.sql", migrations), "utf8"));
     obs.prepare("INSERT INTO observation_event_sessions (session_id, title, organizer_user_id, started_at, config_json) VALUES (?, ?, ?, ?, ?)")
       .run("malformed-existing", "壊れたJSON行", "owner", "2026-01-01T00:00:00.000Z", "{not-valid-json");
-    for (const file of ["0153_public_feature_slug_index.sql", "0154_public_feature_entries.sql"]) {
+    for (const file of ["0154_public_feature_entries.sql"]) {
       obs.exec(readFileSync(new URL(file, migrations), "utf8"));
     }
     const oldIndex = obs.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'idx_obs_event_sessions_feature_slug'").get() as { n: number };

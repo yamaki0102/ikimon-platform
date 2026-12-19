@@ -13,7 +13,7 @@ type Statement = PublicProgramReceiverStatement & { sql: string; values: SQLInpu
 
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0153_public_feature_slug_index.sql", "0154_public_feature_entries.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0154_public_feature_entries.sql"]) {
     sqlite.exec(readFileSync(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   const counts = { batches: 0, sessionReads: 0, codeReads: 0 };
