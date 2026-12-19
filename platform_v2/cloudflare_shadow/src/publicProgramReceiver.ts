@@ -199,7 +199,15 @@ export async function receivePublicProgram(
     ...program.stations.map((station) => station.name),
     ...(program.guides ?? []).flatMap((guide) => [guide.name, guide.intro]),
     ...(program.feature
-      ? [program.feature.lead, program.feature.author, ...program.feature.body.flatMap(featureBlockTexts)]
+      ? [
+          program.feature.slug,
+          program.feature.lead,
+          program.feature.author,
+          ...program.feature.references.places,
+          ...program.feature.references.records,
+          ...program.feature.references.species,
+          ...program.feature.body.flatMap(featureBlockTexts),
+        ]
       : [])]
     .some(containsDiscoveryPersonalInformation)) {
     return { status: 422, body: { error: "public_program_personal_information" } };

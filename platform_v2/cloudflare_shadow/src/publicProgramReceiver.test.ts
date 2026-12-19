@@ -429,7 +429,7 @@ function featureProgram(overrides: Record<string, unknown> = {}, featureOverride
       ...featureOverrides,
     },
     ...overrides,
-  } as PublicProgram;
+  } as unknown as PublicProgram;
 }
 
 test("v3 feature program persists publicly with its normalized feature config and no invite code", async () => {
@@ -491,6 +491,25 @@ test("feature slug duplicates conflict without writing while missing slugs fail 
     assert.equal(missingResult.body.error, "public_program_invalid");
     assert.equal(missingResult.body.field, "slug");
     assert.equal(f.rows().length, 1);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("feature personal information canaries are rejected before writing", async () => {
+  const f = fixture();
+  try {
+    for (const data of [
+      { lead: "連絡は 090-5550-0142 まで" },
+      { author: "canary-leak@example.invalid" },
+      { body: [{ type: "paragraph", text: "電話 090-5550-0142" }] },
+      { references: { places: ["090-5550-0142"] } },
+    ]) {
+      const result = await f.receive(featureProgram({ requestId: "62345678-1234-4123-8123-123456789abc" }, data), true, "feature-owner");
+      assert.equal(result.status, 422);
+      assert.equal(result.body.error, "public_program_personal_information");
+      assert.equal(f.rows().length, 0);
+    }
   } finally {
     f.sqlite.close();
   }
