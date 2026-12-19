@@ -17,7 +17,7 @@ export const REGION_SURFACE_V1_FLAG = "REGION_SURFACE_V1_ENABLED";
 type Lang = "ja" | "en" | "es" | "pt-br";
 
 export type RegionSpecies = { name: string; group: string; records: number; lastObservationId: string; photoUrl: string | null; invasiveSlug: string | null };
-export type RegionPlace = { id: string; name: string; locality: string | null; kind: string };
+export type RegionPlace = { id: string; name: string; locality: string | null; kind: string; reading?: string | null; summary?: string | null; photoUrl?: string | null };
 export type RegionEvent = { id: string; title: string; startedAt: string };
 export type RegionSurfaceData = {
   area: string;
@@ -151,9 +151,51 @@ export async function loadRegionSurfaceData(
     const label = !isWeakTaxonLabel(r.taxon_label) ? String(r.taxon_label).normalize("NFKC").trim() || null : null;
     recentPhotos.push({ id: r.observation_id, photoUrl: url, label });
   }
-  const placeRows = await safeAll(() => db.prepare(
-    `SELECT place_id, canonical_name, locality_label, place_kind FROM places WHERE ${PLACE_AREA_SQL} ORDER BY canonical_name LIMIT 5`,
-  ).bind(area).all<{ place_id: string; canonical_name: string; locality_label: string | null; place_kind: string }>());
+  type PlaceRow = { place_id: string; canonical_name: string; locality_label: string | null; place_kind: string; reading?: string | null; public_summary?: string | null };
+  let placeRows: PlaceRow[] = [];
+  try {
+    placeRows = (await db.prepare(
+      `SELECT place_id, canonical_name, canonical_name_normalized AS reading, locality_label, place_kind, public_summary FROM places WHERE ${PLACE_AREA_SQL} ORDER BY canonical_name LIMIT 5`,
+    ).bind(area).all<PlaceRow>()).results ?? [];
+  } catch {
+    placeRows = await safeAll(() => db.prepare(
+      `SELECT place_id, canonical_name, locality_label, place_kind FROM places WHERE ${PLACE_AREA_SQL} ORDER BY canonical_name LIMIT 5`,
+    ).bind(area).all<PlaceRow>());
+  }
+  const placeReading = (p: PlaceRow): string => String(p.reading ?? "").normalize("NFKC").trim() || String(p.canonical_name ?? "").normalize("NFKC").trim();
+  placeRows.sort((a, b) => placeReading(a).localeCompare(placeReading(b), "ja") || String(a.canonical_name ?? "").localeCompare(String(b.canonical_name ?? ""), "ja") || String(a.place_id).localeCompare(String(b.place_id)));
+  let placePhotoUrls = new Map<string, string>();
+  if (placeRows.length > 0) {
+    const placeIds = placeRows.map((p) => p.place_id);
+    const placeMarks = placeIds.map(() => "?").join(", ");
+    const photoRows = await safeAll(() => db.prepare(
+      `SELECT place_id, observation_id FROM (
+         SELECT m.place_id AS place_id, r.observation_id AS observation_id,
+                ROW_NUMBER() OVER (PARTITION BY m.place_id ORDER BY r.observed_at DESC, r.observation_id DESC) AS rn
+           FROM record_place_memberships m
+           JOIN places p ON p.place_id = m.place_id
+           JOIN readmodel_public_observations r ON r.observation_id = m.record_id
+           JOIN observations o ON o.observation_id = r.observation_id
+          WHERE m.place_id IN (${placeMarks})
+            AND m.removed_at IS NULL AND m.membership_state = 'confirmed' AND m.public_precision = 'place'
+            AND p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL
+            AND o.visibility = 'public' AND o.emergency_hidden = 0
+            AND NOT EXISTS (SELECT 1 FROM observation_data_rights rights WHERE rights.visit_id = o.observation_id AND rights.withdrawal_status IS NOT NULL AND rights.withdrawal_status <> 'active')
+       ) WHERE rn = 1`,
+    ).bind(...placeIds).all<{ place_id: string; observation_id: string }>());
+    const latestByPlace = new Map<string, string>();
+    for (const row of photoRows) {
+      if (row.place_id && row.observation_id && !latestByPlace.has(row.place_id)) latestByPlace.set(row.place_id, row.observation_id);
+    }
+    const photoIds = [...new Set([...latestByPlace.values()])];
+    if (photoIds.length > 0) {
+      const loaded = await photoLoader(photoIds).catch(() => new Map<string, string>());
+      for (const [placeId, observationId] of latestByPlace) {
+        const url = loaded.get(observationId);
+        if (url) placePhotoUrls.set(placeId, url);
+      }
+    }
+  }
   const eventScope = `FROM observation_event_sessions WHERE event_code IS NOT NULL AND trim(event_code) <> '' AND title IS NOT NULL AND trim(title) <> '' AND field_id IN (SELECT place_id FROM places WHERE ${PLACE_AREA_SQL})`;
   const eventRows = await safeAll(() => db.prepare(
     `SELECT session_id, title, started_at ${eventScope} ORDER BY started_at DESC LIMIT 5`,
@@ -169,7 +211,7 @@ export async function loadRegionSurfaceData(
     countsFailed: counts === null,
     recordTotal: counts?.records ?? 0,
     species,
-    places: placeRows.map((p) => ({ id: p.place_id, name: p.canonical_name, locality: p.locality_label, kind: p.place_kind })),
+    places: placeRows.map((p) => ({ id: p.place_id, name: p.canonical_name, locality: p.locality_label, kind: p.place_kind, reading: p.reading ?? null, summary: p.public_summary ?? null, photoUrl: placePhotoUrls.get(p.place_id) ?? null })),
     placeTotal: counts?.places ?? 0,
     recentPhotos,
     events: eventRows.map((e) => ({ id: e.session_id, title: e.title, startedAt: e.started_at })),

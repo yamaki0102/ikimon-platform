@@ -425,3 +425,28 @@ test("region page bottom nav highlights regions and offers no profile tab", () =
   assert.doesNotMatch(html, /<a class="zt-nav-item" href="\/ja\/profile">/);
   assert.match(html, /<a class="zt-me" href="\/ja\/profile"><span class="zt-avatar" aria-hidden="true">確<\/span>/);
 });
+
+test("region loader orders places by kana reading, keeps public summary, and uses only the place's own record photo", async (t) => {
+  const { migratedDb } = await import("./externalAggregation/sqliteDb.testkit");
+  const { db, sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  const place = sqlite.prepare(
+    "INSERT INTO places (place_id, canonical_name, canonical_name_normalized, locality_label, place_kind, public_profile_status, superseded_by_place_id, public_summary, municipality) VALUES (?,?,?,?,?,?,?,?,?)",
+  );
+  place.run("p-renri", "連理の木の下で", "れんりのきのしたで", "静岡県浜松市浜名区都田町", "park", "published", null, "農園とレストランと洋菓子店と認可保育園が、ひとつの敷地に集まった場所です。", "浜松市");
+  place.run("p-miyako", "都田川", "みやこだがわ", "静岡県浜松市", "river", "published", null, null, "浜松市");
+  place.run("p-sanaru", "佐鳴湖公園", "さなるここうえん", "静岡県浜松市", "park", "published", null, "湖のまわりを歩ける公園です。", "浜松市");
+  place.run("p-ryuyo", "竜洋昆虫自然観察公園", "りゅうようこんちゅうしぜんかんさつこうえん", "静岡県浜松市", "park", "published", null, "昆虫の展示と、野外の観察池がある公園です。", "浜松市");
+  place.run("p-hama", "浜松城公園", "はままつじょうこうえん", "静岡県浜松市", "park", "published", null, "浜松城のある公園です。", "浜松市");
+  sqlite.prepare("INSERT INTO observations (observation_id, draft_id, owner_user_id, observed_at, taxon_label, public_cell, visibility) VALUES (?,?,?,?,?,?,?)")
+    .run("o-renri", "d-renri", "u1", "2026-12-19T01:00:00Z", "カエデ", "c1", "public");
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id, public_cell, observed_at, taxon_label, asset_count, public_area_label) VALUES (?,?,?,?,?,?)")
+    .run("o-renri", "c1", "2026-12-19T01:00:00Z", "カエデ", 1, "浜松市");
+  sqlite.prepare("INSERT INTO record_place_memberships (membership_id, record_id, place_id, membership_type, membership_state, derivation_source, public_precision, calculation_version) VALUES (?,?,?,?,?,?,?,?)")
+    .run("m-renri", "o-renri", "p-renri", "observation", "confirmed", "manual", "place", "v1");
+  const data = await loadRegionSurfaceData(db, "浜松市", async (ids) => new Map(ids.filter((id) => id === "o-renri").map((id) => [id, "/media/renri.webp"])));
+  assert.deepEqual(data.places.map((p) => p.name), ["佐鳴湖公園", "浜松城公園", "都田川", "竜洋昆虫自然観察公園", "連理の木の下で"]);
+  assert.equal(data.places.find((p) => p.id === "p-renri")?.summary, "農園とレストランと洋菓子店と認可保育園が、ひとつの敷地に集まった場所です。");
+  assert.equal(data.places.find((p) => p.id === "p-renri")?.photoUrl, "/media/renri.webp");
+  assert.equal(data.places.find((p) => p.id === "p-miyako")?.photoUrl, null);
+});
