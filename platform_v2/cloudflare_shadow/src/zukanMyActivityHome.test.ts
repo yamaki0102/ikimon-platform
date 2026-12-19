@@ -83,7 +83,16 @@ function setup(t: test.TestContext, options: { watched?: boolean; ownRecords?: n
     obs.prepare("INSERT INTO civic_observation_contexts VALUES (?,?)").run(id, "pl-renri");
   }
   obs.prepare("INSERT INTO observations VALUES ('other-own','u2','" + todayAt("12:00:00") + "','他人の記録',NULL,NULL,'public',0)").run();
-  return { OBS_DB: db(obs), CORE_DB: db(core), _core: core } as unknown as Env;
+  return { OBS_DB: db(obs), CORE_DB: db(core), _core: core, _obs: obs } as unknown as Env;
+}
+
+function addOwnRow(env: Env, id: string, opts: { visibility?: string; emergencyHidden?: number; withdrawn?: string | null } = {}) {
+  const obs = (env as unknown as { _obs: DatabaseSync })._obs;
+  obs.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)").run(
+    id, "u1", todayAt("13:00:00"), "カワセミ", null, "連理の木の下で",
+    opts.visibility ?? "private", opts.emergencyHidden ?? 0
+  );
+  if (opts.withdrawn) obs.prepare("INSERT INTO observation_data_rights VALUES (?,?)").run(id, opts.withdrawn);
 }
 
 // 「今日」に依存する検証を暦日から切り離すため、固定日ではなく実行日（JST）から相対日付を作る
@@ -155,6 +164,52 @@ test("zero-record Home uses the welcome copy including audio and notes and loads
   for (const text of ["見守っている場所をすべて見る", "すべての記録を見る", "場所を探す"]) assert.ok(html.includes(text), text);
 });
 
+
+test("private-only own records still count as own records and avoid the welcome state", async (t) => {
+  const dbs = setup(t, { ownRecords: 1 });
+  const data = await loadActivityHomeData(dbs, "u1", { now: NOW, lang: "ja" });
+  assert.equal(data.state, "normal");
+  assert.equal(data.recentRecords.length, 1);
+  assert.equal(data.recentRecords[0]!.observationId, "own-1");
+  assert.equal(data.nearbyPlaces.length, 0);
+  const html = renderActivityHomePage({ data, lang: "ja", displayName: "まっきー" });
+  assert.match(html, /<h1>ホーム<\/h1>/);
+  assert.match(html, /今日公開された新しい記録 3件/);
+  assert.match(html, /見守っている場所をすべて見る/);
+  assert.match(html, /すべての記録を見る/);
+  assert.match(html, /href="\/ja\/observations\/own-1"/);
+  assert.doesNotMatch(html, /<h1>ようこそ<\/h1>/);
+  assert.doesNotMatch(html, /最初の一歩は/);
+  assert.doesNotMatch(html, /data-home-state="new"/);
+});
+
+test("withdrawn or emergency-hidden own records do not count toward the zero-record state", async (t) => {
+  const withdrawnOnly = setup(t, { ownRecords: 0 });
+  addOwnRow(withdrawnOnly, "own-withdrawn", { withdrawn: "withdrawn" });
+  addOwnRow(withdrawnOnly, "own-hidden", { emergencyHidden: 1 });
+  const data = await loadActivityHomeData(withdrawnOnly, "u1", { now: NOW, lang: "ja" });
+  assert.equal(data.state, "new");
+  assert.equal(data.recentRecords.length, 0);
+  assert.equal(data.nearbyPlaces.length, 2);
+  const html = renderActivityHomePage({ data, lang: "ja", displayName: "まっきー" });
+  assert.match(html, /<h1>ようこそ<\/h1>/);
+  assert.match(html, /最初の一歩は/);
+  assert.doesNotMatch(html, /own-withdrawn/);
+  assert.doesNotMatch(html, /own-hidden/);
+});
+
+test("withdrawn records are excluded from recent own records while active rights and visible private records remain", async (t) => {
+  const dbs = setup(t, { ownRecords: 1 });
+  addOwnRow(dbs, "own-withdrawn", { withdrawn: "withdrawn" });
+  addOwnRow(dbs, "own-active-rights", { visibility: "private", withdrawn: "active" });
+  const data = await loadActivityHomeData(dbs, "u1", { now: NOW, lang: "ja" });
+  assert.equal(data.state, "normal");
+  assert.deepEqual(data.recentRecords.map((r) => r.observationId), ["own-active-rights", "own-1"]);
+  const html = renderActivityHomePage({ data, lang: "ja", displayName: "まっきー" });
+  assert.doesNotMatch(html, /own-withdrawn/);
+  assert.match(html, /href="\/ja\/observations\/own-active-rights"/);
+  assert.match(html, /href="\/ja\/observations\/own-1"/);
+});
 
 test("logged-in root route renders the activity Home with watched updates", async (t) => {
   const env = setup(t);
