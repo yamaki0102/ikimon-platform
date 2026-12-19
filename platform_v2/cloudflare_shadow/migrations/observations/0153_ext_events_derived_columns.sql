@@ -27,37 +27,66 @@ ALTER TABLE ext_events ADD COLUMN rep_first_seen_at TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS ext_events_topic_ready ON ext_events(topic_ready, city_unit_id, event_id);
 CREATE INDEX IF NOT EXISTS ext_events_page_time ON ext_events(city_unit_id, status, sourced, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_topic ON ext_events(city_unit_id, status, sourced, topic, starts_at, event_id);
 CREATE INDEX IF NOT EXISTS ext_events_page_fee_state ON ext_events(city_unit_id, status, sourced, fee_state, starts_at, event_id, fee_free);
-CREATE INDEX IF NOT EXISTS ext_events_page_fee_free ON ext_events(city_unit_id, status, sourced, fee_free, starts_at, event_id, fee_state);
 CREATE INDEX IF NOT EXISTS ext_events_page_kids ON ext_events(city_unit_id, status, sourced, kids_flag, starts_at, event_id, kids);
-CREATE INDEX IF NOT EXISTS ext_events_page_kids_raw ON ext_events(city_unit_id, status, sourced, kids, starts_at, event_id, kids_flag);
 CREATE INDEX IF NOT EXISTS ext_events_page_rain ON ext_events(city_unit_id, status, sourced, rain_flag, starts_at, event_id, indoor);
 CREATE INDEX IF NOT EXISTS ext_events_page_noreserve ON ext_events(city_unit_id, status, sourced, noreserve_flag, starts_at, event_id, apply_required);
 CREATE INDEX IF NOT EXISTS ext_events_page_ward ON ext_events(city_unit_id, status, sourced, ward_code, starts_at, event_id);
 CREATE INDEX IF NOT EXISTS ext_events_page_category ON ext_events(city_unit_id, status, sourced, category_key, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day ON ext_events(city_unit_id, status, sourced, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_topic ON ext_events(city_unit_id, status, sourced, topic, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_fee_state ON ext_events(city_unit_id, status, sourced, fee_state, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_kids ON ext_events(city_unit_id, status, sourced, kids_flag, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_rain ON ext_events(city_unit_id, status, sourced, rain_flag, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_noreserve ON ext_events(city_unit_id, status, sourced, noreserve_flag, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_ward ON ext_events(city_unit_id, status, sourced, ward_code, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_page_day_category ON ext_events(city_unit_id, status, sourced, category_key, start_day, end_day, starts_at, event_id);
-CREATE INDEX IF NOT EXISTS ext_events_new_count ON ext_events(city_unit_id, status, sourced, ward_code, category_key, topic, fee_state, kids_flag, rain_flag, noreserve_flag, rep_first_seen_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_events_new_count_base ON ext_events(city_unit_id, status, sourced, topic, fee_state, kids_flag, rain_flag, noreserve_flag, rep_first_seen_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_events_new_count_ward ON ext_events(city_unit_id, status, sourced, ward_code, topic, fee_state, kids_flag, rain_flag, noreserve_flag, rep_first_seen_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_events_new_count_category ON ext_events(city_unit_id, status, sourced, category_key, topic, fee_state, kids_flag, rain_flag, noreserve_flag, rep_first_seen_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_events_new_count_ward_category ON ext_events(city_unit_id, status, sourced, ward_code, category_key, topic, fee_state, kids_flag, rain_flag, noreserve_flag, rep_first_seen_at, event_id);
 
 CREATE TABLE IF NOT EXISTS ext_event_city_ready (
   city_unit_id TEXT PRIMARY KEY,
   ready_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS ext_event_counts (
+CREATE TABLE IF NOT EXISTS ext_event_days (
   city_unit_id TEXT NOT NULL,
-  status TEXT NOT NULL,
-  sourced INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  scope_key TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  starts_at TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  fee_free INTEGER,
+  kids INTEGER,
+  indoor INTEGER,
+  apply_required INTEGER,
+  PRIMARY KEY (city_unit_id, day, scope_key, event_id)
+);
+CREATE INDEX IF NOT EXISTS ext_event_days_event ON ext_event_days(city_unit_id, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f0 ON ext_event_days(city_unit_id, day, scope_key, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f1 ON ext_event_days(city_unit_id, day, scope_key, fee_state, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f2 ON ext_event_days(city_unit_id, day, scope_key, kids_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f3 ON ext_event_days(city_unit_id, day, scope_key, fee_state, kids_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f4 ON ext_event_days(city_unit_id, day, scope_key, rain_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f5 ON ext_event_days(city_unit_id, day, scope_key, fee_state, rain_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f6 ON ext_event_days(city_unit_id, day, scope_key, kids_flag, rain_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f7 ON ext_event_days(city_unit_id, day, scope_key, fee_state, kids_flag, rain_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f8 ON ext_event_days(city_unit_id, day, scope_key, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f9 ON ext_event_days(city_unit_id, day, scope_key, fee_state, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f10 ON ext_event_days(city_unit_id, day, scope_key, kids_flag, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f11 ON ext_event_days(city_unit_id, day, scope_key, fee_state, kids_flag, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f12 ON ext_event_days(city_unit_id, day, scope_key, rain_flag, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f13 ON ext_event_days(city_unit_id, day, scope_key, fee_state, rain_flag, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f14 ON ext_event_days(city_unit_id, day, scope_key, kids_flag, rain_flag, noreserve_flag, starts_at, event_id);
+CREATE INDEX IF NOT EXISTS ext_event_days_f15 ON ext_event_days(city_unit_id, day, scope_key, fee_state, kids_flag, rain_flag, noreserve_flag, starts_at, event_id);
+
+CREATE TABLE IF NOT EXISTS ext_event_wards (
+  city_unit_id TEXT NOT NULL,
   ward_code TEXT NOT NULL,
   ward_name TEXT NOT NULL DEFAULT '',
-  category_key TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (city_unit_id, ward_code)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_counts (
+  city_unit_id TEXT NOT NULL,
   topic TEXT NOT NULL,
   fee_state TEXT NOT NULL,
   kids_flag INTEGER NOT NULL,
@@ -66,6 +95,169 @@ CREATE TABLE IF NOT EXISTS ext_event_counts (
   n INTEGER NOT NULL,
   min_first_seen_at TEXT NOT NULL DEFAULT '',
   max_first_seen_at TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (city_unit_id, status, sourced, ward_code, category_key, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+  PRIMARY KEY (city_unit_id, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
 );
-CREATE INDEX IF NOT EXISTS ext_event_counts_city ON ext_event_counts(city_unit_id, status, sourced, ward_code, category_key, topic);
+
+CREATE TABLE IF NOT EXISTS ext_event_ward_counts (
+  city_unit_id TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  ward_name TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, ward_code, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_category_counts (
+  city_unit_id TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_ward_category_counts (
+  city_unit_id TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, ward_code, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_day_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_day_ward_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, ward_code, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_day_category_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_day_ward_category_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, ward_code, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_start_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_start_ward_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, ward_code, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_start_category_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
+
+CREATE TABLE IF NOT EXISTS ext_event_start_ward_category_counts (
+  city_unit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ward_code TEXT NOT NULL,
+  category_chip TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  fee_state TEXT NOT NULL,
+  kids_flag INTEGER NOT NULL,
+  rain_flag INTEGER NOT NULL,
+  noreserve_flag INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  min_first_seen_at TEXT NOT NULL DEFAULT '',
+  max_first_seen_at TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (city_unit_id, day, ward_code, category_chip, topic, fee_state, kids_flag, rain_flag, noreserve_flag)
+);
