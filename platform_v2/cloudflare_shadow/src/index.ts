@@ -42934,6 +42934,20 @@ async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): 
   return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
 }
 
+async function deleteAccountAssetKeyIdempotent(bucket: Env["ASSET_BUCKET"], key: string): Promise<boolean> {
+  try {
+    await bucket.delete(key);
+    return true;
+  } catch {
+    try {
+      const head = await bucket.head(key);
+      return head === null;
+    } catch {
+      return false;
+    }
+  }
+}
+
 async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
   const db = env.OBS_DB;
   const owned = await db.prepare("SELECT observation_id FROM observations WHERE owner_user_id = ?")
@@ -42956,6 +42970,24 @@ async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
     } catch (error) {
       if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
     }
+  }
+  if (env.ASSET_BUCKET && assetKeys.size > 0) {
+    const failedKeys: string[] = [];
+    for (const key of assetKeys) {
+      const deleted = await deleteAccountAssetKeyIdempotent(env.ASSET_BUCKET, key);
+      if (!deleted) failedKeys.push(key);
+    }
+    if (failedKeys.length > 0) {
+      console.error(JSON.stringify({
+        event: "account_withdraw_erase_asset_delete_failed",
+        failedKeyCount: failedKeys.length,
+        failedKeys,
+      }));
+      throw new Error(`account_erase_asset_delete_failed:${failedKeys.length}`);
+    }
+  }
+  for (const chunk of chunks) {
+    const marks = chunk.map(() => "?").join(", ");
     const occurrences = chunk.map((id) => `occ:${id}:0`);
     const occMarks = occurrences.map(() => "?").join(", ");
     const statements = [
@@ -42985,11 +43017,6 @@ async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
     await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
   } catch (error) {
     if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
-  }
-  if (env.ASSET_BUCKET && assetKeys.size > 0) {
-    for (const key of assetKeys) {
-      await env.ASSET_BUCKET.delete(key);
-    }
   }
   return ids.length;
 }
