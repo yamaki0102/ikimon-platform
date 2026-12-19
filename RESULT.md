@@ -129,3 +129,31 @@ npx tsc -p tsconfig.check.json --noEmit
 ### コミット
 - 修正実装コミット（新しい head）: `330c19d1`（マージ `880d1516` の上、`ai/unit4-myactivity`、push なし）
 - この RESULT.md 更新は同枝への追加コミット（push なし）。
+
+## 記録0件状態の条件是正（2026-12-19、design-ref/BRIEF-unit4-homefix.md 対応）
+
+### 特定した描画ファイル（実コード・本番経路）
+- ログイン後トップの状態選択・データ読み込み: `platform_v2/cloudflare_shadow/src/zukanMyActivityHome.ts` の `loadActivityHomeData`（状態選択は `hasOwnRecords` と `state` の分岐）
+- ログイン後トップの描画: 同ファイルの `renderActivityHomePage`（状態 `new` のときのみ見出し「ようこそ」と入口文言を描画）
+- 実ルート: `platform_v2/cloudflare_shadow/src/index.ts` の `getNativeZukanTopHtmlIfAvailable`（認証済みルートで `loadActivityHomeData` → `renderActivityHomePage`）
+
+### 見本・briefとの差分で適用したもの
+- 「記録0件」（`new`／ようこそ）の判定を、公開記録の件数ではなく「本人の見られる記録」の有無に変更した。
+  - `loadOwnVisibleRecordCount` を追加し、`observations.owner_user_id = 本人`・`emergency_hidden = 0`・`observation_data_rights.withdrawal_status` が非 active でない（取り下げなし）の件数を、`visibility` を問わず数える。非公開の記録も本人の記録として数え、取り下げ済み・緊急非表示は数えない。
+  - `state` の `new` 判定と近くの場所の読み込み条件を、この本人可視記録の有無（`hasOwnRecords`）に寄せた。本人の記録が1件でもある人（非公開のみでも）には通常の構成（見守っている場所の動き／自分の最近の記録／送り出し導線）を出す。
+- `loadRecentOwnRecords` の本クエリとフォールバックから、取り下げ済み（`observation_data_rights.withdrawal_status` が非 active）と緊急非表示（`emergency_hidden`）の記録を除外し、「自分の最近の記録」と状態判定の対象を一致させた（非公開は残す）。
+- テスト追加（`zukanMyActivityHome.test.ts`）: 非公開のみの本人記録でようこそ状態にならず通常構成・非公開記録の表示が出ること、取り下げ済み・緊急非表示のみの場合は「ようこそ」になること、取り下げ記録は最近の記録から除外され active 権利と非公開記録は残ること。
+
+### 見送った差分（理由）
+- 状態の構成・文言・他の面（わたしの記録、公開プロフィール）の変更: brief の直す範囲は状態選択（`zukanMyActivityHome.ts` まわり）に限定されており、構成・文言・他面は変えない指示のため実施していない。
+- API・データモデル・フラグの変更: brief で許可された範囲（既存テーブルの読み取りのみ）を超えるため不要。新規フラグも追加していない。
+
+### 受け入れチェック結果（作業ディレクトリ `platform_v2/cloudflare_shadow`）
+- 変更したソースファイルの同階層テスト:
+  - `npx tsx --test src/zukanMyActivityHome.test.ts`: **7 tests / 7 pass / 0 fail**（既存4件 + 追加3件）
+- 単位④の対象9ファイル（`zukanMyActivityHome.test.ts` / `zukanProfileHub.test.ts` / `zukanProfilePublicAndSettings.test.ts` / `avatarNoFlicker.test.ts` / `zukanProfileNameAvatar.test.ts` / `profileSessionReadBudget.test.ts` / `zukanEnUi.test.ts` / `zukanProfileSchemaContract.test.ts` / `zukanLibraryV2.test.ts`）: **56 tests / 54 pass / 0 fail / 2 skipped**（skip は Chromium 未導入の Playwright 2件）
+- 型チェック: `npx tsc -p tsconfig.check.json --noEmit` は既存の無関係ファイルのエラー33行のみ（従来と同じ）で、変更した `zukanMyActivityHome.ts` / `zukanMyActivityHome.test.ts` の新規エラーは **0件**。
+
+### コミット
+- 実装コミット: `4b2825b2`（`ログイン後トップの記録0件判定を本人の見られる記録ベースに是正する`、枝 `ai/unit4-home-state-fix`、push なし）
+- この RESULT.md 更新は同枝への追加コミット（push なし）。最終 head は `git rev-parse --short HEAD` のとおり。
