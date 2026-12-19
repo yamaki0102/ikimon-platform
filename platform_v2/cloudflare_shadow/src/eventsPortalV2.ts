@@ -97,7 +97,7 @@ function toItem(it: RegionEventShelfV2Item, city: string, home: string, minutes:
 }
 
 function isRestrictedState(state: EventStateCode | null): state is EventStateCode {
-  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full";
+  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full" || state === "unavailable";
 }
 
 async function loadZukanOrganizers(db: PortalDb, ids: string[]): Promise<Map<string, string>> {

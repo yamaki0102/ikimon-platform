@@ -1,6 +1,6 @@
 import { tr } from "../invasiveMapV1";
 import { PLACE_AREA_SQL } from "../regionCounts";
-import { eventCapacity, eventState, eventTiming, type EventStateCode } from "../zukanEventUi";
+import { eventCapacity, eventSchedule, eventState, eventTiming, type EventStateCode } from "../zukanEventUi";
 import {
   EXT_EVENTS_V2_FLAG,
   EVENT_PURPOSE_FILTERS,
@@ -200,28 +200,38 @@ export async function loadRegionEventShelfV2(
          JOIN places p ON p.place_id = s.field_id
         WHERE s.event_code IS NOT NULL AND trim(s.event_code) <> ''
           AND s.title IS NOT NULL AND trim(s.title) <> ''
-          AND COALESCE(s.ended_at, s.started_at) >= ?2
+          AND (CASE WHEN s.rescheduled_started_at IS NOT NULL AND trim(s.rescheduled_started_at) <> ''
+                    THEN COALESCE(NULLIF(trim(s.rescheduled_ended_at), ''), s.rescheduled_started_at)
+                    ELSE COALESCE(s.ended_at, s.started_at) END) >= ?2
           AND s.field_id IN (SELECT place_id FROM places WHERE ${PLACE_AREA_SQL})
-        ORDER BY s.started_at ASC, s.session_id ASC
+        ORDER BY (CASE WHEN s.rescheduled_started_at IS NOT NULL AND trim(s.rescheduled_started_at) <> ''
+                       THEN s.rescheduled_started_at ELSE s.started_at END) ASC, s.session_id ASC
         LIMIT ?3`,
     ).bind(area, day, fetchCap).all<ZukanSessionRow>()).results ?? [];
     const participantCounts = new Map<string, number>();
+    let participantCountFailed = false;
     if (zRows.length > 0) {
       try {
-        const marks = zRows.map(() => "?").join(", ");
         const res = await db.prepare(
           `SELECT session_id, COALESCE(SUM(party_size), 0) AS n
              FROM observation_event_participants
-            WHERE session_id IN (${marks}) AND role <> 'organizer' AND status <> 'cancelled'
+            WHERE session_id IN (SELECT value FROM json_each(?1)) AND role <> 'organizer' AND status <> 'cancelled'
             GROUP BY session_id`
-        ).bind(...zRows.map((z) => z.session_id)).all<{ session_id: string; n: number }>();
+        ).bind(JSON.stringify([...new Set(zRows.map((z) => z.session_id))])).all<{ session_id: string; n: number }>();
         for (const row of res.results ?? []) participantCounts.set(row.session_id, Number(row.n));
       } catch {
         participantCounts.clear();
+        participantCountFailed = true;
       }
     }
     for (const z of zRows) {
-      if (eventJstDay(z.ended_at ?? z.started_at) < day) continue;
+      const scheduled = eventSchedule({
+        startedAt: z.started_at,
+        endedAt: z.ended_at,
+        rescheduledStartedAt: typeof z.rescheduled_started_at === "string" ? z.rescheduled_started_at : null,
+        rescheduledEndedAt: typeof z.rescheduled_ended_at === "string" ? z.rescheduled_ended_at : null,
+      });
+      if (eventJstDay(scheduled.endedAt ?? scheduled.startedAt) < day) continue;
       zukanTotal += 1;
       const config = parseConfigObject(z.config_json);
       const capacity = eventCapacity(config);
@@ -229,18 +239,22 @@ export async function loadRegionEventShelfV2(
       const state = eventState({
         startedAt: z.started_at,
         endedAt: z.ended_at,
+        config,
         registrationDeadlineAt: typeof z.registration_deadline_at === "string" ? z.registration_deadline_at : null,
         eventStatus: z.event_status,
+        rescheduledStartedAt: typeof z.rescheduled_started_at === "string" ? z.rescheduled_started_at : null,
+        rescheduledEndedAt: typeof z.rescheduled_ended_at === "string" ? z.rescheduled_ended_at : null,
         capacity,
         participants,
+        participantCountFailed,
       }, now);
       candidates.push({
         id: z.session_id,
         kind: "zukan_event",
         title: z.title,
-        starts_at: z.started_at,
-        ends_at: z.ended_at,
-        all_day: !z.started_at.includes("T"),
+        starts_at: scheduled.startedAt,
+        ends_at: scheduled.endedAt,
+        all_day: !scheduled.startedAt.includes("T"),
         venue_name: z.place_name || null,
         zukan_place_id: z.field_id,
         organizer_name: null,
@@ -250,7 +264,7 @@ export async function loadRegionEventShelfV2(
         apply_required: null,
         capacity_text: null,
         event_state: state,
-        tags: computeEventTags({ starts_at: z.started_at, ends_at: z.ended_at }, now),
+        tags: computeEventTags({ starts_at: scheduled.startedAt, ends_at: scheduled.endedAt }, now),
         photo_url: null,
       });
     }

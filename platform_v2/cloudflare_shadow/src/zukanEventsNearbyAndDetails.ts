@@ -5,11 +5,12 @@ import {
   EVENT_ICON_SHARE,
   ZUKAN_EVENT_CSS,
   eventCapacity,
+  eventSchedule,
   eventState,
   eventStateLabel,
   eventTiming,
   loadEventCore,
-  normalizeEventStatus,
+  resolveEventStatus,
   renderEventFacts,
   renderEventSubHead,
   type EventStateCode,
@@ -72,19 +73,19 @@ function parseConfig(raw: unknown): Record<string, unknown> {
   return {};
 }
 
-async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<Map<string, number>> {
+async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<{ counts: Map<string, number>; failed: boolean }> {
   const out = new Map<string, number>();
-  if (ids.length === 0) return out;
+  if (ids.length === 0) return { counts: out, failed: false };
   try {
     const res = await db
-      .prepare(`SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (${ids.map(() => "?").join(", ")}) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id`)
-      .bind(...ids)
+      .prepare("SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (SELECT value FROM json_each(?1)) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id")
+      .bind(JSON.stringify([...new Set(ids)]))
       .all<{ session_id: string; n: number }>();
     for (const row of res.results ?? []) out.set(row.session_id, Number(row.n));
+    return { counts: out, failed: false };
   } catch {
-    return out;
+    return { counts: new Map(), failed: true };
   }
-  return out;
 }
 
 async function queryNearbyEvents(url: URL, db: Env["OBS_DB"]): Promise<NearbyEventItem[]> {
@@ -99,10 +100,10 @@ async function queryNearbyEvents(url: URL, db: Env["OBS_DB"]): Promise<NearbyEve
   const now = new Date();
   const mapped = rows.map((row) => {
     const config = parseConfig(row.config_json);
-    const participants = counts.get(row.session_id) ?? 0;
+    const participants = counts.counts.get(row.session_id) ?? 0;
     const capacity = eventCapacity(config);
-    const registrationDeadlineAt = typeof row.registration_deadline_at === "string" && row.registration_deadline_at ? row.registration_deadline_at : null;
-    const eventStatus = normalizeEventStatus(row.event_status);
+    const registrationDeadlineAt = typeof row.registration_deadline_at === "string" ? row.registration_deadline_at : null;
+    const eventStatus = resolveEventStatus(row.event_status, config);
     const rescheduledStartedAt = typeof row.rescheduled_started_at === "string" && row.rescheduled_started_at ? row.rescheduled_started_at : null;
     const rescheduledEndedAt = typeof row.rescheduled_ended_at === "string" && row.rescheduled_ended_at ? row.rescheduled_ended_at : null;
     return {
@@ -120,18 +121,20 @@ async function queryNearbyEvents(url: URL, db: Env["OBS_DB"]): Promise<NearbyEve
       eventStatus,
       rescheduledStartedAt,
       rescheduledEndedAt,
-      state: eventState({ startedAt: row.started_at, endedAt: row.ended_at, registrationDeadlineAt, eventStatus, capacity, participants }, now),
+      state: eventState({ startedAt: row.started_at, endedAt: row.ended_at, config, registrationDeadlineAt, eventStatus, rescheduledStartedAt, rescheduledEndedAt, capacity, participants, participantCountFailed: counts.failed }, now),
     };
   });
 
   if (lat !== null && lng !== null) {
     mapped.sort((a, b) => (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY));
+  } else {
+    mapped.sort((a, b) => Date.parse(eventSchedule(b).startedAt) - Date.parse(eventSchedule(a).startedAt));
   }
   return mapped;
 }
 
 function isRestrictedState(state: EventStateCode): boolean {
-  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full";
+  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full" || state === "unavailable";
 }
 
 export async function handleNearbyEventsApi(url: URL, db: Env["OBS_DB"]): Promise<Response> {
@@ -154,7 +157,7 @@ export async function handleNearbyEventsPageRoute(
   const listHtml = events.length > 0
     ? `<ul class="ze-list">${events
         .map((ev) => {
-          const timing = eventTiming({ startedAt: ev.startedAt, endedAt: ev.endedAt }, lang);
+          const timing = eventTiming(ev, lang);
           const rescheduled = ev.state === "postponed" && ev.rescheduledStartedAt
             ? eventTiming({ startedAt: ev.rescheduledStartedAt, endedAt: ev.rescheduledEndedAt }, lang).whenLabel
             : "";

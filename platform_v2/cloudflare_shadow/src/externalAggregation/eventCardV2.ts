@@ -183,7 +183,7 @@ export function renderEventCardV2(lang: Lang, c: EventCardV2, opts: { hidden?: b
   const badge = c.kind === "zukan_event"
     ? `<span class="ev2-own">${tr(lang, "ZUKANの観察会", "ZUKAN field event")}</span>`
     : `<span class="ev2-ext">${tr(lang, "外部の行事", "External event")}</span>`;
-  const restrictedState = c.kind === "zukan_event" && (c.event_state === "cancelled" || c.event_state === "postponed" || c.event_state === "deadline" || c.event_state === "full") ? c.event_state : null;
+  const restrictedState = c.kind === "zukan_event" && (c.event_state === "cancelled" || c.event_state === "postponed" || c.event_state === "deadline" || c.event_state === "full" || c.event_state === "unavailable") ? c.event_state : null;
   const stateBadge = restrictedState
     ? `<span class="ev2-state" data-event-state-chip="${restrictedState}">${esc(eventStateLabel(restrictedState, lang))}</span>`
     : "";

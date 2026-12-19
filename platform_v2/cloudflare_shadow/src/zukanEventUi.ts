@@ -3,8 +3,9 @@ import { escapeHtml } from "./core/http";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 
-export type EventStatusValue = "scheduled" | "cancelled" | "postponed";
-export type EventStateCode = "cancelled" | "postponed" | "deadline" | "full" | "open" | "ended";
+export type EventStatusValue = "scheduled" | "cancelled" | "postponed" | "unknown";
+export type EventStateCode = "cancelled" | "postponed" | "deadline" | "full" | "open" | "ended" | "unavailable";
+export type EventParticipationBlockCode = "event_cancelled" | "event_postponed" | "event_registration_closed" | "event_unavailable";
 
 export type EventCore = {
   sessionId: string;
@@ -32,9 +33,27 @@ export type EventCore = {
 export type EventPhase = "upcoming" | "today" | "past";
 
 export function normalizeEventStatus(value: unknown): EventStatusValue {
-  if (value === "cancelled" || value === "canceled" || value === "中止") return "cancelled";
-  if (value === "postponed" || value === "延期") return "postponed";
-  return "scheduled";
+  if (value === undefined || value === null) return "scheduled";
+  if (typeof value !== "string") return "unknown";
+  const key = value.trim().toLowerCase();
+  if (!key || key === "scheduled" || key === "normal") return "scheduled";
+  if (key === "cancelled" || key === "canceled" || key === "中止") return "cancelled";
+  if (key === "postponed" || key === "延期") return "postponed";
+  return "unknown";
+}
+
+function legacyConfigCancelled(config: Record<string, unknown> | null | undefined): boolean {
+  if (!config) return false;
+  if (config.cancelled === true) return true;
+  for (const key of ["status", "state", "event_status"]) {
+    if (normalizeEventStatus(config[key]) === "cancelled") return true;
+  }
+  return false;
+}
+
+export function resolveEventStatus(value: unknown, config?: Record<string, unknown> | null): EventStatusValue {
+  if (legacyConfigCancelled(config)) return "cancelled";
+  return normalizeEventStatus(value);
 }
 
 export function eventCapacity(config: Record<string, unknown> | null | undefined): number | null {
@@ -44,32 +63,110 @@ export function eventCapacity(config: Record<string, unknown> | null | undefined
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : null;
 }
 
-function instantMs(value: string | null | undefined): number {
-  if (!value) return Number.NaN;
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function utcPartsMs(year: number, month: number, day: number, hour: number, minute: number, second: number, ms: number): number | null {
+  if (year < 1000 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 || ms < 0 || ms > 999) return null;
+  const value = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  const check = new Date(value);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day || check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second) return null;
+  return value;
+}
+
+function fractionMs(fraction: string | undefined): number {
+  if (!fraction) return 0;
+  return Number((fraction + "000").slice(0, 3));
+}
+
+type DeadlineBoundary = { kind: "none" } | { kind: "invalid" } | { kind: "valid"; ms: number };
+
+function deadlineBoundary(value: string | null | undefined): DeadlineBoundary {
+  if (value === null || value === undefined) return { kind: "none" };
+  if (typeof value !== "string") return { kind: "invalid" };
   const raw = value.trim();
-  if (!raw) return Number.NaN;
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/u.test(raw) ? `${raw.replace(" ", "T")}Z` : raw;
-  return Date.parse(normalized);
+  if (!raw) return { kind: "invalid" };
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const start = utcPartsMs(year, month, day, 0, 0, 0, 0);
+    if (start === null) return { kind: "invalid" };
+    return { kind: "valid", ms: start - JST_OFFSET_MS + DAY_MS };
+  }
+  const zoned = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})$/iu.exec(raw);
+  if (zoned) {
+    const utc = utcPartsMs(Number(zoned[1]), Number(zoned[2]), Number(zoned[3]), Number(zoned[4]), Number(zoned[5]), Number(zoned[6] ?? 0), fractionMs(zoned[7]));
+    if (utc === null) return { kind: "invalid" };
+    const zone = zoned[8]!;
+    if (zone.toUpperCase() === "Z") return { kind: "valid", ms: utc };
+    const sign = zone.startsWith("-") ? -1 : 1;
+    const digits = zone.slice(1).replace(":", "");
+    const zoneHours = Number(digits.slice(0, 2));
+    const zoneMinutes = Number(digits.slice(2, 4));
+    if (zoneHours > 23 || zoneMinutes > 59) return { kind: "invalid" };
+    return { kind: "valid", ms: utc - sign * (zoneHours * 60 + zoneMinutes) * 60_000 };
+  }
+  const local = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/u.exec(raw);
+  if (local) {
+    const utc = utcPartsMs(Number(local[1]), Number(local[2]), Number(local[3]), Number(local[4]), Number(local[5]), Number(local[6] ?? 0), fractionMs(local[7]));
+    if (utc === null) return { kind: "invalid" };
+    return { kind: "valid", ms: utc - JST_OFFSET_MS };
+  }
+  return { kind: "invalid" };
+}
+
+export type EventScheduleInput = {
+  startedAt: string;
+  endedAt: string | null;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
+};
+
+export function eventSchedule(ev: EventScheduleInput): { startedAt: string; endedAt: string | null; rescheduled: boolean } {
+  const rescheduledStart = typeof ev.rescheduledStartedAt === "string" && ev.rescheduledStartedAt.trim() ? ev.rescheduledStartedAt : null;
+  if (!rescheduledStart) return { startedAt: ev.startedAt, endedAt: ev.endedAt, rescheduled: false };
+  const rescheduledEnd = typeof ev.rescheduledEndedAt === "string" && ev.rescheduledEndedAt.trim() ? ev.rescheduledEndedAt : null;
+  return { startedAt: rescheduledStart, endedAt: rescheduledEnd, rescheduled: true };
 }
 
 export type EventStateInput = {
   startedAt: string;
   endedAt: string | null;
+  config?: Record<string, unknown> | null;
   registrationDeadlineAt?: string | null;
   eventStatus?: unknown;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
   capacity?: number | null;
   participants?: number | null;
+  participantCountFailed?: boolean;
 };
 
+export function eventBlockFromState(state: EventStateCode): EventParticipationBlockCode | null {
+  if (state === "cancelled") return "event_cancelled";
+  if (state === "postponed") return "event_postponed";
+  if (state === "deadline") return "event_registration_closed";
+  if (state === "unavailable") return "event_unavailable";
+  return null;
+}
+
+export function eventParticipationBlock(input: EventStateInput, now: Date = new Date()): EventParticipationBlockCode | null {
+  return eventBlockFromState(eventState(input, now));
+}
+
 export function eventState(input: EventStateInput, now: Date = new Date()): EventStateCode {
-  const status = normalizeEventStatus(input.eventStatus);
+  const status = resolveEventStatus(input.eventStatus, input.config);
   if (status === "cancelled") return "cancelled";
   if (status === "postponed") return "postponed";
-  const deadlineMs = instantMs(input.registrationDeadlineAt);
-  if (Number.isFinite(deadlineMs) && now.getTime() >= deadlineMs) return "deadline";
+  if (status === "unknown") return "unavailable";
+  const deadline = deadlineBoundary(input.registrationDeadlineAt);
+  if (deadline.kind === "invalid") return "deadline";
+  if (deadline.kind === "valid" && now.getTime() >= deadline.ms) return "deadline";
   const capacity = typeof input.capacity === "number" && Number.isInteger(input.capacity) && input.capacity >= 1 ? input.capacity : null;
   const participants = typeof input.participants === "number" && Number.isFinite(input.participants) ? input.participants : 0;
-  if (capacity !== null && participants >= capacity) return "full";
+  if (capacity !== null && (input.participantCountFailed === true || participants >= capacity)) return "full";
   return eventTiming(input, "ja", now).phase === "past" ? "ended" : "open";
 }
 
@@ -80,6 +177,7 @@ export function eventStateLabel(state: EventStateCode, lang: Lang): string {
   if (state === "deadline") return en ? "Registration closed" : "締切";
   if (state === "full") return en ? "Full" : "定員到達";
   if (state === "open") return en ? "Open" : "募集中";
+  if (state === "unavailable") return en ? "Unavailable" : "受付停止";
   return en ? "Ended" : "終了";
 }
 
@@ -105,6 +203,7 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
     .first<Record<string, unknown>>();
   if (!row) return null;
   let participants: number | null = null;
+  let participantCountFailed = false;
   try {
     const counted = await db
       .prepare("SELECT COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id = ? AND role <> 'organizer' AND status <> 'cancelled'")
@@ -113,8 +212,10 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
     participants = counted ? Number(counted.n) : null;
   } catch {
     participants = null;
+    participantCountFailed = true;
   }
   const text = (key: string): string | null => (typeof row[key] === "string" && row[key] ? (row[key] as string) : null);
+  const rawText = (key: string): string | null => (typeof row[key] === "string" ? (row[key] as string) : null);
   const num = (key: string): number | null => (typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : null);
   let config: Record<string, unknown> = {};
   try {
@@ -138,13 +239,13 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
     lat: num("location_lat"),
     lng: num("location_lng"),
     participants,
-    registrationDeadlineAt: text("registration_deadline_at"),
-    eventStatus: normalizeEventStatus(row.event_status),
+    registrationDeadlineAt: rawText("registration_deadline_at"),
+    eventStatus: resolveEventStatus(row.event_status, config),
     rescheduledStartedAt: text("rescheduled_started_at"),
     rescheduledEndedAt: text("rescheduled_ended_at"),
     capacity: eventCapacity(config),
   };
-  return { ...core, state: eventState(core, new Date()) };
+  return { ...core, state: eventState({ ...core, participantCountFailed }, new Date()) };
 }
 
 const TZ = "Asia/Tokyo";
@@ -169,17 +270,25 @@ function dayKey(date: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
-export function eventTiming(core: Pick<EventCore, "startedAt" | "endedAt">, lang: Lang, now: Date = new Date()) {
+export type EventTimingInput = {
+  startedAt: string;
+  endedAt: string | null;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
+};
+
+export function eventTiming(core: EventTimingInput, lang: Lang, now: Date = new Date()) {
   const isEn = lang !== "ja";
   const locale = lang === "ja" ? "ja" : lang === "pt-br" ? "pt-BR" : lang;
-  const start = new Date(core.startedAt);
-  if (!core.startedAt || Number.isNaN(start.getTime())) {
-    return { phase: "past" as EventPhase, dateLabel: core.startedAt, timeLabel: "", whenLabel: core.startedAt, shortMonth: "", shortDay: "" };
+  const scheduled = eventSchedule(core);
+  const start = new Date(scheduled.startedAt);
+  if (!scheduled.startedAt || Number.isNaN(start.getTime())) {
+    return { phase: "past" as EventPhase, dateLabel: scheduled.startedAt, timeLabel: "", whenLabel: scheduled.startedAt, shortMonth: "", shortDay: "" };
   }
   const sp = partsOf(start, locale);
   const dateLabel = isEn ? `${sp.month ? new Intl.DateTimeFormat(locale, { timeZone: TZ, month: "short", day: "numeric" }).format(start) : ""} (${sp.weekday})` : `${sp.month}月${sp.day}日（${sp.weekday}）`;
   const startTime = `${Number(sp.hour)}:${sp.minute}`;
-  const end = core.endedAt ? new Date(core.endedAt) : null;
+  const end = scheduled.endedAt ? new Date(scheduled.endedAt) : null;
   const endTime = end && !Number.isNaN(end.getTime()) ? (() => { const ep = partsOf(end, locale); return `${Number(ep.hour)}:${ep.minute}`; })() : "";
   const timeLabel = endTime ? `${startTime}${isEn ? "–" : "〜"}${endTime}` : `${startTime}${isEn ? "" : "〜"}`;
   const sameDay = dayKey(start) === dayKey(now);

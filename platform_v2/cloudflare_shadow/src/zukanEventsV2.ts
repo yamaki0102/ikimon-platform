@@ -10,12 +10,13 @@ import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import {
   ZUKAN_EVENT_CSS,
   eventCapacity,
+  eventSchedule,
   eventState,
   eventStateLabel,
   eventTiming,
-  normalizeEventStatus,
   phaseChip,
   renderEventHero,
+  resolveEventStatus,
   EVENT_ICON_CAMERA,
   EVENT_ICON_SHARE,
   type EventPhase,
@@ -176,27 +177,30 @@ async function loadPlaceNames(db: Env["OBS_DB"], fieldIds: string[]): Promise<Ma
   return out;
 }
 
-async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<Map<string, number>> {
+async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<{ counts: Map<string, number>; failed: boolean }> {
   const out = new Map<string, number>();
-  if (ids.length === 0) return out;
+  if (ids.length === 0) return { counts: out, failed: false };
   try {
     const res = await db
-      .prepare(`SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (${ids.map(() => "?").join(", ")}) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id`)
-      .bind(...ids)
+      .prepare("SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (SELECT value FROM json_each(?1)) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id")
+      .bind(JSON.stringify([...new Set(ids)]))
       .all<{ session_id: string; n: number }>();
     for (const r of res.results ?? []) out.set(r.session_id, Number(r.n));
-  } catch { /* optional */ }
-  return out;
+    return { counts: out, failed: false };
+  } catch {
+    return { counts: new Map(), failed: true };
+  }
 }
 
-function mapRow(row: Record<string, unknown>, participants: number, placeNames: Map<string, string>, now: Date = new Date()): EventsV2Event {
+function mapRow(row: Record<string, unknown>, participants: number, placeNames: Map<string, string>, now: Date = new Date(), participantCountFailed = false): EventsV2Event {
   const config = parseConfig(row.config_json);
   const text = (k: string): string | null => (typeof row[k] === "string" && row[k] ? (row[k] as string) : null);
+  const rawText = (k: string): string | null => (typeof row[k] === "string" ? (row[k] as string) : null);
   const num = (k: string): number | null => (typeof row[k] === "number" && Number.isFinite(row[k]) ? (row[k] as number) : null);
   const fieldId = text("field_id");
   const capacity = eventCapacity(config);
-  const registrationDeadlineAt = text("registration_deadline_at");
-  const eventStatus = normalizeEventStatus(row.event_status);
+  const registrationDeadlineAt = rawText("registration_deadline_at");
+  const eventStatus = resolveEventStatus(row.event_status, config);
   const rescheduledStartedAt = text("rescheduled_started_at");
   const rescheduledEndedAt = text("rescheduled_ended_at");
   const base = {
@@ -229,7 +233,7 @@ function mapRow(row: Record<string, unknown>, participants: number, placeNames: 
     rescheduledEndedAt,
     config,
   };
-  return { ...base, state: eventState(base, now) };
+  return { ...base, state: eventState({ ...base, participantCountFailed }, now) };
 }
 
 export function eventsV2OrganizerLabel(configJson: unknown): string | null {
@@ -260,12 +264,10 @@ export async function loadEventsV2List(
     }
   });
   const ids = visible.map((r) => r.session_id);
-  const [counts, places] = await Promise.all([
-    loadParticipantCounts(db, ids),
-    loadPlaceNames(db, visible.map((r) => r.field_id ?? "")),
-  ]);
+  const counts = await loadParticipantCounts(db, ids);
+  const places = await loadPlaceNames(db, visible.map((r) => r.field_id ?? ""));
   const items: EventsV2ListItem[] = visible.map((row) => {
-    const ev = mapRow(row as unknown as Record<string, unknown>, counts.get(row.session_id) ?? 0, places, now);
+    const ev = mapRow(row as unknown as Record<string, unknown>, counts.counts.get(row.session_id) ?? 0, places, now, counts.failed);
     const phase = eventTiming(ev, options.lang, now).phase;
     const distanceKm =
       options.lat !== null && options.lng !== null && ev.lat !== null && ev.lng !== null
@@ -273,7 +275,7 @@ export async function loadEventsV2List(
         : null;
     return { ...ev, phase, distanceKm };
   });
-  const byStart = (a: EventsV2ListItem, b: EventsV2ListItem) => Date.parse(a.startedAt) - Date.parse(b.startedAt);
+  const byStart = (a: EventsV2ListItem, b: EventsV2ListItem) => Date.parse(eventSchedule(a).startedAt) - Date.parse(eventSchedule(b).startedAt);
   const upcoming = items.filter((i) => i.phase !== "past").sort(byStart);
   const recent = items.filter((i) => i.phase === "past").sort((a, b) => byStart(b, a)).slice(0, 8);
   return { upcoming, recent, failed: false };
@@ -286,8 +288,9 @@ export async function loadEventsV2Event(db: Env["OBS_DB"], eventId: string, now:
     .first<Record<string, unknown>>();
   if (!row) return null;
   const fieldId = typeof row.field_id === "string" ? row.field_id : "";
-  const [counts, places] = await Promise.all([loadParticipantCounts(db, [eventId]), loadPlaceNames(db, [fieldId])]);
-  return mapRow(row, counts.get(eventId) ?? 0, places, now);
+  const counts = await loadParticipantCounts(db, [eventId]);
+  const places = await loadPlaceNames(db, [fieldId]);
+  return mapRow(row, counts.counts.get(eventId) ?? 0, places, now, counts.failed);
 }
 
 export async function loadEventsV2Records(
@@ -460,7 +463,7 @@ function jstYear(iso: string): string {
 }
 
 function isRestrictedState(state: EventStateCode): boolean {
-  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full";
+  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full" || state === "unavailable";
 }
 
 function listRow(prefix: string, ev: EventsV2ListItem, lang: Lang): string {
@@ -487,7 +490,7 @@ function groupedRows(prefix: string, items: EventsV2ListItem[], lang: Lang): str
   const thisYear = jstYear(new Date().toISOString());
   const groups: Array<{ label: string; items: EventsV2ListItem[] }> = [];
   for (const ev of items) {
-    const y = jstYear(ev.startedAt);
+    const y = jstYear(eventSchedule(ev).startedAt);
     const label = `${y && y !== thisYear ? (lang === "ja" ? `${y}年` : `${y} `) : ""}${eventTiming(ev, lang).dateLabel}`;
     const last = groups[groups.length - 1];
     if (last && last.label === label) last.items.push(ev);

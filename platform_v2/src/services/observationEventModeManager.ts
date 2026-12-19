@@ -35,6 +35,10 @@ export interface ObservationEventSessionRow {
   locationRadiusM: number;
   startedAt: string;
   endedAt: string | null;
+  registrationDeadlineAt?: string | null;
+  eventStatus?: string | null;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
   targetSpecies: string[];
   config: Record<string, unknown>;
   fieldId: string | null;
