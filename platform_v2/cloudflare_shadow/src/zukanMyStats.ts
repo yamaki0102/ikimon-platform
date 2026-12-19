@@ -89,9 +89,12 @@ async function queryOwnStats(userId: string, db: Env["OBS_DB"], now: Date) {
           AND c.identification_id = ro.accepted_identification_id
         WHERE ro.owner_user_id = ?
           AND ro.lifecycle_status = 'active'
-          AND ro.assertion_status = 'human_asserted'
           AND ro.accepted_identification_id IS NOT NULL
+          AND (ro.assertion_status = 'human_asserted' OR ro.verification_status = 'owner_confirmed')
           AND c.claim_status = 'accepted'
+          AND c.decided_by_actor_kind IN ('owner', 'community_member', 'curator')
+          AND c.decided_by_actor_id IS NOT NULL
+          AND c.decided_at IS NOT NULL
           AND COALESCE(NULLIF(TRIM(c.accepted_name), ''), TRIM(c.proposed_name)) <> ''`
     )
     .bind(userId)

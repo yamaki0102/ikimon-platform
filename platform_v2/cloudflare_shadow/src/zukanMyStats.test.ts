@@ -157,7 +157,7 @@ test("GET /api/v1/profile/my-stats requires own session and counts private recor
   assert.ok(!JSON.stringify(body).includes("他人の市"));
 });
 
-test("my-stats counts only accepted human identification claims and ignores candidate labels", async (t) => {
+test("my-stats counts human-accepted identification claims including AI provisional records and ignores candidate labels", async (t) => {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(`
@@ -226,6 +226,36 @@ test("my-stats counts only accepted human identification claims and ignores cand
       (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run("claim-candidate", "ro-candidate", "候補カモ", null, "candidate", null, null, null);
+  sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("obs-ai", "user-10", "AI候補", "2026-11-03T09:00:00Z", "private", 0, null, "cell-a");
+  sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("obs-ai-cand", "user-10", "候補カモ", "2026-11-04T09:00:00Z", "private", 0, null, "cell-a");
+  sqlite.prepare(
+    `INSERT INTO record_observations
+      (observation_id, record_id, owner_user_id, assertion_status, verification_status, lifecycle_status, accepted_identification_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run("ro-ai", "obs-ai", "user-10", "provisional", "owner_confirmed", "active", "claim-ai");
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims
+      (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("claim-ai", "ro-ai", "カルガモ", "カルガモ", "accepted", "owner", "user-10", "2026-11-03T09:05:00Z");
+  sqlite.prepare(
+    `INSERT INTO record_observations
+      (observation_id, record_id, owner_user_id, assertion_status, verification_status, lifecycle_status, accepted_identification_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run("ro-ai-cand", "obs-ai-cand", "user-10", "provisional", "unreviewed", "active", null);
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims
+      (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("claim-ai-cand", "ro-ai-cand", "候補カモ", null, "candidate", null, null, null);
 
   const res = await handleMyStatsApi(new URL("https://zukan.earth/api/v1/profile/my-stats"), { userId: "user-9" }, sqliteDb(sqlite), {
     now: new Date("2026-11-20T00:00:00Z"),
@@ -234,6 +264,14 @@ test("my-stats counts only accepted human identification claims and ignores cand
   const body = (await res.json()) as { totalRecords: number; speciesCount: number };
   assert.equal(body.totalRecords, 2);
   assert.equal(body.speciesCount, 1);
+
+  const aiRes = await handleMyStatsApi(new URL("https://zukan.earth/api/v1/profile/my-stats"), { userId: "user-10" }, sqliteDb(sqlite), {
+    now: new Date("2026-11-20T00:00:00Z"),
+  });
+  assert.equal(aiRes.status, 200);
+  const aiBody = (await aiRes.json()) as { totalRecords: number; speciesCount: number };
+  assert.equal(aiBody.totalRecords, 2);
+  assert.equal(aiBody.speciesCount, 1);
 });
 
 test("my-stats keeps private-only record places from the owner area label cache", async (t) => {
