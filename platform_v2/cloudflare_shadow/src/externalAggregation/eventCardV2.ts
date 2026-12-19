@@ -1,4 +1,5 @@
 import { tr } from "../invasiveMapV1";
+import { eventStateLabel, type EventStateCode } from "../zukanEventUi";
 import { EVENT_PURPOSE_FILTERS, JST_MS, eventJstDay, parseEventSortMs, type EventPurposeFilter } from "./eventFacts";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
@@ -23,6 +24,7 @@ export type EventCardV2 = {
   tags: readonly EventPurposeFilter[];
   photo_url: string | null;
   href: string;
+  event_state?: EventStateCode | null;
 };
 
 const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"];
@@ -181,12 +183,16 @@ export function renderEventCardV2(lang: Lang, c: EventCardV2, opts: { hidden?: b
   const badge = c.kind === "zukan_event"
     ? `<span class="ev2-own">${tr(lang, "ZUKANの観察会", "ZUKAN field event")}</span>`
     : `<span class="ev2-ext">${tr(lang, "外部の行事", "External event")}</span>`;
+  const restrictedState = c.kind === "zukan_event" && (c.event_state === "cancelled" || c.event_state === "postponed" || c.event_state === "deadline" || c.event_state === "full") ? c.event_state : null;
+  const stateBadge = restrictedState
+    ? `<span class="ev2-state" data-event-state-chip="${restrictedState}">${esc(eventStateLabel(restrictedState, lang))}</span>`
+    : "";
   const now = eventSpan(lang, c).ongoing ? `<span class="ev2-now">${tr(lang, "開催中", "Now on")}</span>` : "";
   const src = c.kind === "ext_event" && c.source_name?.trim() ? `<p class="ev2-src">${tr(lang, "出典：", "Source: ")}${esc(c.source_name.trim())}</p>` : "";
   const thumb = c.photo_url
     ? `<img class="ev2-thumb" src="${esc(c.photo_url)}" alt="${esc(tr(lang, `${c.venue_name ?? c.title}の記録写真`, `Record photo at ${c.venue_name ?? c.title}`))}" width="76" height="76" loading="lazy" decoding="async">`
     : "";
-  return `<article class="ev2-card" data-ev2-item data-event-id="${esc(c.id)}" data-event-kind="${c.kind}" data-tags="${esc(c.tags.join(" "))}"${opts.hidden ? " hidden" : ""}>${dateBlock(lang, c)}<div class="ev2-body">${badge}${now}<h3 class="ev2-ti"><a class="ev2-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${c.venue_name ? `<p class="ev2-pl">${esc(c.venue_name)}</p>` : ""}${factsLine(lang, c)}${src}</div>${thumb}</article>`;
+  return `<article class="ev2-card" data-ev2-item data-event-id="${esc(c.id)}" data-event-kind="${c.kind}"${restrictedState ? ` data-event-state="${restrictedState}"` : ""} data-tags="${esc(c.tags.join(" "))}"${opts.hidden ? " hidden" : ""}>${dateBlock(lang, c)}<div class="ev2-body">${badge}${stateBadge}${now}<h3 class="ev2-ti"><a class="ev2-link" href="${esc(c.href)}">${renderTitleUnits(c.title)}</a></h3>${c.venue_name ? `<p class="ev2-pl">${esc(c.venue_name)}</p>` : ""}${factsLine(lang, c)}${src}</div>${thumb}</article>`;
 }
 
 export const EVENT_V2_CSS = `
@@ -202,6 +208,7 @@ export const EVENT_V2_CSS = `
 .ev2-m{font-size:12px;font-weight:800;line-height:1.2;color:#55615A}
 .ev2-d{font-size:27px;font-weight:800;line-height:1.15;color:#143F2E}
 .ev2-now{display:inline-block;margin:0 0 5px 6px;padding:1px 7px;font-size:12.5px;font-weight:800;border-radius:7px;white-space:nowrap;background:#143F2E;color:#F7F7F3;vertical-align:top}
+.ev2-state{display:inline-block;margin:0 0 5px 6px;padding:1px 7px;font-size:12.5px;font-weight:800;border-radius:7px;white-space:nowrap;background:#143F2E;color:#F7F7F3;vertical-align:top}
 .ev2-w{font-size:14px;font-weight:800;color:#143F2E}
 .ev2-t{margin-top:3px;font-size:12.5px;font-weight:700;line-height:1.4;white-space:nowrap;color:#55615A}
 .ev2-body{flex:1;min-width:0}

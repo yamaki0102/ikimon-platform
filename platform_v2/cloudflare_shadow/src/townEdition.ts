@@ -304,7 +304,7 @@ export function renderTownEditionPage(options: {
       items: shelfV2.items.map((i) => ({
         id: i.id, kind: i.kind, title: i.title, starts_at: i.starts_at, ends_at: i.ends_at, all_day: i.all_day,
         venue_name: i.venue_name, source_name: i.source_name, fee_text: i.fee_text, apply_required: i.apply_required,
-        capacity_text: i.capacity_text, tags: i.tags, photo_url: i.photo_url,
+        capacity_text: i.capacity_text, event_state: i.event_state ?? null, tags: i.tags, photo_url: i.photo_url,
         href: i.kind === "zukan_event" ? `${prefix}/events/${encodeURIComponent(i.id)}/preview` : `${base}/events/${encodeURIComponent(i.id)}`,
       })),
     })

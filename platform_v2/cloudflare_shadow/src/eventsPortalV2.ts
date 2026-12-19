@@ -2,6 +2,7 @@ import { browserSecurityHeaders, createHtmlCspNonce } from "./core/shared";
 import { tr } from "./invasiveMapV1";
 import { regionPath } from "./regionSlugs";
 import { eventsV2OrganizerLabel } from "./zukanEventsV2";
+import { eventStateLabel, type EventStateCode } from "./zukanEventUi";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { esc, jstParts, nb, purposeChipLabel, renderTitleUnits } from "./externalAggregation/eventCardV2";
 import {
@@ -61,6 +62,7 @@ export type PortalItem = {
   tags: readonly EventPurposeFilter[];
   placeId: string | null;
   photo: string | null;
+  eventState: EventStateCode | null;
 };
 
 export type PortalRegionRow = { name: string; minutes: number; total: number };
@@ -90,7 +92,12 @@ function toItem(it: RegionEventShelfV2Item, city: string, home: string, minutes:
     tags: it.tags,
     placeId: it.zukan_place_id,
     photo: null,
+    eventState: it.kind === "zukan_event" ? it.event_state ?? null : null,
   };
+}
+
+function isRestrictedState(state: EventStateCode | null): state is EventStateCode {
+  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full";
 }
 
 async function loadZukanOrganizers(db: PortalDb, ids: string[]): Promise<Map<string, string>> {
@@ -243,14 +250,16 @@ function placeLines(ctx: Ctx, i: PortalItem): string {
 }
 
 function tail(ctx: Ctx, i: PortalItem): string {
-  if (i.kind === "zukan_event") return `<span class="ep-own">${tr(ctx.lang, "ZUKANの行事・参加できます", "ZUKAN event · you can join")}</span>`;
+  if (i.kind === "zukan_event") return isRestrictedState(i.eventState)
+    ? `<span class="ep-state" data-event-state-chip="${i.eventState}">${esc(eventStateLabel(i.eventState, ctx.lang))}</span>`
+    : `<span class="ep-own">${tr(ctx.lang, "ZUKANの行事・参加できます", "ZUKAN event · you can join")}</span>`;
   if (!i.sourceName?.trim() || !i.url || !/^https?:\/\//i.test(i.url)) return "";
   const srcUnits = i.sourceName.trim().split(/\s+/).map((t) => nb(t)).join(" ");
   return `<div class="ep-src"><span class="ep-from">${tr(ctx.lang, "出典：", "Source: ")}${srcUnits}${fetchedText(ctx.lang, i.fetchedAt).trim() ? nb(fetchedText(ctx.lang, i.fetchedAt).trim()) : ""}</span><a class="ep-go" href="${esc(i.url)}" target="_blank" rel="noopener nofollow">${tr(ctx.lang, "元のページへ ›", "Original page ›")}</a></div>`;
 }
 
 function dataAttrs(i: PortalItem): string {
-  return `data-ep-item data-event-id="${esc(i.id)}" data-event-kind="${i.kind}"`;
+  return `data-ep-item data-event-id="${esc(i.id)}" data-event-kind="${i.kind}"${i.kind === "zukan_event" && isRestrictedState(i.eventState) ? ` data-event-state="${i.eventState}"` : ""}`;
 }
 
 function renderFeature(ctx: Ctx, i: PortalItem): string {
@@ -440,6 +449,7 @@ export const EVENTS_PORTAL_V2_CSS = `
 .ep-pl{margin:2px 0 0;font-size:14px;font-weight:700;color:#55615A}
 .ep-dr{margin:2px 0 0;font-size:13px;font-weight:700;color:#55615A}
 .ep-own{display:inline-block;margin-top:6px;padding:1px 8px;font-size:12.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:6px}
+.ep-state{display:inline-block;margin-top:6px;padding:1px 8px;font-size:12.5px;font-weight:800;color:#143F2E;border:1.5px solid #143F2E;border-radius:6px}
 .ep-src{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid #55615A}
 .ep-from{flex:1 1 180px;min-width:0;font-size:12.5px;font-weight:600;color:#55615A}
 .ep-go{position:relative;z-index:1;display:inline-flex;align-items:center;margin-left:auto;min-height:44px;margin-top:-8px;margin-bottom:-8px;padding:0 2px;font-size:13.5px;font-weight:800;color:#143F2E;text-decoration:underline;white-space:nowrap}

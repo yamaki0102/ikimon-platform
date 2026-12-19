@@ -367,6 +367,7 @@ export function renderRegionSurfacePage(options: {
         fee_text: i.fee_text,
         apply_required: i.apply_required,
         capacity_text: i.capacity_text,
+        event_state: i.event_state ?? null,
         tags: i.tags,
         photo_url: i.photo_url,
         href: i.kind === "zukan_event" ? `${prefix}/events/${encodeURIComponent(i.id)}/preview` : `${base}/events/${encodeURIComponent(i.id)}`,
