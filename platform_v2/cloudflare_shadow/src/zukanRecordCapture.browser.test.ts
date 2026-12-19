@@ -84,13 +84,15 @@ browserTest("saving the stack sends one private record with every photo in order
       heading: document.querySelector("[data-zt-saved-title]")?.textContent,
       card: document.querySelector("[data-zt-saved-card-title]")?.textContent,
       meta: document.querySelector("[data-zt-saved-card-meta]")?.textContent,
+      visibility: document.querySelector("[data-zt-saved-card-visibility]")?.textContent,
       again: document.querySelector("[data-zt-again]")?.textContent,
       view: (document.querySelector("[data-zt-view]") as HTMLAnchorElement).getAttribute("href"),
       backHidden: (document.querySelector("[data-zt-back-to]") as HTMLElement).hidden,
     }));
     assert.equal(saved.heading, "場所のページに載りました");
-    assert.equal(saved.card, "写真 3枚の記録");
-    assert.match(String(saved.meta), /場所は未設定/);
+    assert.equal(saved.card, "場所なし");
+    assert.match(String(saved.meta), /\d+月\d+日/);
+    assert.equal(saved.visibility, "公開する");
     assert.equal(saved.again, "続けて撮る");
     assert.equal(saved.view, "/ja/observations/visit-1");
     assert.equal(saved.backHidden, true);
@@ -455,7 +457,7 @@ browserTest("location granted: asked in the background at the first shutter pres
     assert.equal(api.upsert[0]!.longitude, 137.7261);
     assert.equal(api.upsert[0]!.visibility, "public");
     assert.equal(api.uploads.length, 2);
-    assert.doesNotMatch(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
+    assert.match(String(await page.textContent("[data-zt-saved-card-meta]")), /\d+月\d+日/);
     await page.click("[data-zt-again]");
     await waitPhase(page, "live");
     assert.equal(await page.evaluate(() => (document.querySelector('#record-form [name="latitude"]') as HTMLInputElement).value), "");
@@ -475,7 +477,7 @@ browserTest("location denied: the record is saved without a place and shown as �
     assert.equal(api.upsert[0]!.latitude, null);
     assert.equal(api.upsert[0]!.longitude, null);
     assert.equal(api.upsert[0]!.visibility, "public");
-    assert.match(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
+    assert.equal(await page.textContent("[data-zt-saved-card-title]"), "場所なし");
   } finally {
     await close();
   }
@@ -497,7 +499,7 @@ browserTest("location that never answers does not block the shutter and save wai
     assert.equal(api.upsert[0]!.longitude, null);
     assert.equal(api.upsert[0]!.visibility, "public");
     assert.equal(api.uploads.length, 3);
-    assert.match(String(await page.textContent("[data-zt-saved-card-meta]")), /場所は未設定/);
+    assert.equal(await page.textContent("[data-zt-saved-card-title]"), "場所なし");
   } finally {
     await close();
   }
@@ -621,7 +623,7 @@ browserTest("review and saved screens match the mock sizes and the 動画 tab is
     });
     assert.equal(sv.check.w, 74);
     assert.equal(sv.title.fs, "21px");
-    assert.equal(sv.img.w, 64);
+    assert.equal(sv.img.w, 120);
     assert.equal(sv.again.h, 54);
     assert.ok(sv.view.h >= 52 && sv.view.h <= 54, String(sv.view.h));
   } finally {

@@ -23948,7 +23948,7 @@ function actionLabelForD1FixedPoint(kind: string): string {
     invasive_removal: "外来種対応",
     patrol: "巡回",
     signage: "看板",
-    monitoring: "モニタリング",
+    monitoring: "見守り",
     restoration: "修復",
     community_engagement: "参加促進",
     other: "その他"
@@ -25584,11 +25584,14 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     .cf-record-saved-links a{display:flex;align-items:center;justify-content:center;min-height:52px;padding:8px 14px;border:1.5px solid var(--teal);border-radius:16px;background:white;color:var(--teal);text-decoration:none;font-weight:700;font-size:16px}
     .cf-record-saved-links a.is-primary{background:var(--teal);color:white}
     .record-beats{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
-    .rb-beat{margin:0 0 10px;font-size:16px;line-height:1.6;color:var(--ink)}
+    .rb-beat{margin:0 0 10px;padding:13px 15px;border-radius:10px;background:var(--mint);font-size:16px;line-height:1.7;color:var(--ink)}
+    .rb-beat-src{display:block;margin-top:6px;font-size:13px;line-height:1.6;color:var(--muted)}
+    .rb-beat-empty,.rb-beat-note{margin:0 0 10px;font-size:15px;line-height:1.8;color:var(--muted)}
     .rb-beat3-slot{min-height:78px;transition:min-height .45s ease}
     .rb-beat3{opacity:0;transition:opacity .45s ease}
     .rb-beat3-slot.is-in .rb-beat3{opacity:1}
     .rb-beat3-slot.is-gone{min-height:0}
+    .rb-beat3-slot.is-empty{min-height:0}
     .rb-nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
     .rb-nav a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;border:1.5px solid var(--teal);border-radius:14px;background:#fff;color:var(--teal);text-decoration:none;font-weight:700;font-size:15px}
     .rb-timeline{margin:12px 0 0;font-size:14px;color:var(--muted)}

@@ -147,6 +147,9 @@ test("定点ページ: 本人の記録だけ読み、見本と前回/今回は�
   const imgs = [...html.matchAll(/<img src="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(imgs).size, imgs.length);
   assert.match(html, /定点1/);
+  assert.match(html, /width="120" height="90"/);
+  assert.match(html, /\.thumb\{flex:none;width:120px;height:90px/);
+  assert.doesNotMatch(html, /モニタリング/);
 });
 
 test("ルート: 定点・撮影・スタンプ帳。許可外は404、座標なしの定点は撮影404", async () => {
