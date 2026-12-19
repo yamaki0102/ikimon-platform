@@ -6,14 +6,22 @@ import { publicReadmodelGateSql } from "./publicSafetyGate";
 import { isWeakTaxonLabel, NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 import { isTestTaxonLabel } from "./zukanSearchPromptAndSuggest";
 import { listSearchPeople } from "./searchPeople";
+import { SEO_DEFAULT_ORIGIN, shell, tr } from "./invasiveMapV1";
+import { isWithheldTaxonLabel, loadWithheldTaxonKeys } from "./taxonWithheld";
+import { taxaGroupLabel } from "./zukanTaxaView";
+import { resolveTaxonGroups } from "./zukanMapTaxonGroup";
 import {
+  EXPLORE_UI_CSS,
   PLACE_SEARCH_SELECT,
+  PLACE_SEARCH_SELECT_WITH_SUMMARY,
   RECORD_THUMB_SQL,
   SEARCH_ICON_CALENDAR,
   ZUKAN_SEARCH_CSS,
   displayRecordName,
   formatShortDate,
   mapPlaceSearchRow,
+  renderExploreSignupBand,
+  renderExploreThumb,
   renderSearchBar,
   renderSearchEmptyIcon,
   renderSearchHead,
@@ -23,7 +31,7 @@ import {
 } from "./zukanSearchUi";
 
 export type SearchV2Lang = "ja" | "en" | "es" | "pt-br";
-export type SearchV2Type = "all" | "places" | "events" | "records";
+export type SearchV2Type = "all" | "places" | "events" | "records" | "species";
 type SessionLike = { userId: string; displayName?: string | null; banned?: boolean; hasAvatar?: boolean } | null;
 type Db = Env["OBS_DB"];
 type YearMonth = { year: number; month: number };
@@ -143,36 +151,194 @@ function highlightTokens(text: string, tokens: string[]): string {
   return out;
 }
 
+export type SearchV2SpeciesResult = { name: string; group: string; recordCount: number; assetId: string | null; photoUrl?: string | null };
+export type SearchV2RecordResult = { observationId: string; label: string; title: string; observedAt: string; areaLabel: string | null; assetId: string | null };
+
 export type SearchV2Results = {
   parsed: SearchV2Parsed;
+  species: SearchV2SpeciesResult[];
   places: PlaceSearchInfo[];
   events: Array<{ sessionId: string; title: string; startedAt: string }>;
-  records: Array<{ observationId: string; label: string; observedAt: string; areaLabel: string | null; assetId: string | null }>;
+  records: SearchV2RecordResult[];
 };
 
 type PlaceRaw = Parameters<typeof mapPlaceSearchRow>[0];
+
+const normalizeText = (value: string): string => value.normalize("NFKC").trim();
+const matchesAllTokens = (label: string, tokens: readonly string[]): boolean => {
+  const haystack = normalizeText(label).toLowerCase();
+  return tokens.every((token) => haystack.includes(token.toLowerCase()));
+};
+
+async function safeAllRows<T>(run: () => Promise<{ results?: T[] }>): Promise<T[]> {
+  try { return (await run()).results ?? []; } catch { return []; }
+}
+
+async function queryTaxonCountsMatching(db: Db, tokens: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const c = textClause(["r.taxon_label"], [...tokens]);
+  try {
+    const rows = (await db
+      .prepare(
+        `SELECT TRIM(r.taxon_label) AS label, COUNT(*) AS n
+           FROM readmodel_public_observations r
+           JOIN observations o ON o.observation_id = r.observation_id
+          WHERE ${publicReadmodelGateSql("o")}
+            AND COALESCE(o.emergency_hidden, 0) = 0
+            AND r.taxon_label IS NOT NULL AND TRIM(r.taxon_label) <> ''
+            AND ${c.sql}
+          GROUP BY TRIM(r.taxon_label)`,
+      )
+      .bind(...c.binds)
+      .all<{ label?: string | null; n?: number | null }>()).results ?? [];
+    for (const row of rows) {
+      const label = normalizeText(String(row.label ?? ""));
+      if (!label || isWeakTaxonLabel(label) || isTestTaxonLabel(label)) continue;
+      out.set(label, Number(row.n ?? 0));
+    }
+    return out;
+  } catch {
+    const rows = await safeAllRows(() => db
+      .prepare(
+        `SELECT TRIM(taxon_label) AS label, COUNT(*) AS n
+           FROM readmodel_public_observations
+          WHERE taxon_label IS NOT NULL AND TRIM(taxon_label) <> ''
+          GROUP BY TRIM(taxon_label)`,
+      )
+      .bind()
+      .all<{ label?: string | null; n?: number | null }>());
+    for (const row of rows) {
+      const label = normalizeText(String(row.label ?? ""));
+      if (!label || isWeakTaxonLabel(label) || isTestTaxonLabel(label) || !matchesAllTokens(label, tokens)) continue;
+      out.set(label, Number(row.n ?? 0));
+    }
+    return out;
+  }
+}
+
+async function queryCatalogMatching(db: Db, tokens: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const rows = await safeAllRows(() => db
+    .prepare("SELECT canonical_name AS label, taxon_group AS grp FROM species_reader_layers WHERE canonical_name IS NOT NULL AND TRIM(canonical_name) <> ''")
+    .bind()
+    .all<{ label?: string | null; grp?: string | null }>());
+  for (const row of rows) {
+    const label = normalizeText(String(row.label ?? ""));
+    if (!label || isWeakTaxonLabel(label) || isTestTaxonLabel(label) || !matchesAllTokens(label, tokens)) continue;
+    const grp = String(row.grp ?? "").trim().toLowerCase();
+    if (grp && grp !== "generic") out.set(label, grp);
+    else out.set(label, "");
+  }
+  return out;
+}
+
+async function querySpeciesPhotoAssets(db: Db, names: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < names.length; i += 80) {
+    const chunk = names.slice(i, i + 80);
+    if (chunk.length === 0) continue;
+    const placeholders = chunk.map(() => "?").join(", ");
+    try {
+      const rows = (await db
+        .prepare(
+          `SELECT TRIM(r.taxon_label) AS label, ${RECORD_THUMB_SQL} AS asset_id, o.observed_at AS observed_at
+             FROM observations o
+             JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+            WHERE ${publicReadmodelGateSql("o")}
+              AND COALESCE(o.emergency_hidden, 0) = 0
+              AND TRIM(r.taxon_label) IN (${placeholders})
+            ORDER BY o.observed_at DESC`,
+        )
+        .bind(...chunk)
+        .all<{ label?: string | null; asset_id?: string | null }>()).results ?? [];
+      for (const row of rows) {
+        const label = normalizeText(String(row.label ?? ""));
+        if (!label || !row.asset_id || out.has(label)) continue;
+        out.set(label, row.asset_id);
+      }
+    } catch {
+      const rows = await safeAllRows(() => db
+        .prepare(
+          `SELECT TRIM(o.taxon_label) AS label, ${RECORD_THUMB_SQL} AS asset_id
+             FROM observations o
+            WHERE o.visibility = 'public' AND TRIM(o.taxon_label) IN (${placeholders})
+            ORDER BY o.observed_at DESC`,
+        )
+        .bind(...chunk)
+        .all<{ label?: string | null; asset_id?: string | null }>());
+      for (const row of rows) {
+        const label = normalizeText(String(row.label ?? ""));
+        if (!label || !row.asset_id || out.has(label)) continue;
+        out.set(label, row.asset_id);
+      }
+    }
+  }
+  return out;
+}
+
+async function loadRecordTitles(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const setIf = (id: unknown, value: unknown) => {
+    const key = String(id ?? "");
+    const text = String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+    if (key && text && !out.has(key)) out.set(key, text);
+  };
+  for (let i = 0; i < ids.length; i += 45) {
+    const chunk = ids.slice(i, i + 45);
+    if (chunk.length === 0) continue;
+    const ph = chunk.map(() => "?").join(", ");
+    const indexed = await safeAllRows(() => db
+      .prepare(`SELECT observation_id, custom_title, signboard_title FROM record_title_index WHERE observation_id IN (${ph})`)
+      .bind(...chunk)
+      .all<{ observation_id?: string | null; custom_title?: string | null; signboard_title?: string | null }>());
+    for (const row of indexed) {
+      setIf(row.observation_id, row.custom_title);
+      setIf(row.observation_id, row.signboard_title);
+    }
+    const notes = await safeAllRows(() => db
+      .prepare(`SELECT observation_id, note FROM observations WHERE observation_id IN (${ph})`)
+      .bind(...chunk)
+      .all<{ observation_id?: string | null; note?: string | null }>());
+    for (const row of notes) setIf(row.observation_id, row.note);
+  }
+  return out;
+}
+
+async function queryPlacesMatching(db: Db, tokens: readonly string[]): Promise<PlaceSearchInfo[]> {
+  const c = textClause(["p.canonical_name"], [...tokens]);
+  const where = `WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND ${c.sql} ORDER BY p.canonical_name ASC LIMIT 30`;
+  try {
+    return (await db.prepare(`${PLACE_SEARCH_SELECT_WITH_SUMMARY} ${where}`).bind(...c.binds).all<PlaceRaw>()).results.map(mapPlaceSearchRow);
+  } catch {
+    try {
+      return (await db.prepare(`${PLACE_SEARCH_SELECT} ${where}`).bind(...c.binds).all<PlaceRaw>()).results.map(mapPlaceSearchRow);
+    } catch {
+      return (await safeAllRows(() => db
+        .prepare(`SELECT p.place_id AS place_id, p.canonical_name AS name FROM places p ${where}`)
+        .bind(...c.binds)
+        .all<PlaceRaw>())).map(mapPlaceSearchRow);
+    }
+  }
+}
 
 export async function querySearchV2Results(rawQuery: string, type: SearchV2Type, db: Db, nowMs = Date.now()): Promise<SearchV2Results> {
   const parsed = parseSearchV2Query(rawQuery, nowMs);
   const hasText = parsed.textTokens.length > 0;
   const hasTemporal = parsed.temporal.length > 0;
-  const empty: SearchV2Results = { parsed, places: [], events: [], records: [] };
+  const empty: SearchV2Results = { parsed, species: [], places: [], events: [], records: [] };
   if (!hasText && !hasTemporal) return empty;
   const fetchLimit = hasTemporal ? 400 : 30;
   const recordFetchLimit = hasTemporal ? 400 : 200;
+  const withheld = await loadWithheldTaxonKeys(db);
+  const exactName = hasText ? (parsed.textTokens.length === 1 ? parsed.textTokens[0]! : parsed.textTokens.join(" ")) : "";
 
-  const [places, events, records] = await Promise.all([
-    (type === "all" || type === "places") && hasText && !hasTemporal
-      ? (async () => {
-          const c = textClause(["p.canonical_name"], parsed.textTokens);
-          const where = `WHERE p.public_profile_status = 'published' AND p.superseded_by_place_id IS NULL AND ${c.sql} ORDER BY p.canonical_name ASC LIMIT 30`;
-          try {
-            return (await db.prepare(`${PLACE_SEARCH_SELECT} ${where}`).bind(...c.binds).all<PlaceRaw>()).results.map(mapPlaceSearchRow);
-          } catch {
-            return (await db.prepare(`SELECT p.place_id AS place_id, p.canonical_name AS name FROM places p ${where}`).bind(...c.binds).all<PlaceRaw>().then((r) => r.results.map(mapPlaceSearchRow)).catch(() => [] as PlaceSearchInfo[]));
-          }
-        })()
-      : Promise.resolve([] as PlaceSearchInfo[]),
+  const [countRow, catalog, events] = await Promise.all([
+    (type === "all" || type === "records" || type === "places" || type === "species") && hasText
+      ? queryTaxonCountsMatching(db, parsed.textTokens)
+      : Promise.resolve(new Map<string, number>()),
+    (type === "all" || type === "records" || type === "places" || type === "species") && hasText
+      ? queryCatalogMatching(db, parsed.textTokens)
+      : Promise.resolve(new Map<string, string>()),
     type === "all" || type === "events"
       ? (async () => {
           const c = textClause(["title"], parsed.textTokens);
@@ -185,48 +351,100 @@ export async function querySearchV2Results(rawQuery: string, type: SearchV2Type,
           return rows.filter((r) => matchesTemporal(parsed, r.started_at)).slice(0, 30).map((r) => ({ sessionId: r.session_id, title: r.title, startedAt: r.started_at }));
         })()
       : Promise.resolve([] as SearchV2Results["events"]),
-    type === "all" || type === "records"
-      ? (async () => {
-          type Raw = { observation_id: string; taxon_label: string | null; observed_at: string; public_area_label?: string | null; asset_id?: string | null };
-          const full = textClause(["o.taxon_label", "r.public_area_label"], parsed.textTokens);
-          const rows: Raw[] = await db
-            .prepare(
-              `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
-                 FROM observations o
-                 JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
-                WHERE ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0 AND ${full.sql}
-                ORDER BY o.observed_at DESC LIMIT ${recordFetchLimit}`,
-            )
-            .bind(...full.binds)
-            .all<Raw>()
-            .then((r) => r.results)
-            .catch(async () => {
-              const min = textClause(["taxon_label"], parsed.textTokens);
-              return db
-                .prepare(`SELECT observation_id, taxon_label, observed_at FROM observations WHERE ${publicReadmodelGateSql("")} AND ${min.sql} ORDER BY observed_at DESC LIMIT ${recordFetchLimit}`)
-                .bind(...min.binds)
-                .all<Raw>()
-                .then((r) => r.results)
-                .catch(() => [] as Raw[]);
-            });
-          const matched = rows
-            .filter((r) => matchesTemporal(parsed, r.observed_at))
-            .slice(0, 150);
-          const resolvedNames = await resolveTaxonNamesForObservations(
-            db,
-            matched.map((r) => ({ observationId: r.observation_id, observationTaxonLabel: r.taxon_label }))
-          );
-          return matched.map((r) => {
-            const resolved = resolvedNames.get(r.observation_id);
-            const label = resolved && (resolved.effectiveTaxonLabel || resolved.displayName !== NEUTRAL_TAXON_FALLBACK_JA)
-              ? resolved.displayName
-              : "";
-            return { observationId: r.observation_id, label, observedAt: r.observed_at, areaLabel: r.public_area_label ?? null, assetId: r.asset_id ?? null };
-          });
-        })()
-      : Promise.resolve([] as SearchV2Results["records"]),
   ]);
-  return { parsed, places, events, records };
+
+  let species: SearchV2SpeciesResult[] = [];
+  if (hasText && !hasTemporal && (type === "all" || type === "records" || type === "places" || type === "species")) {
+    const names = new Set<string>([...countRow.keys(), ...catalog.keys()]);
+    for (const name of [...names]) if (isWithheldTaxonLabel(name, withheld)) names.delete(name);
+    const list = [...names];
+    if (list.length > 0) {
+      const [groupMap, assetMap] = await Promise.all([
+        resolveTaxonGroups(db, list).catch(() => new Map<string, string>()),
+        querySpeciesPhotoAssets(db, list),
+      ]);
+      const collator = new Intl.Collator("ja");
+      const loweredExact = exactName.toLowerCase();
+      species = list
+        .map((name) => {
+          const group = catalog.get(name) || groupMap.get(name) || "other";
+          const mapped = ["plant", "bird", "insect", "amphibian_reptile", "mammal", "fungi", "other"].includes(group) ? group : "other";
+          const assetId = assetMap.get(name) ?? null;
+          return { name, group: mapped, recordCount: countRow.get(name) ?? 0, assetId, photoUrl: thumbUrlOf(assetId) };
+        })
+        .sort((a, b) => {
+          const aExact = a.name.toLowerCase() === loweredExact ? 0 : 1;
+          const bExact = b.name.toLowerCase() === loweredExact ? 0 : 1;
+          return aExact - bExact || collator.compare(a.name, b.name);
+        });
+    }
+  }
+
+  let records: SearchV2RecordResult[] = [];
+  if (type === "all" || type === "records") {
+    type Raw = { observation_id: string; taxon_label: string | null; observed_at: string; public_area_label?: string | null; asset_id?: string | null };
+    let rows: Raw[] = [];
+    if (!hasText) {
+      rows = await safeAllRows(() => db
+        .prepare(
+          `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
+             FROM observations o
+             JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+            WHERE ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
+            ORDER BY o.observed_at DESC LIMIT ${recordFetchLimit}`,
+        )
+        .bind()
+        .all<Raw>());
+    } else {
+      try {
+        rows = (await db
+          .prepare(
+            `SELECT o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label, ${RECORD_THUMB_SQL} AS asset_id
+               FROM observations o
+               JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
+              WHERE ${publicReadmodelGateSql("o")} AND COALESCE(o.emergency_hidden, 0) = 0
+                AND TRIM(o.taxon_label) = ?
+              ORDER BY o.observed_at DESC LIMIT ${recordFetchLimit}`,
+          )
+          .bind(exactName)
+          .all<Raw>()).results ?? [];
+      } catch {
+        rows = await safeAllRows(() => db
+          .prepare(
+            `SELECT observation_id, taxon_label, observed_at
+               FROM observations
+              WHERE ${publicReadmodelGateSql("")} AND TRIM(taxon_label) = ?
+              ORDER BY observed_at DESC LIMIT ${recordFetchLimit}`,
+          )
+          .bind(exactName)
+          .all<Raw>());
+      }
+    }
+    const matched = rows
+      .filter((r) => matchesTemporal(parsed, r.observed_at))
+      .filter((r) => !isWeakTaxonLabel(r.taxon_label) && !isTestTaxonLabel(String(r.taxon_label ?? "")))
+      .filter((r) => !isWithheldTaxonLabel(r.taxon_label, withheld))
+      .slice(0, 150);
+    const titles = await loadRecordTitles(db, matched.map((r) => r.observation_id));
+    records = matched.map((r) => {
+      const label = !isWeakTaxonLabel(r.taxon_label) && !isTestTaxonLabel(String(r.taxon_label ?? "")) ? normalizeText(String(r.taxon_label)) : "";
+      const title = titles.get(r.observation_id) ?? label;
+      return {
+        observationId: r.observation_id,
+        label,
+        title,
+        observedAt: r.observed_at,
+        areaLabel: r.public_area_label ?? null,
+        assetId: r.asset_id ?? null,
+      };
+    });
+  }
+
+  const places = hasText && !hasTemporal && species.length === 0 && records.length === 0 && (type === "all" || type === "places")
+    ? await queryPlacesMatching(db, parsed.textTokens)
+    : [];
+  if (type === "places") species = [];
+  return { parsed, species, places, events, records };
 }
 
 export const placeRowMeta = (locality: string | null | undefined, count: number | null | undefined, isEn: boolean): string =>
@@ -447,7 +665,7 @@ export async function handleSearchExploreV2Route(
 }
 
 function normalizeType(raw: string | null): SearchV2Type {
-  return raw === "places" || raw === "events" || raw === "records" ? raw : "all";
+  return raw === "places" || raw === "events" || raw === "records" || raw === "species" ? raw : "all";
 }
 
 export async function handleSearchResultsV2Route(
@@ -460,139 +678,100 @@ export async function handleSearchResultsV2Route(
   const type = normalizeType(url.searchParams.get("type"));
   const isEn = lang === "en";
   const prefix = prefixOf(lang);
+  const authenticated = Boolean(session && !session.banned);
   const data = await querySearchV2Results(rawQ, type, db);
-  const { parsed } = data;
-  const q = parsed.raw;
+  const q = data.parsed.raw;
   const encodedQ = encodeURIComponent(q);
-
-  const tabs: Array<{ key: SearchV2Type; label: string }> = [
-    { key: "all", label: isEn ? "All" : "すべて" },
-    { key: "places", label: isEn ? "Places" : "場所" },
-    { key: "events", label: isEn ? "Events" : "イベント" },
-    { key: "records", label: isEn ? "Records" : "記録" },
-  ];
-  const tabLinks = tabs
-    .map((t) => `<a class="zs-chip${t.key === type ? " is-active" : ""}" href="${prefix}/search/results?q=${encodedQ}&amp;type=${t.key}"${t.key === type ? ' aria-current="page"' : ""}>${t.label}</a>`)
-    .join("");
-
-  const usedAssets = new Set<string>();
-  const thumbOnce = (assetId: string | null): string | null => {
-    if (!assetId || usedAssets.has(assetId)) return null;
-    usedAssets.add(assetId);
-    return thumbUrlOf(assetId);
+  const dotDate = (iso: string): string => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    return m ? `${m[1]}.${m[2]}.${m[3]}` : formatShortDate(iso, isEn);
   };
-  const tokens = parsed.textTokens;
+
+  const speciesRows = data.species
+    .map((sp) => {
+      const groupLabel = taxaGroupLabel(sp.group, lang);
+      const desc = isEn ? `${groupLabel} · ${sp.recordCount} ${sp.recordCount === 1 ? "record" : "records"}` : `${groupLabel}・記録 ${sp.recordCount}件`;
+      const photoUrl = sp.photoUrl ?? thumbUrlOf(sp.assetId);
+      return `<a class="zk-place-row" data-search-species="${escapeHtml(sp.name)}" href="${escapeHtml(`${prefix}/species/${encodeURIComponent(sp.name)}`)}">${renderExploreThumb(photoUrl)}<span class="zk-row-main"><span class="zk-row-name">${escapeHtml(sp.name)}</span><span class="zk-row-desc">${escapeHtml(desc)}</span></span></a>`;
+    })
+    .join("");
+
+  const recordRows = data.records
+    .map((r) => {
+      const fallbackTitle = r.label || (isEn ? "Unnamed record" : "名前なしの記録");
+      const title = r.title || fallbackTitle;
+      const thumb = renderExploreThumb(thumbUrlOf(r.assetId), { alt: "" });
+      return `<a class="zk-record-row" data-search-record="${escapeHtml(r.observationId)}" href="${escapeHtml(`${prefix}/observations/${encodeURIComponent(r.observationId)}`)}">${thumb}<span class="zk-row-main"><span class="zk-row-title">${escapeHtml(title)}</span><span class="zk-row-meta">${escapeHtml(dotDate(r.observedAt))}</span></span></a>`;
+    })
+    .join("");
+
   const placeRows = data.places
-    .map((p) =>
-      renderSearchRow({
-        href: `${prefix}/places/${encodeURIComponent(p.placeId)}`,
-        title: p.name,
-        titleHtml: highlightTokens(p.name, tokens),
-        meta: placeRowMeta(p.locality, p.recordCount, isEn),
-        badge: isEn ? "Place" : "場所",
-        thumbUrl: thumbOnce(p.thumbAssetId),
-      }),
-    )
+    .map((p) => {
+      const desc = (p.summary && p.summary.trim()) || p.locality || "";
+      return `<a class="zk-place-row" data-search-place="${escapeHtml(p.placeId)}" href="${escapeHtml(`${prefix}/places/${encodeURIComponent(p.placeId)}`)}">${renderExploreThumb(thumbUrlOf(p.thumbAssetId))}<span class="zk-row-main"><span class="zk-row-name">${escapeHtml(p.name)}</span>${desc ? `<span class="zk-row-desc">${escapeHtml(desc)}</span>` : ""}</span></a>`;
+    })
     .join("");
-  const eventRows = data.events
-    .map((e) =>
-      renderSearchRow({
-        href: `${prefix}/events/${encodeURIComponent(e.sessionId)}/preview`,
-        title: e.title,
-        titleHtml: highlightTokens(e.title, tokens),
-        meta: formatShortDate(e.startedAt, isEn),
-        badge: isEn ? "Event" : "イベント",
-      }),
-    )
-    .join("");
-  const isUnnamed = (label: string): boolean => isWeakTaxonLabel(label);
-  const RECORD_CAP = 10;
-  const dayOf = (iso: string): string => iso.slice(0, 10);
-  const named = data.records.filter((r) => !isUnnamed(r.label));
-  const unnamed = data.records.filter((r) => isUnnamed(r.label));
-  const groups = new Map<string, { area: string | null; observedAt: string; ids: string[]; assetId: string | null }>();
-  for (const r of unnamed) {
-    const key = `${r.areaLabel ?? ""}|${dayOf(r.observedAt)}`;
-    const g = groups.get(key);
-    if (g) {
-      g.ids.push(r.observationId);
-      g.assetId = g.assetId ?? r.assetId;
-    } else groups.set(key, { area: r.areaLabel, observedAt: r.observedAt, ids: [r.observationId], assetId: r.assetId });
-  }
-  const recordsHref = `${prefix}/records?view=public&amp;q=${encodedQ}`;
-  const namedSorted = [...named.filter((r) => r.assetId), ...named.filter((r) => !r.assetId)];
-  type RecItem = { html: string };
-  const groupList = [...groups.values()].sort((a, b) => b.ids.length - a.ids.length);
-  const groupSlots = Math.min(groupList.length, 2);
-  const items: RecItem[] = namedSorted.slice(0, RECORD_CAP - groupSlots).map((r) => ({
-    html: renderSearchRow({
-      href: `${prefix}/observations/${encodeURIComponent(r.observationId)}`,
-      title: r.label,
-      titleHtml: highlightTokens(displayRecordName(r.label, isEn), tokens),
-      meta: [formatShortDate(r.observedAt, isEn), r.areaLabel ?? ""].filter(Boolean).join(" ・ "),
-      badge: isEn ? "Record" : "記録",
-      thumbUrl: thumbOnce(r.assetId),
-    }),
-  }));
-  for (const g of groupList.slice(0, groupSlots)) {
-    const many = g.ids.length > 1;
-    const title = many ? (isEn ? `${g.ids.length} unidentified records` : `名前が未確定の記録 ${g.ids.length}件`) : isEn ? "Unidentified" : "未同定";
-    items.push({
-      html: renderSearchRow({
-        href: many ? recordsHref : `${prefix}/observations/${encodeURIComponent(g.ids[0] ?? "")}`,
-        title,
-        meta: [formatShortDate(g.observedAt, isEn), g.area ?? ""].filter(Boolean).join(" ・ "),
-        badge: isEn ? "Record" : "記録",
-        thumbUrl: thumbOnce(g.assetId),
-      }),
-    });
-  }
-  const recordRows = items.slice(0, RECORD_CAP).map((i) => i.html).join("");
-  const recordMore = named.length + groupList.length > RECORD_CAP || data.records.length >= 150 ? `<p class="zs-count"><a href="${recordsHref}">${isEn ? "See more" : "もっと見る"}</a></p>` : "";
-  const section = (key: string, label: string, count: number, rows: string) =>
-    rows
-      ? `<div data-search-v2-group="${key}">${type === "all" ? `<h2 class="zs-h2">${label}</h2>` : ""}<ul class="zs-list">${rows}</ul>${key === "records" ? recordMore : ""}<p class="zs-count">${isEn ? `${label} ${count}` : `${label} ${count}件`}</p></div>`
-      : "";
-  const hasAny = Boolean(placeRows || eventRows || recordRows);
 
-  const seasonNote = parsed.seasonLabels.length
-    ? `<p class="zs2-note" data-search-v2="season-note">${isEn ? `Filtering by time: ${escapeHtml(parsed.seasonLabels.join(" "))}` : `「${escapeHtml(parsed.seasonLabels.join(" "))}」の時期で絞り込んでいます`}</p>`
+  const hasAny = Boolean(speciesRows || recordRows || placeRows);
+  const speciesSection = speciesRows
+    ? `<h2 class="zk-h">${isEn ? "Species" : "種"}</h2><div data-search-v2-group="species">${speciesRows}</div>${type === "species" ? "" : `<a class="zk-link zk-see-all" href="${escapeHtml(`${prefix}/search/results?q=${encodedQ}&type=species`)}">${isEn ? `See all species for "${escapeHtml(q)}"` : `「${escapeHtml(q)}」の種をすべて見る`}</a>`}`
     : "";
-  const chipExample = (s: string) => `<a class="zs-chip" data-zs2-q="${escapeHtml(s)}" href="${escapeHtml(`${prefix}/search/results?q=${encodeURIComponent(s)}`)}">${escapeHtml(s)}</a>`;
-  const emptyHtml = `<div class="zs-empty zt-search-empty" data-search-v2="empty">${renderSearchEmptyIcon()}<h2>${q ? (isEn ? `No results for "${escapeHtml(q)}"` : `「${escapeHtml(q)}」は見つかりませんでした`) : isEn ? "Type a word to search" : "探したい言葉を入れてください"}</h2><p>${isEn ? "Try different words, or pick one below." : "言葉を変えるか、時期で探してみてください。"}</p></div>
-    <div class="zs-chips" style="justify-content:center">${(isEn ? ["river"] : ["川", "朝市", "去年の秋"]).map(chipExample).join("")}</div>
-    <a class="zs-btn" href="${prefix}/search/seasons">${SEARCH_ICON_CALENDAR}${isEn ? "Search by season" : "時期で探す"}</a>
-    <div class="zs2-first" data-search-v2="first-step"><p>${isEn ? "Not recorded yet? Start with one photo." : "まだ記録がないのかもしれません。まず1枚、撮ってみましょう。"}</p><a href="${prefix}/record">${isEn ? "Take a photo" : "撮ってみる"}</a></div>`;
+  const recordSection = recordRows
+    ? `<h2 class="zk-h">${isEn ? "Records" : "記録"}</h2><p class="zk-sub">${isEn ? `Records confirmed with the name "${escapeHtml(q)}"` : `名前が「${escapeHtml(q)}」と確認された記録`}</p><div data-search-v2-group="records">${recordRows}</div><a class="zk-link zk-see-all" href="${escapeHtml(`${prefix}/records?view=public&q=${encodedQ}`)}">${isEn ? `See all records for "${escapeHtml(q)}"` : `「${escapeHtml(q)}」の記録をすべて見る`}</a>`
+    : "";
+  const placeSection = placeRows
+    ? `<h2 class="zk-h">${isEn ? "Places" : "場所"}</h2><div data-search-v2-group="places">${placeRows}</div>`
+    : "";
 
-  const body = `<style>${ZUKAN_SEARCH_CSS}${ZUKAN_SEARCH_V2_CSS}</style>
-  <section class="zs" data-search-v2="results" data-search-type="${type}">
-    ${renderSearchHead(isEn ? "Explore" : "探す", `${prefix}/search/explore`, isEn ? "Back" : "戻る")}
-    ${renderSearchBar({
-      action: `${prefix}/search/results`,
-      q,
-      placeholder: isEn ? "Search species, places, events" : "祭り・川・去年の秋で探す",
-      label: isEn ? "Search" : "検索キーワード",
-      micLabel: isEn ? "Voice search" : "音声で探す",
-      hidden: { type },
-    })}
-    <nav class="zs-chips zs-tabs" aria-label="${isEn ? "Result type" : "検索種別"}">${tabLinks}</nav>
+  const taxaExplore = isEn
+    ? [["bird", "Birds"], ["plant", "Plants"], ["insect", "Insects"]]
+    : [["bird", "鳥類"], ["plant", "植物"], ["insect", "昆虫"]];
+  const zeroHtml = !q
+    ? `<p class="zk-empty-lead">${isEn ? "Type a word to search." : "探したい言葉を入れてください。"}</p>
+      <h2 class="zk-h">${isEn ? "Explore by group" : "分類から探す"}</h2>${taxaExplore.map(([key, label]) => `<a class="zk-link zk-taxa-link" href="${escapeHtml(`${prefix}/taxa/${key}`)}">${escapeHtml(label!)}</a>`).join("")}
+      <h2 class="zk-h">${isEn ? "Explore by place" : "場所から探す"}</h2><a class="zk-link zk-taxa-link" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore the list of places" : "場所の一覧から探す"}</a>`
+    : `<div data-search-v2="empty" data-search-empty="1">
+      <p class="zk-empty-lead">${isEn ? `No species, places, or records were found for "${escapeHtml(q)}".` : "種・場所・記録のどれも見つかりませんでした。"}</p>
+      <p class="zk-empty-note">${isEn ? "A name that is not found does not mean the living thing is absent." : "名前が見つからなくても、その生きものがいないことを示すものではありません。"}</p>
+      <p class="zk-empty-note is-muted">${isEn ? "Try different words, or explore by group or place." : "ことばを変えて探すか、分類や場所から辿れます。"}</p>
+      <h2 class="zk-h">${isEn ? "Explore by group" : "分類から探す"}</h2>${taxaExplore.map(([key, label]) => `<a class="zk-link zk-taxa-link" href="${escapeHtml(`${prefix}/taxa/${key}`)}">${escapeHtml(label!)}</a>`).join("")}
+      <h2 class="zk-h">${isEn ? "Explore by place" : "場所から探す"}</h2><a class="zk-link zk-taxa-link" href="${escapeHtml(`${prefix}/regions`)}">${isEn ? "Explore the list of places" : "場所の一覧から探す"}</a>
+    </div>`;
+
+  const seasonNote = data.parsed.seasonLabels.length
+    ? `<p class="zk-sub" data-search-v2="season-note">${isEn ? `Filtering by time: ${escapeHtml(data.parsed.seasonLabels.join(" "))}` : `「${escapeHtml(data.parsed.seasonLabels.join(" "))}」の時期で絞り込んでいます`}</p>`
+    : "";
+
+  const body = `<div class="zk-page" data-search-v2="results" data-search-type="${type}">
+    <form class="sq-bar" method="get" action="${escapeHtml(`${prefix}/search/results`)}" role="search">
+      <input class="sq-input" type="search" name="q" value="${escapeHtml(q)}" aria-label="${isEn ? "Search words" : "検索のことば"}" enterkeyhint="search">
+      <button class="zk-btn zk-btn-primary sq-btn" type="submit">${isEn ? "Search" : "探す"}</button>
+    </form>
+    <h1 class="zk-place-title" style="margin-top:14px">${q ? (isEn ? `Search results for "${escapeHtml(q)}"` : `「${escapeHtml(q)}」の検索結果`) : isEn ? "Search" : "検索結果"}</h1>
     ${seasonNote}
-    ${section("places", isEn ? "Places" : "場所", data.places.length, placeRows)}
-    ${section("events", isEn ? "Events" : "イベント", data.events.length, eventRows)}
-    ${section("records", isEn ? "Records" : "記録", data.records.length, recordRows)}
-    ${hasAny ? "" : emptyHtml}
-  </section>
-  <script>(function(){var KEY='zukan-recent-searches',i=document.getElementById('zs-input');if(!i||!i.form)return;i.form.addEventListener('submit',function(){var q=(i.value||'').trim();if(!q)return;try{var v=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(v))v=[];v=v.filter(function(x){return x!==q;});v.unshift(q);localStorage.setItem(KEY,JSON.stringify(v.slice(0,6)));}catch(e){}});try{var cur=${JSON.stringify(q)};if(cur){var v=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(v))v=[];v=v.filter(function(x){return x!==cur;});v.unshift(cur);localStorage.setItem(KEY,JSON.stringify(v.slice(0,6)));}}catch(e){}})();</script>`;
+    ${hasAny ? `<p class="zk-sub">${isEn ? "Counts are the number of records with a confirmed name." : "件数は、名前が確認できた記録の数です。"}</p>${speciesSection}${recordSection}${placeSection}` : zeroHtml}
+    <p class="zk-closing">${isEn ? "That is all for search results" : "検索結果はここまで"}</p>
+    ${renderExploreSignupBand(prefix, isEn, authenticated)}
+  </div>`;
 
-  const html = renderZukanCommonShell({
-    title: isEn ? "Search results" : "検索結果",
-    lang,
+  const html = shell({
+    footer: true,
     activeNav: "none",
-    authenticated: Boolean(session && !session.banned),
+    title: isEn ? "Search results" : "検索結果",
+    extraCss: EXPLORE_UI_CSS,
+    lang,
+    authenticated,
     displayName: session?.displayName ?? null,
     avatarUrl: session?.hasAvatar ? "/api/v1/profile/avatar/me" : null,
-    bodyHtml: body,
     pathname: `${prefix}/search/results`,
+    body,
+    seo: {
+      title: isEn ? "Search results | ZUKAN" : "検索結果 | ZUKAN",
+      description: isEn ? "Search species, places, and confirmed records on ZUKAN." : "ZUKANで生きものの種・場所・名前が確認された記録を探せます。",
+      origin: SEO_DEFAULT_ORIGIN,
+      suffix: "/search/results",
+      noindex: true,
+    },
   });
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" } });
 }

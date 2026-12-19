@@ -67,7 +67,7 @@ function sqliteObsDb(sqlite: DatabaseSync): Env["OBS_DB"] {
   } as unknown as Env["OBS_DB"];
 }
 
-test("resolveTaxonNamesForObservations and list/search surfaces share the canonical priority chain and never emit 名前待ち", async (t) => {
+test("resolveTaxonNamesForObservations and my-records keep the canonical priority chain; search returns confirmed names only and never uses weak or AI candidates", async (t) => {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(`
@@ -131,6 +131,9 @@ test("resolveTaxonNamesForObservations and list/search surfaces share the canoni
   sqlite.prepare("INSERT INTO observations (observation_id, taxon_label, observed_at, public_area_label) VALUES (?, ?, ?, ?)").run("obs-none", "名前待ち", "2026-06-04T01:00:00Z", "浜松市");
   sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id, public_area_label) VALUES (?, ?)").run("obs-none", "浜松市");
 
+  sqlite.prepare("INSERT INTO observations (observation_id, taxon_label, observed_at, public_area_label) VALUES (?, ?, ?, ?)").run("obs-ok", "アオサギ", "2026-06-05T01:00:00Z", "浜松市");
+  sqlite.prepare("INSERT INTO readmodel_public_observations (observation_id, public_area_label) VALUES (?, ?)").run("obs-ok", "浜松市");
+
   const db = sqliteObsDb(sqlite);
   const resolved = await resolveTaxonNamesForObservations(db, [
     { observationId: "obs-id", readmodelTaxonLabel: "名前待ち" },
@@ -152,18 +155,19 @@ test("resolveTaxonNamesForObservations and list/search surfaces share the canoni
   assert.equal(myById.get("obs-ai"), "ツバメ");
   assert.equal(myById.get("obs-none"), "");
 
-  const searchApiRes = await handleSearchResultsApi(new URL("https://zukan.earth/api/v1/search/results?q=&type=records"), db);
+  const searchApiRes = await handleSearchResultsApi(new URL("https://zukan.earth/api/v1/search/results?q=%E3%82%A2%E3%82%AA%E3%82%B5%E3%82%AE&type=records"), db);
   const searchRes = (await searchApiRes.json()) as { records: Array<{ observationId: string; taxonDisplayName: string }> };
   const searchById = new Map(searchRes.records.map((r) => [r.observationId, r.taxonDisplayName]));
-  assert.equal(searchById.get("obs-id"), "メジロ");
-  assert.equal(searchById.get("obs-imp"), "カワセミ");
-  assert.equal(searchById.get("obs-ai"), "ツバメ");
-  assert.equal(searchById.get("obs-none"), "");
+  assert.equal(searchById.get("obs-ok"), "アオサギ");
+  for (const weakId of ["obs-id", "obs-imp", "obs-ai", "obs-none"]) assert.equal(searchById.has(weakId), false);
+  const searchJson = JSON.stringify(searchRes);
+  assert.doesNotMatch(searchJson, /名前待ち|メジロ|カワセミ|ツバメ/);
 
-  const searchV2Res = await querySearchV2Results("浜松市", "records", db);
+  const blankSearch = (await (await handleSearchResultsApi(new URL("https://zukan.earth/api/v1/search/results?q=&type=records"), db)).json()) as { records: unknown[] };
+  assert.deepEqual(blankSearch.records, []);
+
+  const searchV2Res = await querySearchV2Results("アオサギ", "records", db);
   const searchV2ById = new Map(searchV2Res.records.map((r) => [r.observationId, r.label]));
-  assert.equal(searchV2ById.get("obs-id"), "メジロ");
-  assert.equal(searchV2ById.get("obs-imp"), "カワセミ");
-  assert.equal(searchV2ById.get("obs-ai"), "ツバメ");
-  assert.equal(searchV2ById.get("obs-none"), "");
+  assert.equal(searchV2ById.get("obs-ok"), "アオサギ");
+  for (const weakId of ["obs-id", "obs-imp", "obs-ai", "obs-none"]) assert.equal(searchV2ById.has(weakId), false);
 });
