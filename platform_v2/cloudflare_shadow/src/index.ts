@@ -2924,7 +2924,10 @@ async function getGlobalPlaceDetailPage(
   ctx: ExecutionContext,
 ): Promise<Response> {
   const loadedPlace = await loadPublicPlaceProfile(env, canonicalPlaceId);
-  if (loadedPlace instanceof Response) return loadedPlace;
+  if (loadedPlace instanceof Response) {
+    if (loadedPlace.status === 404) return getNativeNotFoundPage(request, env);
+    return loadedPlace;
+  }
   const profile = loadedPlace;
 
   const session = await readCompatibleSession(request, env).catch(() => null);

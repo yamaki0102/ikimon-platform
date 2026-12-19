@@ -57,6 +57,26 @@ test("about page explains regional records and preserves specialist learning lin
   }
 });
 
+test("terms page omits the internal canonical path note while keeping the legal text and sidebar", async () => {
+  const app = buildApp();
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/terms?lang=ja",
+    });
+
+    assert.equal(response.statusCode, 200);
+    const body = response.body;
+    assert.doesNotMatch(body, /<div class="doc-seo-note">|>canonical<|>CANONICAL<|<strong>\/terms<\/strong>/i);
+    assert.match(body, /class="doc-sidebar"/);
+    assert.match(body, /class="doc-toc"/);
+    assert.match(body, /投稿についての確認/);
+    assert.match(body, /記録と写真のライセンス/);
+  } finally {
+    await app.close();
+  }
+});
+
 test("learn index frames the service in plain language", async () => {
   const app = buildApp();
   try {

@@ -39083,6 +39083,47 @@ test("facility page route: unknown facility id returns the standard status page 
   assert.match(body, /<a href="\/">Back to ZUKAN home<\/a>/);
 });
 
+test("place detail unknown place returns the localized shell 404 with navigation and report entry", async () => {
+  const { env } = createEnv();
+  const originalPrepare = env.OBS_DB.prepare.bind(env.OBS_DB);
+  env.OBS_DB.prepare = ((query: string) => {
+    if (query.includes("FROM places p") && query.includes("canonical_name_normalized")) {
+      return {
+        bind() { return this; },
+        async all() { return { results: [] }; },
+        async first() { return null; },
+        async run() { return { meta: { changes: 0 } }; },
+      } as unknown as ReturnType<typeof originalPrepare>;
+    }
+    return originalPrepare(query);
+  }) as typeof env.OBS_DB.prepare;
+  const productionEnv = { ...env, ENVIRONMENT: "production" };
+
+  const jaRes = await worker.fetch(new Request("https://zukan.earth/ja/places/plc_doesnotexist"), productionEnv);
+  assert.equal(jaRes.status, 404);
+  const jaBody = await jaRes.text();
+  assert.match(jaBody, /<html lang="ja">/);
+  assert.match(jaBody, /<title>ページが見つかりません - ZUKAN<\/title>/);
+  assert.match(jaBody, /<h1>ページが見つかりません<\/h1>/);
+  assert.match(jaBody, /指定されたページは表示できません。/);
+  assert.match(jaBody, /data-zukan-error="404"/);
+  assert.match(jaBody, /href="\/ja\/"/);
+  assert.match(jaBody, /href="\/ja\/map"/);
+  assert.match(jaBody, /報告・要望/);
+  assert.doesNotMatch(jaBody, /Place not found|The place you are looking for could not be found|Back to ZUKAN home/);
+
+  const enRes = await worker.fetch(new Request("https://zukan.earth/en/places/plc_doesnotexist"), productionEnv);
+  assert.equal(enRes.status, 404);
+  const enBody = await enRes.text();
+  assert.match(enBody, /<html lang="en">/);
+  assert.match(enBody, /<h1>Page not found<\/h1>/);
+  assert.match(enBody, /The requested page cannot be shown\./);
+  assert.match(enBody, /href="\/en\/"/);
+  assert.match(enBody, /href="\/en\/map"/);
+  assert.match(enBody, /Report \/ Request/);
+  assert.doesNotMatch(enBody, /Place not found|The place you are looking for could not be found/);
+});
+
 
 test("place page v4 switch: only rolled-in viewers get v4, v4 is never publicly cached, switch off leaves the page untouched", async () => {
   const { env, core, obs } = createEnv();
