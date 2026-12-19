@@ -17,7 +17,8 @@ import type { CommonEventTemplateKey } from "../../../src/services/commonEventTe
 import { renderObservationEventTemplateOrganizer } from "../../../src/ui/observationEventTemplateOrganizer";
 import { observationRallyScript, renderObservationRallyBody } from "../../../src/ui/observationRally";
 import { applyCspNonceToHtmlScripts, asPlainObject, browserSecurityHeaders, createHtmlCspNonce, getFieldManagerRoleFromD1, isD1UniqueConstraintError, isMunicipalWalkMapAdminRole, langQueryToUrlSegment, publicLangFromPath, readCompatibleSession, safeRedirectPath, stripPublicLangPrefix, type SessionSnapshot } from "../core/shared";
-import { buildObservationEventGuestCookie, buildObservationEventOperationsDashboard, claimObservationEventGuestParticipant, findObservationEventParticipant, getObservationEventSessionById, isObservationEventActivityOpen, isObservationEventCheckinOpen, listObservationEventLiveEvents, listObservationEventTeams, mapObservationEventSession, observationEventGuestCredentialDigest, observationEventLiveParticipantDetail, observationEventParticipantContext, publicObservationEventLiveEvent, readObservationEventGuestCredential, recordObservationEventParticipantPageMetric, recordObservationEventServerFunnelMetric, requireObservationEventOrganizer, serverObservationEventFunnelContext, shouldDeliverObservationEvent, summarizePublicObservationEventLive, type ObservationEventParticipantD1Row, type ObservationEventSessionD1Row, type ObservationEventTeamD1Row, type ObservationEventTemplate, type PublicObservationEventLiveEvent } from "./runtime";
+import { buildObservationEventGuestCookie, buildObservationEventOperationsDashboard, claimObservationEventGuestParticipant, findObservationEventParticipant, getObservationEventSessionById, isObservationEventActivityOpen, isObservationEventCheckinOpen, listObservationEventLiveEvents, listObservationEventTeams, mapObservationEventSession, observationEventGuestCredentialDigest, observationEventLiveParticipantDetail, observationEventParticipantContext, observationEventParticipationBlock, publicObservationEventLiveEvent, readObservationEventGuestCredential, recordObservationEventParticipantPageMetric, recordObservationEventServerFunnelMetric, requireObservationEventOrganizer, serverObservationEventFunnelContext, shouldDeliverObservationEvent, summarizePublicObservationEventLive, type ObservationEventParticipantD1Row, type ObservationEventSessionD1Row, type ObservationEventTeamD1Row, type ObservationEventTemplate, type PublicObservationEventLiveEvent } from "./runtime";
+import { resolveEventStatus } from "../zukanEventUi";
 import { getObservationEventGuestMedia, getObservationEventSessionByEventCode, getObservationRallyCourseBySession, getObservationRallySnapshot, isObservationEventQaFixture, isPrivateReceivedProgram, isRyuyoDiscoveryEvent, mapObservationRallyCourse, mapObservationRallyMission, mapObservationRallyProgress, mapObservationRallyStation, observationEventGuestMediaActor, observationEventGuestMediaEnabled } from "./rally";
 import { DISCOVERY_CAMPAIGN_VERSION, buildObservationEventOfficialReport, discoveryCampaignConfig, getObservationEventRecap, hasProfessionalReportEntitlement, summarizeObservationEventEffort } from "./sessions";
 import { renderEventGalleryDocument } from "../zukanEventAlbumAndShare";
@@ -748,7 +749,7 @@ async function getObservationEventJoinPage(request: Request, env: Env, eventCode
       geminiConsentVersion: isRyuyoDiscoveryEvent(env, session) ? RYUYO_DISCOVERY_GEMINI_NOTICE_VERSION : undefined,
       startedAt: session.startedAt, endedAt: session.endedAt, isAuthenticated: Boolean(auth && !auth.banned), canJoin,
       displayName: ownApplication?.participant?.role === "participant" ? ownApplication.participant.display_name : null,
-      canViewGallery: Boolean(course && course.status !== "draft" && session.config.cancelled !== true && session.config.status !== "cancelled" && session.config.state !== "cancelled"),
+      canViewGallery: Boolean(course && course.status !== "draft" && !isObservationEventCancelled(session)),
       teams: teams.map((team) => ({ teamId: team.team_id, name: team.name })),
       stateMessage: auth?.banned ? "このアカウントでは参加できません。" : !isObservationEventCheckinOpen(session)
         ? "今回の受付は終了しました。みんなの発見は引き続きご覧いただけます。" : course?.status !== "live" || !isObservationEventActivityOpen(session)
@@ -795,7 +796,7 @@ async function getObservationEventJoinPage(request: Request, env: Env, eventCode
 }
 
 function isObservationEventCancelled(session: ObservationEventTemplate): boolean {
-  return session.config.cancelled === true || session.config.status === "cancelled" || session.config.state === "cancelled";
+  return resolveEventStatus(session.eventStatus, session.config) === "cancelled";
 }
 
 function isStrictDiscoveryCampaignAdministrator(roleName: unknown): boolean {
@@ -1010,6 +1011,10 @@ export async function applyToObservationEvent(request: Request, env: Env, sessio
   const sameOriginError = assertSameOriginRequest(request, true);
   if (sameOriginError) return sameOriginError;
   const session = await getObservationEventSessionById(env, sessionId);
+  if (session) {
+    const blocked = observationEventParticipationBlock(session);
+    if (blocked) return json({ error: blocked }, 409, { "cache-control": "no-store" });
+  }
   if (!session || !observationEventApplicationEnabled(env, session)) {
     return json({ error: "event_application_unavailable" }, 404, { "cache-control": "no-store" });
   }
@@ -1084,7 +1089,7 @@ async function getObservationEventSessionPage(request: Request, url: URL, env: E
       return pageHtml("ページが見つかりません", observationEventEmptyState("ページが見つかりません", "主催者から案内されたリンクを確認してください。"), "event-discovery-unavailable", 404);
     }
     const course = await getObservationRallyCourseBySession(env, sessionId);
-    if (!canManage && (!course || course.status === "draft" || session.config.cancelled === true || session.config.status === "cancelled" || session.config.state === "cancelled")) {
+    if (!canManage && (!course || course.status === "draft" || isObservationEventCancelled(session))) {
       return pageHtml("公開の準備中です", observationEventEmptyState("公開の準備中です", "主催者からの案内をお待ちください。"), "event-discovery-unavailable", 404);
     }
     if (page === "recap") return redirect303(`/events/${encodeURIComponent(sessionId)}/discoveries`, {

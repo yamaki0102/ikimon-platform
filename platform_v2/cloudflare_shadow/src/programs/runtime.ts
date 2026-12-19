@@ -4,6 +4,7 @@ import type { ObservationEventSessionRow } from "../../../src/services/observati
 import { DiscoveryError, EventDiscoveryStore, isEventDiscoveryProfile } from "../eventDiscovery";
 import { credentialDigest, guestCookieName, readGuestCredential } from "../guestCredentialNative";
 import { asPlainObject, isD1UniqueConstraintError, jsonArray, jsonObject, readCompatibleSession, stringArray, type SessionSnapshot } from "../core/shared";
+import { eventParticipationBlock, eventSchedule, type EventParticipationBlockCode } from "../zukanEventUi";
 
 type ObservationEventMode = "discovery" | "effort_maximize" | "bingo" | "absence_confirm" | "ai_quest";
 
@@ -134,6 +135,10 @@ export interface ObservationEventSessionD1Row {
   location_radius_m: number;
   started_at: string;
   ended_at: string | null;
+  registration_deadline_at?: string | null;
+  event_status?: string | null;
+  rescheduled_started_at?: string | null;
+  rescheduled_ended_at?: string | null;
   target_species_json: string;
   config_json: string;
   field_id: string | null;
@@ -294,18 +299,55 @@ export interface ObservationRallySubmissionD1Row {
   created_at: string;
 }
 
+export type ObservationEventGateSession = {
+  startedAt?: string;
+  endedAt: string | null;
+  config?: Record<string, unknown>;
+  registrationDeadlineAt?: string | null;
+  eventStatus?: unknown;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
+};
+
+export function observationEventParticipationBlock(
+  session: ObservationEventGateSession,
+  nowMs = Date.now()
+): EventParticipationBlockCode | null {
+  return eventParticipationBlock({
+    startedAt: session.startedAt ?? "",
+    endedAt: session.endedAt,
+    config: session.config,
+    registrationDeadlineAt: session.registrationDeadlineAt ?? null,
+    eventStatus: session.eventStatus,
+    rescheduledStartedAt: session.rescheduledStartedAt ?? null,
+    rescheduledEndedAt: session.rescheduledEndedAt ?? null,
+  }, new Date(nowMs));
+}
+
 export function isObservationEventCheckinOpen(
-  session: Pick<ObservationEventTemplate, "endedAt"> & { config?: Record<string, unknown> },
+  session: ObservationEventGateSession,
   nowMs = Date.now()
 ): boolean {
-  if (session.config?.cancelled === true || session.config?.status === "cancelled" || session.config?.state === "cancelled") return false;
-  if (!session.endedAt) return true;
-  const endedAtMs = Date.parse(session.endedAt);
+  if (observationEventParticipationBlock(session, nowMs)) return false;
+  const scheduled = eventSchedule({
+    startedAt: session.startedAt ?? "",
+    endedAt: session.endedAt,
+    rescheduledStartedAt: session.rescheduledStartedAt ?? null,
+    rescheduledEndedAt: session.rescheduledEndedAt ?? null,
+  });
+  if (!scheduled.endedAt) return true;
+  const endedAtMs = Date.parse(scheduled.endedAt);
   return Number.isFinite(endedAtMs) && endedAtMs > nowMs;
 }
 
 export function isObservationEventActivityOpen(session: ObservationEventTemplate, nowMs = Date.now()): boolean {
-  const startedAtMs = Date.parse(session.startedAt);
+  const scheduled = eventSchedule({
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    rescheduledStartedAt: session.rescheduledStartedAt ?? null,
+    rescheduledEndedAt: session.rescheduledEndedAt ?? null,
+  });
+  const startedAtMs = Date.parse(scheduled.startedAt);
   return Number.isFinite(startedAtMs) && startedAtMs <= nowMs && isObservationEventCheckinOpen(session, nowMs);
 }
 
@@ -323,7 +365,35 @@ export function observationEventObservationId(event: Awaited<ReturnType<typeof l
     ?? normalizeOptionalText(event.payload.visit_id);
 }
 
-export async function getObservationEventSessionById(env: Env, sessionId: string) {
+export async function loadObservationEventStateFields(
+  env: Pick<Env, "OBS_DB">,
+  sessionId: string
+): Promise<{ registrationDeadlineAt: string | null; eventStatus: string | null; rescheduledStartedAt: string | null; rescheduledEndedAt: string | null }> {
+  try {
+    const row = await env.OBS_DB.prepare(
+      `SELECT registration_deadline_at, event_status, rescheduled_started_at, rescheduled_ended_at
+         FROM observation_event_sessions
+        WHERE session_id = ?`
+    ).bind(sessionId).first<{
+      registration_deadline_at?: string | null;
+      event_status?: string | null;
+      rescheduled_started_at?: string | null;
+      rescheduled_ended_at?: string | null;
+    }>();
+    const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+    const rawText = (value: unknown): string | null => (typeof value === "string" ? value : null);
+    return {
+      registrationDeadlineAt: rawText(row?.registration_deadline_at),
+      eventStatus: text(row?.event_status),
+      rescheduledStartedAt: text(row?.rescheduled_started_at),
+      rescheduledEndedAt: text(row?.rescheduled_ended_at),
+    };
+  } catch {
+    return { registrationDeadlineAt: null, eventStatus: null, rescheduledStartedAt: null, rescheduledEndedAt: null };
+  }
+}
+
+export async function getObservationEventSessionById(env: Env, sessionId: string): Promise<ObservationEventSessionRow | null> {
   const row = await env.OBS_DB.prepare(
     `SELECT session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id,
             plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m,
@@ -332,7 +402,9 @@ export async function getObservationEventSessionById(env: Env, sessionId: string
        FROM observation_event_sessions
       WHERE session_id = ?`
   ).bind(sessionId).first<ObservationEventSessionD1Row>();
-  return row ? mapObservationEventSession(row) : null;
+  if (!row) return null;
+  const stateFields = await loadObservationEventStateFields(env, sessionId);
+  return { ...mapObservationEventSession(row), ...stateFields };
 }
 
 type PublicFeatureEntryD1Row = {
@@ -410,6 +482,10 @@ export function mapObservationEventSession(row: ObservationEventSessionD1Row): O
     // when the value reaches a browser or a runtime with a different local TZ.
     endedAt: row.ended_at && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/u.test(row.ended_at)
       ? row.ended_at.replace(" ", "T") + "Z" : row.ended_at,
+    ...(row.registration_deadline_at !== undefined ? { registrationDeadlineAt: row.registration_deadline_at ?? null } : {}),
+    ...(row.event_status !== undefined ? { eventStatus: row.event_status ?? null } : {}),
+    ...(row.rescheduled_started_at !== undefined ? { rescheduledStartedAt: row.rescheduled_started_at ?? null } : {}),
+    ...(row.rescheduled_ended_at !== undefined ? { rescheduledEndedAt: row.rescheduled_ended_at ?? null } : {}),
     targetSpecies: jsonArray(row.target_species_json).filter((value): value is string => typeof value === "string"),
     config: jsonObject(row.config_json),
     fieldId: row.field_id,

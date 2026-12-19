@@ -2,10 +2,10 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { isObservationEventUnlisted } from "./programs/rally";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { ZUKAN_EVENT_CSS, eventStateLabel, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead, type EventStateCode } from "./zukanEventUi";
+import { ZUKAN_EVENT_CSS, eventBlockFromState, eventStateLabel, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead, type EventStateCode } from "./zukanEventUi";
 
 function isBlockedState(state: EventStateCode): boolean {
-  return state === "cancelled" || state === "postponed" || state === "deadline";
+  return eventBlockFromState(state) !== null;
 }
 
 type SessionLike = {
@@ -294,14 +294,9 @@ export async function handleConfirmEventParticipation(
   if (!event) {
     return json({ ok: false, error: "event_not_found" }, 404, { "cache-control": "no-store" });
   }
-  if (event.state === "cancelled") {
-    return json({ ok: false, error: "event_cancelled" }, 409, { "cache-control": "no-store" });
-  }
-  if (event.state === "postponed") {
-    return json({ ok: false, error: "event_postponed" }, 409, { "cache-control": "no-store" });
-  }
-  if (event.state === "deadline") {
-    return json({ ok: false, error: "event_registration_closed" }, 409, { "cache-control": "no-store" });
+  const blocked = eventBlockFromState(event.state);
+  if (blocked) {
+    return json({ ok: false, error: blocked }, 409, { "cache-control": "no-store" });
   }
 
   const requested = await readRequestedPartySize(request);

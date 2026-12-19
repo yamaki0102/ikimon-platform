@@ -18,6 +18,7 @@ import {
   getObservationEventSessionById,
 } from "./programs/runtime";
 import { isPrivateReceivedProgram } from "./programs/rally";
+import { eventParticipationBlock, eventSchedule, resolveEventStatus } from "./zukanEventUi";
 
 export const EVENTS_V2_WALKIN_CHECKIN_FLAG = "EVENTS_V2_WALKIN_CHECKIN_ENABLED";
 
@@ -50,12 +51,16 @@ export type WalkinWindowSession = {
   startedAt: string;
   endedAt: string | null;
   config?: Record<string, unknown>;
+  eventStatus?: unknown;
+  registrationDeadlineAt?: string | null;
+  rescheduledStartedAt?: string | null;
+  rescheduledEndedAt?: string | null;
   /** event_checkin_controls.walkin_stopped */
   walkinStopped?: boolean;
 };
 
-function isCancelled(config: Record<string, unknown> | undefined): boolean {
-  return config?.cancelled === true || config?.status === "cancelled" || config?.state === "cancelled";
+function isCancelled(session: Pick<WalkinWindowSession, "config" | "eventStatus">): boolean {
+  return resolveEventStatus(session.eventStatus, session.config) === "cancelled";
 }
 
 /**
@@ -64,12 +69,22 @@ function isCancelled(config: Record<string, unknown> | undefined): boolean {
  * When no end is set: the later of 23:59:59 JST on the start day and start + 6 hours.
  */
 export function isEventWalkinCheckinWindowOpen(session: WalkinWindowSession, nowMs = Date.now()): boolean {
-  if (isCancelled(session.config) || session.walkinStopped === true) return false;
-  const startMs = Date.parse(session.startedAt);
+  const blocked = eventParticipationBlock({
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    config: session.config,
+    eventStatus: session.eventStatus,
+    registrationDeadlineAt: session.registrationDeadlineAt ?? null,
+    rescheduledStartedAt: session.rescheduledStartedAt ?? null,
+    rescheduledEndedAt: session.rescheduledEndedAt ?? null,
+  }, new Date(nowMs));
+  if (blocked || session.walkinStopped === true) return false;
+  const scheduled = eventSchedule(session);
+  const startMs = Date.parse(scheduled.startedAt);
   if (!Number.isFinite(startMs)) return false;
   if (nowMs < startMs - HOUR_MS) return false;
-  if (session.endedAt) {
-    const endMs = Date.parse(session.endedAt);
+  if (scheduled.endedAt) {
+    const endMs = Date.parse(scheduled.endedAt);
     return Number.isFinite(endMs) && nowMs <= endMs;
   }
   const jstDayStart = Math.floor((startMs + JST_OFFSET_MS) / 86_400_000) * 86_400_000 - JST_OFFSET_MS;
@@ -247,7 +262,16 @@ export async function handleEventDayCheckin(request: Request, env: Env, eventId:
   const controls = await loadControls(env.OBS_DB, eventId);
   if (controls.stopped) return json({ ok: false, error: "walkin_checkin_stopped" }, 403, NO_STORE);
   const nowMs = Date.now();
-  if (!isEventWalkinCheckinWindowOpen({ startedAt: session.startedAt, endedAt: session.endedAt, config: session.config, walkinStopped: controls.stopped }, nowMs)) {
+  if (!isEventWalkinCheckinWindowOpen({
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    config: session.config,
+    eventStatus: session.eventStatus,
+    registrationDeadlineAt: session.registrationDeadlineAt,
+    rescheduledStartedAt: session.rescheduledStartedAt,
+    rescheduledEndedAt: session.rescheduledEndedAt,
+    walkinStopped: controls.stopped,
+  }, nowMs)) {
     return json({ ok: false, error: "checkin_window_closed" }, 409, NO_STORE);
   }
 
@@ -369,7 +393,7 @@ export async function handleEventCheckinReissueCode(request: Request, env: Env, 
   if (auth?.banned) return json({ ok: false, error: "unavailable" }, 403, NO_STORE);
   const db = env.OBS_DB;
   const session = await getObservationEventSessionById(env, eventId);
-  if (!session || isPrivateReceivedProgram(session) || isCancelled(session.config)) {
+  if (!session || isPrivateReceivedProgram(session) || isCancelled(session)) {
     return json({ ok: false, error: "event_not_found" }, 404, NO_STORE);
   }
   if ((await loadControls(db, eventId)).stopped) return json({ ok: false, error: "walkin_checkin_stopped" }, 403, NO_STORE);

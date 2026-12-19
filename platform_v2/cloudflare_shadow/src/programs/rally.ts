@@ -6,7 +6,8 @@ import { inspectPublicDerivativeMetadata } from "../publicDerivativeMetadata";
 import { screenDiscoveryPhoto } from "../eventDiscoveryPrivacy";
 import { isCommonEventTemplateConfig } from "../../../src/services/commonEventTemplateContract";
 import { buildCommonEventTemplateDraft } from "../../../src/services/commonEventTemplatePresets";
-import { RALLY_COUNT_UNITS, RALLY_COURSE_STATUSES, RALLY_LOCATION_BINDINGS, RALLY_MISSION_STATUSES, RALLY_REVISION_ACTIONS, RALLY_SCOPES, RALLY_VERIFICATION_POLICIES, RALLY_WEATHER_SENSITIVITIES, appendObservationEventLive, findObservationEventParticipant, getObservationEventSessionById, isObservationEventActivityOpen, isObservationEventCheckinOpen, isObservationEventParticipatingGroup, mapObservationEventSession, observationEventParticipantContext, observationEventRequestActor, recordObservationEventMeshVisit, requireObservationEventOrganizer, type ObservationEventSessionD1Row, type ObservationEventTemplate, type ObservationRallyCourseD1Row, type ObservationRallyMissionD1Row, type ObservationRallyProgressD1Row, type ObservationRallyStationD1Row, type ObservationRallySubmissionD1Row } from "./runtime";
+import type { ObservationEventSessionRow } from "../../../src/services/observationEventModeManager";
+import { RALLY_COUNT_UNITS, RALLY_COURSE_STATUSES, RALLY_LOCATION_BINDINGS, RALLY_MISSION_STATUSES, RALLY_REVISION_ACTIONS, RALLY_SCOPES, RALLY_VERIFICATION_POLICIES, RALLY_WEATHER_SENSITIVITIES, appendObservationEventLive, findObservationEventParticipant, getObservationEventSessionById, isObservationEventActivityOpen, isObservationEventCheckinOpen, isObservationEventParticipatingGroup, loadObservationEventStateFields, mapObservationEventSession, observationEventParticipantContext, observationEventRequestActor, recordObservationEventMeshVisit, requireObservationEventOrganizer, type ObservationEventSessionD1Row, type ObservationEventTemplate, type ObservationRallyCourseD1Row, type ObservationRallyMissionD1Row, type ObservationRallyProgressD1Row, type ObservationRallyStationD1Row, type ObservationRallySubmissionD1Row } from "./runtime";
 import { asPlainObject, jsonObject, roundPublicEventCoordinate } from "../core/shared";
 
 export function isPrivateReceivedProgram(
@@ -956,7 +957,7 @@ async function reviewObservationRallySubmission(request: Request, env: Env, sess
   return json({ submission: submission ? mapObservationRallySubmission(submission) : null }, 200, { "cache-control": "no-store" });
 }
 
-export async function getObservationEventSessionByEventCode(env: Env, eventCode: string) {
+export async function getObservationEventSessionByEventCode(env: Env, eventCode: string): Promise<ObservationEventSessionRow | null> {
   const row = await env.OBS_DB.prepare(
     `SELECT session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id,
             plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m,
@@ -965,7 +966,9 @@ export async function getObservationEventSessionByEventCode(env: Env, eventCode:
        FROM observation_event_sessions
       WHERE event_code = ?`
   ).bind(eventCode).first<ObservationEventSessionD1Row>();
-  return row ? mapObservationEventSession(row) : null;
+  if (!row) return null;
+  const stateFields = await loadObservationEventStateFields(env, row.session_id);
+  return { ...mapObservationEventSession(row), ...stateFields };
 }
 
 export async function getObservationRallySnapshot(
