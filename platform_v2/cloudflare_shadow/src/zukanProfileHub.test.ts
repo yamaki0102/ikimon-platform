@@ -41,15 +41,25 @@ test("profile hub (I1) shows stats, record mosaic and the four menu rows in the 
   `);
   const data = await loadProfileHubData({ OBS_DB: sqliteDb(obs), CORE_DB: sqliteDb(core) }, { userId: "u1", displayName: "はまっこ" });
   assert.deepEqual([data.recordCount, data.savedPlaceCount, data.joinedEventCount, data.unreadCount], [4, 2, 2, 1]);
+  assert.deepEqual([data.speciesCount, data.placeCount], [4, 1]);
+  assert.equal(data.topPlaces?.[0]?.name, "東川の河川敷");
+  assert.equal(data.topPlaces?.[0]?.count, 1);
+  assert.equal(data.monthlyCounts?.length, 6);
+  assert.equal(data.monthlyCounts?.at(-1)?.count, 4);
   const html = renderProfileHub("ja", data);
-  for (const text of ["はまっこ", "浜松の里山と川辺を記録しています。", "自分の記録", "保存した場所", "参加イベント", "すべて見る", "公開先", "保存した場所・イベント", "通知", "設定", "プロフィール・通知・公開範囲", "公開中", "自分だけ"]) assert.ok(html.includes(text), text);
-  assert.match(html, /data-testid="profile-hub-mosaic"/);
+  for (const text of ["わたしの記録", "数字は、これまでの累計です。", "非公開の記録も、自分の統計には含まれます", "AIの候補や、まだ確認されていないものは含みません", "月ごとの記録", "よく記録する場所", "累計 1件", "最近の記録", "すべての記録を見る", "自分の公開プロフィールを見る"]) assert.ok(html.includes(text), text);
+  assert.match(html, /data-testid="self-control-hub"/);
+  assert.match(html, /data-stat-records="4"/);
+  assert.match(html, /data-stat-species="4"/);
+  assert.match(html, /data-stat-places="1"/);
   assert.match(html, /zt-bottom-nav/);
   assert.match(html, /href="\/ja\/profile\/notifications"/);
+  assert.match(html, /href="\/ja\/profile\/settings"/);
+  assert.match(html, /href="\/ja\/u\/u1"/);
   assert.doesNotMatch(html, /他人/);
-  assert.match(html, /<h2>管理<\/h2>/);
-  assert.doesNotMatch(html, /zt-ph-cover"/);
-  for (const a of ["a1", "a2"]) assert.equal(html.split(`/thumb/400/${a}`).length - 1, 1, `${a} shown once`);
+  assert.doesNotMatch(html, /順位|レベル|ポイント|バッジ/);
+  assert.equal(html.split("/thumb/400/a1").length - 1, 2, "a1 shown in the place row and the recent record");
+  assert.equal(html.split("/thumb/400/a2").length - 1, 1, "a2 shown once");
 });
 
 test("notifications list (I6) and detail (I7)", () => {

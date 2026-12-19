@@ -30712,9 +30712,10 @@ test("production profile shell renders signed-in Cloudflare page for valid sessi
       }
       if (check.path === "/ja/profile") {
         assert.match(body, /data-testid="self-control-hub"/);
-        for (const text of ["自分の記録", "保存した場所", "参加イベント", "公開先", "保存した場所・イベント", "プロフィール・通知・公開範囲"]) assert.ok(body.includes(text), text);
+        for (const text of ["わたしの記録", "まだ記録がありません。1件記録すると、ここに残り始めます。", "記録をはじめる", "自分の公開プロフィールを見る"]) assert.ok(body.includes(text), text);
         assert.match(body, /href="\/ja\/profile\/notifications"/);
         assert.match(body, /href="\/ja\/profile\/settings"/);
+        assert.match(body, /href="\/ja\/u\/profile-user"/);
       }
       if (check.path === "/ja/profile/settings") {
         assert.match(body, /action="\/api\/v1\/profile\/language"/);
