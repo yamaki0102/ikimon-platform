@@ -1,7 +1,7 @@
 import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
 import { loadAdminIndexForBbox } from "./adminLookup";
 import { dedupeKey } from "./dedupe";
-import { computeEventTags, eventJstDay, resolveEventFeeText } from "./eventFacts";
+import { computeEventTags, eventCategoryChipCaseSql, eventCategoryChipKey, eventJstDay, resolveEventFeeText } from "./eventFacts";
 import { classifyEventTopic } from "./eventTopics";
 import type { ExtDb, ExtractedFact } from "./types";
 import { sha256Hex } from "./util";
@@ -72,18 +72,29 @@ interface EventRow {
   rep_first_seen_at: string;
 }
 
-interface AggTuple {
+interface FactView {
   city: string;
-  status: string;
-  sourced: number;
-  ward: string;
-  categoryKey: string;
   topic: string;
   feeState: string;
   kidsFlag: number;
   rainFlag: number;
   noreserveFlag: number;
+  wardCode: string;
+  wardName: string;
+  categoryChip: string;
+  startDay: string;
+  endDay: string;
+  firstSeen: string;
+  startsAt: string;
+  eventId: string;
+  feeFree: number | null;
+  kids: number | null;
+  indoor: number | null;
+  applyRequired: number | null;
 }
+
+type AggScope = "base" | "ward" | "category" | "ward_category";
+type AggBasis = "all" | "day" | "start";
 
 interface DisplayInfo {
   placeName: string | null;
@@ -259,78 +270,383 @@ async function loadDisplayInfo(db: ExtDb, placeId: string | null, orgId: string 
   return { placeName, wardCode, wardName, zukanPlaceId, organizerName };
 }
 
-function aggTuple(row: Pick<EventRow, "city_unit_id" | "status" | "sourced" | "ward_code" | "category_key" | "topic" | "fee_state" | "kids_flag" | "rain_flag" | "noreserve_flag">): AggTuple {
+const CATEGORY_CHIP_SQL = eventCategoryChipCaseSql("category_key");
+
+const AGG_KEY_COLS = ["topic", "fee_state", "kids_flag", "rain_flag", "noreserve_flag"] as const;
+
+function aggTableName(basis: AggBasis, scope: AggScope): string {
+  if (basis === "all") {
+    if (scope === "base") return "ext_event_counts";
+    if (scope === "ward") return "ext_event_ward_counts";
+    if (scope === "category") return "ext_event_category_counts";
+    return "ext_event_ward_category_counts";
+  }
+  if (basis === "day") {
+    if (scope === "base") return "ext_event_day_counts";
+    if (scope === "ward") return "ext_event_day_ward_counts";
+    if (scope === "category") return "ext_event_day_category_counts";
+    return "ext_event_day_ward_category_counts";
+  }
+  if (scope === "base") return "ext_event_start_counts";
+  if (scope === "ward") return "ext_event_start_ward_counts";
+  if (scope === "category") return "ext_event_start_category_counts";
+  return "ext_event_start_ward_category_counts";
+}
+
+function aggTableColumns(basis: AggBasis, scope: AggScope): string[] {
+  const cols = ["city_unit_id"];
+  if (basis !== "all") cols.push("day");
+  if (scope === "ward" || scope === "ward_category") cols.push("ward_code");
+  if (scope === "category" || scope === "ward_category") cols.push("category_chip");
+  cols.push(...AGG_KEY_COLS);
+  return cols;
+}
+
+function aggTableValues(f: FactView, basis: AggBasis, scope: AggScope, day: string): unknown[] {
+  const vals: unknown[] = [f.city];
+  if (basis !== "all") vals.push(day);
+  if (scope === "ward" || scope === "ward_category") vals.push(f.wardCode);
+  if (scope === "category" || scope === "ward_category") vals.push(f.categoryChip);
+  vals.push(f.topic, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag);
+  return vals;
+}
+
+function scopeApplies(scope: AggScope, f: FactView): boolean {
+  if (scope === "base") return true;
+  if (scope === "ward") return f.wardCode !== "";
+  if (scope === "category") return f.categoryChip !== "";
+  return f.wardCode !== "" && f.categoryChip !== "";
+}
+
+function addYmd(ymd: string, days: number): string {
+  const t = Date.parse(`${ymd}T12:00:00Z`);
+  if (!Number.isFinite(t)) return ymd;
+  return new Date(t + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function factDays(startDay: string, endDay: string): string[] {
+  const start = (startDay || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return start ? [start] : [];
+  const endRaw = (endDay || start).slice(0, 10);
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(endRaw) && endRaw >= start ? endRaw : start;
+  const out: string[] = [];
+  let cur = start;
+  for (;;) {
+    out.push(cur);
+    if (cur >= end) break;
+    const next = addYmd(cur, 1);
+    if (next <= cur) break;
+    cur = next;
+  }
+  return out;
+}
+
+function eventDayScopes(f: FactView): string[] {
+  const scopes: string[] = [""];
+  scopes.push(`t:${f.topic}`);
+  if (f.categoryChip) scopes.push(`c:${f.categoryChip}`);
+  if (f.wardCode) {
+    scopes.push(`w:${f.wardCode}`);
+    scopes.push(`t:${f.topic}|w:${f.wardCode}`);
+    if (f.categoryChip) scopes.push(`c:${f.categoryChip}|w:${f.wardCode}`);
+  }
+  return [...new Set(scopes)];
+}
+
+function isEligibleEventRow(row: Pick<EventRow, "city_unit_id" | "status" | "sourced">): boolean {
+  return Boolean(row.city_unit_id) && row.status === "active" && Number(row.sourced) === 1;
+}
+
+function rowToFact(row: Pick<EventRow, "event_id" | "city_unit_id" | "topic" | "fee_state" | "kids_flag" | "rain_flag" | "noreserve_flag" | "ward_code" | "category_key" | "start_day" | "end_day" | "rep_first_seen_at" | "starts_at"> & Partial<Pick<EventRow, "ward_name" | "fee_free" | "kids" | "indoor" | "apply_required" | "ends_at">>): FactView {
+  const startsAt = row.starts_at ?? "";
+  const startDay = (row.start_day || "").slice(0, 10) || eventJstDay(startsAt);
+  const ends = row.ends_at ?? startsAt;
+  const endDayRaw = (row.end_day || "").slice(0, 10) || eventJstDay(ends);
+  const endDay = endDayRaw >= startDay ? endDayRaw : startDay;
   return {
     city: row.city_unit_id ?? "",
-    status: row.status,
-    sourced: Number(row.sourced) ? 1 : 0,
-    ward: row.ward_code ?? "",
-    categoryKey: row.category_key ?? "",
     topic: row.topic || "other",
     feeState: row.fee_state || "unknown",
     kidsFlag: Number(row.kids_flag) ? 1 : 0,
     rainFlag: Number(row.rain_flag) ? 1 : 0,
     noreserveFlag: Number(row.noreserve_flag) ? 1 : 0,
+    wardCode: row.ward_code ?? "",
+    wardName: row.ward_name ?? "",
+    categoryChip: eventCategoryChipKey(row.category_key),
+    startDay,
+    endDay,
+    firstSeen: row.rep_first_seen_at ?? "",
+    startsAt,
+    eventId: row.event_id,
+    feeFree: row.fee_free == null ? null : Number(row.fee_free) ? 1 : 0,
+    kids: row.kids == null ? null : Number(row.kids) ? 1 : 0,
+    indoor: row.indoor == null ? null : Number(row.indoor) ? 1 : 0,
+    applyRequired: row.apply_required == null ? null : Number(row.apply_required) ? 1 : 0,
   };
 }
 
-const AGG_WHERE = "city_unit_id=? AND status=? AND sourced=? AND ward_code=? AND category_key=? AND topic=? AND fee_state=? AND kids_flag=? AND rain_flag=? AND noreserve_flag=?";
-const aggKeyBinds = (t: AggTuple): unknown[] => [t.city, t.status, t.sourced, t.ward, t.categoryKey, t.topic, t.feeState, t.kidsFlag, t.rainFlag, t.noreserveFlag];
-
-async function removeAggregate(db: ExtDb, t: AggTuple, firstSeen: string): Promise<void> {
-  const row = await db.prepare(`SELECT n,min_first_seen_at,max_first_seen_at FROM ext_event_counts WHERE ${AGG_WHERE}`).bind(...aggKeyBinds(t)).first<{ n: number; min_first_seen_at: string; max_first_seen_at: string }>();
-  if (!row) return;
-  const n = Number(row.n) - 1;
-  if (n <= 0) {
-    await db.prepare(`DELETE FROM ext_event_counts WHERE ${AGG_WHERE}`).bind(...aggKeyBinds(t)).run();
-    return;
-  }
-  let mn = row.min_first_seen_at ?? "";
-  let mx = row.max_first_seen_at ?? "";
-  if (firstSeen && (firstSeen === mn || firstSeen === mx)) {
-    const mm = await db.prepare(
-      `SELECT MIN(rep_first_seen_at) AS mn,MAX(rep_first_seen_at) AS mx FROM ext_events WHERE ${AGG_WHERE} AND rep_first_seen_at<>''`,
-    ).bind(...aggKeyBinds(t)).first<{ mn: string | null; mx: string | null }>();
-    mn = mm?.mn ?? "";
-    mx = mm?.mx ?? "";
-  }
-  await db.prepare(`UPDATE ext_event_counts SET n=?,min_first_seen_at=?,max_first_seen_at=? WHERE ${AGG_WHERE}`)
-    .bind(n, mn, mx, ...aggKeyBinds(t)).run();
+async function recomputeMinMax(db: ExtDb, basis: AggBasis, scope: AggScope, f: FactView, day: string): Promise<{ mn: string; mx: string }> {
+  const conds = ["city_unit_id=?", "status='active'", "sourced=1", "topic=?", "fee_state=?", "kids_flag=?", "rain_flag=?", "noreserve_flag=?"];
+  const binds: unknown[] = [f.city, f.topic, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag];
+  if (scope === "ward" || scope === "ward_category") { conds.push("ward_code=?"); binds.push(f.wardCode); }
+  if (scope === "category" || scope === "ward_category") { conds.push(`${CATEGORY_CHIP_SQL}=?`); binds.push(f.categoryChip); }
+  if (basis === "day") { conds.push("start_day<=?", "end_day>=?"); binds.push(day, day); }
+  if (basis === "start") { conds.push("start_day=?"); binds.push(day); }
+  const row = await db.prepare(
+    `SELECT COALESCE(MIN(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mn,
+            COALESCE(MAX(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mx
+     FROM ext_events WHERE ${conds.join(" AND ")}`,
+  ).bind(...binds).first<{ mn: string; mx: string }>();
+  return { mn: row?.mn ?? "", mx: row?.mx ?? "" };
 }
 
-async function addAggregate(db: ExtDb, t: AggTuple, wardName: string | null, firstSeen: string): Promise<void> {
-  const fs = firstSeen ?? "";
-  const existing = await db.prepare(`SELECT n,min_first_seen_at,max_first_seen_at FROM ext_event_counts WHERE ${AGG_WHERE}`).bind(...aggKeyBinds(t)).first<{ n: number; min_first_seen_at: string; max_first_seen_at: string }>();
-  if (!existing) {
-    await db.prepare(
-      `INSERT INTO ext_event_counts (city_unit_id,status,sourced,ward_code,ward_name,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,n,min_first_seen_at,max_first_seen_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)`,
-    ).bind(t.city, t.status, t.sourced, t.ward, wardName ?? "", t.categoryKey, t.topic, t.feeState, t.kidsFlag, t.rainFlag, t.noreserveFlag, fs, fs).run();
+async function adjustAgg(db: ExtDb, basis: AggBasis, scope: AggScope, f: FactView, day: string, delta: number): Promise<void> {
+  const table = aggTableName(basis, scope);
+  const cols = aggTableColumns(basis, scope);
+  const vals = aggTableValues(f, basis, scope, day);
+  const where = cols.map((c) => `${c}=?`).join(" AND ");
+  const hasWardName = scope === "ward" || scope === "ward_category";
+  const existing = await db.prepare(`SELECT n,min_first_seen_at,max_first_seen_at FROM ${table} WHERE ${where}`).bind(...vals).first<{ n: number; min_first_seen_at: string; max_first_seen_at: string }>();
+  const fs = f.firstSeen ?? "";
+  if (delta > 0) {
+    if (!existing) {
+      const insertCols = [...cols, ...(hasWardName ? ["ward_name"] : []), "n", "min_first_seen_at", "max_first_seen_at"];
+      const insertVals = [...vals, ...(hasWardName ? [f.wardName] : []), 1, fs, fs];
+      await db.prepare(`INSERT INTO ${table} (${insertCols.join(",")}) VALUES (${insertCols.map(() => "?").join(",")})`).bind(...insertVals).run();
+      return;
+    }
+    const oldMin = existing.min_first_seen_at ?? "";
+    const oldMax = existing.max_first_seen_at ?? "";
+    const min = !fs ? oldMin : !oldMin || fs < oldMin ? fs : oldMin;
+    const max = !fs ? oldMax : !oldMax || fs > oldMax ? fs : oldMax;
+    if (hasWardName) {
+      await db.prepare(`UPDATE ${table} SET n=?,ward_name=CASE WHEN ?<>'' THEN ? ELSE ward_name END,min_first_seen_at=?,max_first_seen_at=? WHERE ${where}`)
+        .bind(Number(existing.n) + 1, f.wardName, f.wardName, min, max, ...vals).run();
+    } else {
+      await db.prepare(`UPDATE ${table} SET n=?,min_first_seen_at=?,max_first_seen_at=? WHERE ${where}`)
+        .bind(Number(existing.n) + 1, min, max, ...vals).run();
+    }
+    return;
+  }
+  if (!existing) return;
+  const n = Number(existing.n) - 1;
+  if (n <= 0) {
+    await db.prepare(`DELETE FROM ${table} WHERE ${where}`).bind(...vals).run();
     return;
   }
   const oldMin = existing.min_first_seen_at ?? "";
   const oldMax = existing.max_first_seen_at ?? "";
-  const min = !fs ? oldMin : !oldMin || fs < oldMin ? fs : oldMin;
-  const max = !fs ? oldMax : !oldMax || fs > oldMax ? fs : oldMax;
-  await db.prepare(
-    `UPDATE ext_event_counts SET n=?,ward_name=CASE WHEN ?<>'' THEN ? ELSE ward_name END,min_first_seen_at=?,max_first_seen_at=? WHERE ${AGG_WHERE}`,
-  ).bind(Number(existing.n) + 1, wardName ?? "", wardName ?? "", min, max, ...aggKeyBinds(t)).run();
+  let mn = oldMin;
+  let mx = oldMax;
+  if (fs && (fs === oldMin || fs === oldMax)) {
+    const re = await recomputeMinMax(db, basis, scope, f, day);
+    mn = re.mn;
+    mx = re.mx;
+  }
+  await db.prepare(`UPDATE ${table} SET n=?,min_first_seen_at=?,max_first_seen_at=? WHERE ${where}`).bind(n, mn, mx, ...vals).run();
 }
 
-async function rebuildCityAggregate(db: ExtDb, city: string): Promise<void> {
-  await db.prepare("DELETE FROM ext_event_counts WHERE city_unit_id=?").bind(city).run();
-  const rows = (await db.prepare(
-    `SELECT status,sourced,ward_code,COALESCE(MAX(ward_name),'') AS ward_name,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,
-            COUNT(*) AS n,COALESCE(MIN(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mn,
-            COALESCE(MAX(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mx
-     FROM ext_events WHERE city_unit_id=? GROUP BY status,sourced,ward_code,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag`,
-  ).bind(city).all<{ status: string; sourced: number; ward_code: string; ward_name: string; category_key: string; topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; n: number; mn: string; mx: string }>()).results ?? [];
-  for (const r of rows) {
-    await db.prepare(
-      `INSERT INTO ext_event_counts (city_unit_id,status,sourced,ward_code,ward_name,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,n,min_first_seen_at,max_first_seen_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    ).bind(city, r.status, Number(r.sourced) ? 1 : 0, r.ward_code ?? "", r.ward_name ?? "", r.category_key ?? "", r.topic || "other", r.fee_state || "unknown", Number(r.kids_flag) ? 1 : 0, Number(r.rain_flag) ? 1 : 0, Number(r.noreserve_flag) ? 1 : 0, Number(r.n), r.mn ?? "", r.mx ?? "").run();
+async function adjustWardList(db: ExtDb, f: FactView, delta: number): Promise<void> {
+  if (!f.wardCode) return;
+  const existing = await db.prepare("SELECT n,ward_name FROM ext_event_wards WHERE city_unit_id=? AND ward_code=?")
+    .bind(f.city, f.wardCode).first<{ n: number; ward_name: string }>();
+  if (delta > 0) {
+    if (!existing) {
+      await db.prepare("INSERT INTO ext_event_wards (city_unit_id,ward_code,ward_name,n) VALUES (?,?,?,1)")
+        .bind(f.city, f.wardCode, f.wardName).run();
+      return;
+    }
+    await db.prepare("UPDATE ext_event_wards SET n=?, ward_name=CASE WHEN ?<>'' THEN ? ELSE ward_name END WHERE city_unit_id=? AND ward_code=?")
+      .bind(Number(existing.n) + 1, f.wardName, f.wardName, f.city, f.wardCode).run();
+    return;
   }
+  if (!existing) return;
+  if (Number(existing.n) <= 1) {
+    await db.prepare("DELETE FROM ext_event_wards WHERE city_unit_id=? AND ward_code=?").bind(f.city, f.wardCode).run();
+    return;
+  }
+  await db.prepare("UPDATE ext_event_wards SET n=? WHERE city_unit_id=? AND ward_code=?").bind(Number(existing.n) - 1, f.city, f.wardCode).run();
+}
+
+async function deleteEventDayRows(db: ExtDb, city: string, eventId: string): Promise<void> {
+  await db.prepare("DELETE FROM ext_event_days WHERE city_unit_id=? AND event_id=?").bind(city, eventId).run();
+}
+
+async function insertEventDayRows(db: ExtDb, f: FactView): Promise<void> {
+  const scopes = eventDayScopes(f);
+  const days = factDays(f.startDay, f.endDay);
+  for (const day of days) {
+    for (const scope of scopes) {
+      await db.prepare(
+        `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(city_unit_id,day,scope_key,event_id) DO UPDATE SET
+           starts_at=excluded.starts_at,fee_state=excluded.fee_state,kids_flag=excluded.kids_flag,rain_flag=excluded.rain_flag,
+           noreserve_flag=excluded.noreserve_flag,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required`,
+      ).bind(
+        f.city, day, scope, f.eventId, f.startsAt, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag,
+        f.feeFree, f.kids, f.indoor, f.applyRequired,
+      ).run();
+    }
+  }
+}
+
+const ALL_SCOPES: readonly AggScope[] = ["base", "ward", "category", "ward_category"];
+
+async function applyFactDelta(db: ExtDb, f: FactView, delta: number): Promise<void> {
+  const days = factDays(f.startDay, f.endDay);
+  for (const scope of ALL_SCOPES) {
+    if (!scopeApplies(scope, f)) continue;
+    await adjustAgg(db, "all", scope, f, "", delta);
+    for (const day of days) await adjustAgg(db, "day", scope, f, day, delta);
+    if (f.startDay) await adjustAgg(db, "start", scope, f, f.startDay, delta);
+  }
+  if (delta > 0) {
+    await deleteEventDayRows(db, f.city, f.eventId);
+    await insertEventDayRows(db, f);
+  } else {
+    await deleteEventDayRows(db, f.city, f.eventId);
+  }
+  await adjustWardList(db, f, delta);
+}
+
+interface AggAcc {
+  vals: unknown[];
+  wardName: string;
+  n: number;
+  mn: string;
+  mx: string;
+}
+
+const AGG_DEFS: readonly { basis: AggBasis; scope: AggScope }[] = (() => {
+  const out: { basis: AggBasis; scope: AggScope }[] = [];
+  for (const basis of ["all", "day", "start"] as AggBasis[]) {
+    for (const scope of ALL_SCOPES) out.push({ basis, scope });
+  }
+  return out;
+})();
+
+function mergeAcc(acc: AggAcc, fs: string): void {
+  acc.n += 1;
+  if (!fs) return;
+  if (!acc.mn || fs < acc.mn) acc.mn = fs;
+  if (!acc.mx || fs > acc.mx) acc.mx = fs;
+}
+
+async function rebuildCityDerived(db: ExtDb, city: string): Promise<void> {
+  const tables = [
+    "ext_event_counts", "ext_event_ward_counts", "ext_event_category_counts", "ext_event_ward_category_counts",
+    "ext_event_day_counts", "ext_event_day_ward_counts", "ext_event_day_category_counts", "ext_event_day_ward_category_counts",
+    "ext_event_start_counts", "ext_event_start_ward_counts", "ext_event_start_category_counts", "ext_event_start_ward_category_counts",
+    "ext_event_days", "ext_event_wards",
+  ];
+  for (const table of tables) await db.prepare(`DELETE FROM ${table} WHERE city_unit_id=?`).bind(city).run();
+  const rows = (await db.prepare(
+    `SELECT event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,summary_short,status,city_unit_id,updated_at,
+       fee_basic,fee_free,kids,indoor,apply_required,capacity_text,topic,topic_ready,category_key,sourced,ward_code,ward_name,place_name,zukan_place_id,organizer_name,
+       start_day,end_day,fee_state,kids_flag,rain_flag,noreserve_flag,rep_record_id,rep_url,rep_source_name,rep_fetched_at,rep_first_seen_at
+     FROM ext_events WHERE city_unit_id=? AND status='active' AND sourced=1`,
+  ).bind(city).all<EventRow>()).results ?? [];
+  const maps = new Map<string, Map<string, AggAcc>>();
+  for (const def of AGG_DEFS) maps.set(`${def.basis}|${def.scope}`, new Map());
+  const wardMap = new Map<string, { code: string; name: string; n: number }>();
+  const dayRows: { day: string; scope: string; f: FactView }[] = [];
+  for (const row of rows) {
+    const f = rowToFact(row);
+    if (f.city !== city) continue;
+    const days = factDays(f.startDay, f.endDay);
+    for (const def of AGG_DEFS) {
+      if (!scopeApplies(def.scope, f)) continue;
+      const targetDays = def.basis === "all" ? [""] : def.basis === "start" ? [f.startDay] : days;
+      const map = maps.get(`${def.basis}|${def.scope}`)!;
+      for (const day of targetDays) {
+        if ((def.basis === "start") && !day) continue;
+        const vals = aggTableValues(f, def.basis, def.scope, day);
+        const key = JSON.stringify(vals);
+        let acc = map.get(key);
+        if (!acc) {
+          acc = { vals, wardName: f.wardName, n: 0, mn: "", mx: "" };
+          map.set(key, acc);
+        } else if (f.wardName && !acc.wardName) acc.wardName = f.wardName;
+        mergeAcc(acc, f.firstSeen);
+      }
+    }
+    if (f.wardCode) {
+      const key = `${city}|${f.wardCode}`;
+      const existing = wardMap.get(key);
+      if (existing) {
+        if (f.wardName) existing.name = f.wardName;
+        existing.n += 1;
+      } else {
+        wardMap.set(key, { code: f.wardCode, name: f.wardName, n: 1 });
+      }
+    }
+    for (const day of days) for (const scope of eventDayScopes(f)) dayRows.push({ day, scope, f });
+  }
+  for (const def of AGG_DEFS) {
+    const table = aggTableName(def.basis, def.scope);
+    const cols = aggTableColumns(def.basis, def.scope);
+    const hasWardName = def.scope === "ward" || def.scope === "ward_category";
+    const insertCols = [...cols, ...(hasWardName ? ["ward_name"] : []), "n", "min_first_seen_at", "max_first_seen_at"];
+    const stmt = db.prepare(`INSERT INTO ${table} (${insertCols.join(",")}) VALUES (${insertCols.map(() => "?").join(",")})`);
+    for (const acc of maps.get(`${def.basis}|${def.scope}`)!.values()) {
+      await stmt.bind(...acc.vals, ...(hasWardName ? [acc.wardName] : []), acc.n, acc.mn, acc.mx).run();
+    }
+  }
+  for (const w of wardMap.values()) {
+    await db.prepare("INSERT INTO ext_event_wards (city_unit_id,ward_code,ward_name,n) VALUES (?,?,?,?)").bind(city, w.code, w.name, w.n).run();
+  }
+  for (const item of dayRows) {
+    const f = item.f;
+    await db.prepare(
+      `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).bind(
+      city, item.day, item.scope, f.eventId, f.startsAt, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag,
+      f.feeFree, f.kids, f.indoor, f.applyRequired,
+    ).run();
+  }
+}
+
+async function verifyCityDerived(db: ExtDb, city: string): Promise<void> {
+  const expectedRows = (await db.prepare(
+    `SELECT COALESCE(topic,'other') AS topic, COALESCE(fee_state,'unknown') AS fee_state, kids_flag, rain_flag, noreserve_flag,
+            COUNT(*) AS n,
+            COALESCE(MIN(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mn,
+            COALESCE(MAX(CASE WHEN rep_first_seen_at<>'' THEN rep_first_seen_at END),'') AS mx
+     FROM ext_events WHERE city_unit_id=? AND status='active' AND sourced=1
+     GROUP BY COALESCE(topic,'other'), COALESCE(fee_state,'unknown'), kids_flag, rain_flag, noreserve_flag`,
+  ).bind(city).all<{ topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; n: number; mn: string; mx: string }>()).results ?? [];
+  const storedRows = (await db.prepare(
+    "SELECT topic,fee_state,kids_flag,rain_flag,noreserve_flag,n,min_first_seen_at AS mn,max_first_seen_at AS mx FROM ext_event_counts WHERE city_unit_id=?",
+  ).bind(city).all<{ topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; n: number; mn: string; mx: string }>()).results ?? [];
+  if (storedRows.length > 300) throw new Error(`aggregate key combinations exceed bound: ${storedRows.length}`);
+  const expected = new Map(expectedRows.map((r) => [
+    JSON.stringify([r.topic, r.fee_state, Number(r.kids_flag) ? 1 : 0, Number(r.rain_flag) ? 1 : 0, Number(r.noreserve_flag) ? 1 : 0]),
+    { n: Number(r.n), mn: r.mn ?? "", mx: r.mx ?? "" },
+  ]));
+  const stored = new Map(storedRows.map((r) => [
+    JSON.stringify([r.topic, r.fee_state, Number(r.kids_flag) ? 1 : 0, Number(r.rain_flag) ? 1 : 0, Number(r.noreserve_flag) ? 1 : 0]),
+    { n: Number(r.n), mn: r.mn ?? "", mx: r.mx ?? "" },
+  ]));
+  let expectedTotal = 0;
+  for (const v of expected.values()) expectedTotal += v.n;
+  let storedTotal = 0;
+  for (const v of stored.values()) storedTotal += v.n;
+  if (expectedTotal !== storedTotal || expected.size !== stored.size) {
+    throw new Error(`aggregate total mismatch city=${city} expected=${expectedTotal} stored=${storedTotal}`);
+  }
+  for (const [key, exp] of expected) {
+    const got = stored.get(key);
+    if (!got || got.n !== exp.n || got.mn !== exp.mn || got.mx !== exp.mx) {
+      throw new Error(`aggregate tuple mismatch city=${city}`);
+    }
+  }
+  const daySum = Number((await db.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_day_counts WHERE city_unit_id=?").bind(city).first<{ n: number }>())?.n ?? 0);
+  const dayMembers = Number((await db.prepare("SELECT COUNT(*) AS n FROM ext_event_days WHERE city_unit_id=? AND scope_key=''").bind(city).first<{ n: number }>())?.n ?? 0);
+  if (daySum !== dayMembers) throw new Error(`day aggregate mismatch city=${city} sum=${daySum} members=${dayMembers}`);
+  const startSum = Number((await db.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_start_counts WHERE city_unit_id=?").bind(city).first<{ n: number }>())?.n ?? 0);
+  if (startSum !== expectedTotal) throw new Error(`start aggregate mismatch city=${city} expected=${expectedTotal} start=${startSum}`);
 }
 
 async function cityIsReady(db: ExtDb, city: string): Promise<boolean> {
@@ -343,9 +659,10 @@ async function cityIsReady(db: ExtDb, city: string): Promise<boolean> {
 }
 
 async function markCityReady(db: ExtDb, city: string, nowIso: string): Promise<void> {
+  await rebuildCityDerived(db, city);
+  await verifyCityDerived(db, city);
   await db.prepare("INSERT INTO ext_event_city_ready (city_unit_id,ready_at) VALUES (?,?) ON CONFLICT(city_unit_id) DO UPDATE SET ready_at=excluded.ready_at")
     .bind(city, nowIso).run();
-  await rebuildCityAggregate(db, city);
 }
 
 async function loadEventRow(db: ExtDb, eventId: string): Promise<EventRow | null> {
@@ -359,7 +676,7 @@ async function loadRep(db: ExtDb, eventId: string): Promise<LinkedRecord | null>
 async function backfillUnreadyCity(db: ExtDb, nowMs: number, nowIso: string, limit: number): Promise<boolean> {
   let cityRow: { city_unit_id: string } | null = null;
   try {
-    cityRow = await db.prepare("SELECT city_unit_id FROM ext_events WHERE topic_ready=0 GROUP BY city_unit_id ORDER BY city_unit_id LIMIT 1")
+    cityRow = await db.prepare("SELECT e.city_unit_id FROM ext_events e WHERE e.topic_ready=0 AND NOT EXISTS (SELECT 1 FROM ext_event_city_ready r WHERE r.city_unit_id=e.city_unit_id) GROUP BY e.city_unit_id ORDER BY e.city_unit_id LIMIT 1")
       .first<{ city_unit_id: string }>();
   } catch {
     return false;
@@ -462,10 +779,10 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     ).bind(eventId).all<Linked>()).results;
     const old = await loadEventRow(db, eventId);
     if (!linked.length) {
-      if (old && old.city_unit_id && (await cityIsReady(db, old.city_unit_id))) {
-        await removeAggregate(db, aggTuple(old), old.rep_first_seen_at);
-      }
+      const oldFact = old && isEligibleEventRow(old) ? rowToFact(old) : null;
+      const oldReady = oldFact ? await cityIsReady(db, oldFact.city) : false;
       await db.prepare("DELETE FROM ext_events WHERE event_id=?").bind(eventId).run();
+      if (oldFact && oldReady) await applyFactDelta(db, oldFact, -1);
       continue;
     }
     const rep = await loadRep(db, eventId);
@@ -595,7 +912,10 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
       rep_fetched_at: rep?.last_seen_at ?? null,
       rep_first_seen_at: rep?.first_seen_at ?? "",
     };
-    const ready = city ? await cityIsReady(db, city) : false;
+    const oldFact = old && isEligibleEventRow(old) ? rowToFact(old) : null;
+    const newFact = newRow.status === "active" && Number(newRow.sourced) === 1 && newRow.city_unit_id ? rowToFact(newRow as unknown as EventRow) : null;
+    const oldCityReady = oldFact ? await cityIsReady(db, oldFact.city) : false;
+    const newCityReady = newFact ? await cityIsReady(db, newFact.city) : false;
     await db.prepare(
       `INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,summary_short,status,city_unit_id,updated_at,
          fee_basic,fee_free,kids,indoor,apply_required,capacity_text,topic,topic_ready,category_key,sourced,ward_code,ward_name,place_name,zukan_place_id,organizer_name,
@@ -616,26 +936,21 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
       newRow.place_name, newRow.zukan_place_id, newRow.organizer_name, newRow.start_day, newRow.end_day, newRow.fee_state, newRow.kids_flag, newRow.rain_flag,
       newRow.noreserve_flag, newRow.rep_record_id, newRow.rep_url, newRow.rep_source_name, newRow.rep_fetched_at, newRow.rep_first_seen_at,
     ).run();
-    if (ready && city) {
-      if (old) await removeAggregate(db, aggTuple(old), old.rep_first_seen_at);
-      await addAggregate(db, aggTuple(newRow), wardName, newRow.rep_first_seen_at);
-    }
+    if (oldFact && oldCityReady) await applyFactDelta(db, oldFact, -1);
+    if (newFact && newCityReady) await applyFactDelta(db, newFact, 1);
     events++;
   }
 
   const active = (await db.prepare(
-    "SELECT event_id,city_unit_id,status,sourced,ward_code,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,rep_first_seen_at,starts_at,ends_at FROM ext_events WHERE status='active' LIMIT 1000",
-  ).all<Pick<EventRow, "event_id" | "city_unit_id" | "status" | "sourced" | "ward_code" | "category_key" | "topic" | "fee_state" | "kids_flag" | "rain_flag" | "noreserve_flag" | "rep_first_seen_at" | "starts_at" | "ends_at">>()).results ?? [];
+    "SELECT event_id,city_unit_id,status,sourced,ward_code,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,rep_first_seen_at,starts_at,ends_at,start_day,end_day FROM ext_events WHERE status='active' LIMIT 1000",
+  ).all<Pick<EventRow, "event_id" | "city_unit_id" | "status" | "sourced" | "ward_code" | "category_key" | "topic" | "fee_state" | "kids_flag" | "rain_flag" | "noreserve_flag" | "rep_first_seen_at" | "starts_at" | "ends_at" | "start_day" | "end_day">>()).results ?? [];
   for (const e of active) {
     if (endMs(e.ends_at ?? e.starts_at) < nowMs) {
-      const ready = e.city_unit_id ? await cityIsReady(db, e.city_unit_id) : false;
+      const eligible = isEligibleEventRow(e);
+      const ready = eligible && e.city_unit_id ? await cityIsReady(db, e.city_unit_id) : false;
       const res = await db.prepare("UPDATE ext_events SET status='expired',updated_at=? WHERE event_id=? AND status='active'").bind(nowIso, e.event_id).run();
-      if (ready && e.city_unit_id) {
-        const oldTuple = aggTuple(e);
-        if (res.meta?.changes) {
-          await removeAggregate(db, oldTuple, e.rep_first_seen_at);
-          await addAggregate(db, { ...oldTuple, status: "expired" }, null, e.rep_first_seen_at);
-        }
+      if (eligible && ready && res.meta?.changes) {
+        await applyFactDelta(db, rowToFact(e), -1);
       }
     }
   }

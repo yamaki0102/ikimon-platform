@@ -15,6 +15,31 @@ export const EVENT_PURPOSE_FILTERS: readonly EventPurposeFilter[] = [
   "noreserve",
 ];
 
+export const EVENT_CATEGORY_CHIPS: { key: string; ja: string; en: string; values: string[] }[] = [
+  { key: "かんきょう", ja: "自然・かんきょう", en: "Nature", values: ["かんきょう"] },
+  { key: "こそだて", ja: "こそだて", en: "Parenting", values: ["こそだて"] },
+  { key: "講座", ja: "講座", en: "Courses", values: ["講座・教室", "講座"] },
+  { key: "スポーツ", ja: "スポーツ", en: "Sports", values: ["スポーツ"] },
+  { key: "おんがく", ja: "おんがく", en: "Music", values: ["おんがく"] },
+  { key: "けんこう", ja: "けんこう", en: "Health", values: ["けんこう"] },
+  { key: "イベント", ja: "もよおし", en: "Festivals", values: ["イベント"] },
+];
+
+export function eventCategoryChipKey(categoryKey: string | null | undefined): string {
+  const value = categoryKey ?? "";
+  for (const chip of EVENT_CATEGORY_CHIPS) if (chip.values.includes(value)) return chip.key;
+  return "";
+}
+
+export function eventCategoryChipCaseSql(column: string): string {
+  const whens = EVENT_CATEGORY_CHIPS.map((chip) => {
+    const vals = chip.values.map((v) => `'${v.replace(/'/g, "''")}'`).join(",");
+    const key = chip.key.replace(/'/g, "''");
+    return `WHEN ${column} IN (${vals}) THEN '${key}'`;
+  }).join(" ");
+  return `CASE ${whens} ELSE '' END`;
+}
+
 const PURPOSE_SET = new Set<string>(EVENT_PURPOSE_FILTERS);
 
 export function parseEventPurposeFilter(raw: string | null | undefined): EventPurposeFilter | null {
