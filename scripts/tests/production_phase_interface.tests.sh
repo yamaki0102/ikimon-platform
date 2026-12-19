@@ -94,7 +94,7 @@ const containsBuildKey = (value) => value !== null && typeof value === "object"
 if (containsBuildKey(wranglerConfig)) throw new Error("custom_wrangler_build_rejected");
 const expected = {
   preflight: ["scripts/run_cloudflare_production_preflight.sh", [], []],
-  materialize: ["scripts/run_cloudflare_production_materialization.sh", ["IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET"], ["IKIMON_R2_MATERIALIZATION_API_URL"]],
+  materialize: ["scripts/run_cloudflare_production_materialization.sh", ["IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET", "IKIMON_GUIDE_POLICY_D1_READ_TOKEN"], ["IKIMON_R2_MATERIALIZATION_API_URL", "CLOUDFLARE_ACCOUNT_ID"]],
   deploy: ["scripts/run_cloudflare_production_worker_deploy.sh", ["CLOUDFLARE_API_TOKEN"], [
     "CLOUDFLARE_ACCOUNT_ID", "DEPLOY_PRODUCTION", "IKIMON_GIT_SHA", "IKIMON_UI_BUNDLE_HASH",
     "IKIMON_UI_MANIFEST_HASH", "IKIMON_WORKER_VERSION", "IKIMON_DEPLOYED_AT",
@@ -152,10 +152,26 @@ materialize_output="$(
     IKIMON_OPS_JOB_ID="ops-0123456789abcdef" \
     IKIMON_EXPECTED_GIT_SHA="0123456789abcdef0123456789abcdef01234567" \
     IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET="dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" \
+    IKIMON_GUIDE_POLICY_D1_READ_TOKEN="gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg" \
+    CLOUDFLARE_ACCOUNT_ID="ffffffffffffffffffffffffffffffff" \
     IKIMON_R2_MATERIALIZATION_API_URL="https://ikimon-intake-hub-native.yamaki0102.workers.dev/ops-materialization" \
     bash scripts/run_cloudflare_production_materialization.sh
 )"
 [[ "${materialize_output}" == *"tsx:scripts/materialize-original-ui-html.mjs --execute"* ]] || fail "materialize phase did not exec direct tsx"
+
+if (
+  cd "${tmp}/repo"
+  env -i PATH="${base_path}" \
+    IKIMON_PRODUCTION_PHASE_V1="ikimon.production-phase/v1:materialize" \
+    IKIMON_OPS_JOB_ID="ops-0123456789abcdef" \
+    IKIMON_EXPECTED_GIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+    IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET="dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" \
+    CLOUDFLARE_ACCOUNT_ID="ffffffffffffffffffffffffffffffff" \
+    IKIMON_R2_MATERIALIZATION_API_URL="https://ikimon-intake-hub-native.yamaki0102.workers.dev/ops-materialization" \
+    bash scripts/run_cloudflare_production_materialization.sh >/dev/null 2>&1
+); then
+  fail "materialize phase accepted a missing guide policy D1 read token"
+fi
 
 if (
   cd "${tmp}/repo"
@@ -165,6 +181,8 @@ if (
     IKIMON_OPS_JOB_ID="ops-0123456789abcdef" \
     IKIMON_EXPECTED_GIT_SHA="0123456789abcdef0123456789abcdef01234567" \
     IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET="dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" \
+    IKIMON_GUIDE_POLICY_D1_READ_TOKEN="gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg" \
+    CLOUDFLARE_ACCOUNT_ID="ffffffffffffffffffffffffffffffff" \
     IKIMON_R2_MATERIALIZATION_API_URL="https://ikimon-intake-hub-native.yamaki0102.workers.dev/ops-materialization" \
     bash scripts/run_cloudflare_production_materialization.sh >/dev/null 2>&1
 ); then
@@ -212,6 +230,28 @@ if (
     bash scripts/run_cloudflare_production_worker_deploy.sh >/dev/null 2>&1
 ); then
   fail "deploy phase accepted a materialization secret in its initial environment"
+fi
+
+if (
+  cd "${tmp}/repo"
+  env -i PATH="${base_path}" \
+    IKIMON_PRODUCTION_PHASE_V1="ikimon.production-phase/v1:deploy" \
+    CLOUDFLARE_API_TOKEN="release-token" \
+    CLOUDFLARE_ACCOUNT_ID="eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" \
+    IKIMON_GUIDE_POLICY_D1_READ_TOKEN="gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg" \
+    IKIMON_GIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+    IKIMON_EXPECTED_GIT_SHA="0123456789abcdef0123456789abcdef01234567" \
+    IKIMON_UI_BUNDLE_HASH="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+    IKIMON_UI_MANIFEST_HASH="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
+    IKIMON_WORKER_VERSION="ops-0123456789ab" \
+    IKIMON_DEPLOYED_AT="2026-07-16T00:00:00Z" \
+    IKIMON_CF_PRODUCTION_DEPLOY_APPROVAL="APPROVE_IKIMON_CF_PRODUCTION_WORKER_DEPLOY" \
+    IKIMON_PRODUCTION_PREFLIGHT_RECEIPT_SHA256="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" \
+    IKIMON_PRODUCTION_D1_MIGRATIONS="false" \
+    IKIMON_PRODUCTION_SECRET_SYNC="false" \
+    bash scripts/run_cloudflare_production_worker_deploy.sh >/dev/null 2>&1
+); then
+  fail "deploy phase accepted the guide policy D1 read token in its initial environment"
 fi
 
 if (

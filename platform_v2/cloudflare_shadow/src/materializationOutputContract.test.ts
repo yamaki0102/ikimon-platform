@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -46,6 +46,7 @@ test("staging signed gateway requires durable exact pointer prewrite and finaliz
 
 test("staging materializer sends state, prewrite, readback, then PUT and finalize receipt to a mock gateway", async () => {
   const calls: Array<Record<string, any>> = [];
+  const uploaded = new Map<string, string>();
   const sourceSha = "a".repeat(40);
   const accountId = "089a2d3bdee8858689ae8de1e8232899";
   const currentPointer = {
@@ -81,6 +82,7 @@ test("staging materializer sends state, prewrite, readback, then PUT and finaliz
     } else if (body.op === "prewrite-state") {
       payload = { ok: true, status: "readback", receipt_key: `original-ui/prewrite/${body.run_id}.json`, receipt_sha256: receiptSha256, receipt };
     } else if (body.op === "put") {
+      uploaded.set(body.key, Buffer.from(body.body_base64, "base64").toString("utf8"));
       payload = { ok: true, status: "updated", key: body.key, sha256: body.sha256 };
     } else if (body.op === "checkpoint") {
       payload = { ok: true, checkpoint_count: body.completed.length };
@@ -120,6 +122,33 @@ test("staging materializer sends state, prewrite, readback, then PUT and finaliz
   const outputPath = join(tempDir, "materialize.json");
   const scriptPath = fileURLToPath(new URL("../scripts/materialize-original-ui-html.mjs", import.meta.url));
   const tsxPath = fileURLToPath(new URL("../node_modules/tsx/dist/cli.mjs", import.meta.url));
+  const preloadPath = join(tempDir, "d1-policy-fetch-preload.mjs");
+  const policyRows = {
+    plc_98aaae2aa4bd02fa: "place",
+    plc_63feda2dc103f6a8: "place",
+    plc_7cbde98c5eee3e24: "hidden",
+    plc_2bed946617d0d889: "place",
+    plc_b197708d4fe398c8: "place",
+    plc_535f4fecdca5e20d: "area",
+  };
+  await writeFile(preloadPath, `const rows = ${JSON.stringify(policyRows)};
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url.startsWith("https://api.cloudflare.com/client/v4/accounts/") && url.endsWith("/query")) {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    const params = Array.isArray(body.params) ? body.params : [];
+    const results = params
+      .filter((placeId) => Object.prototype.hasOwnProperty.call(rows, placeId))
+      .map((placeId) => ({ place_id: placeId, public_location_mode: rows[placeId] }));
+    return new Response(JSON.stringify({ success: true, result: [{ success: true, results }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  return originalFetch(input, init);
+};
+`, "utf8");
   try {
     await execFileAsync(process.execPath, [
       tsxPath,
@@ -139,9 +168,13 @@ test("staging materializer sends state, prewrite, readback, then PUT and finaliz
       cwd: fileURLToPath(new URL("../", import.meta.url)),
       env: {
         ...process.env,
+        DATABASE_URL: "",
+        NODE_OPTIONS: `--import=${pathToFileURL(preloadPath).href}`,
         IKIMON_OPS_JOB_ID: "ops-aaaaaaaaaaaaaaaa",
         IKIMON_EXPECTED_GIT_SHA: sourceSha,
         IKIMON_STAGING_MATERIALIZATION_JOB_SECRET: "mock-secret",
+        IKIMON_GUIDE_POLICY_D1_READ_TOKEN: "test-policy-read-token-placeholder",
+        CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
         IKIMON_R2_MATERIALIZATION_API_URL: `http://127.0.0.1:${address.port}`,
       },
       maxBuffer: 20 * 1024 * 1024,
@@ -155,6 +188,21 @@ test("staging materializer sends state, prewrite, readback, then PUT and finaliz
     assert.ok(finalize);
     assert.deepEqual(finalize.prewrite_receipt, { run_id: "ops-aaaaaaaaaaaaaaaa", receipt_sha256: receiptSha256 });
     assert.deepEqual(finalize.expected_previous_pointer, currentPointer);
+    const renriHtml = uploaded.get("html/guide-programs/aikan-renri-guide-relay.html");
+    assert.ok(renriHtml);
+    assert.match(renriHtml, /data-guide-program-map-preview="static-gsi"/);
+    assert.match(renriHtml, /data-guide-static-tile="true"/);
+    assert.match(renriHtml, /class="guide-program-map-pin"/);
+    assert.match(renriHtml, /lat=34\.814350/);
+    assert.match(renriHtml, /lng=137\.732700/);
+    const heritageHtml = uploaded.get("html/guide-programs/hamamatsu-heritage-guide-relay.html");
+    assert.ok(heritageHtml);
+    assert.match(heritageHtml, /蜆塚遺跡/);
+    assert.match(heritageHtml, /data-guide-program-map-preview="static-gsi"/);
+    assert.doesNotMatch(
+      heritageHtml,
+      /34\.6974944|137\.6336934|34\.68472|137\.6087012|34\.7117306|137\.7249641|34\.8176672|137\.5568322|34\.8170097|137\.6917906|34\.710834|137\.726126/,
+    );
   } finally {
     await rm(tempDir, { recursive: true, force: true });
     await new Promise<void>((resolve) => server.close(() => resolve()));

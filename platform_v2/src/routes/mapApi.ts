@@ -15,7 +15,8 @@ import {
 } from "../services/mapSnapshot.js";
 import { getSiteBrief, type BriefLang } from "../services/siteBrief.js";
 import { listAreaPolygonsForBbox, flushAreaPolygonCache, type AreaPolygonSource } from "../services/areaPolygons.js";
-import { listMapGuideSpotsForBbox } from "../services/mapGuideSpots.js";
+import { listGuideSpotPlaceIds, listMapGuideSpotsForBbox } from "../services/mapGuideSpots.js";
+import { loadGuideSpotLocationModes } from "../services/guideSpotLocationPolicy.js";
 import { assertPrivilegedWriteAccess } from "../services/writeGuards.js";
 import { normalizePlaceAtlasRef, PLACE_ATLAS_PROFILE_VERSION } from "../services/placeAtlasContract.js";
 import { getPlaceAtlasProfile } from "../services/placeAtlasProfile.js";
@@ -718,9 +719,11 @@ export async function registerMapApiRoutes(app: FastifyInstance): Promise<void> 
       return { error: "missing_or_invalid_bbox" };
     }
     const limit = parseInt32(q.limit);
+    const locationModes = await loadGuideSpotLocationModes(listGuideSpotPlaceIds());
     const collection = listMapGuideSpotsForBbox({
       bbox,
       limit: limit ?? undefined,
+      locationModes,
     });
     reply
       .type("application/json; charset=utf-8")

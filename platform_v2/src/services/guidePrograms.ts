@@ -1,6 +1,7 @@
 import type { PoolClient, QueryResultRow } from "pg";
 import { getPool } from "../db.js";
 import { MAP_GUIDE_PROGRAMS, MAP_GUIDE_SPOTS, type MapGuideProgram, type MapGuideSpot } from "./mapGuideSpots.js";
+import { guideSpotHasPublicCoordinates, loadGuideSpotLocationModes } from "./guideSpotLocationPolicy.js";
 
 export type GuideProgramOwnerType = "owner" | "community" | "municipality" | "school";
 export type GuideProgramParticipationMode = "any_order" | "ordered";
@@ -85,8 +86,8 @@ export type GuideProgramPublicSpot = {
   subtitle: string;
   preview: string;
   storyPoints: string[];
-  displayLat: number;
-  displayLng: number;
+  displayLat: number | null;
+  displayLng: number | null;
   locationPrecision: "exact" | "approximate";
   visitAnchorLabel: string;
   publicLocationMode: MapGuideSpot["publicLocationMode"];
@@ -316,6 +317,23 @@ export function normalizeGuideProgramEditorInput(input: GuideProgramEditorInput)
   };
 }
 
+function publicGuideSpotCoordinates(
+  spot: MapGuideSpot,
+  locationModes: ReadonlyMap<string, string>,
+): Pick<GuideProgramPublicSpot, "displayLat" | "displayLng"> {
+  return guideSpotHasPublicCoordinates(spot, locationModes)
+    ? { displayLat: spot.lat, displayLng: spot.lng }
+    : { displayLat: null, displayLng: null };
+}
+
+function guideSpotPlaceIdsForSpotIds(spotIds: readonly string[]): string[] {
+  const ids = new Set(spotIds);
+  return MAP_GUIDE_SPOTS
+    .filter((spot) => ids.has(spot.id))
+    .map((spot) => spot.placeId)
+    .filter((placeId): placeId is string => typeof placeId === "string" && placeId.length > 0);
+}
+
 function parseSpotRows(value: unknown): GuideProgramAdminSpot[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
@@ -331,7 +349,11 @@ function parseSpotRows(value: unknown): GuideProgramAdminSpot[] {
   }).filter((item): item is GuideProgramAdminSpot => Boolean(item));
 }
 
-function parsePublicSpotRows(value: unknown, unlockedIds: Set<string>): GuideProgramPublicSpot[] {
+function parsePublicSpotRows(
+  value: unknown,
+  unlockedIds: Set<string>,
+  locationModes: ReadonlyMap<string, string>,
+): GuideProgramPublicSpot[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
     const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
@@ -344,8 +366,7 @@ function parsePublicSpotRows(value: unknown, unlockedIds: Set<string>): GuidePro
       subtitle: spot.subtitle,
       preview: spot.preview,
       storyPoints: spot.storyPoints,
-      displayLat: spot.lat,
-      displayLng: spot.lng,
+      ...publicGuideSpotCoordinates(spot, locationModes),
       locationPrecision: spot.locationPrecision,
       visitAnchorLabel: spot.visitAnchorLabel,
       publicLocationMode: spot.publicLocationMode,
@@ -359,7 +380,11 @@ function parsePublicSpotRows(value: unknown, unlockedIds: Set<string>): GuidePro
     .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title, "ja"));
 }
 
-function staticGuideProgramSpots(program: MapGuideProgram, unlockedIds: Set<string>): GuideProgramPublicSpot[] {
+function staticGuideProgramSpots(
+  program: MapGuideProgram,
+  unlockedIds: Set<string>,
+  locationModes: ReadonlyMap<string, string> = new Map(),
+): GuideProgramPublicSpot[] {
   return program.guideSpotIds
     .map<GuideProgramPublicSpot | null>((spotId, index) => {
       const spot = MAP_GUIDE_SPOTS.find((candidate) => candidate.id === spotId);
@@ -370,8 +395,7 @@ function staticGuideProgramSpots(program: MapGuideProgram, unlockedIds: Set<stri
         subtitle: spot.subtitle,
         preview: spot.preview,
         storyPoints: spot.storyPoints,
-        displayLat: spot.lat,
-        displayLng: spot.lng,
+        ...publicGuideSpotCoordinates(spot, locationModes),
         locationPrecision: spot.locationPrecision,
         visitAnchorLabel: spot.visitAnchorLabel,
         publicLocationMode: spot.publicLocationMode,
@@ -401,8 +425,13 @@ function publishedStaticGuidePrograms(): MapGuideProgram[] {
   );
 }
 
-function toStaticPublicDetail(program: MapGuideProgram, unlockedIds: Set<string>, signedIn: boolean): GuideProgramPublicDetail | null {
-  const spots = staticGuideProgramSpots(program, unlockedIds);
+function toStaticPublicDetail(
+  program: MapGuideProgram,
+  unlockedIds: Set<string>,
+  signedIn: boolean,
+  locationModes: ReadonlyMap<string, string> = new Map(),
+): GuideProgramPublicDetail | null {
+  const spots = staticGuideProgramSpots(program, unlockedIds, locationModes);
   if (program.status !== "published" || spots.length === 0) return null;
   const progress = publicProgress(spots, signedIn);
   const nextSpot = spots.find((spot) => spot.requiredForCompletion && !spot.unlocked) ?? null;
@@ -482,8 +511,13 @@ function publicProgress(spots: GuideProgramPublicSpot[], signedIn: boolean): Gui
   };
 }
 
-function toPublicDetail(row: ProgramRow, unlockedIds: Set<string>, signedIn: boolean): GuideProgramPublicDetail {
-  const spots = parsePublicSpotRows(row.spots, unlockedIds);
+function toPublicDetail(
+  row: ProgramRow,
+  unlockedIds: Set<string>,
+  signedIn: boolean,
+  locationModes: ReadonlyMap<string, string> = new Map(),
+): GuideProgramPublicDetail {
+  const spots = parsePublicSpotRows(row.spots, unlockedIds, locationModes);
   const progress = publicProgress(spots, signedIn);
   const nextSpot = spots.find((spot) => spot.requiredForCompletion && !spot.unlocked) ?? null;
   return {
@@ -775,9 +809,12 @@ export async function getPublishedGuideProgramDetail(slug: string, userId: strin
   }
   const fallbackProgram = publishedStaticGuidePrograms().find((program) => program.slug === normalizedSlug) ?? null;
   const spotIds = row ? publicSpotIdsFromRows(row.spots) : (fallbackProgram?.guideSpotIds ?? []);
-  const unlockedIds = await loadUnlockedGuideSpotIds(userId, spotIds).catch(() => new Set<string>());
-  if (row) return toPublicDetail(row, unlockedIds, Boolean(userId));
-  return fallbackProgram ? toStaticPublicDetail(fallbackProgram, unlockedIds, Boolean(userId)) : null;
+  const [unlockedIds, locationModes] = await Promise.all([
+    loadUnlockedGuideSpotIds(userId, spotIds).catch(() => new Set<string>()),
+    loadGuideSpotLocationModes(guideSpotPlaceIdsForSpotIds(spotIds)),
+  ]);
+  if (row) return toPublicDetail(row, unlockedIds, Boolean(userId), locationModes);
+  return fallbackProgram ? toStaticPublicDetail(fallbackProgram, unlockedIds, Boolean(userId), locationModes) : null;
 }
 
 export async function listPublishedGuideProgramsForPublic(userId: string | null = null): Promise<GuideProgramPublicDetail[]> {
@@ -820,11 +857,14 @@ export async function listPublishedGuideProgramsForPublic(userId: string | null 
       ...staticPrograms.flatMap((program) => program.guideSpotIds),
     ]),
   ];
-  const unlockedIds = await loadUnlockedGuideSpotIds(userId, allSpotIds).catch(() => new Set<string>());
+  const [unlockedIds, locationModes] = await Promise.all([
+    loadUnlockedGuideSpotIds(userId, allSpotIds).catch(() => new Set<string>()),
+    loadGuideSpotLocationModes(guideSpotPlaceIdsForSpotIds(allSpotIds)),
+  ]);
   return [
-    ...rows.map((row) => toPublicDetail(row, unlockedIds, Boolean(userId))),
+    ...rows.map((row) => toPublicDetail(row, unlockedIds, Boolean(userId), locationModes)),
     ...staticPrograms
-      .map((program) => toStaticPublicDetail(program, unlockedIds, Boolean(userId)))
+      .map((program) => toStaticPublicDetail(program, unlockedIds, Boolean(userId), locationModes))
       .filter((program): program is GuideProgramPublicDetail => Boolean(program)),
   ];
 }

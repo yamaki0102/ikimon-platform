@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildApp } from "../app.js";
 import { PUBLIC_MAP_AGGREGATE_POLICY } from "../services/mapSnapshot.js";
+import { MAP_GUIDE_SPOTS } from "../services/mapGuideSpots.js";
+import { __test__ as dbTest } from "../db.js";
 
 test("public map observations require bbox or cell scope", async () => {
   const app = buildApp();
@@ -298,6 +300,11 @@ test("JMA nowcast endpoints expose sanitized times and proxy tiles", async () =>
 
 test("public map guide spots expose sourced point guides without area registration", async () => {
   const app = buildApp();
+  const placePolicyRows = [...new Set(MAP_GUIDE_SPOTS.map((spot) => spot.placeId).filter((placeId): placeId is string => Boolean(placeId)))]
+    .map((place_id) => ({ place_id, public_location_mode: "place" }));
+  dbTest.setPool({
+    query: async () => ({ rows: placePolicyRows }),
+  } as never);
   try {
     const invalid = await app.inject({
       method: "GET",
@@ -320,7 +327,87 @@ test("public map guide spots expose sourced point guides without area registrati
       const properties = feature.properties as Record<string, unknown>;
       return properties.id === "hamamatsu-shijimizuka-site";
     }));
+    assert.ok(features.every((feature) => !("placeId" in (feature.properties as Record<string, unknown>))));
   } finally {
+    dbTest.setPool(null);
+    await app.close();
+  }
+});
+
+test("public map guide spots hide coordinates outside place mode and for places without a place row", async () => {
+  const app = buildApp();
+  const rows = [
+    { place_id: "plc_98aaae2aa4bd02fa", public_location_mode: "place" },
+    { place_id: "plc_63feda2dc103f6a8", public_location_mode: "hidden" },
+    { place_id: "plc_7cbde98c5eee3e24", public_location_mode: "area" },
+    { place_id: "plc_2bed946617d0d889", public_location_mode: "place" },
+  ];
+  dbTest.setPool({
+    query: async () => ({ rows }),
+  } as never);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/map/guide-spots?bbox=137.55,34.67,137.88,34.85&limit=20",
+    });
+    assert.equal(response.statusCode, 200);
+    const payload = response.json() as Record<string, unknown>;
+    const features = payload.features as Array<{ geometry: { coordinates: [number, number] }; properties: { id: string } }>;
+    assert.deepEqual(
+      features.map((feature) => feature.properties.id),
+      ["aikan-renri-lenri-tree", "hamamatsu-castle-ruins"],
+    );
+    const serialized = JSON.stringify(payload);
+    assert.match(serialized, /34\.81435|137\.7327/);
+    assert.doesNotMatch(serialized, /34\.713292|137\.7031213|34\.6974944|137\.6336934|34\.68472|137\.6087012|34\.8286004|137\.6679167|34\.8176672|137\.5568322|34\.8170097|137\.6917906|34\.710834|137\.726126/);
+  } finally {
+    dbTest.setPool(null);
+    await app.close();
+  }
+});
+
+test("public map guide spots fail closed when the place policy query throws", async () => {
+  const app = buildApp();
+  dbTest.setPool({
+    query: async () => {
+      throw new Error("place_policies_unavailable");
+    },
+  } as never);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/map/guide-spots?bbox=137.55,34.60,137.88,34.85&limit=20",
+    });
+    assert.equal(response.statusCode, 200);
+    const payload = response.json() as Record<string, unknown>;
+    assert.equal(payload.type, "FeatureCollection");
+    assert.deepEqual(payload.features, []);
+    const serialized = JSON.stringify(payload);
+    assert.doesNotMatch(serialized, /34\.81435|137\.7327|34\.8286004|137\.6679167/);
+  } finally {
+    dbTest.setPool(null);
+    await app.close();
+  }
+});
+
+test("public map guide spots fail closed when no database or policy source is configured", async () => {
+  const app = buildApp();
+  const previousDatabaseUrl = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  dbTest.setPool(null);
+  try {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/map/guide-spots?bbox=137.55,34.60,137.88,34.85&limit=20",
+    });
+    assert.equal(response.statusCode, 200);
+    const payload = response.json() as Record<string, unknown>;
+    assert.equal(payload.type, "FeatureCollection");
+    assert.deepEqual(payload.features, []);
+  } finally {
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+    dbTest.setPool(null);
     await app.close();
   }
 });

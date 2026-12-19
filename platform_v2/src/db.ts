@@ -37,3 +37,9 @@ export async function checkDatabase(): Promise<{ ok: boolean; now?: string; erro
     };
   }
 }
+
+export const __test__ = {
+  setPool(nextPool: Pool | null): void {
+    pool = nextPool;
+  },
+};

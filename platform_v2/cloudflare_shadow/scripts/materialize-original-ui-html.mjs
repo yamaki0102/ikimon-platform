@@ -35,6 +35,8 @@ import {
 import { globalRecordEntryAsset } from "../../src/ui/siteShell.ts";
 import { placeYearBandAsset } from "../../src/ui/placeYearBandScript.ts";
 import { recordPageScriptAsset } from "../src/recordPageScriptAsset.ts";
+import { configureGuideSpotLocationPolicyD1 } from "../../src/services/guideSpotLocationPolicy.ts";
+import { parseJsonc } from "./read-jsonc.mjs";
 
 const productionApproval = "APPROVE_IKIMON_CF_PRODUCTION_WORKER_DEPLOY";
 const stagingApproval = "APPROVE_IKIMON_CF_STAGING_WORKER_DEPLOY";
@@ -126,6 +128,9 @@ const materializationSecret = targetEnv === "production"
 delete process.env.IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET;
 delete process.env.IKIMON_STAGING_MATERIALIZATION_JOB_SECRET;
 delete process.env.IKIMON_AUTOMATION_PUSH_SECRET;
+const guidePolicyD1ReadToken = String(process.env.IKIMON_GUIDE_POLICY_D1_READ_TOKEN || "").trim();
+delete process.env.IKIMON_GUIDE_POLICY_D1_READ_TOKEN;
+const guidePolicyD1AccountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
 const materializationGatewayUrl = resolveMaterializationGatewayUrl();
 
 if (!["production", "staging"].includes(targetEnv)) {
@@ -931,7 +936,37 @@ async function writeProductionPhaseResult(manifestUpload) {
   console.log(JSON.stringify(phaseResult));
 }
 
+async function resolveGuidePolicyD1Target() {
+  const configPath = join(scriptDir, "..", "wrangler.jsonc");
+  const config = parseJsonc(await readFile(configPath, "utf8"));
+  const environment = config?.env?.[targetEnv] ?? {};
+  const databases = environment.d1_databases ?? config?.d1_databases ?? [];
+  const observationDatabase = databases.find((entry) => entry?.binding === "OBS_DB");
+  const databaseId = String(observationDatabase?.database_id ?? "").trim();
+  const databaseName = String(observationDatabase?.database_name ?? "").trim();
+  if (!databaseId || !databaseName) {
+    throw new Error(`guide_policy_d1_binding_missing:${targetEnv}`);
+  }
+  return { databaseId, databaseName };
+}
+
+async function configureGuidePolicyD1Source() {
+  if (!guidePolicyD1ReadToken || !/^[a-f0-9]{32}$/u.test(guidePolicyD1AccountId)) {
+    configureGuideSpotLocationPolicyD1(null);
+    return;
+  }
+  const target = await resolveGuidePolicyD1Target();
+  configureGuideSpotLocationPolicyD1({
+    accountId: guidePolicyD1AccountId,
+    databaseId: target.databaseId,
+    databaseName: target.databaseName,
+    apiToken: guidePolicyD1ReadToken,
+    requestTimeoutMs: 15_000,
+  });
+}
+
 const { buildApp } = await import(new URL("../../src/app.ts", import.meta.url));
+await configureGuidePolicyD1Source();
 if (targetEnv === "staging") {
   process.env.ENABLE_DEV_DUMMY_ADMIN ||= "1";
   process.env.DEV_DUMMY_ADMIN_TOKEN ||= "materialize-admin-preview";

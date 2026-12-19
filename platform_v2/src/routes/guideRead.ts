@@ -320,10 +320,23 @@ function renderProgramSpot(spot: GuideProgramPublicSpot, index: number): string 
   </article>`;
 }
 
+type MappableGuideProgramSpot = GuideProgramPublicSpot & {
+  displayLat: number;
+  displayLng: number;
+};
+
+function mappableGuideProgramSpots(program: GuideProgramPublicDetail): MappableGuideProgramSpot[] {
+  return program.spots.filter((spot): spot is MappableGuideProgramSpot =>
+    typeof spot.displayLat === "number" &&
+    typeof spot.displayLng === "number" &&
+    Number.isFinite(spot.displayLat) &&
+    Number.isFinite(spot.displayLng));
+}
+
 function guideProgramMapHref(
   basePath: string,
   program: GuideProgramPublicDetail,
-  layout: GuideProgramStaticMapLayout<GuideProgramPublicSpot> | null = buildGuideProgramStaticMapLayout(program.spots),
+  layout: GuideProgramStaticMapLayout<MappableGuideProgramSpot> | null = buildGuideProgramStaticMapLayout(mappableGuideProgramSpots(program)),
 ): string {
   const mapBase = withBasePath(basePath, "/map");
   if (!layout) return mapBase;
@@ -336,7 +349,7 @@ function guideProgramMapHref(
   return `${mapBase}?${params.toString()}`;
 }
 
-function renderGuideProgramStaticTiles(layout: GuideProgramStaticMapLayout<GuideProgramPublicSpot>): string {
+function renderGuideProgramStaticTiles(layout: GuideProgramStaticMapLayout<MappableGuideProgramSpot>): string {
   const tiles = layout.tiles.map((tile) => `<img
       data-guide-static-tile="true"
       data-guide-static-tile-x="${tile.x}"
@@ -358,7 +371,7 @@ function renderGuideProgramStaticTiles(layout: GuideProgramStaticMapLayout<Guide
 }
 
 function renderGuideProgramMap(basePath: string, program: GuideProgramPublicDetail): string {
-  const layout = buildGuideProgramStaticMapLayout(program.spots);
+  const layout = buildGuideProgramStaticMapLayout(mappableGuideProgramSpots(program));
   if (!layout) return "";
   const mapHref = guideProgramMapHref(basePath, program, layout);
   const staticTiles = renderGuideProgramStaticTiles(layout);
@@ -375,7 +388,7 @@ function renderGuideProgramMap(basePath: string, program: GuideProgramPublicDeta
     <div class="guide-program-map-head">
       <div>
         <strong>ガイドの来訪地点</strong>
-        <span>${escapeHtml(program.spots.length === 1 ? "実際の地図上に来訪地点を表示しています" : "企画内のガイドスポットを実際の地図上に表示しています")}</span>
+        <span>${escapeHtml(layout.pins.length === 1 ? "実際の地図上に来訪地点を表示しています" : "企画内のガイドスポットを実際の地図上に表示しています")}</span>
       </div>
       <a href="${escapeHtml(mapHref)}">大きいマップ</a>
     </div>

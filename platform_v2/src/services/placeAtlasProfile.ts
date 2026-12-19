@@ -12,7 +12,8 @@ import { resolveFieldProfileView } from "./fieldProfilePolicy.js";
 import { getField, type ObservationField } from "./observationFieldRegistry.js";
 import { getMapObservations, type PublicMapObservationList } from "./mapSnapshot.js";
 import { buildPublicCellId } from "./publicLocation.js";
-import { listMapGuideSpotsForBbox } from "./mapGuideSpots.js";
+import { listGuideSpotPlaceIds, listMapGuideSpotsForBbox } from "./mapGuideSpots.js";
+import { loadGuideSpotLocationModes } from "./guideSpotLocationPolicy.js";
 import { listPublicPlaceMemories } from "./placeMemory.js";
 import {
   buildPlaceAtlasProfile,
@@ -42,7 +43,9 @@ export type PlaceAtlasProfileDependencies = {
   getMapObservations: typeof getMapObservations;
   loadAreaVisitIds: typeof loadAreaSnapshotVisitIds;
   resolveOsmArea: typeof resolveOsmAreaByRef;
-  listGuideSpots: typeof listMapGuideSpotsForBbox;
+  listGuideSpots: (
+    options: Parameters<typeof listMapGuideSpotsForBbox>[0],
+  ) => ReturnType<typeof listMapGuideSpotsForBbox> | Promise<ReturnType<typeof listMapGuideSpotsForBbox>>;
   listPublicMemories: typeof listPublicPlaceMemories;
   loadRecordThemes: (recordIds: string[]) => Promise<Map<string, NonNullable<PlaceAtlasSourceRecord["themes"]>>>;
   loadRegisteredPlace: (
@@ -90,7 +93,10 @@ const defaultDependencies: PlaceAtlasProfileDependencies = {
   getMapObservations,
   loadAreaVisitIds: loadAreaSnapshotVisitIds,
   resolveOsmArea: resolveOsmAreaByRef,
-  listGuideSpots: listMapGuideSpotsForBbox,
+  listGuideSpots: async (options) => listMapGuideSpotsForBbox({
+    ...options,
+    locationModes: await loadGuideSpotLocationModes(listGuideSpotPlaceIds()),
+  }),
   listPublicMemories: listPublicPlaceMemories,
   loadRecordThemes: loadAcceptedRecordThemes,
   loadRegisteredPlace: loadRegisteredPlaceProfileByOsmRef,
@@ -169,11 +175,12 @@ function recordsComplete(list: PublicMapObservationList): boolean {
   return list.stats.totalAll <= list.items.length;
 }
 
-function guidePayloadForBbox(
+async function guidePayloadForBbox(
   bbox: Bbox,
   dependencies: PlaceAtlasProfileDependencies,
-): Record<string, unknown> | null {
-  const guide = dependencies.listGuideSpots({ bbox, limit: 8 }).features[0]?.properties;
+): Promise<Record<string, unknown> | null> {
+  const collection = await dependencies.listGuideSpots({ bbox, limit: 8 });
+  const guide = collection.features[0]?.properties;
   if (!guide || guide.visibilityStatus === "hidden" || guide.sensitiveReviewStatus !== "cleared") return null;
   return {
     id: guide.id,
@@ -324,7 +331,7 @@ async function buildFieldProfile(
     recordSetComplete: areaRecords.complete,
     locationMode: areaRecords.locationMode,
     contributorCountAllowed: false,
-    guide: guidePayloadForBbox(bbox, dependencies),
+    guide: await guidePayloadForBbox(bbox, dependencies),
     memories,
     facilities: sanitizeFacilities(field),
     policy: defaultPlacePolicy({ placeKind: kind }),
@@ -429,7 +436,7 @@ async function buildOsmAreaProfile(
     recordSetComplete: areaRecords.complete,
     locationMode: areaRecords.locationMode,
     contributorCountAllowed: false,
-    guide: guidePayloadForBbox(bbox, dependencies),
+    guide: await guidePayloadForBbox(bbox, dependencies),
     memories,
     facilities: registered?.facilities ?? [],
     activities: registered?.activities ?? [],
