@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import zlib from "node:zlib";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -2568,6 +2568,16 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("DELETE FROM remember_tokens")) {
+      if (normalized === "DELETE FROM remember_tokens WHERE user_id = ?") {
+        let changes = 0;
+        for (const [key, row] of [...this.db.rememberTokens.entries()]) {
+          if (row.user_id === string(v[0])) {
+            this.db.rememberTokens.delete(key);
+            changes++;
+          }
+        }
+        return { meta: { changes } };
+      }
       this.db.rememberTokens.delete(string(v[0]));
       return {};
     }
@@ -4680,6 +4690,16 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("DELETE FROM auth_sessions")) {
+      if (normalized === "DELETE FROM auth_sessions WHERE user_id = ?") {
+        let changes = 0;
+        for (const [key, row] of [...this.db.authSessions.entries()]) {
+          if (row.user_id === string(v[0])) {
+            this.db.authSessions.delete(key);
+            changes++;
+          }
+        }
+        return { meta: { changes } };
+      }
       if (normalized.includes("WHERE user_id LIKE ?")) {
         let changes = 0;
         for (const [key, row] of [...this.db.authSessions.entries()]) {
@@ -4721,6 +4741,16 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("DELETE FROM user_area_subscriptions")) {
+      if (normalized === "DELETE FROM user_area_subscriptions WHERE user_id = ?") {
+        let changes = 0;
+        for (const [key, row] of [...this.db.areaSubscriptions.entries()]) {
+          if (row.user_id === string(v[0])) {
+            this.db.areaSubscriptions.delete(key);
+            changes++;
+          }
+        }
+        return { meta: { changes } };
+      }
       const subscriptionId = string(v[0]);
       const row = this.db.areaSubscriptions.get(subscriptionId);
       if (row?.user_id === string(v[1])) this.db.areaSubscriptions.delete(subscriptionId);
@@ -4756,6 +4786,16 @@ class FakeStatement {
     }
 
     if (normalized.startsWith("DELETE FROM taxon_alert_subscriptions")) {
+      if (normalized === "DELETE FROM taxon_alert_subscriptions WHERE user_id = ?") {
+        let changes = 0;
+        for (const [key, row] of [...this.db.taxonAlertSubscriptions.entries()]) {
+          if (row.user_id === string(v[0])) {
+            this.db.taxonAlertSubscriptions.delete(key);
+            changes++;
+          }
+        }
+        return { meta: { changes } };
+      }
       const subscriptionId = string(v[0]);
       const row = this.db.taxonAlertSubscriptions.get(subscriptionId);
       if (row?.user_id === string(v[1])) this.db.taxonAlertSubscriptions.delete(subscriptionId);
@@ -5388,8 +5428,40 @@ class FakeStatement {
       return { meta: { changes: 1 } };
     }
 
-    if (normalized === "DELETE FROM sessions WHERE user_id = ?" || normalized === "DELETE FROM user_language_preferences WHERE user_id = ?") {
-      return { meta: { changes: 0 } };
+    if (normalized.startsWith("DELETE FROM ") && normalized.endsWith(" WHERE user_id = ?")) {
+      const table = normalized.slice("DELETE FROM ".length, -" WHERE user_id = ?".length);
+      const userId = string(v[0]);
+      const removeByUserId = <T extends { user_id: string }>(entries: Map<string, T>) => {
+        let removed = 0;
+        for (const [key, row] of [...entries.entries()]) {
+          if (row.user_id === userId) {
+            entries.delete(key);
+            removed++;
+          }
+        }
+        return removed;
+      };
+      if (table === "oauth_accounts") return { meta: { changes: removeByUserId(this.db.oauthAccounts) } };
+      if (table === "auth_users") return { meta: { changes: this.db.authUsers.delete(userId) ? 1 : 0 } };
+      if (table === "user_profiles") return { meta: { changes: this.db.userProfiles.delete(userId) ? 1 : 0 } };
+      if (table === "user_notification_preferences") return { meta: { changes: this.db.userNotificationPreferences.delete(userId) ? 1 : 0 } };
+      if (table === "user_area_subscription_stats") return { meta: { changes: removeByUserId(this.db.areaSubscriptionStats) } };
+      if (table === "profile_write_audit") {
+        const before = this.db.profileWriteAudit.length;
+        this.db.profileWriteAudit = this.db.profileWriteAudit.filter((row) => row.user_id !== userId);
+        return { meta: { changes: before - this.db.profileWriteAudit.length } };
+      }
+      if ([
+        "user_saved_items",
+        "user_public_profile_prefs",
+        "password_reset_tokens",
+        "user_qualifications",
+        "user_qualification_audit",
+        "zukan_profile_visibility",
+        "user_language_preferences"
+      ].includes(table)) {
+        return { meta: { changes: 0 } };
+      }
     }
 
     throw new Error(`Unhandled SQL run: ${this.query}`);
@@ -38185,6 +38257,128 @@ test("account withdraw preview counts own and public observations, requires logi
   assert.deepEqual(await failedRes.json(), { ok: false, error: "withdraw_preview_failed" });
 });
 
+test("account withdrawal completes on production core schema without sessions table and deletes auth and account rows", async (t) => {
+  const { env } = createEnv();
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const coreDir = new URL("../migrations/core/", import.meta.url);
+  for (const file of (await readdir(coreDir)).filter((name) => name.endsWith(".sql")).sort()) {
+    sqlite.exec(await readFile(new URL(file, coreDir), "utf8"));
+  }
+  const absentTables = sqlite.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'user_language_preferences')"
+  ).all();
+  assert.deepEqual(absentTables, []);
+  const prepare = (query: string, values: D1Value[] = []) => ({
+    bind: (...params: D1Value[]) => prepare(query, params),
+    async first<T>() { return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null; },
+    async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+    async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } }; },
+    execute() { return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } }; }
+  });
+  Object.assign(env, {
+    CORE_DB: {
+      prepare,
+      async batch(statements: ReturnType<typeof prepare>[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = statements.map((statement) => statement.execute());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      }
+    }
+  });
+  const userId = "withdraw-prod-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "本番退会", ttlHours: 1 })
+  }), env);
+  assert.equal(issueRes.status, 200);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  sqlite.exec(`
+    INSERT INTO users (user_id) VALUES ('keep-prod-user');
+    INSERT INTO auth_users (user_id, email, password_hash, display_name) VALUES
+      ('${userId}', 'prod@example.test', 'hash', 'Prod'),
+      ('keep-prod-user', 'keep@example.test', 'hash', 'Keep');
+    INSERT INTO oauth_accounts (user_id, provider, provider_user_id, provider_email, display_name) VALUES
+      ('${userId}', 'google', 'google-prod', 'prod@example.test', 'Prod'),
+      ('keep-prod-user', 'google', 'google-keep', 'keep@example.test', 'Keep');
+    INSERT INTO user_profiles (user_id, display_name) VALUES
+      ('${userId}', 'Prod'), ('keep-prod-user', 'Keep');
+    INSERT INTO user_notification_preferences (user_id, unsubscribe_token) VALUES ('${userId}', 'unsub-prod');
+    INSERT INTO user_saved_items
+      (user_id, object_kind, object_id, canonical_path, display_title, state, revision, last_command_id, last_command_digest, saved_at, updated_at)
+      VALUES ('${userId}', 'record', 'obs-prod-1', '/records/obs-prod-1', 'Prod record', 'saved', 1, 'cmd-1', 'digest-1', '2026-01-01', '2026-01-01');
+    INSERT INTO user_public_profile_prefs (user_id) VALUES ('${userId}');
+    INSERT INTO remember_tokens (token_hash, user_id, expires_at) VALUES ('remember-prod', '${userId}', '2099-01-01');
+    INSERT INTO password_reset_tokens (token_id, user_id, token_hash, expires_at, created_at, request_source_hash)
+      VALUES ('reset-prod', '${userId}', 'reset-hash-prod', '2099-01-01', '2026-01-01', 'source-prod');
+    INSERT INTO user_area_subscriptions (subscription_id, user_id, target_type, target_id)
+      VALUES ('area-sub-prod', '${userId}', 'place', 'place-prod');
+    INSERT INTO user_area_subscription_stats (user_id, target_type, target_id)
+      VALUES ('${userId}', 'place', 'place-prod');
+    INSERT INTO user_qualifications (qualification_id, user_id, title)
+      VALUES ('qual-prod', '${userId}', 'Prod qualification');
+    INSERT INTO user_qualification_audit (audit_id, qualification_id, user_id, actor_user_id, action)
+      VALUES ('qual-audit-prod', 'qual-prod', '${userId}', '${userId}', 'submit');
+    INSERT INTO profile_write_audit (audit_id, user_id, payload_json)
+      VALUES ('profile-audit-prod', '${userId}', '{}');
+    INSERT INTO taxon_alert_subscriptions (subscription_id, user_id)
+      VALUES ('taxon-sub-prod', '${userId}');
+  `);
+  const countFor = (table: string, user: string) =>
+    Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(user) as { n: number }).n);
+  assert.equal(countFor("auth_sessions", userId), 1);
+  assert.equal(countFor("auth_users", userId), 1);
+  assert.equal(countFor("oauth_accounts", userId), 1);
+  assert.equal(countFor("users", userId), 1);
+
+  const withdrawRes = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  assert.equal(withdrawRes.status, 200);
+  const payload = await withdrawRes.json() as { ok: boolean; withdrawn: boolean };
+  assert.equal(payload.ok, true);
+  assert.equal(payload.withdrawn, true);
+  assert.match(withdrawRes.headers.get("set-cookie") ?? "", /Expires=Thu, 01 Jan 1970/u);
+  for (const table of [
+    "auth_sessions",
+    "oauth_accounts",
+    "auth_users",
+    "users",
+    "user_profiles",
+    "user_notification_preferences",
+    "user_saved_items",
+    "user_public_profile_prefs",
+    "remember_tokens",
+    "password_reset_tokens",
+    "user_area_subscriptions",
+    "user_area_subscription_stats",
+    "user_qualifications",
+    "user_qualification_audit",
+    "profile_write_audit",
+    "taxon_alert_subscriptions"
+  ]) {
+    assert.equal(countFor(table, userId), 0, `${table} must not retain ${userId}`);
+  }
+  assert.equal(countFor("auth_sessions", "keep-prod-user"), 0);
+  assert.equal(countFor("auth_users", "keep-prod-user"), 1);
+  assert.equal(countFor("oauth_accounts", "keep-prod-user"), 1);
+  assert.equal(countFor("user_profiles", "keep-prod-user"), 1);
+  assert.equal(countFor("users", "keep-prod-user"), 1);
+  const oldSessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(oldSessionRes.status, 401);
+});
+
 test("account withdrawal hides every owned observation across page boundaries", async () => {
   const { env, obs } = createEnv();
   const userId = "withdraw-paging-user";
@@ -38271,7 +38465,7 @@ test("account withdrawal stops without changing the account or rights rows when 
   assert.deepEqual(rightsStatuses(), ["withdrawn", "withdrawn", "withdrawn"]);
 });
 
-test("account withdrawal fails without deleting the account when the sessions delete fails", async () => {
+test("account withdrawal fails without deleting the account when the auth_sessions delete fails", async () => {
   const { env, core, obs } = createEnv();
   const userId = "withdraw-session-failure-user";
   const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
@@ -38288,9 +38482,9 @@ test("account withdrawal fails without deleting the account when the sessions de
   const laterDeletes: string[] = [];
   core.prepare = (query: string) => {
     const statement = originalPrepare(query);
-    if (query === "DELETE FROM sessions WHERE user_id = ?") {
-      statement.run = async () => { throw new Error("simulated sessions delete failure"); };
-    } else if (/^DELETE FROM (?:user_language_preferences|users) /u.test(query)) {
+    if (query === "DELETE FROM auth_sessions WHERE user_id = ?") {
+      statement.run = async () => { throw new Error("simulated auth_sessions delete failure"); };
+    } else if (/^DELETE FROM /u.test(query)) {
       laterDeletes.push(query);
     }
     return statement;
@@ -38321,6 +38515,35 @@ test("account withdrawal fails without deleting the account when the sessions de
   assert.equal(core.users.has(userId), false);
 });
 
+test("account withdrawal reports failure instead of success when a later account delete fails", async () => {
+  const { env, core } = createEnv();
+  const userId = "withdraw-late-failure-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "late failure", ttlHours: 1 })
+  }), env);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  const originalPrepare = core.prepare.bind(core);
+  core.prepare = (query: string) => {
+    const statement = originalPrepare(query);
+    if (query === "DELETE FROM users WHERE user_id = ?") {
+      statement.run = async () => { throw new Error("simulated users delete failure"); };
+    }
+    return statement;
+  };
+  const res = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  assert.equal(res.status, 500);
+  assert.deepEqual(await res.json(), { error: "internal_error" });
+  assert.equal(res.headers.get("set-cookie"), null);
+  assert.equal(res.headers.get("location"), null);
+  core.prepare = originalPrepare;
+});
+
 test("account withdrawal uses a bounded number of queries for a user with several thousand records", async () => {
   const { env, core } = createEnv();
   const userId = "withdraw-volume-user";
@@ -38331,7 +38554,7 @@ test("account withdrawal uses a bounded number of queries for a user with severa
   }), env);
   const cookie = issueRes.headers.get("set-cookie") ?? "";
   const recordCount = 5000;
-  const queryBudget = 20;
+  const queryBudget = 50;
   let queries = 0;
   const spend = () => {
     queries += 1;
@@ -38759,15 +38982,13 @@ test("account withdrawal erase keeps failed photo keys in records for retry afte
   assert.equal(bucket.objects.has("original/retry-other.jpg"), true);
   assert.equal(bucket.objects.has("derived/retry-other/display.webp"), true);
   const after = await withdrawErase();
-  assert.equal(after.status, 200);
-  const afterBody = await after.json() as { ok: boolean; erasedObservationCount: number };
-  assert.equal(afterBody.ok, true);
-  assert.equal(afterBody.erasedObservationCount, 0);
+  assert.equal(after.status, 401);
+  assert.deepEqual(await after.json(), { ok: false, error: "login_required" });
   assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["retry-other"]);
   assert.equal(bucket.objects.has("original/retry-other.jpg"), true);
 });
 
-test("account withdrawal erase treats already-missing storage objects as success and repeated calls are safe", async (t) => {
+test("account withdrawal erase treats already-missing storage objects as success and invalidates the session afterwards", async (t) => {
   const { env } = createEnv();
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
@@ -38855,10 +39076,8 @@ test("account withdrawal erase treats already-missing storage objects as success
   assert.equal(bucket.objects.has("derived/idem-other/display.webp"), true);
 
   const repeated = await withdrawErase();
-  assert.equal(repeated.status, 200);
-  const repeatedBody = await repeated.json() as { ok: boolean; erasedObservationCount: number };
-  assert.equal(repeatedBody.ok, true);
-  assert.equal(repeatedBody.erasedObservationCount, 0);
+  assert.equal(repeated.status, 401);
+  assert.deepEqual(await repeated.json(), { ok: false, error: "login_required" });
   assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["idem-other"]);
   assert.equal(bucket.objects.has("original/idem-other.jpg"), true);
 });

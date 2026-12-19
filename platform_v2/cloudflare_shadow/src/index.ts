@@ -43151,9 +43151,32 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
     }
   }
 
-  await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run();
-  await env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId).run();
-  await env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId).run();
+  for (const table of [
+    "auth_sessions",
+    "oauth_accounts",
+    "auth_users",
+    "user_profiles",
+    "user_notification_preferences",
+    "user_saved_items",
+    "user_public_profile_prefs",
+    "remember_tokens",
+    "password_reset_tokens",
+    "user_area_subscriptions",
+    "user_area_subscription_stats",
+    "user_qualifications",
+    "user_qualification_audit",
+    "profile_write_audit",
+    "taxon_alert_subscriptions",
+  ]) {
+    await dbTolerateMissingTable(env.CORE_DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(session.userId));
+  }
+  await dbTolerateMissingTable(
+    env.CORE_DB.prepare("DELETE FROM user_language_preferences WHERE user_id = ?").bind(session.userId)
+  );
+  await dbTolerateMissingTable(
+    env.OBS_DB.prepare("DELETE FROM zukan_profile_visibility WHERE user_id = ?").bind(session.userId)
+  );
+  await dbTolerateMissingTable(env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId));
 
   const clearedCookie = buildClearedSessionCookie(env);
   if (!isJson) {
