@@ -161,3 +161,48 @@ test("edit settings page hints only while the field name is auto-assigned", asyn
   const named = await (await handleAccountSettingsDetailRoute("edit", "ja", { userId: "user-1", displayName: "ユイ" }, db)).text();
   assert.doesNotMatch(named, /data-fieldname-auto-hint/);
 });
+
+test("edit page exposes the default for new records and save persists it per user", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE user_account_settings (
+      user_id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL DEFAULT '',
+      bio TEXT NOT NULL DEFAULT '',
+      notify_comments INTEGER NOT NULL DEFAULT 1,
+      notify_events INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  const db = sqliteObsDb(sqlite);
+  const session = { userId: "user-default", displayName: "ユイ" };
+  const editBefore = await (await handleAccountSettingsDetailRoute("edit", "ja", session, db)).text();
+  assert.match(editBefore, /name="defaultRecordVisibility"/);
+  assert.match(editBefore, /<option value="public" selected>公開する<\/option>/);
+  assert.match(editBefore, /<option value="private">非公開にする<\/option>/);
+  const save = await handleSaveAccountSettingsDetail(
+    new Request("https://ikimon.life/api/v1/profile/settings-detail", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ section: "profile", defaultRecordVisibility: "private", notifyNameProposals: false }),
+    }),
+    session,
+    db
+  );
+  assert.equal(save.status, 200);
+  const row = sqlite.prepare("SELECT default_record_visibility, notify_name_proposals FROM user_account_settings WHERE user_id = ?").get("user-default") as { default_record_visibility: string; notify_name_proposals: number };
+  assert.equal(row.default_record_visibility, "private");
+  assert.equal(row.notify_name_proposals, 0);
+  const editAfter = await (await handleAccountSettingsDetailRoute("edit", "ja", session, db)).text();
+  assert.match(editAfter, /<option value="public">公開する<\/option>/);
+  assert.match(editAfter, /<option value="private" selected>非公開にする<\/option>/);
+});
+
+test("notification settings mark the name-suggestion notice as optional", async (t) => {
+  const db = setupDb(t);
+  const html = await (await handleAccountSettingsDetailRoute("notifications", "ja", { userId: "user-1", displayName: "ユイ" }, db)).text();
+  assert.match(html, /自分の記録への名前の提案/);
+  assert.match(html, /任意/);
+  assert.doesNotMatch(html, /公開されません/);
+});
