@@ -38420,7 +38420,31 @@ async function createWithdrawProductionCoreDb(t: { after(callback: () => void): 
 test("account withdrawal rolls back a mid-back-stage failure and retries to completion with the same cookie", async (t) => {
   const { env } = createEnv();
   const { sqlite, db, setFault } = await createWithdrawProductionCoreDb(t);
-  Object.assign(env, { CORE_DB: db });
+  const obsSqlite = new DatabaseSync(":memory:");
+  t.after(() => obsSqlite.close());
+  const obsPrepare = (query: string, boundValues: D1Value[] = []) => ({
+    bind: (...params: D1Value[]) => obsPrepare(query, params),
+    async first<T>() { return (obsSqlite.prepare(query).get(...(boundValues as never[])) as T | undefined) ?? null; },
+    async all<T>() { return { results: obsSqlite.prepare(query).all(...(boundValues as never[])) as T[] }; },
+    async run() { return { meta: { changes: Number(obsSqlite.prepare(query).run(...(boundValues as never[])).changes) } }; },
+    execute() { return { meta: { changes: Number(obsSqlite.prepare(query).run(...(boundValues as never[])).changes) } }; },
+  });
+  const obsDb = {
+    prepare: obsPrepare,
+    async batch(statements: Array<ReturnType<typeof obsPrepare>>) {
+      obsSqlite.exec("BEGIN");
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        obsSqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        obsSqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  Object.assign(env, { CORE_DB: db, OBS_DB: obsDb });
   const userId = "withdraw-atomic-user";
   const keepUserId = "withdraw-atomic-keep";
   const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
@@ -38430,7 +38454,20 @@ test("account withdrawal rolls back a mid-back-stage failure and retries to comp
   }), env);
   assert.equal(issueRes.status, 200);
   const cookie = issueRes.headers.get("set-cookie") ?? "";
+  obsSqlite.exec(`
+    CREATE TABLE rollback_write_ledger (ledger_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, target_id TEXT NOT NULL, partition_month TEXT, source_endpoint TEXT NOT NULL, payload_json TEXT NOT NULL, replay_sql TEXT NOT NULL, replay_status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT, publication_state TEXT, visibility_scope TEXT, withdrawn_at TEXT, updated_at TEXT);
+    CREATE TABLE zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('${userId}', 1), ('${keepUserId}', 0);
+  `);
   sqlite.exec(`
+    CREATE TABLE user_language_preferences (user_id TEXT PRIMARY KEY, preferred_lang TEXT NOT NULL, updated_at INTEGER NOT NULL);
+    INSERT INTO user_language_preferences VALUES ('${userId}', 'ja', 1), ('${keepUserId}', 'en', 2);
     INSERT INTO users (user_id) VALUES ('${keepUserId}');
     INSERT INTO auth_users (user_id, email, password_hash, display_name) VALUES
       ('${userId}', 'atomic@example.test', 'hash', 'Atomic'),
@@ -38440,26 +38477,38 @@ test("account withdrawal rolls back a mid-back-stage failure and retries to comp
       ('${keepUserId}', 'google', 'google-keep-atomic', 'keep-atomic@example.test', 'Keep');
     INSERT INTO user_profiles (user_id, display_name) VALUES
       ('${userId}', 'Atomic'), ('${keepUserId}', 'Keep');
-    INSERT INTO user_notification_preferences (user_id, unsubscribe_token) VALUES ('${userId}', 'unsub-atomic');
+    INSERT INTO user_notification_preferences (user_id, unsubscribe_token) VALUES
+      ('${userId}', 'unsub-atomic'), ('${keepUserId}', 'unsub-atomic-keep');
     INSERT INTO user_saved_items
       (user_id, object_kind, object_id, canonical_path, display_title, state, revision, last_command_id, last_command_digest, saved_at, updated_at)
-      VALUES ('${userId}', 'record', 'obs-atomic-1', '/records/obs-atomic-1', 'Atomic record', 'saved', 1, 'cmd-a1', 'digest-a1', '2026-01-01', '2026-01-01');
-    INSERT INTO user_public_profile_prefs (user_id) VALUES ('${userId}');
-    INSERT INTO remember_tokens (token_hash, user_id, expires_at) VALUES ('remember-atomic', '${userId}', '2099-01-01');
+      VALUES
+        ('${userId}', 'record', 'obs-atomic-1', '/records/obs-atomic-1', 'Atomic record', 'saved', 1, 'cmd-a1', 'digest-a1', '2026-01-01', '2026-01-01'),
+        ('${keepUserId}', 'record', 'obs-atomic-keep', '/records/obs-atomic-keep', 'Keep record', 'saved', 1, 'cmd-k1', 'digest-k1', '2026-01-01', '2026-01-01');
+    INSERT INTO user_public_profile_prefs (user_id) VALUES ('${userId}'), ('${keepUserId}');
+    INSERT INTO remember_tokens (token_hash, user_id, expires_at) VALUES
+      ('remember-atomic', '${userId}', '2099-01-01'), ('remember-atomic-keep', '${keepUserId}', '2099-01-01');
     INSERT INTO password_reset_tokens (token_id, user_id, token_hash, expires_at, created_at, request_source_hash)
-      VALUES ('reset-atomic', '${userId}', 'reset-hash-atomic', '2099-01-01', '2026-01-01', 'source-atomic');
+      VALUES
+        ('reset-atomic', '${userId}', 'reset-hash-atomic', '2099-01-01', '2026-01-01', 'source-atomic'),
+        ('reset-atomic-keep', '${keepUserId}', 'reset-hash-atomic-keep', '2099-01-01', '2026-01-01', 'source-atomic-keep');
     INSERT INTO user_area_subscriptions (subscription_id, user_id, target_type, target_id)
-      VALUES ('area-sub-atomic', '${userId}', 'place', 'place-atomic');
+      VALUES
+        ('area-sub-atomic', '${userId}', 'place', 'place-atomic'),
+        ('area-sub-atomic-keep', '${keepUserId}', 'place', 'place-keep');
     INSERT INTO user_area_subscription_stats (user_id, target_type, target_id)
-      VALUES ('${userId}', 'place', 'place-atomic');
+      VALUES ('${userId}', 'place', 'place-atomic'), ('${keepUserId}', 'place', 'place-keep');
     INSERT INTO user_qualifications (qualification_id, user_id, title)
-      VALUES ('qual-atomic', '${userId}', 'Atomic qualification');
+      VALUES ('qual-atomic', '${userId}', 'Atomic qualification'), ('qual-atomic-keep', '${keepUserId}', 'Keep qualification');
     INSERT INTO user_qualification_audit (audit_id, qualification_id, user_id, actor_user_id, action)
-      VALUES ('qual-audit-atomic', 'qual-atomic', '${userId}', '${userId}', 'submit');
+      VALUES
+        ('qual-audit-atomic', 'qual-atomic', '${userId}', '${userId}', 'submit'),
+        ('qual-audit-atomic-keep', 'qual-atomic-keep', '${keepUserId}', '${keepUserId}', 'submit');
     INSERT INTO profile_write_audit (audit_id, user_id, payload_json)
-      VALUES ('profile-audit-atomic', '${userId}', '{}');
+      VALUES ('profile-audit-atomic', '${userId}', '{}'), ('profile-audit-atomic-keep', '${keepUserId}', '{}');
     INSERT INTO taxon_alert_subscriptions (subscription_id, user_id)
-      VALUES ('taxon-sub-atomic', '${userId}');
+      VALUES ('taxon-sub-atomic', '${userId}'), ('taxon-sub-atomic-keep', '${keepUserId}');
+    INSERT INTO auth_sessions (token_hash, user_id, display_name, expires_at)
+      VALUES ('keep-session-hash', '${keepUserId}', 'Keep', '2099-01-01');
   `);
   const targetTables = [
     "auth_sessions",
@@ -38478,10 +38527,18 @@ test("account withdrawal rolls back a mid-back-stage failure and retries to comp
     "user_qualification_audit",
     "profile_write_audit",
     "taxon_alert_subscriptions",
+    "user_language_preferences",
   ];
   const countFor = (table: string, user: string) =>
     Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(user) as { n: number }).n);
-  for (const table of targetTables) assert.equal(countFor(table, userId), 1, `${table} seeded`);
+  const countVisibility = (user: string) =>
+    Number((obsSqlite.prepare("SELECT COUNT(*) AS n FROM zukan_profile_visibility WHERE user_id = ?").get(user) as { n: number }).n);
+  for (const table of targetTables) {
+    assert.equal(countFor(table, userId), 1, `${table} seeded`);
+    assert.equal(countFor(table, keepUserId), 1, `${table} keep seeded`);
+  }
+  assert.equal(countVisibility(userId), 1);
+  assert.equal(countVisibility(keepUserId), 1);
   const withdraw = () => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
     method: "POST",
     headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
@@ -38494,7 +38551,12 @@ test("account withdrawal rolls back a mid-back-stage failure and retries to comp
   assert.deepEqual(await failed.json(), { error: "internal_error" });
   assert.equal(failed.headers.get("set-cookie"), null);
   assert.equal(failed.headers.get("location"), null);
-  for (const table of targetTables) assert.equal(countFor(table, userId), 1, `${table} must roll back after failure`);
+  for (const table of targetTables) {
+    assert.equal(countFor(table, userId), 1, `${table} must roll back after failure`);
+    assert.equal(countFor(table, keepUserId), 1, `${table} keep row must remain after failure`);
+  }
+  assert.equal(countVisibility(userId), 1, "zukan_profile_visibility must be restored after failure");
+  assert.equal(countVisibility(keepUserId), 1);
   const sessionAfterFailure = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
     headers: { cookie }
   }), env);
@@ -38507,11 +38569,12 @@ test("account withdrawal rolls back a mid-back-stage failure and retries to comp
   assert.equal(payload.ok, true);
   assert.equal(payload.withdrawn, true);
   assert.match(retried.headers.get("set-cookie") ?? "", /Expires=Thu, 01 Jan 1970/u);
-  for (const table of targetTables) assert.equal(countFor(table, userId), 0, `${table} must be empty after retry`);
-  assert.equal(countFor("auth_users", keepUserId), 1);
-  assert.equal(countFor("oauth_accounts", keepUserId), 1);
-  assert.equal(countFor("user_profiles", keepUserId), 1);
-  assert.equal(countFor("users", keepUserId), 1);
+  for (const table of targetTables) {
+    assert.equal(countFor(table, userId), 0, `${table} must be empty after retry`);
+    assert.equal(countFor(table, keepUserId), 1, `${table} keep row must remain after retry`);
+  }
+  assert.equal(countVisibility(userId), 0, "zukan_profile_visibility must be empty after retry");
+  assert.equal(countVisibility(keepUserId), 1);
   const oldSessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
     headers: { cookie }
   }), env);
@@ -38556,6 +38619,99 @@ test("account withdrawal returns 500 when a real table delete fails instead of t
     headers: { cookie }
   }), env);
   assert.equal(sessionRes.status, 200);
+});
+
+test("account withdrawal erase returns 500 when a real observation table is missing or misaligned", async (t) => {
+  const cases = [
+    {
+      name: "field_notebook_entries column missing",
+      corrupt: "DROP TABLE field_notebook_entries; CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT);",
+    },
+    {
+      name: "observations table missing",
+      corrupt: "DROP TABLE observations;",
+    },
+    {
+      name: "asset_ledger column missing",
+      corrupt: "DROP TABLE asset_ledger; CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT);",
+    },
+  ];
+  for (const testCase of cases) {
+    await t.test(testCase.name, async (st) => {
+      const { env, core } = createEnv();
+      const userId = `withdraw-erase-corrupt-${testCase.name.replace(/[^a-z0-9]+/gi, "-")}`;
+      const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+        body: JSON.stringify({ userId, displayName: "消去破損", ttlHours: 1 })
+      }), env);
+      assert.equal(issueRes.status, 200);
+      const cookie = issueRes.headers.get("set-cookie") ?? "";
+      core.users.add(userId);
+      const sqlite = new DatabaseSync(":memory:");
+      st.after(() => sqlite.close());
+      sqlite.exec(`
+        CREATE TABLE rollback_write_ledger (ledger_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, target_id TEXT NOT NULL, partition_month TEXT, source_endpoint TEXT NOT NULL, payload_json TEXT NOT NULL, replay_sql TEXT NOT NULL, replay_status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, object_key TEXT, public_derivative_key TEXT);
+        CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+        CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+        CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+        CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+        CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT);
+        CREATE TABLE record_title_index (observation_id TEXT PRIMARY KEY, custom_title TEXT, signboard_title TEXT);
+        CREATE TABLE observation_write_idempotency (client_submission_id TEXT PRIMARY KEY, visit_id TEXT);
+        CREATE TABLE civic_observation_contexts (context_id TEXT PRIMARY KEY, visit_id TEXT, field_id TEXT);
+        CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT, publication_state TEXT, visibility_scope TEXT, withdrawn_at TEXT, updated_at TEXT);
+        INSERT INTO observations VALUES ('erase-own', '${userId}', '2026-12', 0);
+        INSERT INTO readmodel_public_observations VALUES ('erase-own');
+        INSERT INTO public_map_snapshot_records_v1 VALUES ('public-map:v1:global', 'occ:erase-own:0');
+        INSERT INTO observation_data_rights VALUES ('erase-own', 'active');
+        INSERT INTO field_notebook_entries (entry_id, owner_user_id, publication_state, visibility_scope)
+          VALUES ('nb-erase-own', '${userId}', 'published', 'public');
+      `);
+      sqlite.exec(testCase.corrupt);
+      const prepare = (query: string) => {
+        let values: string[] = [];
+        return {
+          bind(...input: string[]) { values = input; return this; },
+          async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } }; },
+          async all() { return { results: sqlite.prepare(query).all(...values) }; },
+          async first() { return sqlite.prepare(query).get(...values) ?? null; },
+        };
+      };
+      Object.assign(env, {
+        OBS_DB: {
+          prepare,
+          async batch(statements: ReturnType<typeof prepare>[]) {
+            sqlite.exec("BEGIN");
+            try {
+              const results = [];
+              for (const statement of statements) results.push(await statement.run());
+              sqlite.exec("COMMIT");
+              return results;
+            } catch (error) {
+              sqlite.exec("ROLLBACK");
+              throw error;
+            }
+          }
+        }
+      });
+      const res = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+        body: JSON.stringify({ recordHandling: "erase" })
+      }), env);
+      assert.equal(res.status, 500);
+      assert.deepEqual(await res.json(), { ok: false, error: "withdraw_erase_failed" });
+      assert.equal(res.headers.get("set-cookie"), null);
+      assert.equal(core.users.has(userId), true);
+      const sessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+        headers: { cookie }
+      }), env);
+      assert.equal(sessionRes.status, 200);
+    });
+  }
 });
 
 test("account withdrawal hides every owned observation across page boundaries", async () => {
@@ -38836,7 +38992,9 @@ test("account withdrawal skips hidden records, resumes after a partial failure, 
       async run() {
         if (failingPrefix && query.startsWith(failingPrefix)) throw new Error("simulated failure");
         return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } };
-      }
+      },
+      async first() { return sqlite.prepare(query).get(...values) ?? null; },
+      async all() { return { results: sqlite.prepare(query).all(...values) }; }
     };
   };
   Object.assign(env, {
