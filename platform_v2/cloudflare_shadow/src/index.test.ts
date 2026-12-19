@@ -8980,6 +8980,8 @@ class FakeBucket {
   getCalls: string[] = [];
   headCalls: string[] = [];
   failDelete = false;
+  failDeleteKeys = new Set<string>();
+  rejectMissingDelete = false;
   beforePut?: (key: string) => Promise<void>;
 
   async put(key: string, value: unknown, options?: { httpMetadata?: { contentType?: string } }): Promise<void> {
@@ -9020,7 +9022,8 @@ class FakeBucket {
   }
 
   async delete(key: string): Promise<void> {
-    if (this.failDelete) throw new Error(`R2 delete unavailable for ${key}`);
+    if (this.failDelete || this.failDeleteKeys.has(key)) throw new Error(`R2 delete unavailable for ${key}`);
+    if (this.rejectMissingDelete && !this.objects.has(key)) throw new Error(`NoSuchKey: ${key}`);
     this.objects.delete(key);
   }
 
@@ -38641,6 +38644,222 @@ test("account withdrawal recordHandling: erase removes records and photos, form 
   const eraseDoneHtml = await eraseDoneRes.text();
   assert.match(eraseDoneHtml, /公開した記録は、すべて消しました。/);
   assert.doesNotMatch(eraseDoneHtml, /名前を出さない形で残しました/);
+});
+
+test("account withdrawal erase keeps failed photo keys in records for retry after storage delete failure", async (t) => {
+  const { env } = createEnv();
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE rollback_write_ledger (ledger_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, target_id TEXT NOT NULL, partition_month TEXT, source_endpoint TEXT NOT NULL, payload_json TEXT NOT NULL, replay_sql TEXT NOT NULL, replay_status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0, public_area_label TEXT);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, object_key TEXT, public_derivative_key TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT);
+    CREATE TABLE record_title_index (observation_id TEXT PRIMARY KEY, custom_title TEXT, signboard_title TEXT);
+    CREATE TABLE observation_write_idempotency (client_submission_id TEXT PRIMARY KEY, visit_id TEXT);
+    CREATE TABLE civic_observation_contexts (context_id TEXT PRIMARY KEY, visit_id TEXT, field_id TEXT);
+    CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT, publication_state TEXT, visibility_scope TEXT, withdrawn_at TEXT, updated_at TEXT);
+    INSERT INTO observations VALUES
+      ('retry-own', 'withdraw-retry-user', '2026-12', 0, '東川'),
+      ('retry-other', 'someone-else', '2026-12', 0, NULL);
+    INSERT INTO asset_ledger VALUES
+      ('asset-retry-own', 'retry-own', 'original/retry-own.jpg', 'derived/retry-own/display.webp'),
+      ('asset-retry-other', 'retry-other', 'original/retry-other.jpg', 'derived/retry-other/display.webp');
+    INSERT INTO readmodel_public_observations VALUES ('retry-own'), ('retry-other');
+    INSERT INTO public_map_snapshot_records_v1 VALUES
+      ('public-map:v1:global', 'occ:retry-own:0'),
+      ('public-map:v1:global', 'occ:retry-other:0');
+    INSERT INTO observation_data_rights VALUES ('retry-own', 'active'), ('retry-other', 'active');
+    INSERT INTO field_notebook_entries VALUES ('nb-retry-own', 'withdraw-retry-user', 'published', 'public', NULL, CURRENT_TIMESTAMP), ('nb-retry-other', 'someone-else', 'published', 'public', NULL, CURRENT_TIMESTAMP);
+  `);
+  const prepare = (query: string) => {
+    let values: string[] = [];
+    return {
+      bind(...input: string[]) { values = input; return this; },
+      async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } }; },
+      async all() { return { results: sqlite.prepare(query).all(...values) }; },
+      async first() { return sqlite.prepare(query).get(...values) ?? null; },
+    };
+  };
+  Object.assign(env, {
+    OBS_DB: {
+      prepare,
+      async batch(statements: ReturnType<typeof prepare>[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      }
+    }
+  });
+  const bucket = env.ASSET_BUCKET as unknown as FakeBucket;
+  await env.ASSET_BUCKET.put("original/retry-own.jpg", "own");
+  await env.ASSET_BUCKET.put("derived/retry-own/display.webp", "own-derived");
+  await env.ASSET_BUCKET.put("original/retry-other.jpg", "other");
+  await env.ASSET_BUCKET.put("derived/retry-other/display.webp", "other-derived");
+  const issue = async (userId: string) => {
+    const res = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+      method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+      body: JSON.stringify({ userId, displayName: "退会再試行", ttlHours: 1 })
+    }), env);
+    return res.headers.get("set-cookie") ?? "";
+  };
+  const cookie = await issue("withdraw-retry-user");
+  const column = (query: string) => sqlite.prepare(query).all().map((row) => Object.values(row as object)[0]);
+  const withdrawErase = () => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ recordHandling: "erase" })
+  }), env);
+
+  bucket.failDeleteKeys.add("derived/retry-own/display.webp");
+  const errors: string[] = [];
+  const originalConsoleError = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args.map((value) => String(value)).join(" ")); };
+  let failed: Response;
+  try {
+    failed = await withdrawErase();
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { ok: false, error: "withdraw_erase_failed" });
+  assert.deepEqual(column("SELECT observation_id FROM observations WHERE owner_user_id = 'withdraw-retry-user'"), ["retry-own"]);
+  assert.deepEqual(column("SELECT object_key FROM asset_ledger WHERE observation_id = 'retry-own'"), ["original/retry-own.jpg"]);
+  assert.deepEqual(column("SELECT public_derivative_key FROM asset_ledger WHERE observation_id = 'retry-own'"), ["derived/retry-own/display.webp"]);
+  assert.equal(bucket.objects.has("derived/retry-own/display.webp"), true);
+  assert.equal(bucket.objects.has("derived/retry-other/display.webp"), true);
+  const failureLog = errors.join("\n");
+  assert.match(failureLog, /account_withdraw_erase_asset_delete_failed/);
+  assert.match(failureLog, /"failedKeyCount":1/);
+  assert.match(failureLog, /derived\/retry-own\/display\.webp/);
+  assert.doesNotMatch(failureLog, /withdraw-retry-user/);
+
+  bucket.failDeleteKeys.clear();
+  const retried = await withdrawErase();
+  assert.equal(retried.status, 200);
+  const retriedBody = await retried.json() as { ok: boolean; erasedObservationCount: number };
+  assert.equal(retriedBody.ok, true);
+  assert.equal(retriedBody.erasedObservationCount, 1);
+  assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["retry-other"]);
+  assert.deepEqual(column("SELECT observation_id FROM asset_ledger ORDER BY observation_id"), ["retry-other"]);
+  assert.deepEqual(column("SELECT entry_id FROM field_notebook_entries ORDER BY entry_id"), ["nb-retry-other"]);
+  assert.equal(bucket.objects.has("original/retry-own.jpg"), false);
+  assert.equal(bucket.objects.has("derived/retry-own/display.webp"), false);
+  assert.equal(bucket.objects.has("original/retry-other.jpg"), true);
+  assert.equal(bucket.objects.has("derived/retry-other/display.webp"), true);
+  const after = await withdrawErase();
+  assert.equal(after.status, 200);
+  const afterBody = await after.json() as { ok: boolean; erasedObservationCount: number };
+  assert.equal(afterBody.ok, true);
+  assert.equal(afterBody.erasedObservationCount, 0);
+  assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["retry-other"]);
+  assert.equal(bucket.objects.has("original/retry-other.jpg"), true);
+});
+
+test("account withdrawal erase treats already-missing storage objects as success and repeated calls are safe", async (t) => {
+  const { env } = createEnv();
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE rollback_write_ledger (ledger_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, target_id TEXT NOT NULL, partition_month TEXT, source_endpoint TEXT NOT NULL, payload_json TEXT NOT NULL, replay_sql TEXT NOT NULL, replay_status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE observations (observation_id TEXT PRIMARY KEY, owner_user_id TEXT, partition_month TEXT, emergency_hidden INTEGER NOT NULL DEFAULT 0, public_area_label TEXT);
+    CREATE TABLE asset_ledger (asset_id TEXT PRIMARY KEY, observation_id TEXT, object_key TEXT, public_derivative_key TEXT);
+    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY);
+    CREATE TABLE public_map_snapshot_records_v1 (snapshot_key TEXT, occurrence_id TEXT, PRIMARY KEY (snapshot_key, occurrence_id));
+    CREATE TABLE public_map_snapshot_meta (snapshot_key TEXT PRIMARY KEY, generated_at TEXT, source_sample_size INTEGER, public_record_count INTEGER, refreshed_by TEXT, policy_json TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE record_place_memberships (membership_id TEXT PRIMARY KEY, record_id TEXT);
+    CREATE TABLE record_title_index (observation_id TEXT PRIMARY KEY, custom_title TEXT, signboard_title TEXT);
+    CREATE TABLE observation_write_idempotency (client_submission_id TEXT PRIMARY KEY, visit_id TEXT);
+    CREATE TABLE civic_observation_contexts (context_id TEXT PRIMARY KEY, visit_id TEXT, field_id TEXT);
+    CREATE TABLE field_notebook_entries (entry_id TEXT PRIMARY KEY, owner_user_id TEXT, publication_state TEXT, visibility_scope TEXT, withdrawn_at TEXT, updated_at TEXT);
+    INSERT INTO observations VALUES
+      ('idem-own', 'withdraw-idem-user', '2026-12', 0, '東川'),
+      ('idem-other', 'someone-else', '2026-12', 0, NULL);
+    INSERT INTO asset_ledger VALUES
+      ('asset-idem-own', 'idem-own', 'original/idem-own.jpg', 'derived/idem-own/display.webp'),
+      ('asset-idem-other', 'idem-other', 'original/idem-other.jpg', 'derived/idem-other/display.webp');
+    INSERT INTO readmodel_public_observations VALUES ('idem-own'), ('idem-other');
+    INSERT INTO public_map_snapshot_records_v1 VALUES
+      ('public-map:v1:global', 'occ:idem-own:0'),
+      ('public-map:v1:global', 'occ:idem-other:0');
+    INSERT INTO observation_data_rights VALUES ('idem-own', 'active'), ('idem-other', 'active');
+  `);
+  const prepare = (query: string) => {
+    let values: string[] = [];
+    return {
+      bind(...input: string[]) { values = input; return this; },
+      async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...values).changes) } }; },
+      async all() { return { results: sqlite.prepare(query).all(...values) }; },
+      async first() { return sqlite.prepare(query).get(...values) ?? null; },
+    };
+  };
+  Object.assign(env, {
+    OBS_DB: {
+      prepare,
+      async batch(statements: ReturnType<typeof prepare>[]) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      }
+    }
+  });
+  const bucket = env.ASSET_BUCKET as unknown as FakeBucket;
+  bucket.rejectMissingDelete = true;
+  await env.ASSET_BUCKET.put("original/idem-own.jpg", "own");
+  await env.ASSET_BUCKET.put("original/idem-other.jpg", "other");
+  await env.ASSET_BUCKET.put("derived/idem-other/display.webp", "other-derived");
+  const issue = async (userId: string) => {
+    const res = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+      method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+      body: JSON.stringify({ userId, displayName: "退会冪等", ttlHours: 1 })
+    }), env);
+    return res.headers.get("set-cookie") ?? "";
+  };
+  const cookie = await issue("withdraw-idem-user");
+  const column = (query: string) => sqlite.prepare(query).all().map((row) => Object.values(row as object)[0]);
+  const withdrawErase = () => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ recordHandling: "erase" })
+  }), env);
+
+  const first = await withdrawErase();
+  assert.equal(first.status, 200);
+  const firstBody = await first.json() as { ok: boolean; erasedObservationCount: number };
+  assert.equal(firstBody.ok, true);
+  assert.equal(firstBody.erasedObservationCount, 1);
+  assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["idem-other"]);
+  assert.deepEqual(column("SELECT observation_id FROM asset_ledger ORDER BY observation_id"), ["idem-other"]);
+  assert.deepEqual(column("SELECT occurrence_id FROM public_map_snapshot_records_v1 ORDER BY occurrence_id"), ["occ:idem-other:0"]);
+  assert.equal(bucket.objects.has("original/idem-own.jpg"), false);
+  assert.equal(bucket.objects.has("derived/idem-own/display.webp"), false);
+  assert.equal(bucket.objects.has("original/idem-other.jpg"), true);
+  assert.equal(bucket.objects.has("derived/idem-other/display.webp"), true);
+
+  const repeated = await withdrawErase();
+  assert.equal(repeated.status, 200);
+  const repeatedBody = await repeated.json() as { ok: boolean; erasedObservationCount: number };
+  assert.equal(repeatedBody.ok, true);
+  assert.equal(repeatedBody.erasedObservationCount, 0);
+  assert.deepEqual(column("SELECT observation_id FROM observations ORDER BY observation_id"), ["idem-other"]);
+  assert.equal(bucket.objects.has("original/idem-other.jpg"), true);
 });
 
 test("guest pass issue, discard, and admin qr-stop endpoints respect feature flag and auth", async (t) => {
