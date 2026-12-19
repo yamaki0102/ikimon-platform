@@ -754,6 +754,7 @@ import { handlePhotoDeclarationsRequest } from "./photoDeclarations";
 import { gbifDbFromD1 } from "./gbifDb";
 import { runMonthlyGbifEditionBuild, runScheduledMonthlyGbifEdition } from "./gbifEditionRunner";
 import { handleObservationEventApi, handlePublicProgramReceiverApi } from "./programs/api";
+import { handlePublicFeaturesRoute } from "./featuresRead";
 import { handleObservationEventPages, handleSyntheticRenriBrowserQa } from "./programs/pages";
 import { cacheVerifiedOriginalUiObject, getCachedOriginalUiManifest, getCachedOriginalUiObject, indexOriginalUiManifest, storeOriginalUiManifest } from "./originalUiVersionCache";
 import { renderSiteDocument, renderRecordCaptureEngineAssets, recordCaptureCameraCopy } from "../../src/ui/siteShell";
@@ -6312,6 +6313,8 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/events/nearby") {
         return handleNearbyEventsApi(url, env.OBS_DB);
       }
+      const publicFeaturesResponse = await handlePublicFeaturesRoute(request, url, env);
+      if (publicFeaturesResponse) return publicFeaturesResponse;
       const eventsIndexMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/?$/);
       if ((request.method === "GET" || request.method === "HEAD") && eventsIndexMatch) return Response.redirect(`${url.origin}/${eventsIndexMatch[1] ?? "ja"}/events/nearby${url.search}`, 302);
       const legalNonJaMatch = url.pathname.match(/^\/(?:en|es|pt-br)\/(privacy|terms)\/?$/);
