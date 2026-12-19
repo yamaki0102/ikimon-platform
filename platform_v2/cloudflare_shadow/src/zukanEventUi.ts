@@ -3,6 +3,9 @@ import { escapeHtml } from "./core/http";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 
+export type EventStatusValue = "scheduled" | "cancelled" | "postponed";
+export type EventStateCode = "cancelled" | "postponed" | "deadline" | "full" | "open" | "ended";
+
 export type EventCore = {
   sessionId: string;
   title: string;
@@ -18,9 +21,67 @@ export type EventCore = {
   summary: string | null;
   bring: string | null;
   config: Record<string, unknown>;
+  registrationDeadlineAt: string | null;
+  eventStatus: EventStatusValue;
+  rescheduledStartedAt: string | null;
+  rescheduledEndedAt: string | null;
+  capacity: number | null;
+  state: EventStateCode;
 };
 
 export type EventPhase = "upcoming" | "today" | "past";
+
+export function normalizeEventStatus(value: unknown): EventStatusValue {
+  if (value === "cancelled" || value === "canceled" || value === "中止") return "cancelled";
+  if (value === "postponed" || value === "延期") return "postponed";
+  return "scheduled";
+}
+
+export function eventCapacity(config: Record<string, unknown> | null | undefined): number | null {
+  if (!config) return null;
+  const pub = config.public_page;
+  const raw = (pub && typeof pub === "object" && !Array.isArray(pub) ? (pub as Record<string, unknown>).capacity : undefined) ?? config.capacity;
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : null;
+}
+
+function instantMs(value: string | null | undefined): number {
+  if (!value) return Number.NaN;
+  const raw = value.trim();
+  if (!raw) return Number.NaN;
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/u.test(raw) ? `${raw.replace(" ", "T")}Z` : raw;
+  return Date.parse(normalized);
+}
+
+export type EventStateInput = {
+  startedAt: string;
+  endedAt: string | null;
+  registrationDeadlineAt?: string | null;
+  eventStatus?: unknown;
+  capacity?: number | null;
+  participants?: number | null;
+};
+
+export function eventState(input: EventStateInput, now: Date = new Date()): EventStateCode {
+  const status = normalizeEventStatus(input.eventStatus);
+  if (status === "cancelled") return "cancelled";
+  if (status === "postponed") return "postponed";
+  const deadlineMs = instantMs(input.registrationDeadlineAt);
+  if (Number.isFinite(deadlineMs) && now.getTime() >= deadlineMs) return "deadline";
+  const capacity = typeof input.capacity === "number" && Number.isInteger(input.capacity) && input.capacity >= 1 ? input.capacity : null;
+  const participants = typeof input.participants === "number" && Number.isFinite(input.participants) ? input.participants : 0;
+  if (capacity !== null && participants >= capacity) return "full";
+  return eventTiming(input, "ja", now).phase === "past" ? "ended" : "open";
+}
+
+export function eventStateLabel(state: EventStateCode, lang: Lang): string {
+  const en = lang !== "ja";
+  if (state === "cancelled") return en ? "Cancelled" : "中止";
+  if (state === "postponed") return en ? "Postponed" : "延期";
+  if (state === "deadline") return en ? "Registration closed" : "締切";
+  if (state === "full") return en ? "Full" : "定員到達";
+  if (state === "open") return en ? "Open" : "募集中";
+  return en ? "Ended" : "終了";
+}
 
 function configText(config: Record<string, unknown>, keys: string[]): string | null {
   const sources: Array<Record<string, unknown>> = [config];
@@ -62,7 +123,7 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
   } catch {
     config = {};
   }
-  return {
+  const core = {
     config,
     placeLabel: configText(config, ["placeName", "locationName", "meetingPoint", "venueName", "venue", "siteName"]),
     organizerLabel: configText(config, ["organizerName", "hostName", "host", "issuerName", "issuer"]),
@@ -77,7 +138,13 @@ export async function loadEventCore(db: Env["OBS_DB"], eventId: string): Promise
     lat: num("location_lat"),
     lng: num("location_lng"),
     participants,
+    registrationDeadlineAt: text("registration_deadline_at"),
+    eventStatus: normalizeEventStatus(row.event_status),
+    rescheduledStartedAt: text("rescheduled_started_at"),
+    rescheduledEndedAt: text("rescheduled_ended_at"),
+    capacity: eventCapacity(config),
   };
+  return { ...core, state: eventState(core, new Date()) };
 }
 
 const TZ = "Asia/Tokyo";
