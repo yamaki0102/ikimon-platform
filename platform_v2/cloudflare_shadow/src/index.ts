@@ -292,6 +292,7 @@ import { inferTaxonGroupForLabel, parseMapTaxonGroupFilter } from "./zukanMapTax
 const fieldCardOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, FIELD_CARD_FLAG, v.principalId, v.role); };
 import { localizePublicLocationLabel } from "./observationDetailLinks";
 import { SPECIES_SURFACE_V1_FLAG, loadSpeciesSurfaceData, renderSpeciesSurfacePage, resolveSpeciesKey } from "./speciesSurfaceV1";
+import { handleTaxaRoute } from "./zukanTaxaView";
 import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts";
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runScheduledRegionSeasonRefresh } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
@@ -5136,6 +5137,19 @@ export const worker = {
         }
       }
 
+      if (request.method === "GET" || request.method === "HEAD") {
+        const taxaMatch = stripPublicLangPrefix(url.pathname).match(/^\/taxa(?:\/([^/]+))?$/u);
+        if (taxaMatch) {
+          const taxaSession = await readCompatibleSession(request, env).catch(() => null);
+          const taxaLang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+          const taxaRes = await handleTaxaRoute(url, taxaLang, taxaSession, env.OBS_DB, (ids) => queryPublicMapPhotoUrls(env, ids));
+          if (request.method === "HEAD") {
+            return new Response(null, { status: taxaRes.status, headers: taxaRes.headers });
+          }
+          return taxaRes;
+        }
+      }
+
       if ((request.method === "GET" || request.method === "HEAD") && isOriginalUiHtmlPath(url.pathname)) {
         if (zukanRegisterEntryLang(url.pathname)) {
           return getZukanRegisterEntryHtml(request, url, env);
@@ -5879,12 +5893,9 @@ export const worker = {
 
       const searchRootMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/search\/?$/);
       if ((request.method === "GET" || request.method === "HEAD") && searchRootMatch) {
-        const session = await readCompatibleSession(request, env).catch(() => null);
-        if (searchV2On(env, session)) {
-          const rootLang = searchRootMatch[1] ?? "ja";
-          const q = (url.searchParams.get("q") ?? "").trim();
-          return redirect303(q ? `/${rootLang}/search/results?q=${encodeURIComponent(q)}` : `/${rootLang}/search/explore`, { "cache-control": "no-store" });
-        }
+        const rootLang = searchRootMatch[1] ?? "ja";
+        const q = (url.searchParams.get("q") ?? "").trim();
+        return redirect303(q ? `/${rootLang}/search/results?q=${encodeURIComponent(q)}` : `/${rootLang}/search/explore`, { "cache-control": "no-store" });
       }
 
       const searchExploreMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/search\/explore$/);

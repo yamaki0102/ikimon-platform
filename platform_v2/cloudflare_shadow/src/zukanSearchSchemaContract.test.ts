@@ -62,14 +62,18 @@ test("search finds public records on the production table shape and links them t
   const html = await (await handleSearchResultsRoute(new URL("https://x/ja/search/results?q=カワセミ"), "ja", null, db)).text();
   assert.match(html, /href="\/ja\/observations\/o1"/);
   assert.match(html, /src="\/thumb\/400\/a1"/);
-  assert.match(html, /<mark>カワセミ<\/mark>/);
+  assert.match(html, /名前が「カワセミ」と確認された記録/);
+  assert.match(html, /data-search-record="o1"/);
+  assert.match(html, /2026\.11\.15/);
   assert.doesNotMatch(html, /\/records\//);
-  assert.doesNotMatch(html, /カワセミ秘密/);
+  assert.doesNotMatch(html, /カワセミ秘密|浜松市中央区/);
 
   const blank = await (await handleSearchResultsRoute(new URL("https://x/ja/search/results?q="), "ja", null, db)).text();
-  assert.match(blank, /名前なしの記録/);
-  assert.match(blank, /記録 1件/);
-  assert.match(blank, /浜松市中央区/);
+  assert.match(blank, /探したい言葉を入れてください。/);
+  assert.match(blank, /分類から探す/);
+  assert.match(blank, /href="\/ja\/taxa\/bird"/);
+  assert.match(blank, /href="\/ja\/regions"/);
+  assert.doesNotMatch(blank, /\/ja\/observations\//);
 });
 
 test("search explore and seasons render rows on the production table shape", async (t) => {
@@ -83,10 +87,13 @@ test("search explore and seasons render rows on the production table shape", asy
   assert.match(seasons, /名前なしの記録/);
 });
 
-test("search empty state invites a different word", async (t) => {
+test("search empty state explains not-found without rewrite suggestions and offers group/place entrances", async (t) => {
   const db = prodDb(t);
   const html = await (await handleSearchResultsRoute(new URL("https://x/ja/search/results?q=恐竜"), "ja", null, db)).text();
-  assert.match(html, /「恐竜」は見つかりませんでした/);
-  assert.match(html, /言葉を変えると/);
-  assert.match(html, /時期で探す/);
+  assert.match(html, /種・場所・記録のどれも見つかりませんでした。/);
+  assert.match(html, /名前が見つからなくても、その生きものがいないことを示すものではありません。/);
+  assert.match(html, /ことばを変えて探すか、分類や場所から辿れます。/);
+  assert.match(html, /href="\/ja\/taxa\/plant"/);
+  assert.match(html, /href="\/ja\/regions"/);
+  assert.doesNotMatch(html, /時期で探す|zs-chips|data-search-v2="first-step"/);
 });

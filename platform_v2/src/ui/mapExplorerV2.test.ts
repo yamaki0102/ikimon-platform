@@ -324,33 +324,22 @@ test("Playwright renders Hamamatsu Station and Miyakoda with 310 zero-record pla
   assert.ok(halfMetrics.heightRatio <= 0.45, `Half sheet height ratio ${halfMetrics.heightRatio} exceeded 0.45`);
   assert.match(halfMetrics.zeroSummaryText ?? "", /まだ記録のない場所\s*310か所/);
 
-  // Selecting a recorded place shows low compact bar with NO photos until pulled up, and max 1 DOM photo pin
-  await m1.page.click('.zv2-sheet [data-zv2-select-place="hamamatsu-sanaru"]');
-  await m1.page.waitForTimeout(100);
-  const lowSel = await m1.page.evaluate(() => {
+  // Recorded place rows are links to the place page and never reuse one thumbnail twice
+  const placeRow = await m1.page.evaluate(() => {
     const sheet = document.querySelector(".zv2-sheet") as HTMLElement;
-    const imgsInSheet = sheet.querySelectorAll("img").length;
-    const domPhotoPins = document.querySelectorAll(".zv2-pin-photo").length;
-    const primaryBtn = sheet.querySelector(".zv2-btn-main")?.textContent?.trim();
-    return { imgsInSheet, domPhotoPins, primaryBtn, listRows: sheet.querySelectorAll(".zv2-prow").length };
-  });
-  assert.equal(lowSel.imgsInSheet, 0);
-  assert.equal(lowSel.domPhotoPins, 1);
-  assert.equal(lowSel.listRows, 0); // list replaced completely
-  assert.equal(lowSel.primaryBtn, "この場所を見る");
-
-  // Pull up selected sheet header -> reveals photos (still omits own photo because guest)
-  await m1.page.click(".zv2-sheet-head");
-  await m1.page.waitForTimeout(260);
-  const expandedSel = await m1.page.evaluate(() => {
-    const sheet = document.querySelector(".zv2-sheet") as HTMLElement;
+    const first = sheet.querySelector('[data-zv2-place-row="hamamatsu-sanaru"]') as HTMLAnchorElement | null;
+    const imgs = [...sheet.querySelectorAll(".zv2-prow img")].map((img) => img.getAttribute("data-src") || img.getAttribute("src") || "");
     return {
-      imgsInSheet: sheet.querySelectorAll(".zv2-pphotos img").length,
-      hasOwnRow: sheet.textContent?.includes("あなたの撮影") ?? false,
+      href: first?.getAttribute("href") ?? "",
+      hasImg: Boolean(first?.querySelector("img")),
+      listRows: sheet.querySelectorAll(".zv2-prow").length,
+      uniqueThumbs: new Set(imgs.filter(Boolean)).size === imgs.filter(Boolean).length,
     };
   });
-  assert.ok(expandedSel.imgsInSheet >= 1);
-  assert.equal(expandedSel.hasOwnRow, false);
+  assert.equal(placeRow.href, "/ja/places/hamamatsu-sanaru");
+  assert.equal(placeRow.hasImg, true);
+  assert.ok(placeRow.listRows >= 1);
+  assert.equal(placeRow.uniqueThumbs, true);
   await m1.context.close();
 
   // 2) Mobile 375x812 around Miyakoda (0 recorded + 310 zero-record places)
@@ -366,6 +355,18 @@ test("Playwright renders Hamamatsu Station and Miyakoda with 310 zero-record pla
   assert.ok(miyakodaText.zeroRows >= 3 && miyakodaText.zeroRows <= 5, `expected 3..5 nearest zero rows, got ${miyakodaText.zeroRows}`);
   assert.equal(miyakodaText.nearestBtn, "記録のある最寄りへ");
   assert.equal(miyakodaText.hasPark, true);
+  const miyakodaCopy = await m2.page.evaluate(() => {
+    const sheet = document.querySelector(".zv2-sheet") as HTMLElement;
+    const text = sheet.textContent ?? "";
+    return {
+      caution: text.includes("このあたりに記録がないことは、生きものがいないことを示しません。"),
+      closing: text.includes("このあたりの場所はここまで"),
+      noPhoto: text.includes("写真なし"),
+    };
+  });
+  assert.equal(miyakodaCopy.caution, true);
+  assert.equal(miyakodaCopy.closing, true);
+  assert.equal(miyakodaCopy.noPhoto, true);
   await m2.context.close();
 
   // 3) Desktop 1280x800: single 372px left panel, full remaining width map, zero right panel
@@ -391,17 +392,34 @@ test("Playwright renders Hamamatsu Station and Miyakoda with 310 zero-record pla
   await d1.context.close();
 });
 
-test("MAP_V2 tap selects the nearest dot, pin or cluster and the selected sheet is tall enough to show the card", () => {
+test("MAP_V2 tap opens the place page from the nearest dot, label, pin or cluster and keeps the selected sheet usable", () => {
   const html = renderMapExplorerV2Document({ lang: "ja", authenticated: false, basePath: "", cspNonce: "nonce-tap-1" });
   const has = (needle: string) => assert.ok(html.includes(needle), needle);
   has('.zv2-sheet[data-sheet-state="selected-low"]{max-height:380px}');
   has("map.on('click', function (e) {");
-  has("queryRenderedFeatures([[e.point.x - rad, e.point.y - rad], [e.point.x + rad, e.point.y + rad]], { layers: ['zv2-clusters', 'zv2-rec-pin', 'zv2-zero-hit'] })");
+  has("queryRenderedFeatures([[e.point.x - rad, e.point.y - rad], [e.point.x + rad, e.point.y + rad]], { layers: ['zv2-clusters', 'zv2-rec-pin', 'zv2-rec-label', 'zv2-zero-hit', 'zv2-zero-label'] })");
   assert.ok(!html.includes("map.on('click', 'zv2-"));
-  has("selectPlace(best.properties.placeId)");
+  has("window.location.href = placeHref(best.properties.placeId)");
   has("getClusterExpansionZoom");
   has("sheetRect.bottom - 380");
   has("ここで最初の記録を");
+});
+
+test("MAP_V2 mock parity: approximate-location note, place-page rows, 写真なし, closing copy and zero-record caution", () => {
+  const html = renderMapExplorerV2Document({ lang: "ja", authenticated: false, basePath: "", cspNonce: "nonce-mock-1" });
+  const has = (needle: string) => assert.ok(html.includes(needle), needle);
+  has("<title>探検の地図 — ZUKAN</title>");
+  has('class="zv2-sr-h1">探検の地図</h1>');
+  has('data-map-note="1">丸い印は、場所のおおまかな位置だけを示します。正確な位置は表示しません。');
+  has("このあたりの場所はここまで");
+  has('<a class="zv2-prow" data-zv2-place-row="');
+  has("recRows.length ? t('このあたりの場所', 'Places around here')");
+  has('<span class="zv2-thumb-ph">');
+  has("t('写真なし', 'No photo')");
+  has("t('このあたりには、記録がありません。', 'There are no records around here.')");
+  has("t('このあたりに記録がないことは、生きものがいないことを示しません。', 'A lack of records around here does not mean the living things are absent.')");
+  has("if (best.properties.placeId) { window.location.href = placeHref(best.properties.placeId); }");
+  assert.doesNotMatch(html, /data-zv2-select-place="/);
 });
 
 test("MAP_V2 search Enter flies the map to the nearest hit on mobile and PC", () => {

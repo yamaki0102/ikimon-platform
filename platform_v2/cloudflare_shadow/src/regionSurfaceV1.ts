@@ -2,6 +2,8 @@ import { EVENT_SHELF_V2_SCRIPT, EVENT_V2_CSS, renderEventShelfV2 } from "./exter
 import { EXT_SHELF_CSS, renderRegionExternalShelf, type ExtEventCard, type RegionEventShelfV2 } from "./externalAggregation/regionShelf";
 import { JOB_CSS, JOB_SHELF_SCRIPT, renderRegionJobShelf, type RegionJobShelf } from "./externalAggregation/jobs";
 import { regionPath, regionPathNoLang } from "./regionSlugs";
+import { REGION_SLUG_ENTRIES } from "./regionSlugs.data";
+import { EXPLORE_UI_CSS } from "./zukanSearchUi";
 import { CHEV_ICON, SEO_DEFAULT_ORIGIN, cellHalfStep, headBar, parseCell, plural, shareScript, shell, tr } from "./invasiveMapV1";
 import { classifyInvasive } from "./mapInvasive";
 import { PLACE_AREA_SQL, PREFECTURE_PREFIX, PUBLIC_RECORD_FROM_SQL, isHigherRankName, loadAllRegionCounts, loadRegionCounts } from "./regionCounts";
@@ -529,6 +531,36 @@ export async function loadRegionIndex(db: Db, normalize: (v: string) => string |
   return items;
 }
 
+const PREFECTURE_ORDER: readonly string[] = [
+  "北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
+  "茨城県", "栃木県", "群馬県", "埼玉県", "千葉県", "東京都", "神奈川県",
+  "新潟県", "富山県", "石川県", "福井県", "山梨県", "長野県", "岐阜県",
+  "静岡県", "愛知県", "三重県", "滋賀県", "京都府", "大阪府", "兵庫県",
+  "奈良県", "和歌山県", "鳥取県", "島根県", "岡山県", "広島県", "山口県",
+  "徳島県", "香川県", "愛媛県", "高知県", "福岡県", "佐賀県", "長崎県",
+  "熊本県", "大分県", "宮崎県", "鹿児島県", "沖縄県",
+];
+
+const administrativeCodeForArea = (area: string): string | null => {
+  const exact = REGION_SLUG_ENTRIES.filter((e) => e.name_ja === area && (e.level === "city" || e.level === "pref" || e.level === "ward"))
+    .map((e) => e.code)
+    .sort()[0];
+  if (exact) return exact;
+  const withoutWard = REGION_SLUG_ENTRIES.filter((e) => e.level === "city" && area.endsWith(e.name_ja) && area.length <= e.name_ja.length + 6)
+    .map((e) => e.code)
+    .sort()[0];
+  return withoutWard ?? null;
+};
+
+const compareAdministrativeAreas = (a: string, b: string): number => {
+  const ca = administrativeCodeForArea(a);
+  const cb = administrativeCodeForArea(b);
+  if (ca && cb && ca !== cb) return ca < cb ? -1 : 1;
+  if (ca && !cb) return -1;
+  if (!ca && cb) return 1;
+  return a.localeCompare(b, "ja");
+};
+
 export function groupRegionIndex(items: readonly RegionIndexItem[]): RegionIndexGroup[] {
   const map = new Map<string | null, RegionIndexItem[]>();
   for (const it of items) {
@@ -536,19 +568,22 @@ export function groupRegionIndex(items: readonly RegionIndexItem[]): RegionIndex
     list.push(it);
     map.set(it.prefecture, list);
   }
-  const total = (l: RegionIndexItem[]): number => l.reduce((s, i) => s + i.records, 0);
+  const prefRank = (pref: string | null): number => {
+    if (pref === null) return 999;
+    const idx = PREFECTURE_ORDER.indexOf(pref);
+    return idx >= 0 ? idx : 500;
+  };
   return [...map.entries()]
-    .map(([prefecture, list]) => ({ prefecture, items: list }))
-    .sort((a, b) => (a.prefecture === null ? 1 : 0) - (b.prefecture === null ? 1 : 0) || total(b.items) - total(a.items));
+    .map(([prefecture, list]) => ({
+      prefecture,
+      items: [...list].sort((a, b) => compareAdministrativeAreas(a.area, b.area)),
+    }))
+    .sort((a, b) => prefRank(a.prefecture) - prefRank(b.prefecture) || (a.prefecture ?? "").localeCompare(b.prefecture ?? "", "ja"));
 }
 
 const INDEX_CSS = `
-.rs-find{display:block;width:100%;box-sizing:border-box;min-height:48px;margin:16px 0 0;padding:0 14px;border:1.5px solid var(--line);border-radius:14px;font:inherit;font-size:16px;color:var(--ink);background:#fff}
-.rs-row[hidden],[data-region-group][hidden],.rs-foot[hidden]{display:none}
-.rs-gh{margin:24px 0 0;font-size:15px;font-weight:800;color:var(--muted)}
+.rs-select-link{display:flex;align-items:center;min-height:48px;padding:12px 0;border-bottom:1px solid var(--line);font-size:17px;font-weight:700}
 `;
-
-const INDEX_SCRIPT = `(function(){var i=document.getElementById("rg-q");if(!i)return;var rows=[].slice.call(document.querySelectorAll("[data-region-row]"));var groups=[].slice.call(document.querySelectorAll("[data-region-group]"));var e=document.getElementById("rg-none");function f(){var q=i.value.normalize("NFKC").trim().toLowerCase();var any=false;rows.forEach(function(r){var m=!q||r.getAttribute("data-region-row").toLowerCase().indexOf(q)>-1;r.hidden=!m;if(m)any=true;});groups.forEach(function(g){g.hidden=!g.querySelector("[data-region-row]:not([hidden])");});if(e)e.hidden=any;}i.addEventListener("input",f);})();`;
 
 export function renderRegionIndexPage(options: {
   items: readonly RegionIndexItem[];
@@ -560,30 +595,26 @@ export function renderRegionIndexPage(options: {
   origin?: string;
 }): string {
   const L = options.lang;
+  const isEn = L !== "ja";
   const prefix = L === "ja" ? "/ja" : `/${L}`;
   const groups = groupRegionIndex(options.items);
   const other = tr(L, "その他の地域", "Other areas");
-  const list = groups.map((g) => `<section data-region-group="${esc(g.prefecture ?? "")}"><h2 class="rs-gh">${esc(g.prefecture ?? other)}</h2>${g.items.map((it) => {
-    const meta = L === "ja"
-      ? [it.species > 0 ? `種 <span class="iv-nb">${it.species}</span>` : "", `記録 <span class="iv-nb">${it.records}件</span>`, it.places > 0 ? `場所 <span class="iv-nb">${it.places}か所</span>` : ""].filter(Boolean).join(" ・ ")
-      : [it.species > 0 ? `<span class="iv-nb">${plural(it.species, "species", "species")}</span>` : "", `<span class="iv-nb">${plural(it.records, "record", "records")}</span>`, it.places > 0 ? `<span class="iv-nb">${plural(it.places, "place", "places")}</span>` : ""].filter(Boolean).join(" · ");
-    return `<a class="rs-row" data-region-row="${esc(`${it.area} ${it.prefecture ?? ""}`.trim())}" href="${esc(regionPath(L, it.area))}"><span class="rs-b"><span class="rs-n">${esc(it.area)}</span><span class="rs-m">${meta}</span></span>${CHEV_ICON}</a>`;
-  }).join("")}</section>`).join("");
-  const body = `<div class="iv-col rs-col" data-region-index="1">
-    ${headBar(`${prefix}/search/explore`, L)}
-    <h1 class="iv-title">${tr(L, "地域から探す", "Explore by region")}</h1>
-    <p class="iv-desc">${tr(L, "記録や場所が集まっている地域を、記録の多い順に並べています。", "Areas with records and places, sorted by number of records.")}</p>
-    ${options.items.length ? `<input id="rg-q" class="rs-find" type="search" autocomplete="off" aria-label="${tr(L, "地域名で絞り込む", "Filter by area name")}" placeholder="${tr(L, "地域名で絞り込む", "Filter by area name")}" data-region-filter="1">
-    <p class="rs-foot" id="rg-none" hidden>${tr(L, "一致する地域はありません。", "No matching areas.")}</p>
-    ${list}` : `<p class="rs-foot" data-region-index-empty="1">${tr(L, "公開できる地域は、まだ集まっていません。", "No areas are available to show yet.")}</p><div class="rs-cta"><a class="iv-btn" href="${esc(`${prefix}/record`)}">${tr(L, "記録する", "Record")}</a></div>`}
+  const list = groups.length > 0
+    ? groups.map((g) => `<section data-region-group="${esc(g.prefecture ?? "")}"><h2 class="zk-h">${esc(g.prefecture ?? other)}</h2>${g.items.map((it) => `<a class="zk-link rs-select-link" data-region-row="${esc(`${it.area} ${it.prefecture ?? ""}`.trim())}" href="${esc(regionPath(L, it.area))}">${esc(it.area)}</a>`).join("")}</section>`).join("")
+    : `<p class="zk-closing" data-region-index-empty="1">${tr(L, "公開できる地域は、まだ集まっていません。", "No areas are available to show yet.")}</p>`;
+  const body = `<div class="zk-page" data-region-index="1" data-region-select="1">
+    <h1 class="zk-place-title">${tr(L, "地域を選ぶ", "Choose a region")}</h1>
+    <p class="zk-sub">${tr(L, "地域を選ぶと、その地域の今日の紙面に移ります。並びは行政区分の順で、記録の件数では並べ替えません。", "Choose a region to open today's edition for that area. Regions are ordered by administrative area, not by number of records.")}</p>
+    ${list}
+    <p class="zk-closing">${tr(L, "地域の一覧はここまで", "That is all for regions")}</p>
   </div>`;
-  const description = tr(L, "ZUKANの公開記録がある地域の一覧。地域ごとの生きものと場所を見られます。", "Areas with public records on ZUKAN. Browse wildlife and places by region.");
+  const description = tr(L, "ZUKANの地域を選ぶ面。行政区分の順に並んでいます。", "Choose a region on ZUKAN. Ordered by administrative area.");
   return shell({
     footer: true,
     activeNav: "regions",
-    seo: { title: tr(L, "地域から探す | ZUKAN", "Explore by region | ZUKAN"), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: "/regions", image: null },
-    title: tr(L, "地域から探す", "Explore by region"),
-    extraCss: EXTRA_CSS + INDEX_CSS,
+    seo: { title: tr(L, "地域を選ぶ | ZUKAN", "Choose a region | ZUKAN"), description, origin: options.origin ?? SEO_DEFAULT_ORIGIN, suffix: "/regions", image: null },
+    title: tr(L, "地域を選ぶ", "Choose a region"),
+    extraCss: EXTRA_CSS + EXPLORE_UI_CSS + INDEX_CSS,
     lang: L,
     authenticated: options.authenticated,
     displayName: options.displayName,
@@ -591,6 +622,6 @@ export function renderRegionIndexPage(options: {
     pathname: `${prefix}/regions`,
     body,
     cspNonce: options.cspNonce,
-    script: shareScript(L) + INDEX_SCRIPT,
+    script: shareScript(L),
   });
 }
