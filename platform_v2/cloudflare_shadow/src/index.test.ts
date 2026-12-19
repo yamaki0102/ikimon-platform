@@ -38379,6 +38379,185 @@ test("account withdrawal completes on production core schema without sessions ta
   assert.equal(oldSessionRes.status, 401);
 });
 
+async function createWithdrawProductionCoreDb(t: { after(callback: () => void): void }) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const coreDir = new URL("../migrations/core/", import.meta.url);
+  for (const file of (await readdir(coreDir)).filter((name) => name.endsWith(".sql")).sort()) {
+    sqlite.exec(await readFile(new URL(file, coreDir), "utf8"));
+  }
+  let fault: { query: string; message: string } | null = null;
+  const prepare = (query: string, values: D1Value[] = []) => ({
+    bind: (...params: D1Value[]) => prepare(query, params),
+    async first<T>() { return (sqlite.prepare(query).get(...(values as never[])) as T | undefined) ?? null; },
+    async all<T>() { return { results: sqlite.prepare(query).all(...(values as never[])) as T[] }; },
+    async run() { return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } }; },
+    execute() {
+      if (fault && query === fault.query) throw new Error(fault.message);
+      return { meta: { changes: Number(sqlite.prepare(query).run(...(values as never[])).changes) } };
+    },
+  });
+  return {
+    sqlite,
+    setFault(next: { query: string; message: string } | null) { fault = next; },
+    db: {
+      prepare,
+      async batch(statements: Array<ReturnType<typeof prepare>>) {
+        sqlite.exec("BEGIN");
+        try {
+          const results = statements.map((statement) => statement.execute());
+          sqlite.exec("COMMIT");
+          return results;
+        } catch (error) {
+          sqlite.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    },
+  };
+}
+
+test("account withdrawal rolls back a mid-back-stage failure and retries to completion with the same cookie", async (t) => {
+  const { env } = createEnv();
+  const { sqlite, db, setFault } = await createWithdrawProductionCoreDb(t);
+  Object.assign(env, { CORE_DB: db });
+  const userId = "withdraw-atomic-user";
+  const keepUserId = "withdraw-atomic-keep";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "原子退会", ttlHours: 1 })
+  }), env);
+  assert.equal(issueRes.status, 200);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  sqlite.exec(`
+    INSERT INTO users (user_id) VALUES ('${keepUserId}');
+    INSERT INTO auth_users (user_id, email, password_hash, display_name) VALUES
+      ('${userId}', 'atomic@example.test', 'hash', 'Atomic'),
+      ('${keepUserId}', 'keep-atomic@example.test', 'hash', 'Keep');
+    INSERT INTO oauth_accounts (user_id, provider, provider_user_id, provider_email, display_name) VALUES
+      ('${userId}', 'google', 'google-atomic', 'atomic@example.test', 'Atomic'),
+      ('${keepUserId}', 'google', 'google-keep-atomic', 'keep-atomic@example.test', 'Keep');
+    INSERT INTO user_profiles (user_id, display_name) VALUES
+      ('${userId}', 'Atomic'), ('${keepUserId}', 'Keep');
+    INSERT INTO user_notification_preferences (user_id, unsubscribe_token) VALUES ('${userId}', 'unsub-atomic');
+    INSERT INTO user_saved_items
+      (user_id, object_kind, object_id, canonical_path, display_title, state, revision, last_command_id, last_command_digest, saved_at, updated_at)
+      VALUES ('${userId}', 'record', 'obs-atomic-1', '/records/obs-atomic-1', 'Atomic record', 'saved', 1, 'cmd-a1', 'digest-a1', '2026-01-01', '2026-01-01');
+    INSERT INTO user_public_profile_prefs (user_id) VALUES ('${userId}');
+    INSERT INTO remember_tokens (token_hash, user_id, expires_at) VALUES ('remember-atomic', '${userId}', '2099-01-01');
+    INSERT INTO password_reset_tokens (token_id, user_id, token_hash, expires_at, created_at, request_source_hash)
+      VALUES ('reset-atomic', '${userId}', 'reset-hash-atomic', '2099-01-01', '2026-01-01', 'source-atomic');
+    INSERT INTO user_area_subscriptions (subscription_id, user_id, target_type, target_id)
+      VALUES ('area-sub-atomic', '${userId}', 'place', 'place-atomic');
+    INSERT INTO user_area_subscription_stats (user_id, target_type, target_id)
+      VALUES ('${userId}', 'place', 'place-atomic');
+    INSERT INTO user_qualifications (qualification_id, user_id, title)
+      VALUES ('qual-atomic', '${userId}', 'Atomic qualification');
+    INSERT INTO user_qualification_audit (audit_id, qualification_id, user_id, actor_user_id, action)
+      VALUES ('qual-audit-atomic', 'qual-atomic', '${userId}', '${userId}', 'submit');
+    INSERT INTO profile_write_audit (audit_id, user_id, payload_json)
+      VALUES ('profile-audit-atomic', '${userId}', '{}');
+    INSERT INTO taxon_alert_subscriptions (subscription_id, user_id)
+      VALUES ('taxon-sub-atomic', '${userId}');
+  `);
+  const targetTables = [
+    "auth_sessions",
+    "oauth_accounts",
+    "auth_users",
+    "users",
+    "user_profiles",
+    "user_notification_preferences",
+    "user_saved_items",
+    "user_public_profile_prefs",
+    "remember_tokens",
+    "password_reset_tokens",
+    "user_area_subscriptions",
+    "user_area_subscription_stats",
+    "user_qualifications",
+    "user_qualification_audit",
+    "profile_write_audit",
+    "taxon_alert_subscriptions",
+  ];
+  const countFor = (table: string, user: string) =>
+    Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(user) as { n: number }).n);
+  for (const table of targetTables) assert.equal(countFor(table, userId), 1, `${table} seeded`);
+  const withdraw = () => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+
+  setFault({ query: "DELETE FROM profile_write_audit WHERE user_id = ?", message: "no such column: user_id" });
+  const failed = await withdraw();
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { error: "internal_error" });
+  assert.equal(failed.headers.get("set-cookie"), null);
+  assert.equal(failed.headers.get("location"), null);
+  for (const table of targetTables) assert.equal(countFor(table, userId), 1, `${table} must roll back after failure`);
+  const sessionAfterFailure = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(sessionAfterFailure.status, 200);
+
+  setFault(null);
+  const retried = await withdraw();
+  assert.equal(retried.status, 200);
+  const payload = await retried.json() as { ok: boolean; withdrawn: boolean };
+  assert.equal(payload.ok, true);
+  assert.equal(payload.withdrawn, true);
+  assert.match(retried.headers.get("set-cookie") ?? "", /Expires=Thu, 01 Jan 1970/u);
+  for (const table of targetTables) assert.equal(countFor(table, userId), 0, `${table} must be empty after retry`);
+  assert.equal(countFor("auth_users", keepUserId), 1);
+  assert.equal(countFor("oauth_accounts", keepUserId), 1);
+  assert.equal(countFor("user_profiles", keepUserId), 1);
+  assert.equal(countFor("users", keepUserId), 1);
+  const oldSessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(oldSessionRes.status, 401);
+});
+
+test("account withdrawal returns 500 when a real table delete fails instead of tolerating a missing table", async (t) => {
+  const { env } = createEnv();
+  const { sqlite, db } = await createWithdrawProductionCoreDb(t);
+  Object.assign(env, { CORE_DB: db });
+  const userId = "withdraw-missing-real-table-user";
+  const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life" },
+    body: JSON.stringify({ userId, displayName: "実在表欠落", ttlHours: 1 })
+  }), env);
+  assert.equal(issueRes.status, 200);
+  const cookie = issueRes.headers.get("set-cookie") ?? "";
+  sqlite.exec(`
+    INSERT INTO auth_users (user_id, email, password_hash, display_name)
+      VALUES ('${userId}', 'missing-table@example.test', 'hash', 'Missing');
+    INSERT INTO oauth_accounts (user_id, provider, provider_user_id, provider_email, display_name)
+      VALUES ('${userId}', 'google', 'google-missing-table', 'missing-table@example.test', 'Missing');
+    DROP TABLE user_profiles;
+  `);
+  const countFor = (table: string, user: string) =>
+    Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(user) as { n: number }).n);
+  const failed = await worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://ikimon.life", cookie },
+    body: JSON.stringify({ acknowledged: true })
+  }), env);
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { error: "internal_error" });
+  assert.equal(failed.headers.get("set-cookie"), null);
+  assert.equal(failed.headers.get("location"), null);
+  assert.equal(countFor("auth_sessions", userId), 1);
+  assert.equal(countFor("auth_users", userId), 1);
+  assert.equal(countFor("oauth_accounts", userId), 1);
+  assert.equal(countFor("users", userId), 1);
+  const sessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(sessionRes.status, 200);
+});
+
 test("account withdrawal hides every owned observation across page boundaries", async () => {
   const { env, obs } = createEnv();
   const userId = "withdraw-paging-user";
@@ -38465,8 +38644,10 @@ test("account withdrawal stops without changing the account or rights rows when 
   assert.deepEqual(rightsStatuses(), ["withdrawn", "withdrawn", "withdrawn"]);
 });
 
-test("account withdrawal fails without deleting the account when the auth_sessions delete fails", async () => {
-  const { env, core, obs } = createEnv();
+test("account withdrawal fails without deleting the account when the auth_sessions delete fails", async (t) => {
+  const { env, obs } = createEnv();
+  const { sqlite, db, setFault } = await createWithdrawProductionCoreDb(t);
+  Object.assign(env, { CORE_DB: db });
   const userId = "withdraw-session-failure-user";
   const issueRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session/issue", {
     method: "POST",
@@ -38474,21 +38655,21 @@ test("account withdrawal fails without deleting the account when the auth_sessio
     body: JSON.stringify({ userId, displayName: "session failure", ttlHours: 1 })
   }), env);
   const cookie = issueRes.headers.get("set-cookie") ?? "";
-  core.users.add(userId);
   obs.observations.set("withdraw-session-fail-1", {
     observation_id: "withdraw-session-fail-1", owner_user_id: userId, emergency_hidden: 0
   } as ObservationRow);
-  const originalPrepare = core.prepare.bind(core);
-  const laterDeletes: string[] = [];
-  core.prepare = (query: string) => {
-    const statement = originalPrepare(query);
-    if (query === "DELETE FROM auth_sessions WHERE user_id = ?") {
-      statement.run = async () => { throw new Error("simulated auth_sessions delete failure"); };
-    } else if (/^DELETE FROM /u.test(query)) {
-      laterDeletes.push(query);
-    }
-    return statement;
-  };
+  sqlite.exec(`
+    INSERT INTO auth_users (user_id, email, password_hash, display_name)
+      VALUES ('${userId}', 'session-failure@example.test', 'hash', 'Failure');
+    INSERT INTO oauth_accounts (user_id, provider, provider_user_id, provider_email, display_name)
+      VALUES ('${userId}', 'google', 'google-session-failure', 'session-failure@example.test', 'Failure');
+    INSERT INTO user_profiles (user_id, display_name) VALUES ('${userId}', 'Failure');
+  `);
+  const countFor = (table: string, user: string) =>
+    Number((sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`).get(user) as { n: number }).n);
+  const preservedTables = ["auth_sessions", "users", "auth_users", "oauth_accounts", "user_profiles"];
+  for (const table of preservedTables) assert.equal(countFor(table, userId), 1, `${table} seeded`);
+  setFault({ query: "DELETE FROM auth_sessions WHERE user_id = ?", message: "simulated auth_sessions delete failure" });
   const withdraw = (contentType: string, body: string) => worker.fetch(new Request("https://ikimon.life/api/v1/account/withdraw", {
     method: "POST",
     headers: { "content-type": contentType, origin: "https://ikimon.life", cookie },
@@ -38504,15 +38685,22 @@ test("account withdrawal fails without deleting the account when the auth_sessio
     assert.equal((await res.json() as { error: string }).error, "internal_error");
     assert.equal(res.headers.get("set-cookie"), null);
     assert.equal(res.headers.get("location"), null);
-    assert.equal(core.users.has(userId), true);
-    assert.deepEqual(laterDeletes, []);
+    for (const table of preservedTables) assert.equal(countFor(table, userId), 1, `${table} must remain after failure`);
   }
+  const sessionAfterFailure = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(sessionAfterFailure.status, 200);
   assert.equal(Number(obs.observations.get("withdraw-session-fail-1")!.emergency_hidden), 1);
 
-  core.prepare = originalPrepare;
+  setFault(null);
   const retryRes = await withdraw("application/json", JSON.stringify({ acknowledged: true }));
   assert.equal(retryRes.status, 200);
-  assert.equal(core.users.has(userId), false);
+  for (const table of preservedTables) assert.equal(countFor(table, userId), 0, `${table} must be empty after retry`);
+  const oldSessionRes = await worker.fetch(new Request("https://ikimon.life/api/v1/auth/session", {
+    headers: { cookie }
+  }), env);
+  assert.equal(oldSessionRes.status, 401);
 });
 
 test("account withdrawal reports failure instead of success when a later account delete fails", async () => {
