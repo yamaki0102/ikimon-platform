@@ -140,6 +140,7 @@ export type ObservationFirstRecordPresentation = {
   placeName?: string | null;
   placeRecordCount?: number | null;
   recordNoLocation?: boolean;
+  hiddenSpecies?: boolean;
   detailLinks?: { speciesOn?: boolean; regionOn?: boolean; areaLabel?: string | null; place?: { id: string; name: string } | null } | null;
   inlineEdit?: boolean;
   inlineEditCorrection?: boolean;
@@ -656,8 +657,11 @@ function renderObservationDetail(
   const display = observationName(card, copy, presentation.aiPersonPrimaryNames);
   const common = hidden("observation_id", card.observationId) + hidden("return_lang", presentation.lang ?? "ja");
   const acceptedName = publicSubjectName(card.acceptedIdentification?.proposedName);
+  const acceptedRole = card.acceptedIdentification?.actorType && card.acceptedIdentification.actorType !== "owner"
+    ? copy.roleOtherConfirmed
+    : copy.roleRecorderConfirmed;
   const accepted = acceptedName
-    ? `<div class="of-record-name"><span>${escapeHtml(copy.roleRecorderConfirmed)}</span><strong>${escapeHtml(acceptedName)}</strong></div>`
+    ? `<div class="of-record-name"><span>${escapeHtml(acceptedRole)}</span><strong>${escapeHtml(acceptedName)}</strong></div>`
     : "";
   const aiNames = options.omitAiSuggestions
     ? []
@@ -690,7 +694,7 @@ function renderObservationDetail(
 }
 
 type RowWhy = { evidence: string[]; reason: string[] };
-type FoundRow = { name: string; label: string; tone: "confirmed" | "proposed" | "ai"; observationId?: string; why?: RowWhy };
+type FoundRow = { name: string; label: string; tone: "confirmed" | "proposed" | "ai" | "unknown"; observationId?: string; why?: RowWhy };
 type WhyContext = { sectionObservationIds: ReadonlySet<string>; fallbackShown: boolean };
 
 const SPECIES_OR_BELOW_RANKS = new Set(["species", "subspecies", "variety", "form", "forma", "cultivar", "hybrid"]);
@@ -884,6 +888,11 @@ function renderObservationSummary(
     }
     return [row];
   });
+  if (rows.length === 0 && active.length > 0) {
+    const unknownCard = active[0]!;
+    const unknownDisplay = observationName(unknownCard, copy, presentation.aiPersonPrimaryNames);
+    rows.push({ name: unknownDisplay.text, label: copy.statusUnknown, tone: "unknown", observationId: unknownCard.observationId });
+  }
   const nextPhotoItem = presentation.aiNextPhoto ? conciseNextPhotoItem(presentation.aiNextPhoto) : null;
   const rowEvidence = new Set<string>();
   if (whyContext) {
@@ -899,7 +908,7 @@ function renderObservationSummary(
   const learning = renderLearning(active[0]!, copy, presentation.lang ?? "ja", presentation.aiPersonPrimaryNames, new Set([...(comparison ? comparisonEvidence : []), ...rowEvidence]), nextPhotoItem);
   const detailCards = (meaningful.length > 0 ? meaningful.map((item) => item.card) : active.slice(0, 1))
     .map((card, index) => renderObservationDetail(card, index, detail, presentation, action, copy, {
-      omitHeading: meaningful.length > 0 || seenNames.size > 0,
+      omitHeading: meaningful.length > 0 || seenNames.size > 0 || rows.some((row) => row.tone === "unknown"),
       omitAiSuggestions: hasCardInsights || summaryItems.some((item) => item.ai),
       omitLoginLink: true,
     }))
@@ -1176,7 +1185,7 @@ function renderPerMediaPlace(
   }).join("");
 }
 
-const PER_MEDIA_STYLES = `.of-place-fields{display:grid;gap:8px;margin:10px 0 0}.of-place-fields>div{display:grid;grid-template-columns:minmax(0,9em) 1fr;gap:4px 12px;align-items:baseline}.of-place-fields dt{margin:0;font-size:13px;color:var(--muted)}.of-place-fields dd{margin:0;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}.of-found-time{font-size:12px;color:var(--muted)}.of-found-list li.of-has-why{display:block;padding:0}.of-found-status.is-ai{font-size:0;line-height:0}.of-found-status.is-ai::after{content:"AI";display:inline-block;font-size:11px;line-height:1;font-weight:800;letter-spacing:.06em;color:#4F5B53;background:#EEF1EC;border-radius:6px;padding:4px 7px}.of-place-fields{grid-template-columns:max-content minmax(0,1fr);column-gap:14px}.of-place-fields>div{display:contents}.of-place-fields dt{white-space:nowrap;align-self:center}.of-place-fields dd{align-self:center}.of-place-fields dd{flex-wrap:nowrap;justify-content:space-between;gap:10px}.of-place-value{flex:1;min-width:0}.of-place-fields .of-ie-place-media{flex:1;min-width:0}.of-place-fields .of-ie-place-media .of-ie-tap{display:inline-flex;align-items:center;gap:8px;min-height:44px}.of-why-row{display:flex;align-items:center;gap:12px;padding:11px 0 4px}.of-why>summary{display:block;min-height:44px;box-sizing:border-box;padding:0 0 10px;list-style:none;cursor:pointer;font-size:12.5px;line-height:1.6;color:var(--muted)}.of-why>summary::-webkit-details-marker{display:none}.of-why-peek{display:block;max-height:2.4em;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}.of-why-more,.of-why-less{display:inline-block;margin-top:2px;font-weight:700;color:#0b5cad}.of-why-less{display:none}.of-why[open]>summary .of-why-peek,.of-why[open]>summary .of-why-more{display:none}.of-why[open]>summary .of-why-less{display:inline-block}.of-why[open]>summary{padding-bottom:4px}.of-why-body{display:none}.of-why[open]>summary .of-why-body{display:block}.of-why-label{display:block;margin:2px 0;font-weight:700;color:var(--ink)}.of-why-item{display:block;position:relative;padding-left:1em}.of-why-item::before{content:"・";position:absolute;left:0}.of-why-item+.of-why-label{margin-top:8px}`;
+const PER_MEDIA_STYLES = `.of-place-fields{display:grid;gap:8px;margin:10px 0 0}.of-place-fields>div{display:grid;grid-template-columns:minmax(0,9em) 1fr;gap:4px 12px;align-items:baseline}.of-place-fields dt{margin:0;font-size:13px;color:var(--muted)}.of-place-fields dd{margin:0;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}.of-found-time{font-size:12px;color:var(--muted)}.of-found-list li.of-has-why{display:block;padding:0}.of-found-status.is-ai{color:#55615A;border-color:#9AA59D;border-style:solid}.of-place-fields{grid-template-columns:max-content minmax(0,1fr);column-gap:14px}.of-place-fields>div{display:contents}.of-place-fields dt{white-space:nowrap;align-self:center}.of-place-fields dd{align-self:center}.of-place-fields dd{flex-wrap:nowrap;justify-content:space-between;gap:10px}.of-place-value{flex:1;min-width:0}.of-place-fields .of-ie-place-media{flex:1;min-width:0}.of-place-fields .of-ie-place-media .of-ie-tap{display:inline-flex;align-items:center;gap:8px;min-height:44px}.of-why-row{display:flex;align-items:center;gap:12px;padding:11px 0 4px}.of-why>summary{display:block;min-height:44px;box-sizing:border-box;padding:0 0 10px;list-style:none;cursor:pointer;font-size:12.5px;line-height:1.6;color:var(--muted)}.of-why>summary::-webkit-details-marker{display:none}.of-why-peek{display:block;max-height:2.4em;overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}.of-why-more,.of-why-less{display:inline-block;margin-top:2px;font-weight:700;color:#0b5cad}.of-why-less{display:none}.of-why[open]>summary .of-why-peek,.of-why[open]>summary .of-why-more{display:none}.of-why[open]>summary .of-why-less{display:inline-block}.of-why[open]>summary{padding-bottom:4px}.of-why-body{display:none}.of-why[open]>summary .of-why-body{display:block}.of-why-label{display:block;margin:2px 0;font-weight:700;color:var(--ink)}.of-why-item{display:block;position:relative;padding-left:1em}.of-why-item::before{content:"・";position:absolute;left:0}.of-why-item+.of-why-label{margin-top:8px}`;
 
 function renderComparison(comparison: ObservationFirstComparisonPresentation | null | undefined, lang: ObservationRecordLang, copy: ObservationFirstRecordDetailCopy): string {
   if (!comparison?.summary.trim() || !comparison.comparedObservedLabel.trim() || !/^[A-Za-z0-9:_-]{1,180}$/u.test(comparison.comparedRecordId)) return "";
@@ -1279,7 +1288,9 @@ function renderCaptureInfo(
   media: ObservationFirstMediaPresentation[],
   copy: ObservationFirstRecordDetailCopy,
   ie: InlineEditCtx | null = null,
+  audioOnly = false,
 ): string {
+  const capturedLabel = audioOnly ? copy.capturedAtAudio : copy.capturedAt;
   const observedLabel = presentation.observedLabel.trim() || (presentation.lang === "ja" || !presentation.lang ? "日時不明" : presentation.lang === "es" ? "Fecha desconocida" : presentation.lang === "pt-br" ? "Data desconhecida" : "Date unknown");
   const counts = (["photo", "video", "audio"] as const).flatMap((kind) => {
     const count = media.filter((item) => item.mediaKind === kind).length;
@@ -1289,15 +1300,15 @@ function renderCaptureInfo(
   const observedCell = ie
     ? renderInlineEdit(ie, {
         key: "observed-at-capture",
-        label: "撮影日時",
+        label: capturedLabel,
         display: escapeHtml(observedLabel),
         json: { url: `/api/v1/occurrences/${encodeURIComponent(detail.recordId)}/observed-at`, kind: "observed-at" },
-        control: `<input type="datetime-local" name="observedAtLocal" value="${escapeHtml(jstLocalInput(ie.observedAtIso))}" required aria-label="撮影日時（日本時間）">`,
+        control: `<input type="datetime-local" name="observedAtLocal" value="${escapeHtml(jstLocalInput(ie.observedAtIso))}" required aria-label="${escapeHtml(capturedLabel)}（日本時間）">`,
         className: "of-ie-capture",
       })
     : escapeHtml(observedLabel);
   const placeCell = ie ? renderCapturePlaceEdit(detail, placeLabel) : escapeHtml(placeLabel);
-  return `<details class="of-capture" open><summary>${escapeHtml(copy.captureInfo)}</summary><dl><div><dt>${escapeHtml(copy.capturedAt)}</dt><dd>${observedCell}</dd></div><div><dt>${escapeHtml(copy.place)}</dt><dd>${placeCell}</dd></div><div><dt>${escapeHtml(copy.scope)}</dt><dd>${escapeHtml(copy.visibility[detail.visibility])}</dd></div>${counts ? `<div><dt>${escapeHtml(copy.mediaCount)}</dt><dd>${escapeHtml(counts)}</dd></div>` : ""}</dl></details>`;
+  return `<details class="of-capture" open><summary>${escapeHtml(audioOnly ? copy.captureInfoAudio : copy.captureInfo)}</summary><dl><div><dt>${escapeHtml(capturedLabel)}</dt><dd>${observedCell}</dd></div><div><dt>${escapeHtml(copy.place)}</dt><dd>${placeCell}</dd></div><div><dt>${escapeHtml(copy.scope)}</dt><dd>${escapeHtml(copy.visibility[detail.visibility])}</dd></div>${counts ? `<div><dt>${escapeHtml(copy.mediaCount)}</dt><dd>${escapeHtml(counts)}</dd></div>` : ""}</dl></details>`;
 }
 
 function publicationReviewLabel(state: OwnerPublicationReviewState, copy: ObservationFirstRecordDetailCopy): string {
@@ -1464,9 +1475,10 @@ const RECORD_PAGE_STYLES = `
   .of-found-list li{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #EDF0EA}
   .of-found-list li:last-child{border-bottom:0}
   .of-found-name{flex:1;min-width:0;font-size:15px;font-weight:600;line-height:1.5}
-  .of-found-status{flex:none;font-size:12.5px;font-weight:600;color:#68746C}
-  .of-found-status.is-confirmed{color:#146C43;font-weight:700}
-  .of-found-status.is-proposed{color:#8A4B00;font-weight:700}
+  .of-found-status{flex:none;display:inline-flex;align-items:center;min-height:24px;padding:2px 9px;border:1.5px solid #9AA59D;border-radius:999px;font-size:12px;font-weight:700;line-height:1.3;color:#55615A;background:#fff;white-space:nowrap}
+  .of-found-status.is-confirmed{color:#146C43;border-color:#146C43;border-style:solid;font-weight:800}
+  .of-found-status.is-proposed,.of-found-status.is-ai{color:#55615A;border-color:#9AA59D;border-style:solid}
+  .of-found-status.is-unknown{color:#68746C;border-color:#9AA59D;border-style:dashed}
   .of-found-empty{margin:8px 0 0;font-size:14px;color:#55615A}
   body[data-zukan-app-experience] .of-panel .of-note[data-ai-feedback]{margin:26px 0 0;padding:17px 18px;border:0;border-radius:18px;background:#F7F7F3;background-image:none}
   .of-note[data-ai-feedback] .of-ai-note-text{margin:0;font-size:15px;line-height:1.85}
@@ -1507,6 +1519,11 @@ const RECORD_PAGE_STYLES = `
   .of-reading-body>:first-child{margin-top:0}
   #of-reading,#manage{scroll-margin-top:88px}
   .of-ai-footer-note{margin:24px 0 0;font-size:12px;line-height:1.5;color:#68746C}
+  .of-media-withheld{display:grid;place-items:center;min-height:min(52vh,420px);padding:28px 20px;background:#101713;color:#fff;text-align:center;font-size:15px;font-weight:700;line-height:1.7}
+  .of-closing{margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted);text-align:center}
+  .of-signup-band{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 14px;margin:12px 0 0;padding:8px 0 0;border-top:1px solid var(--line);color:var(--muted)}
+  .of-signup-band p{margin:0;font-size:14.5px;font-weight:400}
+  .of-signup-band a,.of-signup-band a:visited{display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:3px}
   .of-lang-foot{display:none}
   .of-media-switch{display:flex;gap:10px;margin:14px 0 0;padding:4px 3px;overflow-x:auto}
   .of-page a.of-thumb,.of-page a.of-thumb:visited{flex:none;display:block;width:64px;height:48px;min-height:48px;padding:0;overflow:hidden;border-radius:10px;background:var(--zukan-surface-subtle);color:var(--zukan-text-primary);opacity:.75;text-decoration:none;font-size:12px;font-weight:700}
@@ -1692,7 +1709,11 @@ export function renderObservationFirstRecordDetailHtml(
 ): string {
   const lang = presentation.lang ?? "ja";
   const copy = observationFirstRecordDetailCopy(lang);
-  const media = safeMedia(presentation.media);
+  const hiddenSpecies = Boolean(presentation.hiddenSpecies);
+  const originalMedia = safeMedia(presentation.media);
+  const audioOnly = !originalMedia.some((item) => item.mediaKind === "photo" || item.mediaKind === "video")
+    && originalMedia.some((item) => item.mediaKind === "audio");
+  const media = hiddenSpecies ? [] : originalMedia;
   const signboard = isSignboardRecord(detail, presentation);
   const customTitle = presentation.customTitle?.trim() || null;
   const action = `/api/v1/records/${encodeURIComponent(detail.recordId)}/observation-actions`;
@@ -1706,21 +1727,24 @@ export function renderObservationFirstRecordDetailHtml(
         fallbackShown: recordPageSections.some((section) => !section.fromReading || section.found.length === 0),
       }
     : null;
-  const summary = renderObservationSummary(detail, { ...presentation, lang }, action, copy, whyContext);
+  const summary: ObservationSummary = hiddenSpecies
+    ? { rows: [{ name: copy.subjectTypes.unknown_subject, label: copy.statusUnknown, tone: "unknown" }], reading: "" }
+    : renderObservationSummary(detail, { ...presentation, lang }, action, copy, whyContext);
   const whyNextPhoto = presentation.aiNextPhoto ? conciseNextPhotoItem(presentation.aiNextPhoto) : null;
   const whyOf = (item: RecordPageFoundItem): RowWhy | null => {
     if (!item.observationId) return null;
     const card = detail.observations.find((candidate) => candidate.state === "active" && candidate.observationId === item.observationId);
     return card ? whyForCard(card, item.rank, lang, presentation.aiPersonPrimaryNames, whyNextPhoto) : null;
   };
-  const scene = sceneFoundRows({ ...presentation, lang }, copy, signboard);
-  const title = customTitle
+  const scene = hiddenSpecies ? { rows: [] as FoundRow[], stateMessage: null, state: null } : sceneFoundRows({ ...presentation, lang }, copy, signboard);
+  const normalTitle = customTitle
     ? customTitle
     : signboard
       ? resolveSignboardTitle(detail, presentation, copy, lang)
       : presentation.titleIsFallback || forbiddenEmptyCopy.test(presentation.title)
         ? (nonBiotaFallbackTitle(presentation.recordClass, lang) ?? fallbackRecordTitle([...summary.rows, ...scene.rows], presentation.observedLabel, lang, copy))
         : lang === "ja" && !/記録$/u.test(presentation.title) ? `${presentation.title}の記録` : presentation.title;
+  const title = hiddenSpecies ? copy.hiddenSpeciesLabel : normalTitle;
   const canonicalUrl = presentation.canonicalUrl ?? `${PRODUCTION_PUBLIC_ORIGIN}/${lang}/observations/${encodeURIComponent(detail.recordId)}`;
   const shareUrl = presentation.shareUrl ?? canonicalUrl;
   const prefix = langPrefix(lang);
@@ -1733,9 +1757,9 @@ export function renderObservationFirstRecordDetailHtml(
   const menu = `<details class="of-menu"><summary aria-label="${escapeHtml(copy.menu)}"><span aria-hidden="true">•••</span></summary><nav aria-label="${escapeHtml(copy.menu)}"><a href="${prefix}/">${escapeHtml(copy.home)}</a><a href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}">${escapeHtml(copy.records)}</a>${detail.owner && lang === "ja" ? `<a href="${prefix}/library/link/share?observation=${encodeURIComponent(detail.recordId)}" data-owner-share-link>共有リンクを作る</a>` : ""}<div aria-label="${escapeHtml(copy.language)}">${languageLinks}</div></nav></details>`;
   const hasPhotos = media.some((item) => item.mediaKind === "photo");
   const mailto = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(shareUrl)}`;
-  const publicLocation = presentation.publicLocationLabel ?? detail.privacy.publicLocationLabel;
-  const locationProtection = presentation.locationProtectionLabel?.trim()
-    || (detail.visibility === "public" ? copy.locationBlurred : copy.exactLocationPrivate);
+  const publicLocation = hiddenSpecies ? copy.exactLocationPrivate : (presentation.publicLocationLabel ?? detail.privacy.publicLocationLabel);
+  const locationProtection = hiddenSpecies ? copy.exactLocationPrivate : (presentation.locationProtectionLabel?.trim()
+    || (detail.visibility === "public" ? copy.locationBlurred : copy.exactLocationPrivate));
   const shareIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="m8 8 4-4 4 4"/><path d="M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg>`;
   const lockIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
   const showSavedFab = !detail.owner && media.length > 0 && Boolean(presentation.savedControlHtml);
@@ -1744,11 +1768,14 @@ export function renderObservationFirstRecordDetailHtml(
     ? `<a class="of-fab of-fab-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></a><a class="of-fab of-fab-share" href="${escapeHtml(mailto)}" data-of-share data-share-url="${escapeHtml(shareUrl)}" data-share-title="${escapeHtml(title)}" aria-label="${escapeHtml(copy.share)}">${shareIcon}</a>${savedFab}<span class="of-chip of-chip-blur" data-location-blur>${lockIcon}${escapeHtml(locationProtection)}</span>${detail.owner ? `<a class="of-chip of-chip-visibility" data-owner-visibility href="#of-manage-body" data-of-open="manage">${escapeHtml(copy.visibility[detail.visibility])}</a>` : `<span class="of-chip of-chip-visibility" data-record-visibility>${escapeHtml(copy.visibility[detail.visibility])}</span>`}${media.length > 1 ? `<span class="of-chip of-chip-counter" data-of-counter data-template="${escapeHtml(copy.photoCounter.replace("{total}", String(media.length)))}">${escapeHtml(copy.photoCounter.replace("{n}", "1").replace("{total}", String(media.length)))}</span>` : ""}`
     : "";
 
-  const mediaStage = renderRecordMedia(media, title, copy, heroOverlay);
+  const withheldNotice = audioOnly ? copy.audioWithheldSpecies : copy.photoWithheldSpecies;
+  const mediaStage = hiddenSpecies
+    ? `<section class="of-media-withheld" data-media-withheld-species="1"><p>${escapeHtml(withheldNotice)}</p></section>`
+    : renderRecordMedia(media, title, copy, heroOverlay);
   const photoLightbox = renderPhotoLightbox(hasPhotos, copy, detail.owner, lang);
   const photoLightboxScript = renderPhotoLightboxScript(hasPhotos);
-  const aiFeedback = renderAiFeedback(detail, presentation, copy, Boolean(recordPageSections?.some((section) => section.found.some((item) => item.kind === "feature"))));
-  const environment = recordPageSections ? renderPerMediaPlace(recordPageSections, presentation.environment, copy, ie) : renderEnvironment(presentation.environment, copy, ie);
+  const aiFeedback = hiddenSpecies ? "" : renderAiFeedback(detail, presentation, copy, Boolean(recordPageSections?.some((section) => section.found.some((item) => item.kind === "feature"))));
+  const environment = hiddenSpecies ? "" : (recordPageSections ? renderPerMediaPlace(recordPageSections, presentation.environment, copy, ie) : renderEnvironment(presentation.environment, copy, ie));
   const resetTitleForm = customTitle
     ? `<form method="post" action="${escapeHtml(action)}">${hidden("action", "reset_title")}${hidden("return_lang", lang)}${hidden("operation_id", `${presentation.actionNonce}-title-reset`)}<button type="submit" class="is-secondary">${escapeHtml(copy.resetTitle)}</button></form>`
     : "";
@@ -1783,9 +1810,9 @@ export function renderObservationFirstRecordDetailHtml(
         extraForms: customTitle ? `<form id="ie-title-reset" method="post" action="${escapeHtml(action)}">${hidden("action", "reset_title")}${hidden("return_lang", lang)}${hidden("operation_id", `${presentation.actionNonce}-ie-title-reset`)}</form>` : "",
       })
     : `<h1>${escapeHtml(title)}</h1>${titleSection ? `<p class="of-title-edit"><a href="#of-manage-body" data-of-open="manage">${escapeHtml(copy.editTitle)}</a></p>` : ""}`;
-  const comparison = renderComparison(presentation.comparison, lang, copy);
-  const noteText = presentation.note?.trim() ?? "";
-  const note = ie?.correction
+  const comparison = hiddenSpecies ? "" : renderComparison(presentation.comparison, lang, copy);
+  const noteText = hiddenSpecies ? "" : presentation.note?.trim() ?? "";
+  const note = hiddenSpecies ? "" : ie?.correction
     ? `<section class="of-note of-photo-note" aria-labelledby="of-note-title"><h2 id="of-note-title">${escapeHtml(copy.note)}</h2>${renderInlineEdit(ie, {
         key: "note",
         label: "メモ",
@@ -1796,10 +1823,10 @@ export function renderObservationFirstRecordDetailHtml(
         className: "of-ie-note",
       })}</section>`
     : presentation.note?.trim() ? `<section class="of-note of-photo-note" aria-labelledby="of-note-title"><h2 id="of-note-title">${escapeHtml(copy.note)}</h2><p>${escapeHtml(presentation.note.trim())}</p></section>` : "";
-  const publicationReturn = renderOwnerPublicationReturn(detail, { ...presentation, lang }, copy);
-  const management = renderOwnerManagement(detail, { ...presentation, lang }, media, action, copy, ie ? "" : titleSection);
-  const capture = renderCaptureInfo(detail, presentation, media, copy, ie);
-  const related = renderRelated(presentation.related, lang, copy);
+  const publicationReturn = hiddenSpecies ? "" : renderOwnerPublicationReturn(detail, { ...presentation, lang }, copy);
+  const management = hiddenSpecies ? "" : renderOwnerManagement(detail, { ...presentation, lang }, media, action, copy, ie ? "" : titleSection);
+  const capture = renderCaptureInfo(detail, hiddenSpecies ? { ...presentation, publicLocationLabel: copy.exactLocationPrivate } : presentation, media, copy, ie, audioOnly);
+  const related = hiddenSpecies ? "" : renderRelated(presentation.related, lang, copy);
   const observedLabel = presentation.observedLabel.trim() || (lang === "ja" ? "日時不明" : lang === "es" ? "Fecha desconocida" : lang === "pt-br" ? "Data desconhecida" : "Date unknown");
   const readingHasNames = summary.reading !== "";
   const readingTarget = readingHasNames ? "of-reading" : detail.owner && management ? "manage" : null;
@@ -1809,12 +1836,12 @@ export function renderObservationFirstRecordDetailHtml(
     ? `<a class="${className}" href="#${readingTarget === "manage" ? "of-manage-body" : "of-reading-body"}" data-of-open="${readingTarget}">${escapeHtml(label)}</a>`
     : "";
   const foundLink = canEditNames ? openLink("of-found-link", detail.owner ? copy.fixName : copy.proposeName) : "";
-  const identifiedName = !signboard && !presentation.titleIsFallback && summary.rows.length === 0 && !forbiddenEmptyCopy.test(presentation.title) && presentation.title !== copy.natureRecord
+  const identifiedName = !hiddenSpecies && !signboard && !presentation.titleIsFallback && summary.rows.length === 0 && !forbiddenEmptyCopy.test(presentation.title) && presentation.title !== copy.natureRecord
     ? publicSubjectName(presentation.title)
     : null;
-  const readerModesEnabled = Boolean(presentation.recordReaderModes && lang === "ja" && !signboard);
+  const readerModesEnabled = Boolean(presentation.recordReaderModes && lang === "ja" && !signboard && !hiddenSpecies);
   const confirmedSummaryName = summary.rows.find((row) => row.tone === "confirmed")?.name ?? (presentation.titleStatus !== "proposed" ? identifiedName : null);
-  const coarseAiAssessment = resolveCoarseAiAssessment(detail, presentation, confirmedSummaryName, signboard);
+  const coarseAiAssessment = hiddenSpecies ? null : resolveCoarseAiAssessment(detail, presentation, confirmedSummaryName, signboard);
   const aiCoarseBlock = renderAiCoarseAssessment(coarseAiAssessment, lang);
   const readerModesGroup = resolveRecordReaderGroup({ taxonName: confirmedSummaryName });
   const readerModesHtml = renderRecordReaderModesHtml({
@@ -1824,7 +1851,7 @@ export function renderObservationFirstRecordDetailHtml(
     guideText: presentation.observationGuide ?? null,
     aiNote: copy.aiGeneratedNote,
   });
-  const speciesLayerActive = Boolean(presentation.speciesReaderLayer && lang === "ja" && !signboard);
+  const speciesLayerActive = Boolean(presentation.speciesReaderLayer && lang === "ja" && !signboard && !hiddenSpecies);
   const speciesReaderLayerHtml = renderSpeciesReaderLayerHtml({
     enabled: speciesLayerActive,
     layer: presentation.speciesReaderLayer,
@@ -1841,14 +1868,14 @@ export function renderObservationFirstRecordDetailHtml(
   const recordFound = renderFoundSection(identifiedRows.length > 0 ? { ...summary, rows: identifiedRows } : summary, scene, copy, foundLink, ie);
   const found = recordPageSections ? renderPerMediaFound(recordPageSections, recordFound, copy, foundLink, whyOf, ie) : recordFound;
   const loginHref = `${langPrefix(lang)}/login?redirect=${encodeURIComponent(recordsDiscoveryDetailHref(detail.recordId, lang, presentation.recordsDiscoveryContext ?? null))}`;
-  const actionsBlock = detail.owner
+  const actionsBlock = hiddenSpecies ? "" : detail.owner
     ? (canEditNames || management
         ? `<div class="of-bottom-actions">${canEditNames ? openLink("of-cta", copy.editReading) : ""}${management ? `<p class="of-settings-link"><a href="#of-manage-body" data-of-open="manage">${escapeHtml(copy.recordSettings)}</a></p>` : ""}</div>`
         : "")
     : presentation.viewerAuthenticated
       ? (canEditNames ? `<div class="of-bottom-actions">${openLink("of-cta", copy.suggestReading)}</div>` : "")
       : `<div class="of-bottom-actions"><a class="of-login-proposal" href="${escapeHtml(loginHref)}">${escapeHtml(copy.loginCta)}</a><p class="of-cta-note">${escapeHtml(copy.loginCtaNote)}</p></div>`;
-  const identifyLinkBlock = detail.owner || presentation.viewerAuthenticated
+  const identifyLinkBlock = !hiddenSpecies && (detail.owner || presentation.viewerAuthenticated)
     ? `<p class="of-identify-link"><a href="${escapeHtml(`${langPrefix(lang)}/identify`)}" data-of-link="identify">${lang === "ja" ? "同定ページへ" : "Go to identification"}</a></p>`
     : "";
   const deleteEntry = detail.owner && lang === "ja"
@@ -1856,14 +1883,18 @@ export function renderObservationFirstRecordDetailHtml(
     : "";
   const posterName = presentation.posterName?.trim() ?? "";
   const placeCardInner = `<small>場所</small><strong>${escapeHtml(presentation.placeName?.trim() ? presentation.placeName : publicLocation)}</strong>${typeof presentation.placeRecordCount === "number" ? `<small>記録 ${presentation.placeRecordCount}件</small>` : ""}`;
-  const otherHeader = !detail.owner && lang === "ja" && (posterName || presentation.placeHref)
-    ? `<div class="of-other-head">${posterName ? `<p class="of-poster"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
-    : "";
-  const readingProposalPanel = summary.reading !== "" ? renderReadingProposalPanel(detail, presentation, lang, copy) : "";
-  const namePageLink = lang === "ja" && detail.visibility === "public"
+  const otherHeader = hiddenSpecies
+    ? (!detail.owner && lang === "ja" && posterName
+        ? `<div class="of-other-head"><p class="of-poster" data-recorder-name-unlinked="1"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p></div>`
+        : "")
+    : (!detail.owner && lang === "ja" && (posterName || presentation.placeHref)
+        ? `<div class="of-other-head">${posterName ? `<p class="of-poster" data-recorder-name-unlinked="1"><span class="of-poster-avatar" aria-hidden="true">${escapeHtml(Array.from(posterName)[0] ?? "")}</span><span>記録した人：</span><strong>${escapeHtml(posterName)}</strong></p>` : ""}${presentation.placeHref ? `<a class="of-place-card" href="${escapeHtml(presentation.placeHref)}">${placeCardInner}<span aria-hidden="true">›</span></a>` : ""}</div>`
+        : "");
+  const readingProposalPanel = !hiddenSpecies && summary.reading !== "" ? renderReadingProposalPanel(detail, presentation, lang, copy) : "";
+  const namePageLink = !hiddenSpecies && lang === "ja" && detail.visibility === "public"
     ? `<p class="of-identify-link"><a href="/ja/observations/${encodeURIComponent(detail.recordId)}/name" data-of-link="name-page">名前について（候補・賛成・提案）</a></p>`
     : "";
-  const readingInner = `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}${readingProposalPanel}${namePageLink}`;
+  const readingInner = hiddenSpecies ? "" : `${summary.reading}${comparison}${publicationReturn}${presentation.nocosilUsageHtml ?? ""}${readingProposalPanel}${namePageLink}`;
   const reading = readingInner
     ? `<details class="of-reading${canEditNames ? " is-linked" : ""}" id="of-reading"><summary>${escapeHtml(copy.readingDetails)}</summary><div class="of-reading-body" id="of-reading-body">${readingInner}</div></details>`
     : "";
@@ -1872,14 +1903,14 @@ export function renderObservationFirstRecordDetailHtml(
     : "";
   const inlineSaved = !detail.owner && !showSavedFab ? presentation.savedControlHtml ?? "" : "";
   const savedBlock = shareLink || inlineSaved ? `<div class="of-actions">${shareLink}${inlineSaved}</div>` : "";
-  const detailLinks = presentation.detailLinks && detail.visibility === "public"
+  const detailLinks = !hiddenSpecies && presentation.detailLinks && detail.visibility === "public"
     ? observationDetailLinks({ lang, speciesName: presentation.titleStatus === "proposed" || presentation.titleIsFallback ? null : confirmedSummaryName, ...presentation.detailLinks, recordClass: presentation.recordClass ?? readingDerivedRecordClass(presentation.recordPage?.reading) })
     : null;
   const linksBlock = detailLinks && (detailLinks.species || detailLinks.region || detailLinks.place)
     ? `<nav class="of-links" aria-label="${escapeHtml(copy.linksLabel)}">${detailLinks.species ? `<a href="${escapeHtml(detailLinks.species.href)}" data-of-link="species">${escapeHtml(copy.linkSpecies.replace("{name}", detailLinks.species.name))}</a>` : ""}${detailLinks.region ? `<a href="${escapeHtml(detailLinks.region.href)}" data-of-link="region">${escapeHtml(copy.linkRegion.replace("{area}", detailLinks.region.area))}</a>` : ""}${detailLinks.place ? `<a href="${escapeHtml(detailLinks.place.href)}" data-of-link="place">${escapeHtml(copy.linkPlace.replace("{place}", detailLinks.place.name))}</a>` : ""}</nav>`
     : "";
-  const fourway = lang === "ja" && detail.visibility === "public" ? presentation.fourway ?? null : null;
-  const anotherEraBlock = fourway?.anotherEra
+  const fourway = !hiddenSpecies && lang === "ja" && detail.visibility === "public" ? presentation.fourway ?? null : null;
+  const anotherEraBlock = !hiddenSpecies && fourway?.anotherEra
     ? `<section class="of-another-era" aria-label="同じ場所の別の時代の記録"><h2>${escapeHtml(fourway.anotherEra.heading)}</h2><a class="of-another-era-card" href="${escapeHtml(fourway.anotherEra.href)}"><img src="${escapeHtml(sizedImageUrl(fourway.anotherEra.photoUrl, 680))}" alt="" loading="lazy" decoding="async"><span><strong>${escapeHtml(fourway.anotherEra.title)}</strong>${fourway.anotherEra.observedLabel ? `<small>${escapeHtml(fourway.anotherEra.observedLabel)}</small>` : ""}</span></a></section>`
     : "";
   const fourwayRows: string[] = [];
@@ -1906,20 +1937,22 @@ export function renderObservationFirstRecordDetailHtml(
     ? `<nav class="of-fourway" aria-label="この記録から広げる">${fourwayRows.join("")}</nav>`
     : "";
   const placeText = publicLocation.trim();
-  const placeIsBlurNotice = placeText === "" || [copy.locationBlurred, locationProtection].some((item) => item.trim() === placeText) || /^(?:位置[をは]ぼかして(?:います|表示)|Location (?:is )?(?:blurred|generalized))$/iu.test(placeText);
+  const placeIsBlurNotice = !hiddenSpecies && (placeText === "" || [copy.locationBlurred, locationProtection].some((item) => item.trim() === placeText) || /^(?:位置[をは]ぼかして(?:います|表示)|Location (?:is )?(?:blurred|generalized))$/iu.test(placeText));
   const photoCountText = media.length > 1 ? ` ・ ${copy.photoCountSuffix.replace("{total}", String(media.length))}` : "";
   const mediaSwitcher = renderMediaSwitcher(media, copy);
+  const observedFieldLabel = audioOnly ? copy.capturedAtAudio : copy.capturedAt;
   const observedBlock = ie
     ? renderInlineEdit(ie, {
         key: "observed-at",
-        label: "撮影日時",
+        label: observedFieldLabel,
         display: escapeHtml(observedLabel),
         json: { url: `/api/v1/occurrences/${encodeURIComponent(detail.recordId)}/observed-at`, kind: "observed-at" },
-        control: `<input type="datetime-local" name="observedAtLocal" value="${escapeHtml(jstLocalInput(ie.observedAtIso))}" required aria-label="撮影日時（日本時間）">`,
+        control: `<input type="datetime-local" name="observedAtLocal" value="${escapeHtml(jstLocalInput(ie.observedAtIso))}" required aria-label="${escapeHtml(observedFieldLabel)}（日本時間）">`,
         wrap: (tap) => `<p class="of-meta-date">${tap}${escapeHtml(photoCountText)}</p>`,
         className: "of-ie-meta-date",
       })
     : `<p class="of-meta-date">${escapeHtml(observedLabel + photoCountText)}</p>`;
+  const closingBlock = `<p class="of-closing" data-record-closing="1">${escapeHtml(copy.recordClosing)}</p>${!presentation.viewerAuthenticated ? `<div class="of-signup-band" data-signup-band="1"><p>${escapeHtml(copy.signupBandText)}</p><a class="of-link" href="${escapeHtml(`${prefix}/register`)}">${escapeHtml(copy.signupBandLink)}</a></div>` : ""}`;
   const languageFooter = `<nav class="of-lang-foot" aria-label="${escapeHtml(copy.language)}">${languageLinks}</nav>`;
   return `<!doctype html><html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} | ${escapeHtml(copy.documentSuffix)}</title>
   <style>
@@ -1951,5 +1984,5 @@ export function renderObservationFirstRecordDetailHtml(
   .of-another-era{margin:26px 0 0}.of-another-era h2{margin:0 0 12px;font-size:19px;line-height:1.4;color:#17211B}.of-another-era-card{display:block;border:1px solid #dfe4dd;border-radius:16px;overflow:hidden;background:#fff;color:#17211B;text-decoration:none}.of-another-era-card img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.of-another-era-card span{display:grid;gap:1px;padding:12px 14px}.of-another-era-card strong{font-size:16px}.of-another-era-card small{color:#55615A;font-size:13px}
   .of-fourway{display:grid;margin:26px 0 0;border:1px solid #dfe4dd;border-radius:16px;overflow:hidden;background:#fff}.of-fourway-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 14px;color:#17211B;text-decoration:none}.of-fourway-row+.of-fourway-row{border-top:1px solid #dfe4dd}.of-fourway-row.is-text{color:#55615A}.of-fourway-dir{flex:none;width:34px;font-size:12px;font-weight:800;color:#143F2E}.of-fourway-main{display:grid;gap:1px;flex:1;min-width:0}.of-fourway-main strong{font-size:15px;overflow-wrap:anywhere}.of-fourway-main small{color:#55615A;font-size:12.5px}.of-fourway-chev{flex:none;color:#55615A;font-size:18px}
   .of-delete-entry{margin:20px 0 8px;text-align:center}.of-delete-open{min-height:44px;padding:0 16px;border:0;background:none;color:#a32920;font-size:14px;text-decoration:underline;cursor:pointer;white-space:nowrap}.of-delete-dialog[hidden]{display:none}.of-delete-dialog{position:fixed;inset:0;z-index:130;background:rgba(8,12,20,.6);display:flex;align-items:flex-end;justify-content:center;padding:16px}.of-delete-card{width:100%;max-width:420px;background:#fff;color:#17211B;border-radius:16px;padding:20px;display:grid;gap:12px}.of-delete-card h2{margin:0;font-size:18px}.of-delete-card p{margin:0;font-size:14px;color:#55615A;line-height:1.7}.of-delete-go,.of-delete-cancel{min-height:48px;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}.of-delete-go{border:0;background:#a32920;color:#fff}.of-delete-cancel{border:1px solid #cfd6cf;background:#fff;color:#17211B}.of-delete-go:disabled{opacity:.6}
-  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${detail.owner && presentation.ownerFacePrivacyPending ? `<p class="of-status" data-owner-face-privacy-pending="1">${lang === "ja" ? "顔の確認が終わっていない写真があるため、この記録はまだ公開されていません。" : "This record is not public yet, because some photos still need a face check."} <span data-face-privacy-progress role="status" aria-live="polite"></span></p>` : ""}${detail.owner ? `<p class="of-status" data-pending-photos="${escapeHtml(detail.recordId)}" data-pending-template="${escapeHtml(copy.pendingPhotos)}" role="status" hidden></p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${detail.owner ? "" : `<p class="of-location-note">${escapeHtml(copy.locationCustodyNote)}</p>`}${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${presentation.humanExpertCommentsHtml ?? ""}${renderCountBand(presentation.countBand)}${presentation.placeFactsHtml ?? ""}${environment}${capture}${anotherEraBlock}${fourwayBand}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readingProposalPanel ? readingProposalScript : ""}${readerModesScript}${detail.owner && presentation.recordNoLocation && lang === "ja" ? renderNoLocationScript(detail.recordId) : ""}${ie ? renderPlaceEditScript() : ""}${renderFacePrivacyCompletionScript(detail, presentation, media, lang)}${renderPendingPhotosScript(detail.owner)}${renderZukanFeedbackUi({ lang, authenticated: Boolean(presentation.viewerAuthenticated) || detail.owner })}</body></html>`;
+  </style></head><body data-zukan-app-experience="v1" data-record-owner="${detail.owner ? "1" : "0"}"${mediaStage ? ' class="of-has-hero"' : ""}>${renderAppExperienceHeader(lang, 1, Boolean(presentation.viewerAuthenticated), "record-detail")}<header class="of-header"><a class="of-back" href="${escapeHtml(recordsDiscoveryListHref(lang, presentation.recordsDiscoveryContext ?? null))}" aria-label="${escapeHtml(copy.back)}">← <span>${escapeHtml(copy.back)}</span></a>${menu}</header><main id="record-detail" tabindex="-1" class="of-page" data-observation-first-record-detail="1"><div class="of-layout${mediaStage ? "" : " has-no-media"}"><div class="of-media-column">${mediaStage}</div><aside class="of-panel"><section class="of-record-info">${presentation.notice ? `<p class="of-status" role="status">${escapeHtml(presentation.notice)}</p>` : ""}${detail.owner && presentation.ownerPublicMediaWithheld ? `<p class="of-status" data-owner-public-media-withheld="1">${lang === "ja" ? "公開先では写真は出ていません" : "Photos are not shown on public pages."}</p>` : ""}${detail.owner && presentation.ownerFacePrivacyPending ? `<p class="of-status" data-owner-face-privacy-pending="1">${lang === "ja" ? "顔の確認が終わっていない写真があるため、この記録はまだ公開されていません。" : "This record is not public yet, because some photos still need a face check."} <span data-face-privacy-progress role="status" aria-live="polite"></span></p>` : ""}${detail.owner ? `<p class="of-status" data-pending-photos="${escapeHtml(detail.recordId)}" data-pending-template="${escapeHtml(copy.pendingPhotos)}" role="status" hidden></p>` : ""}${titleBlock}<div class="of-meta">${observedBlock}${placeIsBlurNotice ? "" : `<p class="of-meta-place">${escapeHtml(publicLocation)}</p>`}${mediaStage ? "" : `<p class="of-location-protection">${escapeHtml(locationProtection)}</p>`}</div>${detail.owner ? "" : `<p class="of-location-note">${escapeHtml(copy.locationCustodyNote)}</p>`}${linksBlock}${otherHeader}${visibilityEdit}${mediaSwitcher}${savedBlock}${cleanStatus ? `<p class="of-status" role="status" aria-live="polite">${escapeHtml(cleanStatus)}</p>` : ""}${processingStatusPanel}${duplicateNotice ? `<p class="of-status" data-media-dedup-notice>${escapeHtml(duplicateNotice)}</p>` : ""}</section>${note}${found}${readerModesHtml}${speciesReaderLayerHtml}${aiCoarseBlock}${aiFeedback}${hiddenSpecies ? "" : presentation.humanExpertCommentsHtml ?? ""}${hiddenSpecies ? "" : renderCountBand(presentation.countBand)}${hiddenSpecies ? "" : presentation.placeFactsHtml ?? ""}${environment}${capture}${anotherEraBlock}${fourwayBand}${related}${actionsBlock}${identifyLinkBlock}${deleteEntry}${reading}${management}${closingBlock}<p class="of-ai-footer-note">${escapeHtml(copy.aiPageFooterNote)}</p>${languageFooter}</aside></div></main>${photoLightbox}${renderAppExperienceNavigation(lang, 1, "bottom", Boolean(presentation.viewerAuthenticated))}${renderAppExperienceQuickCamera(lang)}${detail.owner ? "" : presentation.savedScriptHtml ?? ""}${presentation.navRouterHtml ?? ""}${renderObservationOwnerDeleteScript(detail.owner, lang === "pt-br" ? "pt-BR" : lang)}${photoLightboxScript}${deleteEntry ? deleteDialogScript : ""}${renderRecordPageScript(Boolean(recordPageSections), ie !== null)}${readingProposalPanel ? readingProposalScript : ""}${readerModesScript}${detail.owner && presentation.recordNoLocation && lang === "ja" ? renderNoLocationScript(detail.recordId) : ""}${ie ? renderPlaceEditScript() : ""}${renderFacePrivacyCompletionScript(detail, presentation, media, lang)}${renderPendingPhotosScript(detail.owner)}${renderZukanFeedbackUi({ lang, authenticated: Boolean(presentation.viewerAuthenticated) || detail.owner })}</body></html>`;
 }

@@ -932,7 +932,7 @@ test("mixed AI detail retains bird evidence and mapped guidance while excluding 
   for (const text of ["人間かもしれません", "Homo sapiens", "人物の顔を近くから撮る", "頭部および胴体の鮮明な拡大画像"]) {
     assert.equal(rendered.includes(text), false, text);
   }
-  assert.match(rendered, /<span class="of-found-name">スズメ<\/span><span class="of-found-status is-ai">AIの読み取り<\/span>/);
+  assert.match(rendered, /<span class="of-found-name">スズメ<\/span><span class="of-found-status is-ai">AIの候補・未確認<\/span>/);
   assert.match(rendered, /頬の黒い斑点が見えます/);
   assert.match(rendered, /翼とくちばしを横から撮る/);
   assert.doesNotMatch(rendered, /次に撮るとよい写真/);
@@ -1269,7 +1269,7 @@ test("AI sections carry explicit AI label across all locales and consolidate nex
   assert.match(rendered, /確認の印がない名前と場所のようすは、AIが推定したものです。/);
   assert.doesNotMatch(rendered, /of-ai-badge|AIの見立て|AIからの短いメモ|AIが見つけた/);
   assert.doesNotMatch(rendered, /もう少し詳しく調べるには/);
-  assert.doesNotMatch(rendered, /未確認/);
+  assert.doesNotMatch(rendered, /candidateUncertainty|まだ確認できない点/);
   assert.doesNotMatch(rendered, /次に撮るとよい写真/);
   assert.doesNotMatch(rendered, /の詳細が分かる部位・角度/);
 });
@@ -1320,9 +1320,9 @@ test("signboard record with saved illustration-deer candidate suppresses organis
   assert.doesNotMatch(rendered, /シカかもしれません|案内板のイラストのシカ/);
   assert.doesNotMatch(rendered, /次に撮るとよい写真：実物の生体/);
   assert.equal((rendered.match(/id="of-summary-title">見つかったもの</g) ?? []).length, 1);
-  assert.match(rendered, /<span class="of-found-name">案内板<\/span><span class="of-found-status is-ai">AIの読み取り<\/span>/);
+  assert.match(rendered, /<span class="of-found-name">案内板<\/span><span class="of-found-status is-ai">AIの候補・未確認<\/span>/);
   const bodyHtml = rendered.match(/<main\b[\s\S]*<\/main>/)?.[0] ?? "";
-  assert.equal((bodyHtml.match(/AIの読み取り/g) ?? []).length, 1);
+  assert.equal((bodyHtml.match(/AIの候補・未確認/g) ?? []).length, 1);
 
   const signCardNoQuote = {
     ...signCard,
@@ -1823,7 +1823,7 @@ test("record page follows the mock order and the owner variant shows fix-name, s
   assert.match(html, /data-owner-visibility href="#of-manage-body" data-of-open="manage">公開<\/a>/);
   assert.match(html, /data-location-blur><svg[^>]*>.*?<\/svg>位置はぼかしています<\/span>/);
   assert.match(html, /題名とこの文章はAIが作成しました/);
-  assert.match(html, /<span class="of-found-name">水面<\/span><span class="of-found-status is-ai">AIの読み取り<\/span>/);
+  assert.match(html, /<span class="of-found-name">水面<\/span><span class="of-found-status is-ai">AIの候補・未確認<\/span>/);
   assert.match(html, /<li>水辺<\/li><li>人工の面<\/li><li>低い草<\/li><li>日が当たっている<\/li><li>草刈りの跡<\/li>/);
   assert.match(html, /この場所のようすはAIが読み取りました/);
   assert.match(html, /<a class="of-band" data-count-band href="\/api\/v1\/records\/visit-ui-contract\/place-season">/);
@@ -2026,7 +2026,7 @@ test("record with only a stored name still lists it under 見つかったもの 
   assert.match(confirmed, /<section class="of-found"[\s\S]*?<span class="of-found-name">カタバミ属<\/span><span class="of-found-status is-confirmed">確認済み/);
   assert.doesNotMatch(confirmed, /data-ai-note/);
   const proposed = renderObservationFirstRecordDetailHtml(bare, { ...base, titleStatus: "proposed" });
-  assert.match(proposed, /of-found-status is-proposed">提案あり/);
+  assert.match(proposed, /of-found-status is-proposed">未確認/);
   const fallback = renderObservationFirstRecordDetailHtml(bare, { ...base, title: "自然の記録", titleIsFallback: true });
   assert.doesNotMatch(fallback, /<span class="of-found-name">/);
   assert.match(confirmed, /data-record-owner="0"/);
@@ -3506,4 +3506,159 @@ test("owner record detail carries the pending-photos notice hook; non-owner does
   const guestHtml = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, base);
   assert.doesNotMatch(guestHtml, /data-pending-photos/);
   assert.doesNotMatch(guestHtml, /draft\.retryDetailId === recordId/);
+});
+
+
+test("record badges use three semantic labels and three border treatments", () => {
+  const detailThree: ObservationFirstRecordDetail = {
+    ...detail,
+    owner: false,
+    observations: [
+      {
+        ...detail.observations[0]!,
+        observationId: "obs-confirmed",
+        acceptedIdentification: { claimId: "acc-1", actorType: "owner", actorId: "u1", proposalActorType: "owner", proposedName: "ナミアゲハ", proposedScientificName: null, proposedRank: "species", humanDecision: true },
+        communityIdentifications: [],
+        aiSuggestions: [],
+      },
+      {
+        ...detail.observations[0]!,
+        observationId: "obs-proposed",
+        acceptedIdentification: null,
+        communityIdentifications: [{ claimId: "c-1", actorType: "community_member", proposedName: "キアゲハ", proposedScientificName: null, proposedRank: "species", stance: "support", accepted: false }],
+        aiSuggestions: [],
+      },
+      {
+        ...detail.observations[0]!,
+        observationId: "obs-ai",
+        acceptedIdentification: null,
+        communityIdentifications: [],
+        aiSuggestions: [{ suggestionId: "ai-1", proposedName: "モンキアゲハ", proposedScientificName: null, proposedRank: "species", visualEvidence: [], shootingAdvice: [], provisional: true }],
+      },
+    ],
+  };
+  const html = renderObservationFirstRecordDetailHtml(detailThree, {
+    title: "チョウの記録",
+    observedLabel: "2026年12月18日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-badges",
+  });
+  assert.match(html, /of-found-status is-confirmed">確認済み/);
+  assert.match(html, /of-found-status is-proposed">未確認/);
+  assert.match(html, /of-found-status is-ai">AIの候補・未確認/);
+  assert.match(html, /\.of-found-status\.is-confirmed\{[^}]*border-color:#146C43;border-style:solid/);
+  assert.match(html, /\.of-found-status\.is-proposed,\.of-found-status\.is-ai\{[^}]*border-color:#9AA59D;border-style:solid/);
+  assert.match(html, /\.of-found-status\.is-unknown\{[^}]*border-color:#9AA59D;border-style:dashed/);
+
+  const unknown = renderObservationFirstRecordDetailHtml({
+    ...detail,
+    owner: false,
+    observations: [{
+      ...detail.observations[0]!,
+      subjectType: "unknown_subject",
+      subjectLabel: "写っているもの",
+      acceptedIdentification: null,
+      communityIdentifications: [],
+      aiSuggestions: [],
+    }],
+  }, { title: "名前のない記録", observedLabel: "2026年12月18日", note: null, media: [], actionNonce: "nonce-unknown-badge" });
+  assert.match(unknown, /of-found-status is-unknown">名前は不明/);
+});
+
+test("a name confirmed by someone other than the recorder shows as another person's confirmation", () => {
+  const html = renderObservationFirstRecordDetailHtml({
+    ...detail,
+    owner: false,
+    observations: [{
+      ...detail.observations[0]!,
+      acceptedIdentification: { claimId: "acc-community", actorType: "community_member", actorId: "u2", proposalActorType: "community_member", proposedName: "ナミアゲハ", proposedScientificName: null, proposedRank: "species", humanDecision: true },
+      communityIdentifications: [],
+      aiSuggestions: [],
+    }],
+  }, { title: "チョウの記録", observedLabel: "2026年12月18日", note: null, media: [], actionNonce: "nonce-other-confirm" });
+  assert.match(html, /of-found-status is-confirmed">確認済み/);
+  assert.match(html, /ほかの人が確認/);
+  assert.doesNotMatch(html, /ほかの人が確認[\s\S]*記録した人が確認/);
+});
+
+test("a collection-risk record withholds photos, species name and place across all sections", () => {
+  const hiddenDetail: ObservationFirstRecordDetail = {
+    ...detail,
+    owner: false,
+    observations: [{
+      ...detail.observations[0]!,
+      acceptedIdentification: { claimId: "acc-secret", actorType: "owner", actorId: "u1", proposalActorType: "owner", proposedName: "ヒミツ種", proposedScientificName: "Secretus sp.", proposedRank: "species", humanDecision: true },
+      communityIdentifications: [],
+      aiSuggestions: [],
+    }],
+  };
+  const html = renderObservationFirstRecordDetailHtml(hiddenDetail, {
+    title: "ヒミツ種",
+    observedLabel: "2026年5月2日",
+    note: "ヒミツ種が秘密の場所で咲いていた",
+    publicLocationLabel: "浜松市中央区",
+    locationProtectionLabel: "浜松市中央区",
+    placeName: "秘密の場所",
+    placeHref: "/ja/places/secret-place",
+    media: [{ mediaId: "secret-photo", mediaKind: "photo", url: "https://media.example/secret-photo.jpg" }],
+    related: [{ recordId: "near-secret", title: "ヒミツ種の近く", observedLabel: "2026年5月1日", photoUrl: "https://media.example/near.jpg" }],
+    fourway: { place: { name: "秘密の場所", href: "/ja/places/secret-place", count: 3 }, poster: { name: "太郎", href: "/ja/profile/u1" }, anotherEra: { heading: "同じ場所", href: "/ja/places/secret-place", recordId: "era-secret", title: "ヒミツ種", photoUrl: "https://media.example/era.jpg", observedAt: "2026-04-01T00:00:00Z", observedLabel: "2026年4月1日" }, season: { label: "春", count: 2, href: "/ja/places/secret-place" } },
+    aiFeedback: "ヒミツ種の花が咲いています。",
+    aiCandidateInsights: [{ name: "ヒミツ種", scientificName: "Secretus sp.", supportingFeatures: ["秘密の場所の花"], missingFeatures: [], contradictions: [] }],
+    aiNote: [{ slot: 1, text: "秘密の場所でヒミツ種が咲いています。" }],
+    placeFactsHtml: "<section data-place-facts>秘密の場所の標高は75m</section>",
+    humanExpertCommentsHtml: "<p>ヒミツ種の専門コメント</p>",
+    countBand: { text: "秘密の場所の記録が3件になりました", href: "/ja/places/secret-place" },
+    hiddenSpecies: true,
+    actionNonce: "nonce-hidden-species",
+    viewerAuthenticated: false,
+  });
+  assert.match(html, /写真は、種の保護のため公開していません/);
+  assert.match(html, /（種の名前は伏せています）/);
+  assert.match(html, /名前は不明/);
+  assert.match(html, /この記録はここまで/);
+  assert.match(html, /記録を残すには、アカウントが必要です/);
+  for (const secret of ["ヒミツ種", "Secretus sp.", "秘密の場所", "浜松市中央区", "secret-photo.jpg", "ヒミツ種の花が咲いています", "秘密の場所の標高は75m"]) {
+    assert.equal(html.includes(secret), false, secret);
+  }
+  assert.doesNotMatch(html, /data-of-fourway|data-place-facts|href="\/ja\/places\/secret-place"|data-media-withheld-species[^>]*>[\s\S]*<img/);
+  assert.ok(html.indexOf("この記録はここまで") < html.indexOf("data-signup-band"));
+});
+
+test("audio-only records say 録音 instead of 撮影 for date and capture headings", () => {
+  const html = renderObservationFirstRecordDetailHtml({ ...detail, owner: false, observations: [], observationCount: 0 }, {
+    title: "鳥の声",
+    observedLabel: "2026年12月18日 05:30",
+    note: null,
+    media: [{ mediaId: "audio-1", mediaKind: "audio", url: "/derived/voice.m4a" }],
+    actionNonce: "nonce-audio-only",
+  });
+  assert.match(html, /録音情報/);
+  assert.match(html, /録音日時/);
+  assert.doesNotMatch(html, /撮影情報|撮影日時/);
+});
+
+test("the signup band appears only after the record closing for signed-out viewers", () => {
+  const html = renderObservationFirstRecordDetailHtml({ ...detail, owner: false }, {
+    title: "庭の記録",
+    observedLabel: "2026年12月18日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-signup",
+    viewerAuthenticated: false,
+  });
+  assert.match(html, /この記録はここまで/);
+  assert.match(html, /href="\/ja\/register">アカウントを作る/);
+  assert.equal((html.match(/data-signup-band="1"/g) ?? []).length, 1);
+  assert.ok(html.indexOf("この記録はここまで") < html.indexOf("data-signup-band"));
+  const signedIn = renderObservationFirstRecordDetailHtml({ ...detail, owner: true }, {
+    title: "庭の記録",
+    observedLabel: "2026年12月18日",
+    note: null,
+    media: [],
+    actionNonce: "nonce-signup-in",
+    viewerAuthenticated: true,
+  });
+  assert.doesNotMatch(signedIn, /data-signup-band/);
 });
