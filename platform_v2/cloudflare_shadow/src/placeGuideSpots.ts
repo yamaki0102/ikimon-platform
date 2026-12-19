@@ -1,4 +1,5 @@
 import type { Env } from "./core/env";
+import { guideSpotLocationModeExposesCoordinate } from "../../src/services/mapGuideSpots";
 
 export type GuideSpotVisibility = "A" | "B" | "C";
 export type GuideSpotBasis = "owner_statement" | "verified" | "checking";
@@ -56,7 +57,7 @@ export async function listPublicGuideSpots(db: Env["OBS_DB"], placeId: string): 
     .bind(placeId)
     .first<{ public_location_mode: string | null }>()
     .catch(() => null);
-  const exposeLocation = policy?.public_location_mode === "place";
+  const exposeLocation = guideSpotLocationModeExposesCoordinate(policy?.public_location_mode);
   const spotResult = await db
     .prepare(
       `SELECT spot_id, spot_no, name, body,
@@ -152,6 +153,34 @@ export async function getPublicGuidePhoto(db: Env["OBS_DB"], photoId: string): P
     .bind(photoId)
     .first<{ r2Key: string; placeId: string }>();
   return row ?? null;
+}
+
+export async function loadGuideSpotLocationModes(
+  db: Pick<Env["OBS_DB"], "prepare">,
+  placeIds: readonly string[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(placeIds.filter((placeId) => typeof placeId === "string" && placeId.length > 0))];
+  const modes = new Map<string, string>();
+  if (ids.length === 0) return modes;
+  try {
+    const placeholders = ids.map(() => "?").join(", ");
+    const result = await db
+      .prepare(
+        `SELECT place_id, public_location_mode
+           FROM place_policies
+          WHERE place_id IN (${placeholders})
+            AND valid_to IS NULL
+          ORDER BY created_at DESC, updated_at DESC`,
+      )
+      .bind(...ids)
+      .all<{ place_id: string; public_location_mode: string | null }>();
+    for (const row of result.results ?? []) {
+      if (!modes.has(row.place_id)) modes.set(row.place_id, row.public_location_mode ?? "");
+    }
+  } catch {
+    return modes;
+  }
+  return modes;
 }
 
 export function guidePhotoSmallKey(r2Key: string): string {

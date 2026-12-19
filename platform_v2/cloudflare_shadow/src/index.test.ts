@@ -1842,6 +1842,7 @@ class FakeD1 {
   subjectMediaRegions: SubjectMediaRegionTestRow[] = [];
   subjectMediaRegionsTableAvailable = true;
   placeManagementPolicies = new Map<string, PlaceManagementPolicyRow>();
+  placeLocationPolicies = new Map<string, string>();
   placeMemoryEntries = new Map<string, PlaceMemoryEntryTestRow>();
   placeMemoryPreferences = new Map<string, PlaceMemoryPreferenceTestRow>();
   placeMemoryLikes = new Set<string>();
@@ -6996,6 +6997,14 @@ class FakeStatement {
     const normalized = normalize(this.query);
     const v = this.values;
 
+    if (normalized.startsWith("SELECT place_id, public_location_mode FROM place_policies WHERE place_id IN")) {
+      const rows = v
+        .map(string)
+        .filter((placeId) => this.db.placeLocationPolicies.has(placeId))
+        .map((placeId) => ({ place_id: placeId, public_location_mode: this.db.placeLocationPolicies.get(placeId)! }));
+      return { results: rows as T[] };
+    }
+
     if (normalized.startsWith("SELECT user_id, email, display_name, created_at, released_at, released_by FROM account_waitlist")) {
       if (normalized.includes("released_at IS NOT NULL")) {
         const released = [...this.db.accountWaitlist.values()]
@@ -9818,6 +9827,9 @@ test("v1 public map read routes expose current shell contracts without exact coo
     assert.doesNotMatch(JSON.stringify(payload), /34\.71234|137\.81234/);
   }
 
+  for (const placeId of ["plc_98aaae2aa4bd02fa", "plc_63feda2dc103f6a8", "plc_7cbde98c5eee3e24", "plc_2bed946617d0d889", "plc_b197708d4fe398c8", "plc_535f4fecdca5e20d"]) {
+    env.OBS_DB.placeLocationPolicies.set(placeId, "place");
+  }
   const guideSpotsResponse = await worker.fetch(new Request(
     "https://shadow.test/api/v1/map/guide-spots?bbox=137.55%2C34.60%2C137.90%2C34.85&limit=20"
   ), env);
@@ -9826,10 +9838,11 @@ test("v1 public map read routes expose current shell contracts without exact coo
   assert.equal(guideSpotsPayload.type, "FeatureCollection");
   assert.equal(guideSpotsPayload.stats.source, "cloudflare_static_global_guide_spots");
   assert.equal(guideSpotsPayload.stats.coverage, "global_bbox");
-  assert.ok(guideSpotsPayload.features.length >= 8);
+  assert.equal(guideSpotsPayload.features.length, 6);
   assert.equal(guideSpotsPayload.features[0].geometry.type, "Point");
   assert.ok(guideSpotsPayload.features.some((feature: any) => feature.properties.id === "hamamatsu-shijimizuka-site"));
   assert.ok(guideSpotsPayload.features.some((feature: any) => feature.properties.category === "heritage"));
+  assert.ok(guideSpotsPayload.features.every((feature: any) => !("placeId" in feature.properties)));
 
   const effortResponse = await worker.fetch(new Request("https://shadow.test/api/v1/map/effort-summary?bbox=137.70%2C34.70%2C137.82%2C34.72"), env);
   const effortPayload = await effortResponse.json() as any;
@@ -10772,6 +10785,25 @@ test("v1 public map nowcast routes proxy fixed JMA targets without exposing a fr
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("shadow map guide spots hide non-place and place-less coordinates on the HTTP API", async () => {
+  const { env } = createEnv();
+  env.OBS_DB.placeLocationPolicies.set("plc_98aaae2aa4bd02fa", "place");
+  env.OBS_DB.placeLocationPolicies.set("plc_63feda2dc103f6a8", "hidden");
+  env.OBS_DB.placeLocationPolicies.set("plc_7cbde98c5eee3e24", "area");
+  env.OBS_DB.placeLocationPolicies.set("plc_2bed946617d0d889", "place");
+  const response = await worker.fetch(new Request(
+    "https://shadow.test/api/v1/map/guide-spots?bbox=137.55%2C34.60%2C137.88%2C34.85&limit=20"
+  ), env);
+  assert.equal(response.status, 200);
+  const payload = await response.json() as any;
+  const ids = payload.features.map((feature: any) => feature.properties.id);
+  assert.deepEqual(ids, ["aikan-renri-lenri-tree", "hamamatsu-castle-ruins"]);
+  assert.equal(payload.features[0].geometry.type, "Point");
+  const serialized = JSON.stringify(payload);
+  assert.match(serialized, /34\.81435|137\.7327/);
+  assert.doesNotMatch(serialized, /34\.713292|137\.7031213|34\.6974944|137\.6336934|34\.68472|137\.6087012|34\.8286004|137\.6679167|34\.8176672|137\.5568322|34\.8170097|137\.6917906|34\.710834|137\.726126/);
 });
 
 test("production map area polygons stay native while guide spots stay native", async () => {
