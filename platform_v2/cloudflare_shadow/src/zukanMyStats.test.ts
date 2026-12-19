@@ -62,6 +62,11 @@ function setupDb(t: test.TestContext, observedQueries?: string[]) {
       decided_by_actor_id TEXT,
       decided_at TEXT
     );
+    CREATE TABLE owner_area_label_cache (
+      observation_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   const insert = sqlite.prepare(
     `INSERT INTO observations
@@ -73,11 +78,17 @@ function setupDb(t: test.TestContext, observedQueries?: string[]) {
 
   add("obs-u1-pub1", "user-1", "カワセミ", "2026-11-10T09:00:00Z", "public", "浜松市");
   add("obs-u1-pub2", "user-1", "カワセミ", "2026-11-15T09:00:00Z", "public", "浜松市");
-  add("obs-u1-priv1", "user-1", "アオサギ", "2026-10-05T09:00:00Z", "private", "浜松市");
-  add("obs-u1-priv2", "user-1", "候補カモ", "2026-10-06T09:00:00Z", "private", "湖西市");
-  add("obs-u1-priv3", "user-1", "同定待ち", "2026-09-01T09:00:00Z", "private", "湖西市");
+  add("obs-u1-priv1", "user-1", "アオサギ", "2026-10-05T09:00:00Z", "private", null);
+  add("obs-u1-priv2", "user-1", "候補カモ", "2026-10-06T09:00:00Z", "private", null);
+  add("obs-u1-priv3", "user-1", "同定待ち", "2026-09-01T09:00:00Z", "private", null);
   add("obs-u2-pub1", "user-2", "秘密の種", "2026-11-01T09:00:00Z", "public", "他人の市");
   add("obs-u2-priv1", "user-2", "秘密の種", "2026-10-01T09:00:00Z", "private", "他人の市");
+  const addOwnerArea = sqlite.prepare(
+    "INSERT INTO owner_area_label_cache (observation_id, label, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)"
+  );
+  addOwnerArea.run("obs-u1-priv1", "浜松市");
+  addOwnerArea.run("obs-u1-priv2", "湖西市");
+  addOwnerArea.run("obs-u1-priv3", "湖西市");
 
   const addRecord = sqlite.prepare(
     `INSERT INTO record_observations
@@ -223,6 +234,68 @@ test("my-stats counts only accepted human identification claims and ignores cand
   const body = (await res.json()) as { totalRecords: number; speciesCount: number };
   assert.equal(body.totalRecords, 2);
   assert.equal(body.speciesCount, 1);
+});
+
+test("my-stats keeps private-only record places from the owner area label cache", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      taxon_label TEXT,
+      observed_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      emergency_hidden INTEGER NOT NULL DEFAULT 0,
+      public_area_label TEXT,
+      public_cell TEXT
+    );
+    CREATE TABLE record_observations (
+      observation_id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL,
+      owner_user_id TEXT NOT NULL,
+      assertion_status TEXT NOT NULL DEFAULT 'provisional',
+      verification_status TEXT NOT NULL DEFAULT 'unreviewed',
+      lifecycle_status TEXT NOT NULL DEFAULT 'active',
+      accepted_identification_id TEXT
+    );
+    CREATE TABLE observation_identification_claims (
+      identification_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      proposed_name TEXT NOT NULL,
+      accepted_name TEXT,
+      claim_status TEXT NOT NULL DEFAULT 'candidate',
+      decided_by_actor_kind TEXT,
+      decided_by_actor_id TEXT,
+      decided_at TEXT
+    );
+    CREATE TABLE owner_area_label_cache (
+      observation_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("obs-private", "user-8", "アオサギ", "2026-11-01T09:00:00Z", "private", 0, null, "cell-a");
+  sqlite.prepare(
+    "INSERT INTO owner_area_label_cache (observation_id, label, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)"
+  ).run("obs-private", "秘境市");
+
+  const res = await handleMyStatsApi(new URL("https://zukan.earth/api/v1/profile/my-stats"), { userId: "user-8" }, sqliteDb(sqlite), {
+    now: new Date("2026-11-20T00:00:00Z"),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    totalRecords: number;
+    placesCount: number;
+    topPlaces: Array<{ place: string; count: number }>;
+  };
+  assert.equal(body.totalRecords, 1);
+  assert.equal(body.placesCount, 1);
+  assert.deepEqual(body.topPlaces, [{ place: "秘境市", count: 1 }]);
 });
 
 test("my-stats aggregation uses grouped SQL bounded to the owner index instead of loading all records", async (t) => {

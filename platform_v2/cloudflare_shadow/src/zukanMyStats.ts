@@ -69,9 +69,13 @@ async function queryOwnStats(userId: string, db: Env["OBS_DB"], now: Date) {
   const totalsPromise = db
     .prepare(
       `SELECT COUNT(*) AS total_records,
-              COUNT(DISTINCT CASE WHEN TRIM(COALESCE(public_area_label, '')) <> '' THEN TRIM(public_area_label) END) AS places_count
-         FROM observations
-        WHERE owner_user_id = ?`
+              COUNT(DISTINCT CASE
+                WHEN TRIM(COALESCE(NULLIF(TRIM(o.public_area_label), ''), NULLIF(TRIM(c.label), ''))) <> ''
+                THEN TRIM(COALESCE(NULLIF(TRIM(o.public_area_label), ''), NULLIF(TRIM(c.label), '')))
+              END) AS places_count
+         FROM observations o
+         LEFT JOIN owner_area_label_cache c ON c.observation_id = o.observation_id
+        WHERE o.owner_user_id = ?`
     )
     .bind(userId)
     .first<OwnStatsTotalsRow>();
@@ -107,11 +111,12 @@ async function queryOwnStats(userId: string, db: Env["OBS_DB"], now: Date) {
 
   const topPlacesPromise = db
     .prepare(
-      `SELECT TRIM(public_area_label) AS place, COUNT(*) AS record_count
-         FROM observations
-        WHERE owner_user_id = ?
-          AND public_area_label IS NOT NULL
-          AND TRIM(public_area_label) <> ''
+      `SELECT TRIM(COALESCE(NULLIF(TRIM(o.public_area_label), ''), NULLIF(TRIM(c.label), ''))) AS place,
+              COUNT(*) AS record_count
+         FROM observations o
+         LEFT JOIN owner_area_label_cache c ON c.observation_id = o.observation_id
+        WHERE o.owner_user_id = ?
+          AND COALESCE(NULLIF(TRIM(o.public_area_label), ''), NULLIF(TRIM(c.label), '')) IS NOT NULL
         GROUP BY place
         ORDER BY record_count DESC, place ASC
         LIMIT ?`
