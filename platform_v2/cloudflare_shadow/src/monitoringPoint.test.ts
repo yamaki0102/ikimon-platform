@@ -194,7 +194,9 @@ test("前原の雑木林（2つめの場所）は位置空の4地点で /sites /
   const siteRes = await run(base, OWNER);
   assert.equal(siteRes?.status, 200);
   const siteHtml = await siteRes!.text();
-  for (const label of ["前原", "入口", "林の中央", "林縁", "奥"]) assert.match(siteHtml, new RegExp(label));
+  assert.match(siteHtml, /前原/);
+  assert.match(siteHtml, /data-ms-nopoints="1"/);
+  for (const label of ["入口", "林の中央", "林縁", "奥"]) assert.ok(!siteHtml.includes(label));
 
   for (const pt of maehara.points) {
     const ptRes = await run(`${base}/points/${pt.id}`, OWNER);

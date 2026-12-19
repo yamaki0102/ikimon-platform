@@ -41,16 +41,18 @@ test("not allowlisted -> 404", async () => {
   assert.equal((await run(env, "user_other"))?.status, 404);
   assert.equal((await run(env, null))?.status, 404);
 });
-test("owner -> 200, unset points listed without position", async () => {
+test("owner -> 200, unregistered points are not listed and the place stays shootable", async () => {
   const env = { ZUKAN_FEATURE_ROLLOUTS: rollout("allowlist", [OWNER]) };
   const res = await run(env, OWNER);
   assert.equal(res?.status, 200);
   const html = await res!.text();
-  assert.match(html, /連理の木/);
-  assert.match(html, /畑の縁/);
+  assert.ok(!html.includes("連理の木"));
+  assert.ok(!html.includes("畑の縁"));
   assert.ok(!html.includes("小川の橋"));
   assert.ok(!html.includes("森の入口"));
-  assert.match(html, /位置未設定/);
+  assert.doesNotMatch(html, /位置未設定/);
+  assert.match(html, /data-ms-nopoints="1"/);
+  assert.match(html, /data-ms-shoot-place="1"[^>]*href="\/ja\/record\?placeId=plc_98aaae2aa4bd02fa"[^>]*>この場所で撮る/);
   assert.match(html, /data-ms-empty="species"/);
   assert.match(html, /定点は、同じ場所・同じ向きで撮り続ける場所です。/);
   assert.doesNotMatch(html, /モニタリング/);

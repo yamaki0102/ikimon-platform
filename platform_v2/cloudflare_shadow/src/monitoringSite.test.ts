@@ -125,19 +125,50 @@ test("same photo is never shown twice", async () => {
   assert.equal(data.points.find((p) => p.id === "p1")!.lastShotAt, "2026-11-27T00:00:00Z");
 });
 
-test("no records: empty sections, no invented numbers, points without position are not on the map", async () => {
+test("no records: empty sections, no invented numbers, unregistered points are hidden as no fixed points", async () => {
   const { db } = fake({ records: [] });
   const data = await loadSiteData(db, SITE, NOW);
   const html = renderMonitoringSitePage({ site: SITE, data, lang: "ja", authenticated: false });
   assert.match(html, /data-ms-empty="species"/);
   assert.match(html, /data-ms-empty="changes"/);
   assert.match(html, /data-ms-empty="timeline"/);
-  assert.match(html, /位置未設定/);
-  assert.equal([...html.matchAll(/data-ms-pin="/g)].length, 1);
+  assert.match(html, /data-ms-nopoints="1"/);
+  assert.match(html, /この場所には、まだ定点がありません。/);
+  assert.match(html, /data-ms-shoot-place="1"[^>]*href="\/ja\/record\?placeId=plc_98aaae2aa4bd02fa"[^>]*>この場所で撮る/);
+  assert.doesNotMatch(html, /data-ms-point="/);
+  assert.doesNotMatch(html, /data-ms-pin="/);
+  assert.doesNotMatch(html, /位置未設定/);
   assert.match(html, /確認済みの種<span class="ms-count">0種/);
   const none = await loadSiteData(null, SITE, NOW);
   assert.equal(none.boundary, null);
   assert.match(renderMonitoringSitePage({ site: SITE, data: none, lang: "en", authenticated: false }), /not been registered/);
+});
+
+test("boundary map is drawn thin and light, and the legend uses 場所の範囲 without 囲い", async () => {
+  const shots = [{ plot_id: "p1", observation_id: "s1", observed_at: "2026-12-18T00:00:00Z", overlap: null, derivative_key: "derived/a.jpg" }];
+  const { db } = fake({ records: [], shots });
+  const data = await loadSiteData(db, SITE, NOW);
+  const html = renderMonitoringSitePage({ site: SITE, data, lang: "ja", authenticated: true });
+  assert.match(html, /fill="rgba\(36,92,58,0\.05\)" stroke="#245C3A" stroke-width="1\.5"/);
+  assert.match(html, /<b>場所の範囲<\/b>/);
+  assert.match(html, /data-ms-boundary-note="1">線の内側が、この場所の範囲です。/);
+  assert.doesNotMatch(html, /囲い/);
+});
+
+test("only fixed points with a position and baseline photo are listed and pinned", async () => {
+  const refSite = { ...SITE, points: SITE.points.map((p) => (p.id === "p2" ? { ...p, lat: 34.814, lng: 137.733, referenceObservationIds: { overview: "ref-2" } } : p)) };
+  const shots = [{ plot_id: "p1", observation_id: "s1", observed_at: "2026-12-18T00:00:00Z", overlap: null, derivative_key: "derived/a.jpg" }];
+  const { db } = fake({ records: [], shots });
+  const data = await loadSiteData(db, refSite, NOW);
+  const html = renderMonitoringSitePage({ site: refSite, data, lang: "ja", authenticated: true });
+  assert.match(html, /data-ms-point="p1"/);
+  assert.match(html, /data-ms-pin="p1"/);
+  assert.match(html, /data-ms-point="p2"/);
+  assert.match(html, /data-ms-pin="p2"/);
+  const noBaseline = await loadSiteData(fake({ records: [], shots: [] }).db, SITE, NOW);
+  const hidden = renderMonitoringSitePage({ site: SITE, data: noBaseline, lang: "ja", authenticated: true });
+  assert.doesNotMatch(hidden, /data-ms-point="p1"/);
+  assert.match(hidden, /data-ms-nopoints="1"/);
 });
 
 test("site page states put the definition first, link every visit newest-first with 元の記録, use 120x90 photos and offer shoot CTAs", async () => {
@@ -167,13 +198,15 @@ test("site page states put the definition first, link every visit newest-first w
   assert.match(normal, /data-ms-shoot="p1"[^>]*href="\/ja\/sites\/plc_98aaae2aa4bd02fa\/points\/p1\/shoot\?type=overview"[^>]*>この場所で撮る/);
   assert.doesNotMatch(normal, /モニタリング/);
 
-  const firstData = await loadSiteData(fake({ records: [] }).db, SITE, NOW);
-  const first = renderMonitoringSitePage({ site: SITE, data: firstData, lang: "ja", authenticated: true });
+  const refSite = { ...SITE, points: SITE.points.map((p) => (p.id === "p1" ? { ...p, referenceObservationIds: { overview: "ref-1" } } : p)) };
+  const firstData = await loadSiteData(fake({ records: [] }).db, refSite, NOW);
+  const first = renderMonitoringSitePage({ site: refSite, data: firstData, lang: "ja", authenticated: true });
   assert.ok(first.indexOf(definition) >= 0);
   assert.ok(first.indexOf(definition) < first.indexOf('class="ms-point-block"'));
   assert.match(first, /まだ撮影がありません。最初の1枚が、この場所の基準になります。/);
   assert.match(first, /最初の1枚を撮る/);
   assert.doesNotMatch(first, /モニタリング/);
+  assert.doesNotMatch(first, /data-ms-point="p2"/);
 
   const noPointsSite = { ...SITE, points: [] };
   const noPointsData = await loadSiteData(fake({ records: [] }).db, noPointsSite, NOW);

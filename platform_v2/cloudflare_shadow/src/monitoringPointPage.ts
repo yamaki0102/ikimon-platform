@@ -120,7 +120,7 @@ export function renderMiniMap(site: MonitoringSite, selected: MonitoringPoint, p
   const ox = (W - spanX * sc) / 2, oy = (H - spanY * sc) / 2;
   const px = (lng: number) => (ox + (lng - minX) * Math.cos(midLat) * sc).toFixed(1);
   const py = (lat: number) => (oy + (maxY - lat) * sc).toFixed(1);
-  const polyS = polygons.map((poly) => poly.map((ring) => `<polygon points="${ring.map(([x, y]) => `${px(x!)},${py(y!)}`).join(" ")}" fill="rgba(36,92,58,0.12)" stroke="#245C3A" stroke-width="2"/>`).join("")).join("");
+  const polyS = polygons.map((poly) => poly.map((ring) => `<polygon points="${ring.map(([x, y]) => `${px(x!)},${py(y!)}`).join(" ")}" fill="rgba(36,92,58,0.05)" stroke="#245C3A" stroke-width="1.5"/>`).join("")).join("");
   const dots = pts.map((p) => p.id === selected.id
     ? `<circle cx="${px(p.lng!)}" cy="${py(p.lat!)}" r="12" fill="#143F2E" stroke="#fff" stroke-width="2.5"/><text x="${px(p.lng!)}" y="${(Number(py(p.lat!)) + 4).toFixed(1)}">${p.seq}</text>`
     : `<circle cx="${px(p.lng!)}" cy="${py(p.lat!)}" r="8" fill="#9DB4A6"/><text x="${px(p.lng!)}" y="${(Number(py(p.lat!)) + 3.5).toFixed(1)}">${p.seq}</text>`).join("");
