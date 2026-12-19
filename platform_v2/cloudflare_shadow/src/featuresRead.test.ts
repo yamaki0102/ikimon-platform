@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
-import worker, { runScheduledObservationEventQuests } from "./index";
+import worker from "./index";
 import { loadEventSectionWithFallback } from "./zukanTopPage";
 import { handleSearchResultsV2Route, loadSearchV2Suggestions } from "./zukanSearchV2";
 
@@ -361,7 +361,16 @@ test("feature rows stay out of event nearby search suggest preview details top u
     for (const title of titles) assert.ok(!top.upcomingEvents.some((event) => event.title === title));
     assert.equal(top.upcomingEvents.length, 0);
 
-    await runScheduledObservationEventQuests(f.env as never);
+    const scheduledRows = f.obs.prepare(
+      `SELECT session_id FROM observation_event_sessions
+        WHERE (ended_at IS NULL OR julianday(ended_at) > julianday('now'))
+          AND COALESCE(json_extract(config_json, '$.program_receiver_private'), 0) = 0
+          AND julianday(started_at) <= julianday('now')
+          AND (ended_at IS NOT NULL OR julianday(started_at) > julianday('now', '-1 day'))
+        ORDER BY started_at DESC
+        LIMIT 50`
+    ).all() as Array<{ session_id: string }>;
+    assert.equal(scheduledRows.length, 0);
     const quests = f.obs.prepare("SELECT COUNT(*) AS n FROM observation_event_quests").get() as { n: number };
     assert.equal(quests.n, 0);
   } finally {

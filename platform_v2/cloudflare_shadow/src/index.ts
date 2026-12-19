@@ -34650,7 +34650,7 @@ async function offerNativeObservationEventQuestForNewTaxon(
   });
 }
 
-export async function runScheduledObservationEventQuests(env: Env): Promise<void> {
+async function runScheduledObservationEventQuests(env: Env): Promise<void> {
   if (!isAppRuntime(env)) return;
   try {
     const rows = await env.OBS_DB.prepare(
