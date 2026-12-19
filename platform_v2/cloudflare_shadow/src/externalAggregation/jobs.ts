@@ -1,7 +1,7 @@
 import { tr } from "../invasiveMapV1";
 import { regionPath } from "../regionSlugs";
 import { esc, jstParts, nb, renderTitleUnits } from "./eventCardV2";
-import { SRC_COND, jstDay } from "./eventFacts";
+import { SRC_COND, eventJstDay, jstDay } from "./eventFacts";
 
 export const EXT_JOBS_V1_FLAG = "EXT_JOBS_V1_ENABLED";
 export const JOB_SHELF_VISIBLE = 5;
@@ -17,10 +17,21 @@ export type JobSourceRef = {
   url: string;
   posted_at: string | null;
   last_seen_at: string;
+  confirmed_at?: string;
   deadline_at: string | null;
   pay_text: string | null;
   employment_type: string | null;
   work_hours: string | null;
+};
+
+export type JobCardSource = { source_id: string; source_name: string; url: string; confirmed_at: string };
+
+export type JobAd = {
+  title: string;
+  advertiser: string;
+  advertiserUrl: string;
+  periodStart: string;
+  periodEnd: string;
 };
 
 export type JobConflict = { field: "pay" | "deadline"; values: { source_name: string; value: string }[] };
@@ -38,6 +49,7 @@ export type JobCard = {
   deadline_at: string | null;
   category?: string | null;
   source_names: string[];
+  sources?: JobCardSource[];
   last_seen_at?: string | null;
   conflicts: JobConflict[];
   href: string;
@@ -58,6 +70,7 @@ type RecordRow = {
   url: string;
   raw_json: string | null;
   last_seen_at: string;
+  confirmed_at?: string | null;
   source_id: string;
   source_name: string;
 };
@@ -73,11 +86,49 @@ function toRef(r: RecordRow): JobSourceRef {
     url: r.url,
     posted_at: str(raw.starts_at),
     last_seen_at: r.last_seen_at,
+    confirmed_at: str(r.confirmed_at) ?? r.last_seen_at,
     deadline_at: str(raw.apply_deadline),
     pay_text: str(raw.pay_text),
     employment_type: str(raw.employment_type),
     work_hours: str(raw.work_hours),
   };
+}
+
+export function jobCardSources(refs: readonly JobSourceRef[]): JobCardSource[] {
+  const byId = new Map<string, JobSourceRef>();
+  for (const r of refs) {
+    if (!/^https?:\/\//i.test(r.url)) continue;
+    const prev = byId.get(r.source_id);
+    const nextAt = r.confirmed_at ?? r.last_seen_at;
+    const prevAt = prev ? prev.confirmed_at ?? prev.last_seen_at : "";
+    if (!prev || nextAt > prevAt) byId.set(r.source_id, r);
+  }
+  return [...byId.values()].map((r) => ({ source_id: r.source_id, source_name: r.source_name, url: r.url, confirmed_at: r.confirmed_at ?? r.last_seen_at }));
+}
+
+export function sourceConfirmedDay(card: JobCard): string {
+  const dates = [
+    ...(card.sources ?? []).map((s) => s.confirmed_at),
+    ...(card.sources?.length ? [] : [card.last_seen_at ?? ""]),
+  ].filter((v): v is string => Boolean(v));
+  return dates.reduce<string>((max, d) => (eventJstDay(d) > max ? eventJstDay(d) : max), "");
+}
+
+const jaTitleCollator = typeof Intl !== "undefined" && typeof Intl.Collator === "function"
+  ? new Intl.Collator("ja", { sensitivity: "base" })
+  : null;
+
+export function sortJobListItems(items: readonly JobCard[]): JobCard[] {
+  return items.slice().sort((a, b) => {
+    const da = sourceConfirmedDay(a);
+    const db = sourceConfirmedDay(b);
+    if (da !== db) return da < db ? 1 : -1;
+    const ta = a.title.normalize("NFKC").trim();
+    const tb = b.title.normalize("NFKC").trim();
+    const cmp = jaTitleCollator ? jaTitleCollator.compare(ta, tb) : (ta < tb ? -1 : ta > tb ? 1 : 0);
+    if (cmp !== 0) return cmp;
+    return a.job_id.localeCompare(b.job_id);
+  });
 }
 
 const payKey = (v: string): string => v.normalize("NFKC").replace(/\s+/g, "");
@@ -105,8 +156,10 @@ export async function loadRefs(db: Db, ids: readonly string[]): Promise<Map<stri
   const map = new Map<string, JobSourceRef[]>();
   if (ids.length === 0) return map;
   const rows = (await db.prepare(
-    `SELECT i.item_id, r.url, r.raw_json, r.last_seen_at, s.source_id, s.name AS source_name
+    `SELECT i.item_id, r.url, r.raw_json, r.last_seen_at, s.source_id, s.name AS source_name,
+            COALESCE(f.last_success_at, r.last_seen_at) AS confirmed_at
        FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
+       LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id
       WHERE i.item_kind='job' AND i.item_id IN (SELECT value FROM json_each(?1)) AND ${SRC_COND}
       ORDER BY i.item_id, CASE i.role WHEN 'official' THEN 0 ELSE 1 END, r.record_id`,
   ).bind(JSON.stringify(ids)).all<RecordRow>()).results ?? [];
@@ -173,7 +226,9 @@ async function loadJobWards(db: Db, cityCode: string, day: string): Promise<JobC
   }
 }
 
-async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: number, filter?: JobFilter | null): Promise<RegionJobShelf & { groups?: JobCatGroup[]; wards?: JobCatGroup[]; applied?: JobFilter }> {
+const NEWEST_CONFIRMED_SQL = `date(COALESCE((SELECT MAX(COALESCE(f.last_success_at, (SELECT MAX(r2.last_seen_at) FROM ext_source_records r2 WHERE r2.source_id=s.source_id))) FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id LEFT JOIN ext_fetch_state f ON f.source_id=s.source_id WHERE i.item_kind='job' AND i.item_id=j.job_id AND ${SRC_COND}), ''), '+9 hours')`;
+
+async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: number, filter?: JobFilter | null, order: "deadline" | "confirmed" = "deadline"): Promise<RegionJobShelf & { groups?: JobCatGroup[]; wards?: JobCatGroup[]; applied?: JobFilter }> {
   const empty: RegionJobShelf = { items: [], total: 0 };
   try {
     const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
@@ -194,7 +249,7 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
          LEFT JOIN admin_units w ON w.code=p.admin_unit_id AND w.level='ward'
          LEFT JOIN ext_orgs o ON o.org_id=j.org_id
         WHERE ${where}
-        ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?${3 + fp.binds.length}`,
+        ORDER BY ${order === "confirmed" ? `${NEWEST_CONFIRMED_SQL} DESC, ` : ""}j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?${3 + fp.binds.length}`,
     ).bind(city.code, day, ...fp.binds, limit).all<ShelfRow>()).results ?? [];
     const refs = await loadRefs(db, rows.map((r) => r.job_id));
     const items: JobCard[] = rows.map((r) => {
@@ -210,7 +265,8 @@ async function loadJobs(db: Db, area: string, now: Date, hrefBase: string, cap: 
         deadline_at: r.deadline_at?.trim() || null,
         category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
-        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
+        sources: jobCardSources(list),
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || (x.confirmed_at ?? x.last_seen_at) > m ? (x.confirmed_at ?? x.last_seen_at) : m), null),
         conflicts: jobConflicts(list),
         href: `${hrefBase}/jobs/${encodeURIComponent(r.job_id)}`,
       };
@@ -261,7 +317,8 @@ export async function loadFrontJobShelf(db: Db, lang: Lang, now: Date = new Date
         deadline_at: r.deadline_at?.trim() || null,
         category: r.category,
         source_names: [...new Set(list.map((x) => x.source_name))],
-        last_seen_at: list.reduce<string | null>((m, x) => (m === null || x.last_seen_at > m ? x.last_seen_at : m), null),
+        sources: jobCardSources(list),
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || (x.confirmed_at ?? x.last_seen_at) > m ? (x.confirmed_at ?? x.last_seen_at) : m), null),
         conflicts: jobConflicts(list),
         href: r.city_name ? `${regionPath(lang, r.city_name)}/jobs/${encodeURIComponent(r.job_id)}` : `/${lang}/jobs`,
       };
@@ -281,8 +338,8 @@ export function renderFrontJobShelf(lang: Lang, data: RegionJobShelf | null | un
 }
 
 export async function loadRegionJobList(db: Db, area: string, now: Date = new Date(), options: { hrefBase: string; filter?: JobFilter | null }): Promise<JobListResult> {
-  const r = await loadJobs(db, area, now, options.hrefBase, JOB_LIST_LOAD, options.filter ?? null);
-  return { items: r.items, total: r.total, groups: r.groups ?? [], wards: r.wards ?? [], applied: r.applied ?? NO_FILTER };
+  const r = await loadJobs(db, area, now, options.hrefBase, JOB_LIST_LOAD, options.filter ?? null, "confirmed");
+  return { items: sortJobListItems(r.items), total: r.total, groups: r.groups ?? [], wards: r.wards ?? [], applied: r.applied ?? NO_FILTER };
 }
 
 export type PrefectureJobList = RegionJobShelf & { cities: { name: string; count: number }[]; groups: JobCatGroup[]; applied: JobFilter };
@@ -314,7 +371,7 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
          LEFT JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
          LEFT JOIN ext_orgs o ON o.org_id=j.org_id
         WHERE ${where}
-        ORDER BY j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?${3 + fp.binds.length}`,
+        ORDER BY ${NEWEST_CONFIRMED_SQL} DESC, j.deadline_at IS NULL, j.deadline_at ASC, j.job_id ASC LIMIT ?${3 + fp.binds.length}`,
     ).bind(pref.code, day, ...fp.binds, JOB_LIST_LOAD).all<PrefRow>()).results ?? [];
     const refs = await loadRefs(db, rows.map((r) => r.job_id));
     const items: JobCard[] = rows.map((r) => {
@@ -330,13 +387,36 @@ export async function loadPrefectureJobList(db: Db, area: string, now: Date = ne
         pay_text: r.pay_text?.trim() || null,
         deadline_at: r.deadline_at?.trim() || null,
         source_names: [...new Set(list.map((x) => x.source_name))],
+        sources: jobCardSources(list),
+        last_seen_at: list.reduce<string | null>((m, x) => (m === null || (x.confirmed_at ?? x.last_seen_at) > m ? (x.confirmed_at ?? x.last_seen_at) : m), null),
         conflicts: jobConflicts(list),
         href: cityName ? `${options.hrefFor(cityName)}/jobs/${encodeURIComponent(r.job_id)}` : "",
       };
     }).filter((c) => c.source_names.length > 0 && c.href !== "");
-    return { items, total: Math.max(total, items.length), cities, groups, applied: fp.applied };
+    return { items: sortJobListItems(items), total: Math.max(total, items.length), cities, groups, applied: fp.applied };
   } catch {
     return empty;
+  }
+}
+
+export async function loadJobCityNav(db: Db, scope: "city" | "pref", area: string, now: Date = new Date()): Promise<string[]> {
+  const fallback = scope === "city" ? [area] : [];
+  try {
+    const day = jstDay(now);
+    const codeRow = scope === "pref"
+      ? await db.prepare("SELECT code AS pref_code FROM admin_units WHERE level='pref' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ pref_code: string }>()
+      : await db.prepare("SELECT p.code AS pref_code FROM admin_units c JOIN admin_units p ON p.level='pref' AND substr(c.code,1,2)=p.code WHERE c.level='city' AND c.name_ja=?1 ORDER BY c.code LIMIT 1").bind(area).first<{ pref_code: string }>();
+    if (!codeRow?.pref_code) return fallback;
+    const rows = (await db.prepare(
+      `SELECT c.name_ja AS name, COUNT(*) AS n FROM ext_jobs j JOIN admin_units c ON c.code=j.city_unit_id AND c.level='city'
+        WHERE substr(c.code,1,2)=?1 AND ${JOB_ACTIVE} AND ${JOB_SOURCED} AND ${JOB_GATE}
+        GROUP BY c.code ORDER BY n DESC, c.name_ja ASC`,
+    ).bind(codeRow.pref_code, day).all<{ name: string; n: number }>()).results ?? [];
+    const names = rows.map((r) => r.name);
+    if (scope === "city" && !names.includes(area)) names.push(area);
+    return names;
+  } catch {
+    return fallback;
   }
 }
 
@@ -397,7 +477,7 @@ export async function loadExtJobDetail(db: Db, id: string, now: Date = new Date(
       const frows = await db.prepare(
         `SELECT f.facility_id, f.name FROM ext_job_facilities jf JOIN ext_facilities f ON f.facility_id = jf.facility_id WHERE jf.job_id = ?1 AND f.status = 'active' ORDER BY f.name ASC`,
       ).bind(id).all<{ facility_id: string; name: string }>();
-      facilities = frows.results.map((f) => ({ facility_id: f.facility_id, name: f.name?.trim() ?? "" })).filter((f) => f.facility_id !== "" && f.name !== "");
+      facilities = (frows.results ?? []).map((f) => ({ facility_id: f.facility_id, name: f.name?.trim() ?? "" })).filter((f) => f.facility_id !== "" && f.name !== "");
     } catch { facilities = []; }
     return {
       job_id: row.job_id,
