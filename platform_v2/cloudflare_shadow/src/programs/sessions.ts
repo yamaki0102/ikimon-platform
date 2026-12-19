@@ -11,6 +11,12 @@ export const DISCOVERY_CAMPAIGN_VERSION = "ryuyo-campaign-v1";
 
 type DiscoveryCampaignConfig = { version: typeof DISCOVERY_CAMPAIGN_VERSION; listed: boolean; applications_open: boolean };
 
+function isPublicFeatureProfileConfig(config: Record<string, unknown>): boolean {
+  return config.profile === "feature"
+    || Object.hasOwn(config, "feature")
+    || config.publicProgramSchema === "ikimon.public-program/v3";
+}
+
 export function discoveryCampaignConfig(config: Record<string, unknown>): DiscoveryCampaignConfig | null {
   const value = asPlainObject(config.discovery_campaign);
   return value?.version === DISCOVERY_CAMPAIGN_VERSION && typeof value.listed === "boolean" && typeof value.applications_open === "boolean"
@@ -96,6 +102,7 @@ export async function createObservationEventSession(request: Request, env: Env):
   if (session.banned) return json({ error: "event_creation_unavailable" }, 403, { "cache-control": "no-store" });
   const body = await readJson<Record<string, unknown>>(request);
   const config = asPlainObject(body.config) ?? {};
+  if (isPublicFeatureProfileConfig(config)) return json({ error: "public_feature_receiver_required" }, 400, { "cache-control": "no-store" });
   if (Object.hasOwn(config, "discovery_campaign")) return json({ error: "discovery_campaign_settings_endpoint_required" }, 400, { "cache-control": "no-store" });
   if (config.event_template !== undefined && !isCommonEventTemplateConfig(config.event_template)) return json({ error: "event_template_contract_invalid" }, 400, { "cache-control": "no-store" });
   if (config.discovery_journal !== undefined && (!isDiscoveryJournalConfig(config.discovery_journal) || config.guest_media_enabled !== true || body.plan !== "public")) {
@@ -195,6 +202,7 @@ export async function updateObservationEventSession(request: Request, env: Env, 
   const body = await readJson<Record<string, unknown>>(request);
   const current = auth.session;
   const nextConfig = asPlainObject(body.config) ?? current.config;
+  if (isPublicFeatureProfileConfig(nextConfig)) return json({ error: "public_feature_receiver_required" }, 400, { "cache-control": "no-store" });
   if (Object.hasOwn(nextConfig, "discovery_campaign") && (!discoveryCampaignConfig(nextConfig)
     || JSON.stringify(discoveryCampaignConfig(nextConfig)) !== JSON.stringify(discoveryCampaignConfig(current.config)))) {
     return json({ error: "discovery_campaign_settings_endpoint_required" }, 400, { "cache-control": "no-store" });

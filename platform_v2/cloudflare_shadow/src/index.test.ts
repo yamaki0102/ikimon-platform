@@ -2630,7 +2630,7 @@ class FakeStatement {
     if (normalized.startsWith("UPDATE observation_event_sessions SET event_code = COALESCE")) {
       const row = requireRow(this.db.observationEventSessions, string(v[2]));
       if (row.organizer_user_id !== string(v[3])) return { meta: { changes: 0 } };
-      row.event_code = row.event_code ?? string(v[0]);
+      row.event_code = row.event_code ?? nullableString(v[0]);
       row.config_json = string(v[1]);
       row.updated_at = new Date().toISOString();
       return { meta: { changes: 1 } };
@@ -6455,6 +6455,19 @@ class FakeStatement {
       return ({ count } as T);
     }
 
+    if (normalized.startsWith("SELECT session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id") && normalized.includes("json_extract(config_json, '$.feature.slug')")) {
+      const slug = string(v[0]);
+      const row = [...this.db.observationEventSessions.values()].find((candidate) => {
+        try {
+          const config = JSON.parse(candidate.config_json) as { profile?: unknown; feature?: { slug?: unknown } };
+          return config.profile === "feature" && config.feature?.slug === slug;
+        } catch {
+          return false;
+        }
+      });
+      return (row as T | undefined) ?? null;
+    }
+
     if (normalized.startsWith("SELECT session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id")) {
       if (normalized.includes("WHERE event_code = ?")) {
         const row = [...this.db.observationEventSessions.values()].find((candidate) => candidate.event_code === string(v[0]));
@@ -7002,6 +7015,26 @@ class FakeStatement {
         .map(string)
         .filter((placeId) => this.db.placeLocationPolicies.has(placeId))
         .map((placeId) => ({ place_id: placeId, public_location_mode: this.db.placeLocationPolicies.get(placeId)! }));
+      return { results: rows as T[] };
+    }
+    if (normalized.startsWith("SELECT session_id, title, started_at, config_json FROM observation_event_sessions WHERE json_extract(config_json, '$.profile') = 'feature'")) {
+      const slugFilter = normalized.includes("json_extract(config_json, '$.feature.slug') = ?") ? string(v[0]) : null;
+      const rows = [...this.db.observationEventSessions.values()]
+        .filter((row) => {
+          try {
+            const config = JSON.parse(row.config_json) as { profile?: unknown; feature?: { slug?: unknown } };
+            if (config.profile !== "feature") return false;
+            return slugFilter === null || config.feature?.slug === slugFilter;
+          } catch {
+            return false;
+          }
+        })
+        .map((row) => ({
+          session_id: row.session_id,
+          title: row.title,
+          started_at: row.started_at,
+          config_json: row.config_json,
+        }));
       return { results: rows as T[] };
     }
 

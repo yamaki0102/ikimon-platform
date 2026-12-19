@@ -6,6 +6,7 @@ import {
   OWNER_AREA_BACKFILL_SQL,
   OWNER_AREA_COARSE_SQL,
   backfillOwnerAreaLabels,
+  clearOwnerAreaLabel,
   ownerAreaCellKey,
   ownerAreaLabelForSave,
   saveOwnerAreaLabel,
@@ -234,4 +235,16 @@ test("公開で保存される記録でも公開セルが無ければ外部送�
   const label = await ownerAreaLabelForSave({ latitude: 34.71234, longitude: 137.71234 }, labelFetch(calls), { isPublic: true });
   assert.equal(label, null);
   assert.equal(calls.length, 0);
+});
+
+test("clearOwnerAreaLabel removes the stale cached label for only the moved observation", async () => {
+  const db = setup();
+  insertCachedLabel(db, "moved-obs", "旧市");
+  insertCachedLabel(db, "other-obs", "別市");
+  await clearOwnerAreaLabel(envFor(db), "moved-obs");
+  const labels = cacheLabels(db);
+  assert.equal(labels.get("moved-obs"), undefined);
+  assert.equal(labels.get("other-obs"), "別市");
+  const broken = { prepare() { throw new Error("no such table: owner_area_label_cache"); } } as unknown as Env;
+  await clearOwnerAreaLabel(broken, "moved-obs");
 });

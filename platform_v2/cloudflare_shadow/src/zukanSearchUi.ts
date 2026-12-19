@@ -26,7 +26,7 @@ export const ZUKAN_SEARCH_CSS = `
 .zs-tabs{flex-wrap:nowrap;overflow-x:auto;gap:8px;scrollbar-width:none}.zs-tabs .zs-chip{padding:0 16px;white-space:nowrap}
 .zs-list{margin:0;padding:0;list-style:none;display:grid}
 .zs-row,.zs-row:visited{display:flex;align-items:center;gap:14px;min-height:84px;padding:12px 0;border-bottom:1px solid #dde2dc;color:#17211b;text-decoration:none}
-.zs-thumb{flex:none;width:64px;height:64px;border-radius:14px;overflow:hidden;background:#e8f0ea;display:grid;place-items:center}.zs-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.zs-thumb{flex:none;width:64px;height:64px;border-radius:14px;overflow:hidden;background:#e8f0ea;display:grid;place-items:center}.zs-thumb img{display:block;width:100%;height:100%;object-fit:cover}.zs-nothumb-text{font-size:12px;color:#55615a;line-height:1.2}
 .zs-body{flex:1;min-width:0}.zs-body strong{display:block;font-size:1.0625rem;line-height:1.4;overflow-wrap:anywhere}.zs-body small{display:block;margin-top:2px;font-size:.9375rem;color:#55615a;overflow-wrap:anywhere}
 .zs-badge{flex:none;padding:6px 14px;border-radius:999px;background:#f1f3ee;color:#3d4a42;font-weight:700;font-size:.9375rem}
 .zs-chev{width:20px!important;height:20px!important;color:#8a948d}
@@ -73,7 +73,7 @@ export function renderSearchBar(options: { action: string; q: string; placeholde
 const SEARCH_NO_THUMB_ICON = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#143F2E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-zs-nothumb><path d="M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
 
 export function renderSearchRow(options: { href: string; title: string; meta?: string; badge?: string; thumbUrl?: string | null; titleHtml?: string }): string {
-  const thumb = `<span class="zs-thumb" aria-hidden="true">${options.thumbUrl ? `<img src="${esc(options.thumbUrl)}" alt="" loading="lazy" decoding="async">` : SEARCH_NO_THUMB_ICON}</span>`;
+  const thumb = `<span class="zs-thumb" aria-hidden="true"${options.thumbUrl ? "" : " data-zs-nothumb"}>${options.thumbUrl ? `<img src="${esc(options.thumbUrl)}" alt="" loading="lazy" decoding="async">` : `<span class="zs-nothumb-text">写真なし</span>`}</span>`;
   return `<li><a class="zs-row" href="${esc(options.href)}">${thumb}<span class="zs-body"><strong>${options.titleHtml ?? esc(options.title)}</strong>${options.meta ? `<small class="zt-search-meta">${esc(options.meta)}</small>` : ""}</span>${options.badge ? `<span class="zs-badge">${esc(options.badge)}</span>` : ICON_CHEV}</a></li>`;
 }
 
@@ -88,17 +88,23 @@ export const PLACE_SEARCH_SELECT = `SELECT p.place_id AS place_id, p.canonical_n
   (SELECT a.asset_id FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id JOIN asset_ledger a ON a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP} ORDER BY o.observed_at DESC LIMIT 1) AS thumb_asset_id
   FROM places p`;
 
+export const PLACE_SEARCH_SELECT_WITH_SUMMARY = `SELECT p.place_id AS place_id, p.canonical_name AS name, p.locality_label AS locality_label, p.public_summary AS public_summary,
+  (SELECT COUNT(*) FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP}) AS record_count,
+  (SELECT a.asset_id FROM record_place_memberships m JOIN observations o ON o.observation_id = m.record_id JOIN asset_ledger a ON a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} WHERE m.place_id = p.place_id AND ${PUBLIC_MEMBERSHIP} ORDER BY o.observed_at DESC LIMIT 1) AS thumb_asset_id
+  FROM places p`;
+
 export const RECORD_THUMB_SQL = `(SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} LIMIT 1)`;
 
-export type PlaceSearchInfo = { placeId: string; name: string; locality: string | null; recordCount: number | null; thumbAssetId: string | null };
+export type PlaceSearchInfo = { placeId: string; name: string; locality: string | null; summary?: string | null; recordCount: number | null; thumbAssetId: string | null };
 
-type PlaceSearchRaw = { place_id: string; name: string; locality_label?: string | null; record_count?: number | null; thumb_asset_id?: string | null };
+type PlaceSearchRaw = { place_id: string; name: string; locality_label?: string | null; public_summary?: string | null; summary?: string | null; record_count?: number | null; thumb_asset_id?: string | null };
 
 export function mapPlaceSearchRow(row: PlaceSearchRaw): PlaceSearchInfo {
   return {
     placeId: row.place_id,
     name: row.name,
     locality: row.locality_label ?? null,
+    summary: (row.public_summary ?? row.summary ?? null) as string | null,
     recordCount: typeof row.record_count === "number" ? row.record_count : null,
     thumbAssetId: row.thumb_asset_id ?? null,
   };
@@ -114,4 +120,61 @@ export function formatShortDate(value: string | null | undefined, isEn: boolean)
 
 export function displayRecordName(raw: string, isEn: boolean): string {
   return /^unidentified$/i.test(raw.trim()) ? (isEn ? "Unidentified" : "未同定") : raw;
+}
+
+
+export const EXPLORE_UI_CSS = `
+.zk-page{display:grid;gap:0;max-width:720px;margin:0 auto;color:var(--ink)}
+.zk-page *{box-sizing:border-box}
+.zk-breadcrumb{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 0;font-size:13.5px;color:var(--muted)}
+.zk-breadcrumb a,.zk-breadcrumb a:visited{color:var(--green);text-decoration:none;font-weight:700;min-height:44px;display:inline-flex;align-items:center}
+.zk-crumb-sep{color:var(--control)}
+.zk-place-title{margin:8px 0 0;font-size:26px;line-height:1.35;font-weight:800;overflow-wrap:anywhere}
+.zk-h{margin:24px 0 2px;font-size:18px;line-height:1.4;font-weight:800}
+.zk-sub{margin:2px 0 0;font-size:14.5px;color:var(--muted);line-height:1.7}
+.zk-place-row,.zk-place-row:visited,.zk-record-row,.zk-record-row:visited{display:flex;align-items:center;gap:14px;min-height:76px;padding:12px 0;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
+.zk-thumb{flex:none;width:64px;height:64px;border-radius:12px;overflow:hidden;background:var(--surface-2);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;text-align:center;line-height:1.35}
+.zk-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.zk-thumb-empty{background:var(--surface);border:1px solid var(--line)}
+.zk-thumb-protected{background:var(--surface);border:1px solid var(--line);padding:4px;font-size:10.5px}
+.zk-row-main{flex:1;min-width:0}
+.zk-row-name{display:block;font-size:17px;line-height:1.4;font-weight:800;overflow-wrap:anywhere}
+.zk-row-desc{display:block;margin-top:2px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.zk-row-title{display:block;font-size:16.5px;line-height:1.45;font-weight:700;overflow-wrap:anywhere}
+.zk-row-meta{display:block;margin-top:2px;font-size:14px;color:var(--muted)}
+.zk-link,.zk-link:visited{display:inline-flex;align-items:center;min-height:44px;color:var(--link);font-weight:700;font-size:15px;text-decoration:underline}
+.zk-see-all{margin-top:4px}
+.zk-closing{margin:14px 0 0;font-size:14px;color:var(--muted)}
+.zk-zero-note{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--surface);font-size:14.5px;line-height:1.75;color:var(--ink)}
+.zk-signup-band{display:grid;gap:12px;margin:26px 0 0;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface);text-align:center}
+.zk-band-text{margin:0;font-size:15.5px;font-weight:700}
+.zk-btn,.zk-btn:visited{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 18px;border-radius:999px;border:1.5px solid var(--green);background:#fff;color:var(--green);font:inherit;font-weight:800;font-size:15px;text-decoration:none;cursor:pointer;white-space:nowrap}
+.zk-btn-primary,.zk-btn-primary:visited{background:var(--green);border-color:var(--green);color:#fff}
+.sq-bar{display:flex;gap:8px;margin:16px 0 4px}
+.sq-input{flex:1;min-width:0;min-height:48px;border:1.5px solid var(--line);border-radius:8px;padding:0 14px;font:inherit;font-size:16.5px;background:#fff;color:var(--ink)}
+.sq-input:focus-visible,.zk-page a:focus-visible,.zk-page button:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+.sq-btn{flex:none;min-height:48px;padding:0 20px;border-radius:999px}
+.zk-empty-lead{margin:18px 0 0;font-size:16.5px;line-height:1.7}
+.zk-empty-note{margin:8px 0 0;font-size:15px;line-height:1.75}
+.zk-empty-note.is-muted{color:var(--muted)}
+.zk-taxa-link{display:flex;align-items:center;min-height:48px;padding:10px 0;border-bottom:1px solid var(--line);font-size:16px}
+@media(min-width:720px){
+  .zk-place-title{font-size:30px}
+  .zk-h{margin-top:28px;font-size:20px}
+  .zk-signup-band{grid-template-columns:1fr auto;text-align:left;align-items:center;padding:20px 24px}
+}
+@media(prefers-reduced-motion:reduce){.zk-page *{transition:none!important;animation:none!important}}
+`;
+
+export const MEDIA_WITHHELD_LABEL_JA = "写真は、種の保護のため公開していません";
+
+export function renderExploreSignupBand(prefix: string, isEn: boolean, authenticated: boolean): string {
+  if (authenticated) return "";
+  return `<div class="zk-signup-band" data-signup-band="1"><p class="zk-band-text">${isEn ? "You need an account to save records" : "記録を残すには、アカウントが必要です"}</p><a class="zk-btn zk-btn-primary" href="${esc(prefix)}/register">${isEn ? "Create an account" : "アカウントを作る"}</a></div>`;
+}
+
+export function renderExploreThumb(thumbUrl: string | null, options: { protectedLabel?: boolean; alt?: string } = {}): string {
+  if (thumbUrl) return `<img class="zk-thumb" src="${esc(thumbUrl)}" alt="${esc(options.alt ?? "")}" loading="lazy" decoding="async">`;
+  if (options.protectedLabel) return `<span class="zk-thumb zk-thumb-protected">${MEDIA_WITHHELD_LABEL_JA}</span>`;
+  return `<span class="zk-thumb zk-thumb-empty">写真なし</span>`;
 }
