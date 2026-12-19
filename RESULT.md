@@ -1,89 +1,73 @@
-# RESULT — 単位4-myactivity（ログイン後トップ／わたしの記録／公開プロフィール）
+# RESULT — 単位6-participation（行事・募集詳細）
 
 ## 特定した描画ファイル（実コード実測・本番経路）
 
-- ログイン後トップ（`/ja/` など）
-  - ルーティング・データ組み立て: `platform_v2/cloudflare_shadow/src/index.ts`
-    - `getOriginalUiHtml` → `getNativeZukanTopHtmlIfAvailable`
-    - 本番設定の `LIBRARY_V2_ENABLED: all` では従来 `zukanLibraryV2.ts` の `renderLibraryV2Page` がログイン後トップを描画していた（`/ja/library` も同じ描画ファイル）。
-  - 今回の描画: 新設の `platform_v2/cloudflare_shadow/src/zukanMyActivityHome.ts`
-    - `loadActivityHomeData`（見守っている場所の今日公開分カウント・自分の最近の記録・記録0件時の近くの場所）
-    - `renderActivityHomePage`（状態 normal／new／nowatch／watchzero）
-  - `/ja/library` の既存ライブラリ一覧描画は `zukanLibraryV2.ts` のまま維持。
-- わたしの記録（`/ja/profile`）
-  - ルーティング: `platform_v2/cloudflare_shadow/src/index.ts` の `getSessionAwareProfileHtml`
-  - データ読み込み・HTML描画: `platform_v2/cloudflare_shadow/src/zukanProfileHub.ts`（`loadProfileHubData` / `renderProfileHub`）
-  - 全件一覧の `/ja/profile/records` は `zukanMyRecordsList.ts` のまま維持し、「すべての記録を見る」の連携先として残した。
-- 公開プロフィール（`/ja/u/<user_id>`）
-  - ルーティング: `platform_v2/cloudflare_shadow/src/index.ts` の `handlePublicUserProfileRoute`
-  - HTML描画・公開記録読み取り: `platform_v2/cloudflare_shadow/src/zukanProfilePublicAndSettings.ts`
-    - 公開面専用のドキュメント（公開ヘッダー＋本文のみ）を追加。共通シェル・下部ナビ・サイドバーは出さない。
+- 対象の面: 自前の行事詳細（`/ja/events/<id>/preview`、`/ja/events/<id>/details`）
+- ルーティング: `platform_v2/cloudflare_shadow/src/index.ts`
+  - `/events/:id/preview`（5512行付近）: `handleEventsV2Detail` を直接呼ぶ。
+  - `/events/:id/details`（6031〜6036行付近）: `EVENTS_V2_ENABLED` 有効時は `handleEventsV2Detail`、無効時のみ旧 `handleEventDetailsRoute`。
+  - `platform_v2/cloudflare_shadow/wrangler.jsonc:348` の `ZUKAN_FEATURE_ROLLOUTS` で `EVENTS_V2_ENABLED` は `state: "all"`。したがって本番の実経路は `handleEventsV2Detail`。
+  - `/events/:id/(day|album|take)` もフラグ有効時は同じ `handleEventsV2Detail` を使う（5526行付近。当日・アルバム・図鑑側の既存機能は維持）。
+- 描画本体: `platform_v2/cloudflare_shadow/src/zukanEventsV2.ts`
+  - `handleEventsV2Detail`（890行付近）: 状態判定・事実行・記録・申し込み・案内のHTML。
+  - `V2_CSS`（同ファイル）: 確定見本の `ev-facts` / `ev-row` / `ev-closed` / `ev-mark` / `zk-*` 部品と `--ev-danger` トークン。
+  - 共通シェルは `renderZukanCommonShell`（`zukanLibraryAndProfile.ts`）を既存どおり使用。
+  - ヘルパー: `resolveEventDisplayState` / `parseDeadlineValue` / `detailWhenLabel` / `placeRecordsLink`。
+- 対象外（brief の配線どおり）:
+  - 外部集約行事の詳細 `platform_v2/cloudflare_shadow/src/externalAggregation/eventDetailPage.ts` は触っていない。
+  - 旧フォールバック `zukanEventsNearbyAndDetails.ts` の `handleEventDetailsRoute` も触っていない（本番はフラグallで上記V2経路）。
 
-## 見本・briefとの差分で適用したもの
+## 見本・briefとの差分のうち適用したもの
 
-### ログイン後トップ
-- 構成を「見守っている場所の動き」「自分の最近の記録」に絞り、仕事・タスク・予定の記載は入れていない。
-- 見守り場所は `user_area_subscriptions`（有効な place／field）を読み、新着件数は公開記録の `observed_at` の日本時間日付が今日のものを数える。表示は「今日公開された新しい記録 N件」／「今日公開された新しい記録はありません」。
-- 送り出し導線「見守っている場所をすべて見る」「すべての記録を見る」「場所を探す」を全状態（normal／new／nowatch／watchzero）に残した。
-- 記録0件（new）は h1「ようこそ」、入口文言「最初の一歩は、身近な場所の様子を1件残すことです。写真でも、音声でも、メモでも残せます。」、主操作「記録をはじめる」、近くの場所一覧を出した。normal／nowatch／watchzero は h1「ホーム」。
-- 自分の最近の記録は本人の記録だけ（他ユーザーの記録を混ぜない）を読み、`/ja/observations/<id>` へリンク。公開記録のカウントでは非公開・撤回済み・写真伏せ（asset_count < 0）を除外。
-- 場所の行は、その場所の公開記録の写真があれば表示し、無ければ他場所の写真を流用せず「写真なし」を表示。
-- 記録0件時の地点は公開中（`published`）の場所を読み、写真が無ければ「写真なし」を表示。
-
-### わたしの記録
-- h1「わたしの記録」、統計3タイル（記録／種／場所）のみとし、順位・レベル・ポイント・バッジ・他人比較は出さない。
-- タイル直下に「非公開の記録も、自分の統計には含まれます。種の数は、名前が確認された記録だけを数えます（AIの候補や、まだ確認されていないものは含みません）。」を明記。
-  - 種数は確認済みの `taxon_label`（および旧取り込みの確認名）だけを数え、AI候補のみ・未確認のものは含めない。非公開記録も集計に含む。
-  - 場所数・場所ごとの累計は非公開含む本人の記録から集計し、行に「累計 N件」を表示。場所写真は本人の該当記録の写真、無ければ「写真なし」。
-  - 月ごとの推移は直近6か月を月名・件数・棒を1か月の組で描画（`data-month` 付き）。
-- 最近の記録は本人の記録（最大2件）を写真・題・場所・日付（YYYY.MM.DD）で表示。
-- 0件状態は「まだ記録がありません。1件記録すると、ここに残り始めます。」「記録をはじめる」、および「自分の公開プロフィールを見る」を表示。
-- お知らせ／アカウントの入口を上部に残し、公開プロフィール `/ja/u/<user_id>` への導線を表示。
-- 自動付与フィールドネーム時の既存通知（`data-testid="fieldname-notice"`）は既存機能を弱めないため維持。
-
-### 公開プロフィール
-- 公開面専用ドキュメントに変更し、アプリの帯・下部ナビ・サイドバーを出さない。公開ヘッダー（ZUKANロゴ、表題「公開プロフィール」、地域のトップへ）と本文のみ。
-- 名前はフィールドネームのみを表示。本名・連絡先・自己紹介文（素性）は表示しない。
-- 集計の数字は一切出さない（統計タイル・場所行の件数とも非表示）。
-- 公開記録だけを読み（`visibility = 'public'`、緊急非表示なし、権利撤回なしをSQLとJSの両方で確認）、非公開記録はHTMLに一切出さない。
-- よく記録する場所は公開記録だけから場所ごとに集計し、多い順に最大3件。場所行に件数は出さず、場所写真はその場所の公開記録の写真、無ければ「写真なし」。
-- 季節の動きは公開記録の月から季節を判定して公開記録の名前から生成し、「公開している記録から見ると、…」と出典を明示。
-- 伏せる種（`readmodel_public_observations.asset_count < 0`）は「（種の名前は伏せています）」「場所も伏せています」で表示し、写真は出さない。場所集計・季節集計からも除外。
-- 公開記録0件は「まだ公開している記録はありません。」を表示。プロフィール非公開時の既存の非公開表示も維持。
+- 情報構造を確定見本へ寄せた: パンくず、タグ「行事」、大見出し、状態の帯、事実行、内容、申し込み、当日の記録、閉じ文「この行事の案内はここまで」。
+- 状態の導出（追加のみ・既存互換。API・DBマイグレーション・新規フラグなし。既存 `config_json` の読み取りのみ）:
+  - 募集中・終了: 既存の `eventTiming` の今後／当日／過去から導出。
+  - 定員到達: `public_page.capacity` または `capacity` と参加人数（party_size、主催・取消除外）から導出を追加。
+  - 締切後: `applicationDeadline` / `deadline` / `deadline_at` 等の追加項目を読み、期限超過で導出。
+  - 中止・延期: 既存の `cancelled` 系（`cancelled` / `status: "cancelled"` 等）に加え、`postponed` 系の追加項目と状態を追加。いずれも `config_json` 直下・`detail` / `info` / `participation` / `public_page` の既存探索と同じ形で読める。
+- 状態の印: 中止・延期とも同じ `.ev-mark` 部品・同じ `var(--ev-danger)`（本番トークン `--ev-danger:#a32920` を `V2_CSS` に定義）で日時行の先頭に表示。延期は元日時を `<s>` で打ち消し「新しい日時は未定」を併記。
+- 事実行の並びを状態で統一:
+  - 募集中／定員到達／締切後: 日時・申し込み締切・場所・集合・雨天時・対象・定員・主催・費用・持ち物・出典（存在する項目のみ）。
+  - 中止／延期: 日時・場所・集合・主催・出典。
+  - 終了: 日時・場所・主催・出典（終了した行事に集合行は出さない）。
+- お知らせの主語: 延期の帯を「新しい日時は、決まり次第、主催から連絡があります。」に統一。雨天時は設定文言をそのまま表示（見本データでも主催が連絡する文面）。
+- 申し込めない状態（中止・延期・定員到達・締切後）すべてに、静かな導線「<場所>の記録を見る」（モックでは「連理の木の下での記録を見る」、`/ja/places/<id>`）を統一配置し、申し込みボタン（`data-event-cta="join"` / 外部申し込み / `/confirm` リンク）を出さない。
+- 終了状態の「当日の記録」は行事当日のライブ記録（`observation_event_live_events`）だけを別枠で表示し、場所側の既存記録を流用しない。記録0件は「当日の記録はありません。」＋場所の記録への静かな導線。
+- 外部リンク: 申し込み先URLが設定されている場合は `target="_blank" rel="noopener noreferrer"` の外部ボタンにし、「（外部サイト）」を明示（英語圏は `(external site)`）。URL未設定時は既存の内部 `/confirm` 参加導線を維持。
+- 既存機能は維持: 当日の集合・チェックイン・ウォークイン・みんなの記録、前回アルバム、野帳、あなたの記録、次の行事、主催者プロフィール、図鑑に載せる、共有、参加人数の注記、多言語（ja/en/es/pt-br）。
+- 描画変更に合わせて既存テストの期待値を実態へ更新し、7状態（募集中・終了・終了記録なし・中止・定員到達・締切後・延期）の新テストを追加した。
 
 ## 見送った差分（理由）
-- 見本の `.app-head`／下部ナビ（ホーム・探す・撮る・わたし・仕事）そのものへの置換: 見本内の注記どおりアプリ側の部品は申請中のため、既存の ZUKAN シェル（ログイン済みはロゴなし）を維持し、本文上部に「お知らせ」「アカウント」の導線と h1 を追加した。ナビ構成の変更は brief の配線範囲外。
-- 見本内の「注記：…」というデザイン確認用の注記文: 見本用のメタ注記であり本番の利用者向け文言ではないため、本番HTMLには写していない（デザイン契約の内容自体はテストで確認）。
-- 公開プロフィールの自己紹介文表示: mock の公開プロフィールはフィールドネームのみで、brief も「名前はフィールドネームだけ。本名・連絡先・素性は出さない」のため出していない。
-- 仕事の続き（タスク・予定）の表示: NOCOSIL の仕事タブの責務であり、ZUKAN 側のホームには持ち込んでいない。
-- API・データモデルの変更／新規フラグ: 不要。既存の `user_area_subscriptions`・`observations`・`readmodel_public_observations`・`places`・`civic_observation_contexts`・`asset_ledger`・`observation_data_rights` の読み取りのみで配線した。
-- 実データ・スマホ390px実寸・未ログイン実ブラウザでの本番/staging確認、push・リリース: この作業はローカル作業ツリー内の実装とテストに限定され、リリース操作や実データ接続は指示されていないため未実施。
+
+- 見本内の「部品（申請中）」「注記：…」のようなデザイン確認用メタ注記: 見本専用の注記であり本番の利用者向け文言ではないため、本番HTMLには写していない（契約内容はテストで確認）。
+- 見本の共通ヘッダー／フッターそのものの置換: ZUKAN の既存共通シェル（`renderZukanCommonShell`）を維持した。本文の情報構造と文言を適用する範囲に限定。
+- 本番実データ・スマホ390px実寸の実ブラウザ確認、デプロイ: この作業はローカル作業ツリー内の実装・テストに限定され、push／リリースは指示されていないため未実施。CSSでは <960px を1カラム、`ev-facts` の値を折り返し、長い申し込みボタンを折り返し可能にして横溢れを避ける実装にしている。
+- 旧フォールバック経路（`zukanEventsNearbyAndDetails.ts`）と外部集約イベント詳細（`externalAggregation/eventDetailPage.ts`）の見本適用: 本番は `EVENTS_V2_ENABLED: all` で V2 経路が使われ、brief の配線も「自前の行事だけ（外部の行事は対象外）」のため対象外。
+- API・DBスキーマ・新規フラグの変更: 不要。既存 `config_json` の追加入力を読むだけで済ませ、既存の導出・状態と互換を保った。
 
 ## 受け入れチェック結果
 
 ### テスト（作業ディレクトリ `platform_v2/cloudflare_shadow`）
-対象（変更・追加ファイルの同階層テスト）:
+
+対象（変更ソースの同階層テスト＋依存テスト）:
 
 ```bash
 npx tsx --test \
-  src/zukanMyActivityHome.test.ts \
-  src/zukanProfileHub.test.ts \
-  src/zukanProfilePublicAndSettings.test.ts \
-  src/avatarNoFlicker.test.ts \
-  src/zukanProfileNameAvatar.test.ts \
-  src/profileSessionReadBudget.test.ts \
-  src/zukanEnUi.test.ts \
-  src/zukanProfileSchemaContract.test.ts \
-  src/zukanLibraryV2.test.ts
+  src/zukanEventsV2.test.ts \
+  src/zukanEventSchemaContract.test.ts \
+  src/fieldNotebookPages.test.ts
 ```
 
-結果: **53 tests / 51 pass / 0 fail / 2 skipped**（2 skipped は Playwright 実ブラウザテストで Chromium 未導入のため skip）。
-追加・更新した描画要点テスト:
-- `zukanMyActivityHome.test.ts`: normal／nowatch／watchzero／new、今日公開日基準の件数、撤回・写真伏せの除外、自分の記録のみ、全状態の送り出し導線、記録0件文言、`/ja/` 実ルート描画。
-- `zukanProfileHub.test.ts` / `avatarNoFlicker.test.ts` / `zukanEnUi.test.ts`: 統計・種確認済み／非公開包含・月推移・場所累計・0件状態・比較表現なし・英語表示。
-- `zukanProfilePublicAndSettings.test.ts`: 公開ヘッダーのみ（シェル／下部ナビなし）、公開記録のみ、伏せる種の非開示、件数非表示、非公開／撤回の除外、季節の出典文言。
+結果: **42 tests / 42 pass / 0 fail / 0 skip**。
+追加で `src/zukanEventConfirmAndJoined.test.ts` も含めた実行: **57 tests / 57 pass / 0 fail / 0 skip**。
 
-補足: `platform_v2/cloudflare_shadow/src/index.test.ts` は約39,000行のため直接実行していない（単位2の結果と同じ扱い）。変更した `/ja/profile` の期待値だけは新描画に合わせて更新済み。関連する `src/index.ts` の経路は `zukanMyActivityHome.test.ts` の実ルートテストで確認した。
+追加した主なテスト（`src/zukanEventsV2.test.ts`）:
+- 募集中の事実行順・定員表記・外部リンクの「（外部サイト）」・閉じ文・主催の連絡主語。
+- 定員到達の導出・申し込み導線非表示・記録への静かな導線。
+- 締切後の状態・申し込み非表示・静かな導線。
+- 中止／延期の同一 `.ev-mark` 部品と `--ev-danger` トークン、事実行順、申し込み非表示、静かな導線。
+- 終了の当日の記録（集合行なし）と終了・記録なし（空文言＋静かな導線）。
+- 全非募集中状態の申し込みCTA非表示と多言語ラベルの日本語漏れなし・スクリプト構文。
 
 ### 型チェック（作業ディレクトリ `platform_v2/cloudflare_shadow`）
 
@@ -91,41 +75,9 @@ npx tsx --test \
 npx tsc -p tsconfig.check.json --noEmit
 ```
 
-結果: 終了コード 2。出力は既存の無関係ファイル（`externalAggregation/*`, `placeChroniclePage.test.ts`, `placeFixedPoint.test.ts`, `publicPageEdgeCache.test.ts`, `regionPublicPageEdgeCache.test.ts`, `userLibrarySnapshot.test.ts`）の既存エラー計33行のみで、変更・追加したファイル（`index.ts`, `index.test.ts`, `zukanMyActivityHome.ts`, `zukanMyActivityHome.test.ts`, `zukanProfileHub.ts`, `zukanProfileHub.test.ts`, `zukanProfilePublicAndSettings.ts`, `zukanProfilePublicAndSettings.test.ts`, `avatarNoFlicker.test.ts`, `zukanEnUi.test.ts`）の新規エラーは **0件**。
+結果: 終了コード 2。出力は既存の無関係ファイル（`externalAggregation/*`, `placeChroniclePage.test.ts`, `placeFixedPoint.test.ts`, `publicPageEdgeCache.test.ts`, `regionPublicPageEdgeCache.test.ts`, `userLibrarySnapshot.test.ts`）の既存エラー33行のみで、変更ファイル（`zukanEventsV2.ts`, `zukanEventsV2.test.ts`, `zukanEventSchemaContract.test.ts`）の新規エラーは **0件**。
 
 ### コミット
-- 実装コミット: `4ec19421`（`自分の活動（ログイン後トップ・わたしの記録・公開プロフィール）の描画に確定デザインを適用する`、`ai/unit4-myactivity` 枝、push なし）
+
+- 実装コミット: `1a2b02e7`（`単位⑥「参加」（行事詳細）の描画に確定デザインを適用する`、`ai/unit6-participation` 枝、push なし）
 - この `RESULT.md` は同枝への追加コミット（push なし）
-
-## 差し戻し直し（2026-12-19、design-ref/FIX.md 対応）
-
-- 原因: `zukanMyActivityHome.ts` の `loadTodayPublicRows` 本クエリ内、写真サブクエリの `ORDER BY ... o.observed_at DESC` が外側の `o` を参照して SQLite エラーになり、`safeAll` が null を返して安全フィルタのない単純フォールバックへ落ちていた。
-- 修正: 写真サブクエリの ORDER BY から外側相関列 `o.observed_at` を除去。フォールバックは本クエリと同じ除外条件（`visibility = 'public'`、`emergency_hidden = 0`、`asset_count >= 0`、権利撤回除外）を持つクエリに置き換え、安全フィルタを落とす経路を削除。
-- 対象9ファイル再実行結果: **53 tests / 51 pass / 0 fail / 2 skipped**（skip は Chromium 未導入の Playwright 2件）。
-- 型チェック: `zukanMyActivityHome.ts` のエラー 0件。
-
-## 関門345 差し戻し対応（2026-12-19、design-ref/EXEC-BRIEF.md 対応）
-
-### 取り込み
-- `origin/main`（`96ce8776`）を `ai/unit4-myactivity` へ `git merge origin/main`（マージコミット `880d1516`）。競合は `RESULT.md` の add/add のみで、単位4の記録を維持して解消。`index.ts` 等は自動マージ。
-- 取り込み後に再実行したところ、指摘5件はすべて再現して残っていた（消えたものは0件）。
-
-### 5件の切り分けと直し
-1. `preview_ident_count`（`identifyHomeEntry.test.ts`）：活動ホーム適用で、新しいログイン後トップが同定エントリを描画しておらず `data-home-identify-count` が落ちていた。`resolveLibraryIdentifyCount` の結果を活動ホームへ渡し、`renderIdentifyHomeEntry` を新構成内に描画するよう復元。あわせて活動ホームの割り込みを本番正規ホスト（`zukan.earth`／`www.zukan.earth` の production）または `LIBRARY_V2_ENABLED` 有効時だけに絞り、従来の素材化 home 経路（state-split の preview 上書き・DB 書き込みなし）を残した。結果: pass。
-2. production home owner records（`index.test.ts` の production home prioritizes...）：活動ホームが認証済み home を無条件に横取りしていたため、`ikimon.life` の素材化 home に対する既存の owner/public フィード注入（`data-cloudflare-owner-home-record`、`prototype-record-feed is-owner`、`data-owner-home-state-v2` 等）が落ちていた。上記ホスト限定により、正規ホスト以外は従来の素材化 owner フィード経路を維持。結果: pass。
-3. staging Access stale cookie（`index.test.ts`）：2 と同根。staging の認証済み home も活動ホームが横取りし、素材化 R2 の `member home` が返らなくなっていた（`body.includes("member home")` が false）。同じホスト限定の修正で staging は従来の素材化 home を返し、303 リダイレクト後の再利用も pass。別根ではない。
-4. top page 401/403・zero-events（`index.test.ts` の ZUKAN top page...）：新活動ホームの共通シェルに検索フォームが無く「祭り・川・去年の秋で探す」が落ち、空状態の既存印も無かった。`renderZukanCommonShell` に `searchAction`／`searchQuery` を渡し、見守りなし・記録0件の空状態に `data-library-empty="1"` を付与して復元。結果: pass。
-5. route table literals（`p0RouteTable.snapshot.test.ts`）：`P0_SNAPSHOT_WRITE=1` で再生成。差分は `dispatch` 不変、`multiset` は `.startsWith("/")` 20→21 と `.startsWith("//")` 15→16 のみで、いずれも今回追加した `zukanMyActivityHome.ts` の `safeHref` 由来。結果: pass。
-
-### 受け入れチェック実測（`platform_v2/cloudflare_shadow`、`npx tsx --test`）
-- 失敗5件の対象:
-  - `identifyHomeEntry.test.ts`: 8 tests / 8 pass / 0 fail
-  - `index.test.ts`（全体）: 390 tests / 389 pass / 0 fail / 1 skipped（skip は Chromium 不在の Playwright 1件）。対象3件（production home owner records、staging Access stale cookie、ZUKAN top page）を含む
-  - `zukanMyActivityHome.test.ts`: 4 tests / 4 pass / 0 fail
-  - `p0RouteTable.snapshot.test.ts`: 1 test / 1 pass / 0 fail
-- 単位4の対象9ファイル（`zukanMyActivityHome` / `zukanProfileHub` / `zukanProfilePublicAndSettings` / `avatarNoFlicker` / `zukanProfileNameAvatar` / `profileSessionReadBudget` / `zukanEnUi` / `zukanProfileSchemaContract` / `zukanLibraryV2`）: **53 tests / 51 pass / 0 fail / 2 skipped**（skip は Chromium 未導入の Playwright 2件）。
-- 型チェック: `npx tsc -p tsconfig.check.json --noEmit` は既存の無関係33行エラーのみで、変更ファイル（`index.ts`、`zukanMyActivityHome.ts`）の新規エラー 0件。
-
-### コミット
-- 修正実装コミット（新しい head）: `330c19d1`（マージ `880d1516` の上、`ai/unit4-myactivity`、push なし）
-- この RESULT.md 更新は同枝への追加コミット（push なし）。
