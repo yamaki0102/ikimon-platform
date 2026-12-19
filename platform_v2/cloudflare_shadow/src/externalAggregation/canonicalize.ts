@@ -2,6 +2,7 @@ import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
 import { loadAdminIndexForBbox } from "./adminLookup";
 import { dedupeKey } from "./dedupe";
 import { resolveEventFeeText } from "./eventFacts";
+import { classifyEventTopic } from "./eventTopics";
 import type { ExtDb, ExtractedFact } from "./types";
 import { sha256Hex } from "./util";
 import { normalizeName, resolveVenue } from "./venueResolve";
@@ -63,6 +64,7 @@ const BACKFILL_SQL = `SELECT e.event_id FROM ext_events e WHERE
        AND json_valid(r.raw_json) AND json_extract(r.raw_json,'$.kids')=1))
   OR e.place_id IN (SELECT p.place_id FROM ext_places p WHERE p.admin_unit_id IS NOT NULL
      AND p.admin_unit_id NOT IN (SELECT code FROM admin_units WHERE level IN ('city','ward') AND valid_to IS NULL))
+  OR e.topic IS NULL
   ORDER BY e.event_id LIMIT ?`;
 
 export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Promise<{ records: number; events: number }> {
@@ -154,11 +156,19 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     const feeText = resolveEventFeeText({ feeBasic: fact.fee_basic, feeFree: fact.fee_free });
     const audience = fact.kids === true ? "子ども向け" : null;
     const status = allGone ? "hidden" : endMs(fact.ends_at ?? fact.starts_at) < nowMs ? "expired" : "active";
+    const feeBasic = fact.fee_basic ?? null;
+    const feeFree = typeof fact.fee_free === "boolean" ? (fact.fee_free ? 1 : 0) : null;
+    const kids = typeof fact.kids === "boolean" ? (fact.kids ? 1 : 0) : null;
+    const indoor = typeof fact.indoor === "boolean" ? (fact.indoor ? 1 : 0) : null;
+    const applyRequired = typeof fact.apply_required === "boolean" ? (fact.apply_required ? 1 : 0) : null;
+    const capacityText = fact.capacity_text ?? null;
+    const topic = classifyEventTopic({ title: fact.title, summary: null, category, audience });
     await db.prepare(
-      `INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,updated_at,fee_basic,fee_free,kids,indoor,apply_required,capacity_text,topic) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(event_id) DO UPDATE SET org_id=excluded.org_id,place_id=excluded.place_id,title=excluded.title,category=excluded.category,starts_at=excluded.starts_at,
-         ends_at=excluded.ends_at,all_day=excluded.all_day,fee_text=excluded.fee_text,audience=excluded.audience,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at`,
-    ).bind(eventId, orgId, placeId, fact.title, category, fact.starts_at, fact.ends_at, fact.all_day ? 1 : 0, feeText, audience, status, venue.city_unit_id, nowIso).run();
+         ends_at=excluded.ends_at,all_day=excluded.all_day,fee_text=excluded.fee_text,audience=excluded.audience,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at,
+         fee_basic=excluded.fee_basic,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required,capacity_text=excluded.capacity_text,topic=excluded.topic`,
+    ).bind(eventId, orgId, placeId, fact.title, category, fact.starts_at, fact.ends_at, fact.all_day ? 1 : 0, feeText, audience, status, venue.city_unit_id, nowIso, feeBasic, feeFree, kids, indoor, applyRequired, capacityText, topic).run();
     events++;
   }
 

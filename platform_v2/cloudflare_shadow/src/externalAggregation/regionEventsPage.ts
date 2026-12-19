@@ -16,7 +16,6 @@ import {
   parseEventPurposeFilter,
   parseEventPurposeFilters,
   toggleEventPurposeFilter,
-  parseRawFactMeta,
   resolveEventFeeText,
   type EventPurposeFilter,
   type PhotoUrlLoader,
@@ -114,11 +113,47 @@ type Row = {
   place_name: string | null; ward_name: string | null; organizer_name: string | null;
   url: string; source_name: string; fetched_at: string;
   first_seen_at?: string | null; category?: string | null; summary_short?: string | null; fee_text?: string | null; audience?: string | null;
-  zukan_place_id?: string | null; raw_json?: string | null;
+  zukan_place_id?: string | null; fee_basic?: string | null; fee_free?: number | null; kids?: number | null;
+  indoor?: number | null; apply_required?: number | null; capacity_text?: string | null; topic?: string | null;
 };
 
 const emptyList = (page = 1, cat: string | null = null, ward: string | null = null, f: string | null = null): RegionEventList =>
   ({ items: [], total: 0, page, pages: 1, cat, ward, f, wards: [], sources: [], fetched: "" });
+
+const addBind = (b: unknown[], v: unknown): string => {
+  b.push(v);
+  return `?${b.length}`;
+};
+
+const addDaysYmd = (ymd: string, days: number): string =>
+  new Date(Date.parse(`${ymd}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+function weekendWindowJst(today: string): { sat: string; sun: string } {
+  const wd = new Date(Date.parse(`${today}T12:00:00Z`)).getUTCDay();
+  if (wd === 0) return { sat: addDaysYmd(today, -1), sun: today };
+  if (wd === 6) return { sat: today, sun: addDaysYmd(today, 1) };
+  const sat = addDaysYmd(today, 6 - wd);
+  return { sat, sun: addDaysYmd(sat, 1) };
+}
+
+const sqlNormalize = (expr: string): string => {
+  const pairs: readonly [string, string][] = [
+    ["０", "0"], ["１", "1"], ["２", "2"], ["３", "3"], ["４", "4"],
+    ["５", "5"], ["６", "6"], ["７", "7"], ["８", "8"], ["９", "9"], ["　", " "],
+  ];
+  return pairs.reduce((out, [from, to]) => `replace(${out},'${from}','${to}')`, expr);
+};
+
+const feeResolvedSql = `COALESCE(NULLIF(trim(COALESCE(e.fee_text,'')),''), CASE WHEN e.fee_free=1 THEN CASE WHEN ${sqlNormalize("trim(COALESCE(e.fee_basic,''))")} IN ('','0','0円','無料') THEN '無料' ELSE trim(e.fee_basic) END ELSE COALESCE(trim(e.fee_basic),'') END)`;
+const feeNormSql = `replace(${sqlNormalize(`trim(${feeResolvedSql})`)},' ','')`;
+const isFreeSql = `(COALESCE(e.fee_free,0) = 1 OR ${feeNormSql} IN ('無料','0','0円'))`;
+const isPaidSql = `(NOT ${isFreeSql} AND (${feeNormSql} GLOB '*[1-9]*円*' OR instr(${feeNormSql},'有料') > 0))`;
+const nopaidSql = `(NOT ${isPaidSql})`;
+const kidsSql = `(COALESCE(e.kids,0) = 1 OR COALESCE(e.category,'') = 'こそだて' OR instr(COALESCE(e.audience,''),'子ども') > 0)`;
+const venueLowerSql = `lower(COALESCE(p.name,''))`;
+const venueSensitiveSql = `(instr(${venueLowerSql},'学校')>0 OR instr(${venueLowerSql},'中学校')>0 OR instr(${venueLowerSql},'高校')>0 OR instr(${venueLowerSql},'幼稚園')>0 OR instr(${venueLowerSql},'保育園')>0 OR instr(${venueLowerSql},'こども園')>0 OR instr(${venueLowerSql},'児童')>0 OR instr(${venueLowerSql},'自宅')>0 OR instr(${venueLowerSql},'住所')>0 OR instr(${venueLowerSql},'番地')>0 OR instr(${venueLowerSql},'丁目')>0 OR instr(${venueLowerSql},'号室')>0 OR instr(${venueLowerSql},'マンション')>0 OR instr(${venueLowerSql},'アパート')>0 OR instr(${venueLowerSql},'寮')>0 OR instr(${venueLowerSql},'private')>0 OR instr(${venueLowerSql},'school')>0 OR instr(${venueLowerSql},'home')>0 OR instr(${venueLowerSql},'residence')>0 OR instr(${venueLowerSql},'address')>0 OR instr(${venueLowerSql},'apartment')>0 OR instr(${venueLowerSql},'condo')>0 OR instr(${venueLowerSql},'nursery')>0 OR instr(${venueLowerSql},'kindergarten')>0)`;
+const venueIndoorSql = `(trim(COALESCE(p.name,'')) <> '' AND trim(p.name) <> '非公開の会場' AND NOT ${venueSensitiveSql} AND (instr(p.name,'科学館')>0 OR instr(p.name,'博物館')>0 OR instr(p.name,'美術館')>0 OR instr(p.name,'図書館')>0 OR instr(p.name,'資料館')>0 OR instr(p.name,'記念館')>0 OR instr(p.name,'公民館')>0 OR instr(p.name,'児童館')>0 OR instr(p.name,'会館')>0 OR instr(p.name,'交流館')>0 OR instr(p.name,'学習館')>0 OR instr(p.name,'体育館')>0 OR instr(p.name,'ギャラリー')>0 OR instr(p.name,'ミュージアム')>0 OR instr(p.name,'シアター')>0 OR instr(p.name,'プラネタリウム')>0 OR instr(p.name,'ホール')>0 OR instr(p.name,'センター')>0 OR instr(p.name,'プラザ')>0 OR instr(p.name,'ドーム')>0 OR instr(p.name,'アクトシティ')>0))`;
+const rainSql = `(COALESCE(e.indoor,0) = 1 OR (e.indoor IS NULL AND ${venueIndoorSql}))`;
 
 export async function loadRegionEventList(
   db: Db,
@@ -167,80 +202,238 @@ export async function loadRegionEventList(
        WHERE ${cond}`;
 
     if (opts.extEventsV2) {
-      const allRows = (await db.prepare(
-        `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.summary_short, e.fee_text, e.audience,
-                p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
-                o.display_name AS organizer_name, rr.url AS url, rr.raw_json AS raw_json,
-                ss.name AS source_name, rr.last_seen_at AS fetched_at, rr.first_seen_at AS first_seen_at
-         ${from}
-         ORDER BY e.starts_at ASC, e.event_id ASC`,
-      ).bind(...binds).all<Row>()).results ?? [];
-      const topicById = new Map<string, EventTopicKey>();
-      const firstSeenById = new Map<string, string>();
       const qWords = (opts.q ?? "").trim();
-      const mapped = allRows
-        .filter((r) => eventJstDay(r.ends_at ?? r.starts_at) >= day)
-        .filter((r) => !qWords || matchesEventQuery(qWords, [r.title, r.place_name, r.ward_name, r.organizer_name]))
-        .map((r): RegionEventListItem => {
-          const meta = parseRawFactMeta(r.raw_json);
-          const feeText = resolveEventFeeText({ dbFeeText: r.fee_text, feeBasic: meta.fee_basic, feeFree: meta.fee_free });
-          const tags = computeEventTags({
-            starts_at: r.starts_at,
-            ends_at: r.ends_at,
-            fee_free: meta.fee_free,
-            fee_text: feeText,
-            kids: meta.kids,
-            category: r.category,
-            audience: r.audience,
-            indoor: meta.indoor,
-            venue_name: r.place_name,
-            apply_required: meta.apply_required,
-          }, now);
-          if (r.first_seen_at) firstSeenById.set(r.event_id, r.first_seen_at);
-          if (topicsOn) topicById.set(r.event_id, classifyEventTopic({ title: r.title, summary: r.summary_short, category: r.category, audience: r.audience }));
-          return {
-            event_id: r.event_id,
-            title: r.title,
-            starts_at: r.starts_at,
-            ends_at: r.ends_at,
-            all_day: Boolean(r.all_day),
-            venue_name: r.place_name ? (r.ward_name ? `${r.place_name}（${r.ward_name}）` : r.place_name) : null,
-            organizer_name: r.organizer_name?.trim() || null,
-            url: r.url,
-            source_name: r.source_name,
-            fetched_at: r.fetched_at,
-            tags,
-            zukan_place_id: r.zukan_place_id ?? null,
-            photo_url: null,
-            fee_text: feeText,
-            apply_required: typeof meta.apply_required === "boolean" ? meta.apply_required : null,
-            capacity_text: meta.capacity_text ?? null,
-          };
+      const qWordsLower = qWords.normalize("NFKC").toLowerCase().split(/\s+/u).filter(Boolean);
+      const legacyTopics = topicsOn
+        ? ((await db.prepare(
+          `SELECT 1 AS x FROM ext_events e WHERE e.city_unit_id=?1 AND e.status='active' AND ${activeTimeCond} AND e.topic IS NULL LIMIT 1`,
+        ).bind(city.code, day).all()).results ?? []).length > 0
+        : false;
+      if (legacyTopics) {
+        const allRows = (await db.prepare(
+          `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.summary_short, e.fee_text, e.audience,
+                  e.fee_basic, e.fee_free, e.kids, e.indoor, e.apply_required, e.capacity_text, e.topic,
+                  p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
+                  o.display_name AS organizer_name, rr.url AS url,
+                  ss.name AS source_name, rr.last_seen_at AS fetched_at, rr.first_seen_at AS first_seen_at
+           ${from}
+           ORDER BY e.starts_at ASC, e.event_id ASC`,
+        ).bind(...binds).all<Row>()).results ?? [];
+        const topicById = new Map<string, EventTopicKey>();
+        const firstSeenById = new Map<string, string>();
+        const mapped = allRows
+          .filter((r) => eventJstDay(r.ends_at ?? r.starts_at) >= day)
+          .filter((r) => !qWords || matchesEventQuery(qWords, [r.title, r.place_name, r.ward_name, r.organizer_name]))
+          .map((r): RegionEventListItem => {
+            const meta = {
+              fee_basic: r.fee_basic ?? null,
+              fee_free: r.fee_free == null ? null : Boolean(r.fee_free),
+              kids: r.kids == null ? null : Boolean(r.kids),
+              indoor: r.indoor == null ? null : Boolean(r.indoor),
+              apply_required: r.apply_required == null ? null : Boolean(r.apply_required),
+              capacity_text: r.capacity_text ?? null,
+            };
+            const feeText = resolveEventFeeText({ dbFeeText: r.fee_text, feeBasic: meta.fee_basic, feeFree: meta.fee_free });
+            const tags = computeEventTags({
+              starts_at: r.starts_at,
+              ends_at: r.ends_at,
+              fee_free: meta.fee_free,
+              fee_text: feeText,
+              kids: meta.kids,
+              category: r.category,
+              audience: r.audience,
+              indoor: meta.indoor,
+              venue_name: r.place_name,
+              apply_required: meta.apply_required,
+            }, now);
+            if (r.first_seen_at) firstSeenById.set(r.event_id, r.first_seen_at);
+            if (topicsOn) topicById.set(r.event_id, (r.topic as EventTopicKey | null) ?? classifyEventTopic({ title: r.title, summary: r.summary_short, category: r.category, audience: r.audience }));
+            return {
+              event_id: r.event_id,
+              title: r.title,
+              starts_at: r.starts_at,
+              ends_at: r.ends_at,
+              all_day: Boolean(r.all_day),
+              venue_name: r.place_name ? (r.ward_name ? `${r.place_name}（${r.ward_name}）` : r.place_name) : null,
+              organizer_name: r.organizer_name?.trim() || null,
+              url: r.url,
+              source_name: r.source_name,
+              fetched_at: r.fetched_at,
+              tags,
+              zukan_place_id: r.zukan_place_id ?? null,
+              photo_url: null,
+              fee_text: feeText,
+              apply_required: typeof meta.apply_required === "boolean" ? meta.apply_required : null,
+              capacity_text: meta.capacity_text ?? null,
+            };
+          });
+        const byPurpose = purposeSet.length ? mapped.filter((item) => matchesEventPurposeFilters(item.tags ?? [], purposeSet)) : mapped;
+        const topicCounts = new Map<EventTopicKey, number>();
+        if (topicsOn) for (const item of byPurpose) { const t = topicById.get(item.event_id)!; topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1); }
+        const topicExtra = topicsOn ? { topic, topics: rankEventTopics(topicCounts) } : {};
+        const filtered = topic ? byPurpose.filter((item) => topicById.get(item.event_id) === topic) : byPurpose;
+        const feeUnknown = purposeSet.includes("free")
+          ? mapped.filter((item) => {
+            const tags = item.tags ?? [];
+            return tags.includes("nopaid") && !tags.includes("free")
+              && matchesEventPurposeFilters(tags, purposeSet.filter((x) => x !== "free"))
+              && (!topic || topicById.get(item.event_id) === topic);
+          }).length
+          : 0;
+        const total = filtered.length;
+        const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
+        const page = Math.min(page0, pages);
+        const qExtra = qWords ? { q: qWords } : {};
+        if (opts.count) {
+          const since = opts.count.since;
+          const newCount = since ? filtered.filter((item) => (firstSeenById.get(item.event_id) ?? "") > since).length : 0;
+          return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount };
+        }
+        if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, wards: wardRows, feeUnknown };
+        const items = filtered.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
+        const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
+        const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
+          photoLoader: opts.photoLoader,
+          isProtected: opts.isProtected,
         });
-      const byPurpose = purposeSet.length ? mapped.filter((item) => matchesEventPurposeFilters(item.tags ?? [], purposeSet)) : mapped;
-      const topicCounts = new Map<EventTopicKey, number>();
-      if (topicsOn) for (const item of byPurpose) { const t = topicById.get(item.event_id)!; topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1); }
-      const topicExtra = topicsOn ? { topic, topics: rankEventTopics(topicCounts) } : {};
-      const filtered = topic ? byPurpose.filter((item) => topicById.get(item.event_id) === topic) : byPurpose;
-      const feeUnknown = purposeSet.includes("free")
-        ? mapped.filter((item) => {
-          const tags = item.tags ?? [];
-          return tags.includes("nopaid") && !tags.includes("free")
-            && matchesEventPurposeFilters(tags, purposeSet.filter((x) => x !== "free"))
-            && (!topic || topicById.get(item.event_id) === topic);
-        }).length
-        : 0;
-      const total = filtered.length;
-      const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
-      const page = Math.min(page0, pages);
+        for (const item of items) {
+          if (item.zukan_place_id) item.photo_url = photoMap.get(item.zukan_place_id) ?? null;
+        }
+        const sources = [...new Set(items.map((c) => c.source_name.trim()))];
+        const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
+        return { items, total, page, pages, cat: catChip?.key ?? null, ...topicExtra, ...qExtra, ward, f, wards: wardRows, sources, fetched, feeUnknown };
+      }
+      const weekend = weekendWindowJst(day);
+      const tagCondition = (b: unknown[], key: EventPurposeFilter): string => {
+        if (key === "today") {
+          const p = addBind(b, day);
+          return `(date(e.starts_at,'+9 hours') <= ${p} AND date(COALESCE(e.ends_at,e.starts_at),'+9 hours') >= ${p})`;
+        }
+        if (key === "weekend") {
+          const pSun = addBind(b, weekend.sun);
+          const pSat = addBind(b, weekend.sat);
+          const pDay = addBind(b, day);
+          return `(date(e.starts_at,'+9 hours') <= ${pSun} AND date(COALESCE(e.ends_at,e.starts_at),'+9 hours') >= ${pSat} AND date(COALESCE(e.ends_at,e.starts_at),'+9 hours') >= ${pDay})`;
+        }
+        if (key === "free") return isFreeSql;
+        if (key === "nopaid") return nopaidSql;
+        if (key === "kids") return kidsSql;
+        if (key === "rain") return rainSql;
+        return "COALESCE(e.apply_required,1) = 0";
+      };
+      const purposeFilterSql = (b: unknown[], fs: readonly EventPurposeFilter[]): string => {
+        const dates = fs.filter((x) => x === "today" || x === "weekend");
+        const rest = fs.filter((x) => x !== "today" && x !== "weekend");
+        const parts: string[] = [];
+        if (dates.length) parts.push(`(${dates.map((x) => tagCondition(b, x)).join(" OR ")})`);
+        for (const x of rest) parts.push(tagCondition(b, x));
+        return parts.length ? parts.join(" AND ") : "1=1";
+      };
+      const makeWhere = (cfg: { purposes?: readonly EventPurposeFilter[]; topic?: EventTopicKey | null; feeUnknown?: boolean } = {}): { sql: string; binds: unknown[] } => {
+        const b = [...binds];
+        const conds: string[] = [];
+        conds.push(`date(COALESCE(e.ends_at,e.starts_at),'+9 hours') >= ${addBind(b, day)}`);
+        if (qWordsLower.length > 0) {
+          const hay = `lower(COALESCE(e.title,'') || ' ' || COALESCE(p.name,'') || ' ' || COALESCE(w.name_ja,'') || ' ' || COALESCE(o.display_name,''))`;
+          for (const word of qWordsLower) conds.push(`instr(${hay}, ${addBind(b, word)}) > 0`);
+        }
+        if (cfg.feeUnknown) {
+          conds.push(`${nopaidSql} AND NOT ${isFreeSql}`);
+          const rest = purposeSet.filter((x) => x !== "free");
+          if (rest.length) conds.push(purposeFilterSql(b, rest));
+        } else if (cfg.purposes && cfg.purposes.length) {
+          conds.push(purposeFilterSql(b, cfg.purposes));
+        }
+        if (cfg.topic) conds.push(`e.topic = ${addBind(b, cfg.topic)}`);
+        return { sql: conds.join(" AND "), binds: b };
+      };
       const qExtra = qWords ? { q: qWords } : {};
+      let topicExtra: { topic?: EventTopicKey | null; topics?: { key: EventTopicKey; count: number }[] } = {};
+      if (topicsOn) {
+        const tw = makeWhere({ purposes: purposeSet });
+        const topicRows = (await db.prepare(
+          `SELECT e.topic AS topic, COUNT(*) AS n ${from} AND ${tw.sql} GROUP BY e.topic`,
+        ).bind(...tw.binds).all<{ topic: string | null; n: number }>()).results ?? [];
+        const topicCounts = new Map<EventTopicKey, number>();
+        for (const r of topicRows) {
+          if (!r.topic) continue;
+          const key = r.topic as EventTopicKey;
+          topicCounts.set(key, (topicCounts.get(key) ?? 0) + Number(r.n));
+        }
+        topicExtra = { topic, topics: rankEventTopics(topicCounts) };
+      }
       if (opts.count) {
         const since = opts.count.since;
-        const newCount = since ? filtered.filter((item) => (firstSeenById.get(item.event_id) ?? "") > since).length : 0;
-        return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount };
+        const cw = makeWhere({ purposes: purposeSet, topic });
+        const cb = [...cw.binds];
+        let sel = "COUNT(*) AS n";
+        if (since) sel += `, SUM(CASE WHEN COALESCE(rr.first_seen_at,'') > ${addBind(cb, since)} THEN 1 ELSE 0 END) AS new_n`;
+        const crow = await db.prepare(`SELECT ${sel} ${from} AND ${cw.sql}`).bind(...cb).first<{ n: number; new_n: number | null }>();
+        const total = Number(crow?.n ?? 0);
+        return { ...emptyList(1, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, total, newCount: since ? Number(crow?.new_n ?? 0) : 0 };
       }
+      const filteredWhere = makeWhere({ purposes: purposeSet, topic });
+      const totalRow = await db.prepare(`SELECT COUNT(*) AS n ${from} AND ${filteredWhere.sql}`).bind(...filteredWhere.binds).first<{ n: number }>();
+      const total = Number(totalRow?.n ?? 0);
+      let feeUnknown = 0;
+      if (purposeSet.includes("free")) {
+        const fw = makeWhere({ feeUnknown: true, topic });
+        const frow = await db.prepare(`SELECT COUNT(*) AS n ${from} AND ${fw.sql}`).bind(...fw.binds).first<{ n: number }>();
+        feeUnknown = Number(frow?.n ?? 0);
+      }
+      const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
+      const page = Math.min(page0, pages);
       if (total <= 0) return { ...emptyList(page, catChip?.key ?? null, ward, f), ...topicExtra, ...qExtra, wards: wardRows, feeUnknown };
-      const items = filtered.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
+      const rows = (await db.prepare(
+        `SELECT e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.summary_short, e.fee_text, e.audience,
+                e.fee_basic, e.fee_free, e.kids, e.indoor, e.apply_required, e.capacity_text,
+                p.name AS place_name, p.zukan_place_id AS zukan_place_id, w.name_ja AS ward_name,
+                o.display_name AS organizer_name, rr.url AS url,
+                ss.name AS source_name, rr.last_seen_at AS fetched_at, rr.first_seen_at AS first_seen_at
+         ${from} AND ${filteredWhere.sql}
+         ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${EVENT_LIST_PAGE_SIZE} OFFSET ${(page - 1) * EVENT_LIST_PAGE_SIZE}`,
+      ).bind(...filteredWhere.binds).all<Row>()).results ?? [];
+      const items = rows.map((r): RegionEventListItem => {
+        const meta = {
+          fee_basic: r.fee_basic ?? null,
+          fee_free: r.fee_free == null ? null : Boolean(r.fee_free),
+          kids: r.kids == null ? null : Boolean(r.kids),
+          indoor: r.indoor == null ? null : Boolean(r.indoor),
+          apply_required: r.apply_required == null ? null : Boolean(r.apply_required),
+          capacity_text: r.capacity_text ?? null,
+        };
+        const feeText = resolveEventFeeText({ dbFeeText: r.fee_text, feeBasic: meta.fee_basic, feeFree: meta.fee_free });
+        const tags = computeEventTags({
+          starts_at: r.starts_at,
+          ends_at: r.ends_at,
+          fee_free: meta.fee_free,
+          fee_text: feeText,
+          kids: meta.kids,
+          category: r.category,
+          audience: r.audience,
+          indoor: meta.indoor,
+          venue_name: r.place_name,
+          apply_required: meta.apply_required,
+        }, now);
+        return {
+          event_id: r.event_id,
+          title: r.title,
+          starts_at: r.starts_at,
+          ends_at: r.ends_at,
+          all_day: Boolean(r.all_day),
+          venue_name: r.place_name ? (r.ward_name ? `${r.place_name}（${r.ward_name}）` : r.place_name) : null,
+          organizer_name: r.organizer_name?.trim() || null,
+          url: r.url,
+          source_name: r.source_name,
+          fetched_at: r.fetched_at,
+          tags,
+          zukan_place_id: r.zukan_place_id ?? null,
+          photo_url: null,
+          fee_text: feeText,
+          apply_required: typeof meta.apply_required === "boolean" ? meta.apply_required : null,
+          capacity_text: meta.capacity_text ?? null,
+        };
+      });
       const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
       const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
         photoLoader: opts.photoLoader,

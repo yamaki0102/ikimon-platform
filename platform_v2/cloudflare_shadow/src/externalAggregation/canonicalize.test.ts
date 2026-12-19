@@ -89,3 +89,15 @@ test("canonicalize populates fee_text and audience and backfills missing rows id
   const again = await runCanonicalize(db, NOW);
   assert.equal(again.records, 0);
 });
+
+test("derived fact columns and topic are written and NULL existing rows are backfilled", async () => {
+  const { db, sqlite } = migratedDb();
+  add(sqlite, "r1", fact({ external_ref: "d1", category: "かんきょう", fee_basic: "0円", fee_free: true, kids: true, indoor: true, apply_required: false, capacity_text: "20名" }));
+  await runCanonicalize(db, NOW);
+  const row = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
+  assert.deepEqual({ ...row }, { fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "nature" });
+  sqlite.prepare("UPDATE ext_events SET fee_basic=NULL, fee_free=NULL, kids=NULL, indoor=NULL, apply_required=NULL, capacity_text=NULL, topic=NULL").run();
+  await runCanonicalize(db, NOW);
+  const backfilled = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
+  assert.deepEqual({ ...backfilled }, { fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "nature" });
+});
