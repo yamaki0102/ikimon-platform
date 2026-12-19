@@ -1,7 +1,7 @@
 import { PUBLIC_AREA_LABEL_SENSITIVE_PATTERN } from "../publicAreaLabel";
 import { loadAdminIndexForBbox } from "./adminLookup";
 import { dedupeKey } from "./dedupe";
-import { computeEventTags, eventCategoryChipCaseSql, eventCategoryChipKey, eventJstDay, resolveEventFeeText } from "./eventFacts";
+import { computeEventTags, eventCategoryChipCaseSql, eventCategoryChipKey, eventJstDay, jstDay, resolveEventFeeText } from "./eventFacts";
 import { classifyEventTopic } from "./eventTopics";
 import type { ExtDb, ExtractedFact } from "./types";
 import { sha256Hex } from "./util";
@@ -146,12 +146,6 @@ export function orgType(name: string): string {
   if (/図書館|美術館|科学館|動物園|博物館|公民館|センター/.test(name)) return "facility";
   if (/NPO|法人|協会|財団|組合/.test(name)) return "nonprofit";
   return "unknown";
-}
-
-function endMs(raw: string): number {
-  const t = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T23:59:59+09:00` : raw;
-  const ms = Date.parse(t);
-  return Number.isNaN(ms) ? Infinity : ms;
 }
 
 const PENDING_SQL = `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at,s.name,s.operator FROM ext_source_records r
@@ -746,6 +740,7 @@ async function backfillUnreadyCity(db: ExtDb, nowMs: number, nowIso: string, lim
 
 export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Promise<{ records: number; events: number }> {
   const nowIso = new Date(nowMs).toISOString();
+  const today = jstDay(new Date(nowMs));
   const pending = (await db.prepare(PENDING_SQL).bind(limit).all<RecordRow>()).results;
   const parsed: { row: RecordRow; fact: ExtractedFact }[] = [];
   for (const row of pending) {
@@ -856,7 +851,7 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
 
     const baseFeeText = resolveEventFeeText({ feeBasic: fact.fee_basic, feeFree: fact.fee_free });
     const audience = fact.kids === true ? "子ども向け" : null;
-    const status = allGone ? "hidden" : endMs(fact.ends_at ?? fact.starts_at) < nowMs ? "expired" : "active";
+    const status = allGone ? "hidden" : (derived.end_day || eventJstDay(fact.ends_at ?? fact.starts_at)) < today ? "expired" : "active";
     const derived = deriveColumns({
       title: fact.title,
       category,
@@ -946,7 +941,7 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     "SELECT event_id,city_unit_id,status,sourced,ward_code,category_key,topic,fee_state,kids_flag,rain_flag,noreserve_flag,rep_first_seen_at,starts_at,ends_at,start_day,end_day FROM ext_events WHERE status='active' LIMIT 1000",
   ).all<Pick<EventRow, "event_id" | "city_unit_id" | "status" | "sourced" | "ward_code" | "category_key" | "topic" | "fee_state" | "kids_flag" | "rain_flag" | "noreserve_flag" | "rep_first_seen_at" | "starts_at" | "ends_at" | "start_day" | "end_day">>()).results ?? [];
   for (const e of active) {
-    if (endMs(e.ends_at ?? e.starts_at) < nowMs) {
+    if (eventJstDay(e.ends_at ?? e.starts_at) < today) {
       const eligible = isEligibleEventRow(e);
       const ready = eligible && e.city_unit_id ? await cityIsReady(db, e.city_unit_id) : false;
       const res = await db.prepare("UPDATE ext_events SET status='expired',updated_at=? WHERE event_id=? AND status='active'").bind(nowIso, e.event_id).run();

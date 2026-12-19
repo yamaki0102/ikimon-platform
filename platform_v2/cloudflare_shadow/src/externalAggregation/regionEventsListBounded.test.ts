@@ -70,9 +70,9 @@ function wrapSqlite(sqlite: DatabaseSync) {
   return { prepare: (q: string) => stmt(q), batch: async (list: any[]) => { for (const st of list) await st.run(); return []; } };
 }
 
-async function backfillAll(db: any) {
+async function backfillAll(db: any, nowMs = NOW_MS) {
   for (let i = 0; i < 20; i++) {
-    await runCanonicalize(db, NOW_MS, 10000);
+    await runCanonicalize(db, nowMs, 10000);
     const row = (await db.prepare("SELECT 1 AS ok FROM ext_event_city_ready WHERE city_unit_id='22130'").first()) as { ok?: number } | null;
     if (row?.ok) return;
   }
@@ -457,6 +457,70 @@ test("date purpose ordering and totals match legacy for spanning events", async 
   assert.deepEqual(bounded.items.map((i) => i.event_id), ["oA", "oB"]);
   assert.ok(counter.total() <= 300, `scanned=${counter.total()} :: ${JSON.stringify(counter.records())}`);
   console.log("SCAN spanning-today", counter.total(), JSON.stringify(counter.records()));
+});
+
+test("same-day endings and weekend boundary rows match legacy after day-based expiry", async (t) => {
+  const specs = [
+    { id: "oA", title: "野鳥観察会A", cat: "かんきょう", starts: "2026-11-28T08:00:00+09:00", ends: "2026-11-29T18:00:00+09:00", fee_basic: null, fee_free: false, kids: false },
+    { id: "oB", title: "地域まつりB", cat: "イベント", starts: "2026-11-28T09:00:00+09:00", ends: "2026-11-28T18:00:00+09:00", fee_basic: "0円", fee_free: true, kids: true },
+    { id: "oC", title: "親子工作教室C", cat: "こそだて", starts: "2026-11-29T09:00:00+09:00", ends: "2026-11-29T11:00:00+09:00", fee_basic: "500円", fee_free: false, kids: true },
+    { id: "oD", title: "地域まつりD", cat: "イベント", starts: "2026-11-27T09:00:00+09:00", ends: "2026-11-28T11:00:00+09:00", fee_basic: null, fee_free: false, kids: false },
+    { id: "oE", title: "野鳥観察会E", cat: "かんきょう", starts: "2026-11-28T07:00:00+09:00", ends: "2026-11-30T10:00:00+09:00", fee_basic: "300円", fee_free: false, kids: false },
+    { id: "e33", title: "野鳥観察会33", cat: "かんきょう", starts: "2026-11-28T00:00:00Z", ends: null, fee_basic: null, fee_free: false, kids: false },
+    { id: "e34", title: "親子工作教室34", cat: "こそだて", starts: "2026-11-28T01:00:00Z", ends: null, fee_basic: null, fee_free: false, kids: false },
+    { id: "w1", title: "地域まつりW", cat: "イベント", starts: "2026-11-28T06:00:00+09:00", ends: "2026-11-28T11:00:00+09:00", fee_basic: null, fee_free: false, kids: false },
+  ];
+  const seed = (sqlite: DatabaseSync) => {
+    sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
+    sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22131','ward','22130','中央区','t')").run();
+    sqlite.prepare("INSERT INTO ext_places (place_id,name,admin_unit_id,city_unit_id,created_at) VALUES ('p1','市民会館','22131','22130','x')").run();
+    sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,enabled) VALUES ('S1','浜松市','https://x/','csv',1)").run();
+    const ev = sqlite.prepare("INSERT INTO ext_events (event_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')");
+    const rec = sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)");
+    const item = sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')");
+    sqlite.exec("BEGIN");
+    for (const sp of specs) {
+      ev.run(sp.id, "p1", sp.title, sp.cat, sp.starts, sp.ends, "active", "22130");
+      const raw = JSON.stringify({
+        kind: "event", source_id: "S1", external_ref: sp.id, url: `https://x/${sp.id}`, title: sp.title,
+        starts_at: sp.starts, ends_at: sp.ends, all_day: false, venue_name: "市民会館", category: sp.cat,
+        fee_basic: sp.fee_basic, fee_free: sp.fee_free, kids: sp.kids, indoor: true, apply_required: true, capacity_text: null,
+      });
+      rec.run(`r-${sp.id}`, "S1", sp.id, `https://x/${sp.id}`, "event", raw, "h", "2026-11-20T00:00:00.000Z", "2026-11-27T01:00:00Z");
+      item.run(sp.id, `r-${sp.id}`);
+    }
+    sqlite.exec("COMMIT");
+  };
+  const cases = [
+    { extEventsV2: true, topicsV1: true },
+    { extEventsV2: true, topicsV1: true, f: "today" },
+    { extEventsV2: true, topicsV1: true, f: "weekend" },
+    { extEventsV2: true, topicsV1: true, f: "free" },
+    { extEventsV2: true, topicsV1: true, f: "today,kids" },
+    { extEventsV2: true, topicsV1: true, f: "weekend,free" },
+  ];
+  for (const [label, now] of [["sat", NOW], ["sun", new Date("2026-11-29T03:00:00Z")]] as const) {
+    const { sqlite } = migratedDb();
+    t.after(() => sqlite.close());
+    seed(sqlite);
+    const legacyDb = wrapSqlite(sqlite);
+    const before = [];
+    for (const opts of cases) before.push(await loadRegionEventList(legacyDb, "浜松市", now, opts));
+    await backfillAll(legacyDb, now.getTime());
+    for (let i = 0; i < cases.length; i++) {
+      const bounded = await loadRegionEventList(legacyDb, "浜松市", now, cases[i]);
+      assert.deepEqual(bounded, before[i], `${label} ${JSON.stringify(cases[i])}`);
+    }
+    const statuses = sqlite.prepare("SELECT event_id,status FROM ext_events WHERE event_id IN ('e33','e34','w1','oC','oD') ORDER BY event_id").all() as { event_id: string; status: string }[];
+    const byId = new Map(statuses.map((r) => [r.event_id, r.status]));
+    if (label === "sat") {
+      for (const id of ["e33", "e34", "w1", "oC"]) assert.equal(byId.get(id), "active", id);
+      assert.equal(byId.get("oD"), "active");
+    } else {
+      assert.equal(byId.get("oD"), "expired");
+      assert.equal(byId.get("oC"), "active");
+    }
+  }
 });
 
 test("aggregate key design keeps row count bounded and total exact for 1001 distinct categories", async (t) => {
