@@ -687,7 +687,7 @@ function renderDocToc(headings: DocHeading[], meta: MarketingPageMeta, page: Sit
         <strong>${escapeHtml(meta.eyebrow)}</strong>
       </div>`}
       ${items ? `<nav class="doc-toc" aria-label="${escapeHtml(copy.toc)}"><span>${escapeHtml(copy.toc)}</span>${items}</nav>` : ""}
-      ${plainReader ? "" : `<div class="doc-seo-note">
+      ${plainReader || page.path === "/terms" ? "" : `<div class="doc-seo-note">
         <span>${escapeHtml(copy.canonical)}</span>
         <strong>${escapeHtml(page.path)}</strong>
       </div>`}
