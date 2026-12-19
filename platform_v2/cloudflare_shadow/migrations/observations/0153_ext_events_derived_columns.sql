@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS ext_event_days (
   kids INTEGER,
   indoor INTEGER,
   apply_required INTEGER,
+  topic TEXT NOT NULL DEFAULT 'other',
+  rep_first_seen_at TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (city_unit_id, day, scope_key, event_id)
 );
 CREATE INDEX IF NOT EXISTS ext_event_days_event ON ext_event_days(city_unit_id, event_id);

@@ -472,14 +472,15 @@ async function insertEventDayRows(db: ExtDb, f: FactView): Promise<void> {
   for (const day of days) {
     for (const scope of scopes) {
       await db.prepare(
-        `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required,topic,rep_first_seen_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(city_unit_id,day,scope_key,event_id) DO UPDATE SET
            starts_at=excluded.starts_at,fee_state=excluded.fee_state,kids_flag=excluded.kids_flag,rain_flag=excluded.rain_flag,
-           noreserve_flag=excluded.noreserve_flag,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required`,
+           noreserve_flag=excluded.noreserve_flag,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required,
+           topic=excluded.topic,rep_first_seen_at=excluded.rep_first_seen_at`,
       ).bind(
         f.city, day, scope, f.eventId, f.startsAt, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag,
-        f.feeFree, f.kids, f.indoor, f.applyRequired,
+        f.feeFree, f.kids, f.indoor, f.applyRequired, f.topic, f.firstSeen,
       ).run();
     }
   }
@@ -593,11 +594,11 @@ async function rebuildCityDerived(db: ExtDb, city: string): Promise<void> {
   for (const item of dayRows) {
     const f = item.f;
     await db.prepare(
-      `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO ext_event_days (city_unit_id,day,scope_key,event_id,starts_at,fee_state,kids_flag,rain_flag,noreserve_flag,fee_free,kids,indoor,apply_required,topic,rep_first_seen_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).bind(
       city, item.day, item.scope, f.eventId, f.startsAt, f.feeState, f.kidsFlag, f.rainFlag, f.noreserveFlag,
-      f.feeFree, f.kids, f.indoor, f.applyRequired,
+      f.feeFree, f.kids, f.indoor, f.applyRequired, f.topic, f.firstSeen,
     ).run();
   }
 }

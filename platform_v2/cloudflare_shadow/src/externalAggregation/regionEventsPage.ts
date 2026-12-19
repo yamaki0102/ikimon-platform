@@ -220,6 +220,68 @@ function mergeDayAggRows(dayRows: readonly AggRow[], startRows: readonly AggRow[
   return [...map.values()];
 }
 
+type UnionDayEvent = {
+  topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; firstSeen: string;
+};
+
+async function loadUnionDayAggRows(
+  db: Db,
+  cityCode: string,
+  days: readonly string[],
+  scopeKey: string,
+  mask: number,
+  flags: { kids: boolean; rain: boolean; noreserve: boolean },
+): Promise<{ rows: AggRow[]; events: UnionDayEvent[] }> {
+  const byEvent = new Map<string, { topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; firstSeen: string }>();
+  for (const day of days) {
+    const conds: string[] = [];
+    const binds: unknown[] = [];
+    const add = (col: string, value: unknown) => {
+      binds.push(value);
+      conds.push(`${col}=?${binds.length}`);
+    };
+    add("city_unit_id", cityCode);
+    add("day", day);
+    add("scope_key", scopeKey);
+    if (flags.kids) add("kids_flag", 1);
+    if (flags.rain) add("rain_flag", 1);
+    if (flags.noreserve) add("noreserve_flag", 1);
+    const rows = (await db.prepare(
+      `SELECT event_id,topic,fee_state,kids_flag,rain_flag,noreserve_flag,rep_first_seen_at
+       FROM ext_event_days INDEXED BY ext_event_days_f${mask} WHERE ${conds.join(" AND ")}`,
+    ).bind(...binds).all<{ event_id: string; topic: string; fee_state: string; kids_flag: number; rain_flag: number; noreserve_flag: number; rep_first_seen_at: string }>()).results ?? [];
+    for (const r of rows) {
+      if (byEvent.has(r.event_id)) continue;
+      byEvent.set(r.event_id, {
+        topic: r.topic || "other",
+        fee_state: r.fee_state || "unknown",
+        kids_flag: Number(r.kids_flag) ? 1 : 0,
+        rain_flag: Number(r.rain_flag) ? 1 : 0,
+        noreserve_flag: Number(r.noreserve_flag) ? 1 : 0,
+        firstSeen: r.rep_first_seen_at ?? "",
+      });
+    }
+  }
+  const events: UnionDayEvent[] = [];
+  const agg = new Map<string, AggRow>();
+  for (const e of byEvent.values()) {
+    events.push(e);
+    const key = JSON.stringify([e.topic, e.fee_state, e.kids_flag, e.rain_flag, e.noreserve_flag]);
+    const prev = agg.get(key);
+    if (!prev) {
+      agg.set(key, {
+        topic: e.topic, fee_state: e.fee_state, kids_flag: e.kids_flag, rain_flag: e.rain_flag, noreserve_flag: e.noreserve_flag,
+        n: 1, min_first_seen_at: e.firstSeen, max_first_seen_at: e.firstSeen,
+      });
+      continue;
+    }
+    prev.n += 1;
+    if (e.firstSeen && (!prev.min_first_seen_at || e.firstSeen < prev.min_first_seen_at)) prev.min_first_seen_at = e.firstSeen;
+    if (e.firstSeen && (!prev.max_first_seen_at || e.firstSeen > prev.max_first_seen_at)) prev.max_first_seen_at = e.firstSeen;
+  }
+  return { rows: [...agg.values()], events };
+}
+
 function aggRowMatchesNonDate(r: AggRow, purposeSet: readonly EventPurposeFilter[]): boolean {
   for (const key of purposeSet) {
     if (key === "today" || key === "weekend") continue;
@@ -424,14 +486,41 @@ async function loadBoundedRegionEventsV2(
   const wantsToday = opts.purposeSet.includes("today");
   const wantsWeekend = opts.purposeSet.includes("weekend");
   const hasDatePurpose = wantsToday || wantsWeekend;
-  if (wantsToday && wantsWeekend) throw new Error("combined date purpose is served by the legacy path");
+  const weekdayUnionDays = wantsToday && wantsWeekend && day !== weekend.sun && day !== weekend.sat
+    ? [day, weekend.sat, weekend.sun]
+    : null;
   const wardRows = await loadBoundedWardRows(db, cityCode);
   const ward = wardRows.find((w) => w.code === opts.wardIn)?.code ?? null;
   const { scope } = resolveAggScope(ward, opts.catChip);
+  let scopeKey = "";
+  if (opts.topic) scopeKey = `t:${opts.topic}${ward ? `|w:${ward}` : ""}`;
+  else if (opts.catChip) scopeKey = `c:${opts.catChip.key}${ward ? `|w:${ward}` : ""}`;
+  else if (ward) scopeKey = `w:${ward}`;
+  const aggScopeKey = opts.catChip
+    ? `c:${opts.catChip.key}${ward ? `|w:${ward}` : ""}`
+    : ward ? `w:${ward}` : "";
+  const feeBranches: (string | null)[] = opts.purposeSet.includes("free")
+    ? ["free"]
+    : opts.purposeSet.includes("nopaid")
+      ? ["free", "unknown"]
+      : [null];
+  const kidsOn = opts.purposeSet.includes("kids");
+  const rainOn = opts.purposeSet.includes("rain");
+  const noreserveOn = opts.purposeSet.includes("noreserve");
+  const mask = (feeBranches[0] !== null ? 1 : 0)
+    | (kidsOn ? 2 : 0)
+    | (rainOn ? 4 : 0)
+    | (noreserveOn ? 8 : 0);
+  const unionMask = (kidsOn ? 2 : 0) | (rainOn ? 4 : 0) | (noreserveOn ? 8 : 0);
   let aggRows: AggRow[];
   let dateWindow: DateWindow | undefined;
-  if (hasDatePurpose) {
-    if (wantsToday) {
+  let unionEvents: UnionDayEvent[] | null = null;
+  if (weekdayUnionDays) {
+    const loaded = await loadUnionDayAggRows(db, cityCode, weekdayUnionDays, aggScopeKey, unionMask, { kids: kidsOn, rain: rainOn, noreserve: noreserveOn });
+    aggRows = loaded.rows;
+    unionEvents = loaded.events;
+  } else if (hasDatePurpose) {
+    if (wantsToday && !wantsWeekend) {
       aggRows = await loadScopedAggRows(db, "day", scope, cityCode, day, ward, opts.catChip?.key ?? "");
       dateWindow = { startMax: day, endMin: day };
     } else if (day === weekend.sun) {
@@ -467,33 +556,32 @@ async function loadBoundedRegionEventsV2(
   const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
   const page = Math.min(page0, pages);
   if (opts.count) {
-    const newCount = await computeBoundedNewCount(db, cityCode, scope, ward, opts.catChip, filteredRows, opts.count.since, dateWindow);
+    let newCount: number;
+    if (unionEvents) {
+      const since = opts.count.since;
+      newCount = since ? unionEvents.filter((e) => {
+        if (opts.topic && (parseEventTopic(e.topic) ?? "other") !== opts.topic) return false;
+        const probe: AggRow = {
+          topic: e.topic, fee_state: e.fee_state, kids_flag: e.kids_flag, rain_flag: e.rain_flag, noreserve_flag: e.noreserve_flag,
+          n: 1, min_first_seen_at: e.firstSeen, max_first_seen_at: e.firstSeen,
+        };
+        return aggRowMatchesNonDate(probe, opts.purposeSet) && e.firstSeen > since;
+      }).length : 0;
+    } else {
+      newCount = await computeBoundedNewCount(db, cityCode, scope, ward, opts.catChip, filteredRows, opts.count.since, dateWindow);
+    }
     return { ...emptyList(1, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, total, newCount };
   }
   if (total <= 0) return { ...emptyList(page, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, wards: wardRows, feeUnknown };
 
   if (hasDatePurpose) {
-    const feeBranches: (string | null)[] = opts.purposeSet.includes("free")
-      ? ["free"]
-      : opts.purposeSet.includes("nopaid")
-        ? ["free", "unknown"]
-        : [null];
-    const kidsOn = opts.purposeSet.includes("kids");
-    const rainOn = opts.purposeSet.includes("rain");
-    const noreserveOn = opts.purposeSet.includes("noreserve");
-    const mask = (feeBranches[0] !== null ? 1 : 0)
-      | (kidsOn ? 2 : 0)
-      | (rainOn ? 4 : 0)
-      | (noreserveOn ? 8 : 0);
-    let scopeKey = "";
-    if (opts.topic) scopeKey = `t:${opts.topic}${ward ? `|w:${ward}` : ""}`;
-    else if (opts.catChip) scopeKey = `c:${opts.catChip.key}${ward ? `|w:${ward}` : ""}`;
-    else if (ward) scopeKey = `w:${ward}`;
-    const pageDays = wantsToday
-      ? [day]
-      : day === weekend.sun
+    const pageDays = weekdayUnionDays
+      ? weekdayUnionDays
+      : wantsToday && !wantsWeekend
         ? [day]
-        : [weekend.sat, weekend.sun];
+        : day === weekend.sun
+          ? [day]
+          : [weekend.sat, weekend.sun];
     const offset = (page - 1) * EVENT_LIST_PAGE_SIZE;
     const need = offset + EVENT_LIST_PAGE_SIZE;
     const candidates: { event_id: string; starts_at: string }[] = [];
@@ -585,29 +673,31 @@ export async function loadRegionEventList(
   const purposeSet = opts.extEventsV2 ? parseEventPurposeFilters(opts.f) : [];
   const f = purposeSet.length ? purposeSet.join(",") : null;
   const page0 = Math.max(1, Math.floor(Number(opts.page)) || 1);
+  let city: { code: string } | null;
   try {
-    const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
-    if (!city) return emptyList(page0, catChip?.key ?? null, null, f);
-    const day = jstDay(now);
-    const qWordsEarly = (opts.q ?? "").trim();
-    if (opts.extEventsV2 && !qWordsEarly && (await isEventCityReady(db, city.code))) {
-      try {
-        return await loadBoundedRegionEventsV2(db, city.code, now, day, {
-          page: page0,
-          catChip,
-          wardIn,
-          f,
-          purposeSet,
-          topicsOn,
-          topic,
-          qWords: qWordsEarly,
-          count: opts.count,
-          photoLoader: opts.photoLoader,
-          isProtected: opts.isProtected,
-        });
-      } catch {
-      }
-    }
+    city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
+  } catch {
+    return emptyList(page0, catChip?.key ?? null, null, f);
+  }
+  if (!city) return emptyList(page0, catChip?.key ?? null, null, f);
+  const day = jstDay(now);
+  const qWordsEarly = (opts.q ?? "").trim();
+  if (opts.extEventsV2 && !qWordsEarly && (await isEventCityReady(db, city.code))) {
+    return await loadBoundedRegionEventsV2(db, city.code, now, day, {
+      page: page0,
+      catChip,
+      wardIn,
+      f,
+      purposeSet,
+      topicsOn,
+      topic,
+      qWords: qWordsEarly,
+      count: opts.count,
+      photoLoader: opts.photoLoader,
+      isProtected: opts.isProtected,
+    });
+  }
+  try {
     const activeTimeCond = opts.extEventsV2 ? `COALESCE(e.ends_at, e.starts_at)>=?2` : `e.starts_at>=?2`;
     const wardRows = await loadEventWardRows(db, city.code, day, activeTimeCond);
     const ward = wardRows.find((w) => w.code === wardIn)?.code ?? null;
