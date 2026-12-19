@@ -21,6 +21,7 @@ export function renderZukanCommonShell(options: {
   pathname?: string;
   extraCss?: string;
   cspNonce?: string;
+  includeFeedbackUi?: boolean;
 }): string {
   const chrome = renderZukanChrome({ ...options, nonce: options.cspNonce });
   return `<!doctype html>

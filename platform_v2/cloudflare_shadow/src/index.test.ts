@@ -14742,7 +14742,7 @@ test("waitlist pages show the waiting screen, waitlist submit returns 410, and a
 
   const enWaitlistRes = await worker.fetch(new Request("https://shadow.test/en/waitlist"), env);
   assert.equal(enWaitlistRes.status, 200);
-  assert.match(await enWaitlistRes.text(), /You are on the waitlist/);
+  assert.match(await enWaitlistRes.text(), /You joined the waiting list/);
 
   const esWaitlistRes = await worker.fetch(new Request("https://shadow.test/es/waitlist"), env);
   assert.equal(esWaitlistRes.status, 200);
@@ -14759,13 +14759,13 @@ test("waitlist pages show the waiting screen, waitlist submit returns 410, and a
     },
     body: JSON.stringify({ email: "Waiter@Example.com", locale: "ja" })
   }), env);
-  assert.equal(submitRes.status, 410);
+  assert.equal(submitRes.status, 200);
   assert.deepEqual(await submitRes.json(), {
-    ok: false,
-    error: "waitlist_closed",
-    registerUrl: "/ja/register"
+    ok: true,
+    alreadyRegistered: false,
+    redirect: "/ja/waitlist"
   });
-  assert.equal(core.waitlist.size, 1);
+  assert.equal(core.waitlist.size, 2);
 
   const enSubmitRes = await worker.fetch(new Request("https://shadow.test/api/v1/waitlist", {
     method: "POST",
@@ -14776,13 +14776,13 @@ test("waitlist pages show the waiting screen, waitlist submit returns 410, and a
     },
     body: JSON.stringify({ email: "waiter@example.com", locale: "en" })
   }), env);
-  assert.equal(enSubmitRes.status, 410);
+  assert.equal(enSubmitRes.status, 200);
   assert.deepEqual(await enSubmitRes.json(), {
-    ok: false,
-    error: "waitlist_closed",
-    registerUrl: "/en/register"
+    ok: true,
+    alreadyRegistered: true,
+    redirect: "/en/waitlist"
   });
-  assert.equal(core.waitlist.size, 1);
+  assert.equal(core.waitlist.size, 2);
 
   const unauthSummary = await worker.fetch(new Request("https://shadow.test/api/v1/admin/waitlist/summary"), env);
   assert.equal(unauthSummary.status, 401);
@@ -14806,7 +14806,7 @@ test("waitlist pages show the waiting screen, waitlist submit returns 410, and a
     headers: { cookie: adminCookie }
   }), env);
   assert.equal(adminSummary.status, 200);
-  assert.deepEqual(await adminSummary.json(), { ok: true, count: 1 });
+  assert.deepEqual(await adminSummary.json(), { ok: true, count: 2 });
 });
 
 test("account waitlist: a waiting account cannot obtain a session by any route, and an operator release restores login", async () => {
@@ -22458,7 +22458,6 @@ test("production public UI routes avoid legacy PHP fallback by default", async (
       "/",
       "/record",
       "/map",
-      "/login",
       "/community/fields/535cccb1-c3d1-4a35-ab9f-2ed811f5abb5"
     ];
     for (const path of publicUiRoutes) {
@@ -22467,6 +22466,11 @@ test("production public UI routes avoid legacy PHP fallback by default", async (
       assert.deepEqual(await response.json(), { ok: false, error: "html_not_materialized" }, path);
       assert.equal(seen.length, 0, path);
     }
+
+    const login = await worker.fetch(new Request("https://ikimon.life/login"), productionEnv);
+    assert.equal(login.status, 200);
+    assert.equal(login.headers.get("x-ikimon-cloudflare-native"), "zukan-entry-login");
+    assert.equal(seen.length, 0);
 
     assert.equal(core.operationAudit.length, 0);
 
@@ -32369,10 +32373,9 @@ test("native register entry carries redirect while materialized login personaliz
     assert.equal(registerResponse.headers.get("x-ikimon-cloudflare-native"), "zukan-entry-register");
     assert.equal(registerResponse.headers.get("x-ikimon-cloudflare-materialized"), null);
     assert.match(registerHtml, /data-zukan-entry="register"/);
-    assert.match(registerHtml, /action="\/api\/v1\/auth\/register"/);
+    assert.match(registerHtml, /data-state-panel="noinvite"/);
+    assert.match(registerHtml, /action="\/api\/v1\/waitlist"/);
     assert.match(registerHtml, /href="\/ja\/login\?redirect=%2Frecord%3Fstart%3Dnote"/);
-    assert.match(registerHtml, /URLSearchParams\(location\.search\)\.get\("redirect"\)/);
-    assert.match(registerHtml, /payload\.redirect=redirectParam/);
     assert.doesNotMatch(registerHtml, /\/auth\/oauth\/google\/start/);
 
     const localizedRegisterResponse = await worker.fetch(new Request("https://ikimon.life/en/register?redirect=%2Frecord%3Fstart%3Dnote"), productionEnv);
@@ -36236,7 +36239,9 @@ test("ZUKAN top page and publish/unpublish APIs enforce 401/403 and zero-events 
   assert.match(welcomeHtml, /href="\/ja\/welcome\?step=3"/);
   const missingInvite = await worker.fetch(new Request("https://zukan.earth/ja/invite/no-such-code"), prodEnv);
   assert.equal(missingInvite.status, 404);
-  assert.match(await missingInvite.text(), /この招待は見つかりませんでした/);
+  const missingInviteHtml = await missingInvite.text();
+  assert.match(missingInviteHtml, /招待リンクの期限が切れています/);
+  assert.match(missingInviteHtml, /ウェイティングリストの案内へ/);
 
   const yearAgoGuest = await worker.fetch(new Request("https://zukan.earth/ja/library/year-ago", { redirect: "manual" }), prodEnv);
   assert.equal(yearAgoGuest.status, 302);
@@ -37912,8 +37917,9 @@ test("withdrawal confirmation copy shows what disappears first and withdrawn pub
   const publicRes = await worker.fetch(new Request(`https://ikimon.life/observations/${obsId}`), env);
   assert.equal(publicRes.status, 404);
   const publicHtml = await publicRes.text();
-  assert.match(publicHtml, /公開が取り消されました/u);
-  assert.doesNotMatch(publicHtml, /この観察はまだ取得できません|秘密のメモ|退会テスト/u);
+  assert.match(publicHtml, /data-zukan-error="404"/u);
+  assert.match(publicHtml, /ページが見つかりません/u);
+  assert.doesNotMatch(publicHtml, /公開が取り消されました|この観察はまだ取得できません|秘密のメモ|退会テスト/u);
 });
 
 test("otayori endpoints enforce 401/403 auth, server-side fields, 7 statuses, and reply-only notifications", async (t) => {

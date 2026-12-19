@@ -454,6 +454,120 @@ function renderAuthPage(options: {
     : "";
   const loginHref = localizedAuthHref(options.basePath, `/login?redirect=${encodeURIComponent(options.redirect)}`, options.lang);
   const registerHref = localizedAuthHref(options.basePath, `/register?redirect=${encodeURIComponent(options.redirect)}`, options.lang);
+  const loginCopy = options.lang === "ja"
+    ? {
+        email: "メールアドレス",
+        submit: plainJaLogin ? "ログイン用のリンクを送る" : (isProfileRedirect ? copy.profileLoginSubmit : copy.recordLoginSubmit),
+        note: "パスワードは使いません。届いたリンクからログインできます。",
+        sentTitle: "リンクを送りました",
+        sentBody: "登録がある場合は、ログイン用のリンクを送りました。有効期限は30分です。",
+        resend: "リンクを送り直す",
+        inquiry: "届かないときの問い合わせ",
+        noAccount: "アカウントがない方は",
+        registerGuide: "登録の案内へ",
+        help: "困ったときは、",
+        helpLink: "報告・リクエスト",
+        helpAfter: "から運営（IKIMON株式会社）へ問い合わせてください。",
+        invalid: "メールアドレスの形が正しくないようです。確認してください。",
+        sending: "送っています…",
+        contactHref: "/ja/contact",
+        registerHref: `/${options.lang === "ja" ? "ja" : "en"}/register${options.redirect ? `?redirect=${encodeURIComponent(options.redirect)}` : ""}`,
+      }
+    : {
+        email: copy.email,
+        submit: isProfileRedirect ? copy.profileLoginSubmit : copy.recordLoginSubmit,
+        note: options.lang === "en" ? "No password is used. You can sign in from the link in the email." : "No se usa contrasena. Puedes iniciar sesion desde el enlace del correo.",
+        sentTitle: options.lang === "en" ? "We sent the link" : "Enviamos el enlace",
+        sentBody: options.lang === "en" ? "If an account exists, we sent a sign-in link. The link is valid for 30 minutes." : "Si existe una cuenta, enviamos un enlace de inicio de sesion. La validez es de 30 minutos.",
+        resend: options.lang === "en" ? "Send the link again" : "Enviar el enlace de nuevo",
+        inquiry: options.lang === "en" ? "Contact us if it does not arrive" : "Contactanos si no llega",
+        noAccount: options.lang === "en" ? "No account yet?" : "Aun no tienes cuenta?",
+        registerGuide: options.lang === "en" ? "Registration guide" : "Guia de registro",
+        help: options.lang === "en" ? "Need help? Ask the operator via " : "Necesitas ayuda? Consulta ",
+        helpLink: options.lang === "en" ? "Report / Request" : "Reporte / Solicitud",
+        helpAfter: options.lang === "en" ? "." : ".",
+        invalid: copy.errors.invalid_email,
+        sending: copy.statusChecking,
+        contactHref: localizedAuthHref(options.basePath, "/contact", options.lang),
+        registerHref: localizedAuthHref(options.basePath, `/register${options.redirect ? `?redirect=${encodeURIComponent(options.redirect)}` : ""}`, options.lang),
+      };
+  const loginBody = `<div class="auth-wrap">
+    <section class="auth-panel">
+      <div class="eyebrow">${escapeHtml(copy.heroEyebrow)}</div>
+      <h1>${escapeHtml(plainJaLogin ? "ログイン" : isProfileRedirect ? copy.profileLoginHeading : copy.recordLoginHeading)}</h1>
+      <p>${escapeHtml(isProfileRedirect ? copy.profileLead : copy.recordLoginLead)}</p>
+      <div data-auth-login-view>
+        <form class="auth-form" method="post" data-auth-form data-endpoint="${escapeHtml(withBasePath(options.basePath, "/api/v1/auth/login-link/request"))}" data-redirect="${escapeHtml(options.redirect)}">
+          <label class="auth-field" for="auth-login-email"><span>${escapeHtml(loginCopy.email)}</span><input id="auth-login-email" name="email" type="email" autocomplete="email" required placeholder="${escapeHtml(loginCopy.email)}" aria-describedby="auth-login-note auth-login-error" /></label>
+          <p id="auth-login-error" class="auth-field-error" role="alert" style="color:#a32920;font-size:14px;margin:0" hidden></p>
+          <p id="auth-login-note" style="font-size:14px;color:#55615a;margin:0">${escapeHtml(loginCopy.note)}</p>
+          <button class="btn btn-solid auth-submit" type="submit">${escapeHtml(loginCopy.submit)}</button>
+          <div class="auth-status" data-auth-status aria-live="polite"></div>
+        </form>
+      </div>
+      <div data-auth-sent-view hidden>
+        <h2 style="margin:8px 0;font-size:22px">${escapeHtml(loginCopy.sentTitle)}</h2>
+        <p style="font-size:16px;line-height:1.8">${escapeHtml(loginCopy.sentBody)}</p>
+        <p style="margin:18px 0 0;font-size:15px"><a href="${escapeHtml(loginHref)}" data-auth-resend>${escapeHtml(loginCopy.resend)}</a>　<a href="${escapeHtml(localizedAuthHref(options.basePath, "/contact", options.lang))}">${escapeHtml(loginCopy.inquiry)}</a></p>
+      </div>
+      <p style="margin:22px 0 0;font-size:15px">${escapeHtml(loginCopy.noAccount)} <a href="${escapeHtml(loginCopy.registerHref)}">${escapeHtml(loginCopy.registerGuide)}</a></p>
+      <p style="font-size:14px;color:#55615a;margin:10px 0 0">${escapeHtml(loginCopy.help)}<a href="${escapeHtml(loginCopy.contactHref)}">${escapeHtml(loginCopy.helpLink)}</a>${escapeHtml(loginCopy.helpAfter)}</p>
+    </section>
+    <aside class="auth-note">
+      <div class="eyebrow">${escapeHtml(copy.noteEyebrow)}</div>
+      <h3>${escapeHtml(isProfileRedirect ? copy.profileNoteHeading : copy.recordNoteHeading)}</h3>
+      <p>${escapeHtml(isProfileRedirect ? copy.profileNoteLead : copy.recordNoteLead)}</p>
+      <a class="btn btn-ghost" href="${escapeHtml(localizedAuthHref(options.basePath, `/register?redirect=${encodeURIComponent(options.redirect)}`, options.lang))}">${escapeHtml(copy.switchToRegister)}</a>
+    </aside>
+  </div>
+  <script>
+(() => {
+  const form = document.querySelector('[data-auth-form]');
+  if (!form) return;
+  const input = form.querySelector('input[name="email"]');
+  const errorEl = document.getElementById('auth-login-error');
+  const status = form.querySelector('[data-auth-status]');
+  const submit = form.querySelector('button[type="submit"]');
+  const loginView = document.querySelector('[data-auth-login-view]');
+  const sentView = document.querySelector('[data-auth-sent-view]');
+  const messages = ${JSON.stringify({ invalid: loginCopy.invalid, sending: loginCopy.sending, submit: loginCopy.submit })};
+  const valid = () => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(input.value || '').trim());
+  const showError = () => { if (errorEl) { errorEl.textContent = messages.invalid; errorEl.hidden = false; } input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'auth-login-note auth-login-error'); input.focus(); };
+  const clearError = () => { if (errorEl) errorEl.hidden = true; input.removeAttribute('aria-invalid'); input.setAttribute('aria-describedby', 'auth-login-note'); };
+  input.addEventListener('input', () => { if (valid()) clearError(); });
+  const send = async () => {
+    if (!valid()) { showError(); return; }
+    clearError();
+    if (submit) { submit.disabled = true; }
+    if (status) status.textContent = messages.sending;
+    try {
+      const response = await fetch(form.getAttribute('data-endpoint') || '', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ email: String(input.value || '').trim(), redirect: form.getAttribute('data-redirect') || '' })
+      });
+      await response.json().catch(() => ({}));
+      if (status) status.textContent = '';
+      if (loginView) loginView.hidden = true;
+      if (sentView) sentView.hidden = false;
+    } catch {
+      if (status) status.textContent = messages.invalid;
+    } finally {
+      if (submit) submit.disabled = false;
+    }
+  };
+  form.addEventListener('submit', (event) => { event.preventDefault(); send(); });
+  const resend = document.querySelector('[data-auth-resend]');
+  if (resend) resend.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (sentView) sentView.hidden = true;
+    if (loginView) loginView.hidden = false;
+    send();
+  });
+})();
+  </script>`;
+
   const displayNameField = isLogin
     ? ""
     : `<label class="auth-field"><span>${escapeHtml(copy.displayName)}</span><input name="displayName" type="text" autocomplete="name" required /></label>`;
@@ -461,21 +575,20 @@ function renderAuthPage(options: {
     ${oauthLink(options.basePath, "google", options.redirect, copy.google, copy, options.lang)}
     ${oauthLink(options.basePath, "twitter", options.redirect, copy.twitter, copy, options.lang)}
   </div>`;
-  const body = `<div class="auth-wrap">
+  const registerBody = `<div class="auth-wrap">
     <section class="auth-panel">
       <div class="auth-tabs" aria-label="${escapeHtml(copy.tabAria)}">
-        <a class="auth-tab${isLogin ? " is-active" : ""}" href="${escapeHtml(loginHref)}">${escapeHtml(copy.loginTab)}</a>
-        <a class="auth-tab${!isLogin ? " is-active" : ""}" href="${escapeHtml(registerHref)}">${escapeHtml(copy.registerTab)}</a>
+        <a class="auth-tab" href="${escapeHtml(loginHref)}">${escapeHtml(copy.loginTab)}</a>
+        <a class="auth-tab is-active" href="${escapeHtml(registerHref)}">${escapeHtml(copy.registerTab)}</a>
       </div>
       <div class="eyebrow">${escapeHtml(copy.heroEyebrow)}</div>
-      <h1>${escapeHtml(plainJaLogin ? "ログイン" : isProfileRedirect ? (isLogin ? copy.profileLoginHeading : copy.profileRegisterHeading) : (isLogin ? copy.recordLoginHeading : copy.recordRegisterHeading))}</h1>
-      <p>${escapeHtml(isProfileRedirect ? copy.profileLead : (isLogin ? copy.recordLoginLead : copy.recordRegisterLead))}</p>
-      <form class="auth-form" data-auth-form data-endpoint="${escapeHtml(endpoint)}" data-redirect="${escapeHtml(options.redirect)}">
+      <h1>${escapeHtml(isProfileRedirect ? copy.profileRegisterHeading : copy.recordRegisterHeading)}</h1>
+      <p>${escapeHtml(isProfileRedirect ? copy.profileLead : copy.recordRegisterLead)}</p>
+      <form class="auth-form" method="post" data-auth-form data-endpoint="${escapeHtml(endpoint)}" data-redirect="${escapeHtml(options.redirect)}">
         ${displayNameField}
         <label class="auth-field"><span>${escapeHtml(copy.email)}</span><input name="email" type="email" autocomplete="email" required /></label>
-        <label class="auth-field"><span>${escapeHtml(copy.password)}</span><input name="password" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" minlength="8" required /></label>
-        ${forgotPasswordLink}
-        <button class="btn btn-solid auth-submit" type="submit">${escapeHtml(plainJaLogin ? "ログイン" : isProfileRedirect ? (isLogin ? copy.profileLoginSubmit : copy.profileRegisterSubmit) : (isLogin ? copy.recordLoginSubmit : copy.recordRegisterSubmit))}</button>
+        <label class="auth-field"><span>${escapeHtml(copy.password)}</span><input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
+        <button class="btn btn-solid auth-submit" type="submit">${escapeHtml(isProfileRedirect ? copy.profileRegisterSubmit : copy.recordRegisterSubmit)}</button>
         <div class="auth-status" data-auth-status aria-live="polite"></div>
       </form>
       ${socialLogin}
@@ -484,12 +597,7 @@ function renderAuthPage(options: {
       <div class="eyebrow">${escapeHtml(copy.noteEyebrow)}</div>
       <h3>${escapeHtml(isProfileRedirect ? copy.profileNoteHeading : copy.recordNoteHeading)}</h3>
       <p>${escapeHtml(isProfileRedirect ? copy.profileNoteLead : copy.recordNoteLead)}</p>
-      <ul>
-        <li>${escapeHtml(copy.safetyCookie)}</li>
-        <li>${escapeHtml(copy.safetyFailure)}</li>
-        <li>${escapeHtml(copy.safetyOrigin)}</li>
-      </ul>
-      <a class="btn btn-ghost" href="${escapeHtml(switchHref)}">${escapeHtml(isLogin ? copy.switchToRegister : copy.switchToLogin)}</a>
+      <a class="btn btn-ghost" href="${escapeHtml(switchHref)}">${escapeHtml(copy.switchToLogin)}</a>
     </aside>
   </div>
   <script>
@@ -498,47 +606,33 @@ function renderAuthPage(options: {
   if (!form) return;
   const status = form.querySelector('[data-auth-status]');
   const messages = ${JSON.stringify(copy.errors)};
-  const checkingMessage = ${JSON.stringify(copy.statusChecking)};
-  const resetHref = ${JSON.stringify(resetHref)};
-  const resetLabel = ${JSON.stringify(copy.forgotPassword)};
   const fallbackErrorMessage = ${JSON.stringify(copy.fallbackError)};
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (status) status.textContent = checkingMessage;
     const data = new FormData(form);
-    const payload = {
-      displayName: String(data.get('displayName') || ''),
-      email: String(data.get('email') || ''),
-      password: String(data.get('password') || ''),
-      redirect: form.getAttribute('data-redirect') || '/record'
-    };
     try {
       const response = await fetch(form.getAttribute('data-endpoint') || '', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          displayName: String(data.get('displayName') || ''),
+          email: String(data.get('email') || ''),
+          password: String(data.get('password') || ''),
+          redirect: form.getAttribute('data-redirect') || '/record'
+        })
       });
       const result = await response.json();
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error || 'invalid_credentials');
-      }
+      if (!response.ok || !result.ok) throw new Error(result.error || 'invalid_credentials');
       location.assign(result.redirect || '/record');
     } catch (error) {
       const key = error && error.message ? error.message : 'invalid_credentials';
       if (status) status.textContent = messages[key] || fallbackErrorMessage;
-      if (status && key === 'invalid_credentials' && !status.querySelector('[data-reset-link]')) {
-        status.appendChild(document.createElement('br'));
-        const resetLink = document.createElement('a');
-        resetLink.href = resetHref;
-        resetLink.textContent = resetLabel;
-        resetLink.setAttribute('data-reset-link', '');
-        status.appendChild(resetLink);
-      }
     }
   });
 })();
   </script>`;
+  const body = isLogin ? loginBody : registerBody;
 
   return renderSiteDocument({
     basePath: options.basePath,

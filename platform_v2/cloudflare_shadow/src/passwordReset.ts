@@ -113,6 +113,7 @@ export async function completePasswordReset(request: Request, env: Env): Promise
       `SELECT t.token_id, t.user_id
          FROM password_reset_tokens t JOIN auth_users u ON u.user_id = t.user_id
         WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > ?
+          AND t.request_source_hash NOT LIKE 'login-link:%'
           AND u.banned = 0 AND length(trim(u.password_hash)) > 0`
     ).bind(tokenHash, new Date().toISOString()).first<{ token_id: string; user_id: string }>();
     if (!token) return invalidToken();

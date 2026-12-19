@@ -995,7 +995,7 @@ function siteFooterHtml(lang: SiteLang): string {
       cols: [
         { h: "案内", links: [["ZUKANについて", "/about"], ["使い方", "/guide"], ["よくある質問", "/faq"], ["取り組みと実績", "/impact"], ["事例", "/cases"]] },
         { h: "事業者・団体の方へ", links: [["事業者向けの案内", "/for-business"], ["体験プログラム", "/community/events"], ["外来種の報告", "/biosecurity/inbox"]] },
-        { h: "助けと決まり", links: [["報告・要望", "/contact"], ["お問い合わせ", "/contact"], ["利用規約", "/terms"], ["プライバシー", "/privacy"]] },
+        { h: "助けと決まり", links: [["報告・リクエスト", "/contact"], ["お問い合わせ", "/contact"], ["利用規約", "/terms"], ["プライバシー", "/privacy"]] },
       ],
       sign: "IKIMON株式会社",
     },

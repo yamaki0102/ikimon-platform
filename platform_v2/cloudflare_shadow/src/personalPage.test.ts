@@ -98,7 +98,8 @@ test("personal qr page: face, qr image, address and print affordance", () => {
 
 test("personal not-public page: no personal information leaks", () => {
   const html = renderPersonalNotPublicPage();
-  assert.match(html, /このページは、いま公開されていません/);
+  assert.match(html, /ページが見つかりません/);
+  assert.match(html, /指定されたページは表示できません。/);
   assert.doesNotMatch(html, /山田/);
   assert.doesNotMatch(html, /sample/);
 });
