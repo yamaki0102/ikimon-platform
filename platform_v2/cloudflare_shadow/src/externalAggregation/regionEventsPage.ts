@@ -115,10 +115,330 @@ type Row = {
   url: string; source_name: string; fetched_at: string;
   first_seen_at?: string | null; category?: string | null; summary_short?: string | null; fee_text?: string | null; audience?: string | null;
   zukan_place_id?: string | null; raw_json?: string | null;
+  fee_basic?: string | null; fee_free?: number | null; kids?: number | null; indoor?: number | null; apply_required?: number | null; capacity_text?: string | null;
+  start_day?: string | null; end_day?: string | null; fee_state?: string | null; kids_flag?: number | null; rain_flag?: number | null; noreserve_flag?: number | null;
+  category_key?: string | null; ward_code?: string | null; topic?: string | null;
 };
 
 const emptyList = (page = 1, cat: string | null = null, ward: string | null = null, f: string | null = null): RegionEventList =>
   ({ items: [], total: 0, page, pages: 1, cat, ward, f, wards: [], sources: [], fetched: "" });
+
+type AggRow = {
+  ward_code: string; ward_name: string; category_key: string; topic: string; fee_state: string;
+  kids_flag: number; rain_flag: number; noreserve_flag: number; n: number;
+  min_first_seen_at: string; max_first_seen_at: string; start_day?: string; end_day?: string;
+};
+
+const addDaysYmd = (ymd: string, days: number): string =>
+  new Date(Date.parse(`${ymd}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+function boundedWeekendWindow(today: string): { sat: string; sun: string } {
+  const wd = new Date(Date.parse(`${today}T12:00:00Z`)).getUTCDay();
+  if (wd === 0) return { sat: addDaysYmd(today, -1), sun: today };
+  if (wd === 6) return { sat: today, sun: addDaysYmd(today, 1) };
+  const sat = addDaysYmd(today, 6 - wd);
+  return { sat, sun: addDaysYmd(sat, 1) };
+}
+
+async function isEventCityReady(db: Db, cityCode: string): Promise<boolean> {
+  try {
+    const row = await db.prepare("SELECT 1 AS ok FROM ext_event_city_ready WHERE city_unit_id=?1 LIMIT 1").bind(cityCode).first<{ ok: number }>();
+    return Boolean(row?.ok);
+  } catch {
+    return false;
+  }
+}
+
+function aggRowTags(r: AggRow, day: string, weekend: { sat: string; sun: string }) {
+  return {
+    today: (r.start_day ?? "") <= day && (r.end_day ?? "") >= day,
+    weekend: (r.start_day ?? "") <= weekend.sun && (r.end_day ?? "") >= weekend.sat && (r.end_day ?? "") >= day,
+    free: r.fee_state === "free",
+    nopaid: r.fee_state !== "paid",
+    kids: Number(r.kids_flag) === 1,
+    rain: Number(r.rain_flag) === 1,
+    noreserve: Number(r.noreserve_flag) === 1,
+  };
+}
+
+function aggRowMatches(r: AggRow, fs: readonly EventPurposeFilter[], day: string, weekend: { sat: string; sun: string }): boolean {
+  if (fs.length === 0) return true;
+  const tags = aggRowTags(r, day, weekend);
+  const dates = fs.filter((x) => x === "today" || x === "weekend");
+  if (dates.length > 0 && !dates.some((x) => tags[x])) return false;
+  return fs.filter((x) => x !== "today" && x !== "weekend").every((x) => tags[x]);
+}
+
+function mapBoundedV2Item(r: Row, now: Date): RegionEventListItem {
+  const meta = {
+    fee_basic: r.fee_basic ?? null,
+    fee_free: r.fee_free == null ? null : Boolean(r.fee_free),
+    kids: r.kids == null ? null : Boolean(r.kids),
+    indoor: r.indoor == null ? null : Boolean(r.indoor),
+    apply_required: r.apply_required == null ? null : Boolean(r.apply_required),
+    capacity_text: r.capacity_text ?? null,
+  };
+  const feeText = resolveEventFeeText({ dbFeeText: r.fee_text, feeBasic: meta.fee_basic, feeFree: meta.fee_free });
+  const tags = computeEventTags({
+    starts_at: r.starts_at,
+    ends_at: r.ends_at,
+    fee_free: meta.fee_free,
+    fee_text: feeText,
+    kids: meta.kids,
+    category: r.category,
+    audience: r.audience,
+    indoor: meta.indoor,
+    venue_name: r.place_name,
+    apply_required: meta.apply_required,
+  }, now);
+  return {
+    event_id: r.event_id,
+    title: r.title,
+    starts_at: r.starts_at,
+    ends_at: r.ends_at,
+    all_day: Boolean(r.all_day),
+    venue_name: r.place_name ? (r.ward_name ? `${r.place_name}（${r.ward_name}）` : r.place_name) : null,
+    organizer_name: r.organizer_name?.trim() || null,
+    url: r.url,
+    source_name: r.source_name,
+    fetched_at: r.fetched_at,
+    tags,
+    zukan_place_id: r.zukan_place_id ?? null,
+    photo_url: null,
+    fee_text: feeText,
+    apply_required: typeof meta.apply_required === "boolean" ? meta.apply_required : null,
+    capacity_text: meta.capacity_text ?? null,
+  };
+}
+
+const BOUNDED_COLUMNS = `e.event_id, e.title, e.starts_at, e.ends_at, e.all_day, e.category, e.summary_short, e.fee_text, e.audience,
+  e.fee_basic, e.fee_free, e.kids, e.indoor, e.apply_required, e.capacity_text,
+  e.place_name AS place_name, e.zukan_place_id AS zukan_place_id, e.ward_name AS ward_name, e.organizer_name AS organizer_name,
+  e.rep_url AS url, e.rep_source_name AS source_name, e.rep_fetched_at AS fetched_at, e.rep_first_seen_at AS first_seen_at,
+  e.start_day, e.end_day, e.fee_state, e.kids_flag, e.rain_flag, e.noreserve_flag, e.category_key, e.ward_code, e.topic`;
+
+async function finishBoundedV2(
+  db: Db,
+  items: RegionEventListItem[],
+  opts: { photoLoader?: PhotoUrlLoader; isProtected?: ProtectedCheck },
+): Promise<{ items: RegionEventListItem[]; sources: string[]; fetched: string }> {
+  const placeIds = [...new Set(items.map((i) => i.zukan_place_id).filter((id): id is string => Boolean(id)))];
+  const photoMap = await loadFirstPhotoByPlaceId(db, placeIds, {
+    photoLoader: opts.photoLoader,
+    isProtected: opts.isProtected,
+  });
+  for (const item of items) {
+    if (item.zukan_place_id) item.photo_url = photoMap.get(item.zukan_place_id) ?? null;
+  }
+  const sources = [...new Set(items.map((c) => c.source_name.trim()))];
+  const fetched = items.map((c) => dayOf(c.fetched_at)).filter(Boolean).sort().pop() ?? "";
+  return { items, sources, fetched };
+}
+
+async function computeBoundedNewCount(db: Db, cityCode: string, rows: readonly AggRow[], since: string | null): Promise<number> {
+  if (!since) return 0;
+  let count = 0;
+  for (const row of rows) {
+    if (!row.max_first_seen_at || row.max_first_seen_at <= since) continue;
+    if (row.min_first_seen_at && row.min_first_seen_at > since) {
+      count += Number(row.n);
+      continue;
+    }
+    const hit = await db.prepare(
+      `SELECT COUNT(*) AS n FROM ext_events e
+       WHERE e.city_unit_id=?1 AND e.status='active' AND e.sourced=1 AND e.ward_code=?2 AND e.category_key=?3
+         AND e.topic=?4 AND e.fee_state=?5 AND e.kids_flag=?6 AND e.rain_flag=?7 AND e.noreserve_flag=?8 AND e.rep_first_seen_at>?9 LIMIT 1`,
+    ).bind(cityCode, row.ward_code, row.category_key, row.topic, row.fee_state, Number(row.kids_flag), Number(row.rain_flag), Number(row.noreserve_flag), since).first<{ n: number }>();
+    count += Number(hit?.n ?? 0);
+  }
+  return count;
+}
+
+function boundedPurposeSql(
+  b: unknown[],
+  fs: readonly EventPurposeFilter[],
+  withDates: boolean,
+  day: string,
+  weekend: { sat: string; sun: string },
+): string[] {
+  const out: string[] = [];
+  for (const key of fs) {
+    if (key === "today" || key === "weekend") {
+      if (!withDates) continue;
+      if (key === "today") {
+        b.push(day);
+        out.push(`(e.start_day<=?${b.length} AND e.end_day>=?${b.length})`);
+      } else {
+        b.push(weekend.sun, weekend.sat, day);
+        out.push(`(e.start_day<=?${b.length - 2} AND e.end_day>=?${b.length - 1} AND e.end_day>=?${b.length})`);
+      }
+    } else if (key === "free") out.push(`e.fee_state='free'`);
+    else if (key === "nopaid") out.push(`e.fee_state IN ('free','unknown')`);
+    else if (key === "kids") out.push(`e.kids_flag=1`);
+    else if (key === "rain") out.push(`e.rain_flag=1`);
+    else if (key === "noreserve") out.push(`e.noreserve_flag=1`);
+  }
+  return out;
+}
+
+async function loadBoundedRegionEventsV2(
+  db: Db,
+  cityCode: string,
+  now: Date,
+  day: string,
+  opts: {
+    page: number;
+    catChip: { key: string; ja: string; en: string; values: string[] } | null;
+    wardIn: string;
+    f: string | null;
+    purposeSet: readonly EventPurposeFilter[];
+    topicsOn: boolean;
+    topic: EventTopicKey | null;
+    qWords: string;
+    count?: { since: string | null };
+    photoLoader?: PhotoUrlLoader;
+    isProtected?: ProtectedCheck;
+  },
+): Promise<RegionEventList> {
+  const { page0 } = { page0: opts.page };
+  const weekend = boundedWeekendWindow(day);
+  const hasDatePurpose = opts.purposeSet.some((x) => x === "today" || x === "weekend");
+  const aggRows = (await db.prepare(
+    `SELECT ward_code, ward_name, category_key, topic, fee_state, kids_flag, rain_flag, noreserve_flag, n, min_first_seen_at, max_first_seen_at
+     FROM ext_event_counts
+     WHERE city_unit_id=?1 AND status='active' AND sourced=1 AND ward_code>=?2 LIMIT 1000`,
+  ).bind(cityCode, "").all<AggRow>()).results ?? [];
+  const wardMap = new Map<string, string>();
+  for (const r of aggRows) if (r.ward_code && !wardMap.has(r.ward_code)) wardMap.set(r.ward_code, r.ward_name ?? "");
+  const wardProto = aggRows.length > 0 ? Object.getPrototypeOf(aggRows[0]!) : Object.prototype;
+  const wardRows = [...wardMap.entries()].map(([code, name]) => {
+    const row = Object.create(wardProto) as { code: string; name: string };
+    row.code = code;
+    row.name = name;
+    return row;
+  }).sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+  const ward = wardRows.find((w) => w.code === opts.wardIn)?.code ?? null;
+
+  if (hasDatePurpose) {
+    const leadBinds: unknown[] = [cityCode, weekend.sun >= day ? weekend.sun : day];
+    const lead: string[] = [`e.city_unit_id=?1`, "e.status='active'", "e.sourced=1"];
+    const rest = opts.purposeSet.filter((x) => x !== "today" && x !== "weekend");
+    const leadKey = rest.find((x) => ["free", "nopaid", "kids", "rain", "noreserve"].includes(x))
+      ?? (opts.topic ? "topic" : opts.catChip ? "cat" : ward ? "ward" : null);
+    if (leadKey === "free") lead.push(`e.fee_state='free'`);
+    else if (leadKey === "nopaid") lead.push(`e.fee_state IN ('free','unknown')`);
+    else if (leadKey === "kids") lead.push(`e.kids_flag=1`);
+    else if (leadKey === "rain") lead.push(`e.rain_flag=1`);
+    else if (leadKey === "noreserve") lead.push(`e.noreserve_flag=1`);
+    else if (leadKey === "topic" && opts.topic) { leadBinds.push(opts.topic); lead.push(`e.topic=?${leadBinds.length}`); }
+    else if (leadKey === "cat" && opts.catChip) {
+      const p = opts.catChip.values.map((v) => { leadBinds.push(v); return `?${leadBinds.length}`; }).join(",");
+      lead.push(`e.category_key IN (${p})`);
+    } else if (leadKey === "ward" && ward) { leadBinds.push(ward); lead.push(`e.ward_code=?${leadBinds.length}`); }
+    lead.push(`e.start_day<=?2`);
+    const dateRows = (await db.prepare(
+      `SELECT ${BOUNDED_COLUMNS} FROM ext_events e WHERE ${lead.join(" AND ")} LIMIT 10000`,
+    ).bind(...leadBinds).all<Row>()).results ?? [];
+    const filteredBase = dateRows.filter((r) => {
+      if (opts.catChip && !opts.catChip.values.includes(r.category_key ?? "")) return false;
+      if (ward && r.ward_code !== ward) return false;
+      return true;
+    });
+    const mapped = filteredBase.map((r) => mapBoundedV2Item(r, now));
+    const tagsById = new Map(mapped.map((m) => [m.event_id, m.tags ?? []]));
+    const topicById = new Map<string, EventTopicKey>();
+    if (opts.topicsOn) for (const r of filteredBase) topicById.set(r.event_id, parseEventTopic(r.topic) ?? "other");
+    const firstSeenById = new Map(filteredBase.map((r) => [r.event_id, r.first_seen_at ?? ""]));
+    const byPurposeIds = filteredBase.filter((r) => {
+      const tags = tagsById.get(r.event_id) ?? [];
+      const dates = opts.purposeSet.filter((x) => x === "today" || x === "weekend");
+      if (dates.length > 0 && !dates.some((x) => tags.includes(x))) return false;
+      return opts.purposeSet.filter((x) => x !== "today" && x !== "weekend").every((x) => tags.includes(x));
+    }).map((r) => r.event_id);
+    const byPurposeSet = new Set(byPurposeIds);
+    const topicCounts = new Map<EventTopicKey, number>();
+    if (opts.topicsOn) {
+      for (const id of byPurposeIds) {
+        const t = topicById.get(id) ?? "other";
+        topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1);
+      }
+    }
+    const topicExtra = opts.topicsOn ? { topic: opts.topic, topics: rankEventTopics(topicCounts) } : {};
+    const filtered = byPurposeIds.filter((id) => !opts.topic || topicById.get(id) === opts.topic);
+    const total = filtered.length;
+    const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
+    const page = Math.min(page0, pages);
+    const feeUnknown = opts.purposeSet.includes("free")
+      ? filteredBase.filter((r) => {
+        const tags = tagsById.get(r.event_id) ?? [];
+        const rest = opts.purposeSet.filter((x) => x !== "free");
+        const dates = rest.filter((x) => x === "today" || x === "weekend");
+        const dateOk = dates.length === 0 || dates.some((x) => tags.includes(x));
+        const restOk = rest.filter((x) => x !== "today" && x !== "weekend").every((x) => tags.includes(x));
+        return tags.includes("nopaid") && !tags.includes("free") && dateOk && restOk && (!opts.topic || topicById.get(r.event_id) === opts.topic);
+      }).length
+      : 0;
+    if (opts.count) {
+      const since = opts.count.since;
+      const newCount = since ? filtered.filter((id) => (firstSeenById.get(id) ?? "") > since).length : 0;
+      return { ...emptyList(1, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, total, newCount };
+    }
+    if (total <= 0) return { ...emptyList(page, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, wards: wardRows, feeUnknown };
+    const itemById = new Map<string, RegionEventListItem>();
+    for (let i = 0; i < filteredBase.length; i++) itemById.set(filteredBase[i]!.event_id, mapped[i]!);
+    const filteredItems = filtered.map((id) => itemById.get(id)!).filter(Boolean).filter((c) => byPurposeSet.has(c.event_id));
+    const pageSlice = filteredItems.slice((page - 1) * EVENT_LIST_PAGE_SIZE, page * EVENT_LIST_PAGE_SIZE);
+    const done = await finishBoundedV2(db, pageSlice, opts);
+    return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown };
+  }
+
+  const baseRows = aggRows.filter((r) => {
+    if (opts.catChip && !opts.catChip.values.includes(r.category_key)) return false;
+    if (ward && r.ward_code !== ward) return false;
+    return true;
+  });
+  const byPurpose = baseRows.filter((r) => aggRowMatches(r, opts.purposeSet, day, weekend));
+  const topicCounts = new Map<EventTopicKey, number>();
+  if (opts.topicsOn) {
+    for (const r of byPurpose) {
+      const key = parseEventTopic(r.topic) ?? "other";
+      topicCounts.set(key, (topicCounts.get(key) ?? 0) + Number(r.n));
+    }
+  }
+  const topicExtra = opts.topicsOn ? { topic: opts.topic, topics: rankEventTopics(topicCounts) } : {};
+  const filteredRows = opts.topic ? byPurpose.filter((r) => (parseEventTopic(r.topic) ?? "other") === opts.topic) : byPurpose;
+  const total = filteredRows.reduce((sum, r) => sum + Number(r.n), 0);
+  const feeUnknown = opts.purposeSet.includes("free")
+    ? baseRows.filter((r) => r.fee_state === "unknown" && aggRowMatches(r, opts.purposeSet.filter((x) => x !== "free"), day, weekend) && (!opts.topic || (parseEventTopic(r.topic) ?? "other") === opts.topic))
+      .reduce((sum, r) => sum + Number(r.n), 0)
+    : 0;
+  const pages = Math.max(1, Math.ceil(total / EVENT_LIST_PAGE_SIZE));
+  const page = Math.min(page0, pages);
+  if (opts.count) {
+    const newCount = await computeBoundedNewCount(db, cityCode, filteredRows, opts.count.since);
+    return { ...emptyList(1, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, total, newCount };
+  }
+  if (total <= 0) return { ...emptyList(page, opts.catChip?.key ?? null, ward, opts.f), ...topicExtra, wards: wardRows, feeUnknown };
+
+  const binds: unknown[] = [cityCode];
+  const conds: string[] = [`e.city_unit_id=?1`, `e.status='active'`, "e.sourced=1"];
+  if (opts.catChip) {
+    const p = opts.catChip.values.map((v) => { binds.push(v); return `?${binds.length}`; }).join(",");
+    conds.push(`e.category_key IN (${p})`);
+  }
+  if (ward) { binds.push(ward); conds.push(`e.ward_code=?${binds.length}`); }
+  if (opts.topic) { binds.push(opts.topic); conds.push(`e.topic=?${binds.length}`); }
+  for (const extra of boundedPurposeSql(binds, opts.purposeSet, false, day, weekend)) conds.push(extra);
+  binds.push("");
+  conds.push(`e.starts_at>=?${binds.length}`);
+  const pageRows = (await db.prepare(
+    `SELECT ${BOUNDED_COLUMNS} FROM ext_events e WHERE ${conds.join(" AND ")}
+     ORDER BY e.starts_at ASC, e.event_id ASC LIMIT ${EVENT_LIST_PAGE_SIZE} OFFSET ${(page - 1) * EVENT_LIST_PAGE_SIZE}`,
+  ).bind(...binds).all<Row>()).results ?? [];
+  const items = pageRows.map((r) => mapBoundedV2Item(r, now));
+  const done = await finishBoundedV2(db, items, opts);
+  return { items: done.items, total, page, pages, cat: opts.catChip?.key ?? null, ...topicExtra, ward, f: opts.f, wards: wardRows, sources: done.sources, fetched: done.fetched, feeUnknown };
+}
 
 export async function loadRegionEventList(
   db: Db,
@@ -149,6 +469,25 @@ export async function loadRegionEventList(
     const city = await db.prepare("SELECT code FROM admin_units WHERE level='city' AND name_ja=?1 ORDER BY code LIMIT 1").bind(area).first<{ code: string }>();
     if (!city) return emptyList(page0, catChip?.key ?? null, null, f);
     const day = jstDay(now);
+    const qWordsEarly = (opts.q ?? "").trim();
+    if (opts.extEventsV2 && !qWordsEarly && (await isEventCityReady(db, city.code))) {
+      try {
+        return await loadBoundedRegionEventsV2(db, city.code, now, day, {
+          page: page0,
+          catChip,
+          wardIn,
+          f,
+          purposeSet,
+          topicsOn,
+          topic,
+          qWords: qWordsEarly,
+          count: opts.count,
+          photoLoader: opts.photoLoader,
+          isProtected: opts.isProtected,
+        });
+      } catch {
+      }
+    }
     const activeTimeCond = opts.extEventsV2 ? `COALESCE(e.ends_at, e.starts_at)>=?2` : `e.starts_at>=?2`;
     const wardRows = await loadEventWardRows(db, city.code, day, activeTimeCond);
     const ward = wardRows.find((w) => w.code === wardIn)?.code ?? null;
