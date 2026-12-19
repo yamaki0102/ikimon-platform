@@ -148,6 +148,7 @@ import {
   handleMyRecordsApi,
   handleMyRecordsRoute,
 } from "./zukanMyRecordsList";
+import { handleMyStatsApi } from "./zukanMyStats";
 import {
   handleMapFilteredPinsApi,
   handleMapFiltersRoute,
@@ -5959,6 +5960,11 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/profile/my-records") {
         const session = await readCompatibleSession(request, env).catch(() => null);
         return handleMyRecordsApi(url, session, env.OBS_DB);
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/v1/profile/my-stats") {
+        const session = await readCompatibleSession(request, env).catch(() => null);
+        return handleMyStatsApi(url, session, env.OBS_DB);
       }
 
       const notificationsMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/notifications(?:\/([^/]+))?$/);
