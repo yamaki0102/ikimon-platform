@@ -445,7 +445,7 @@ export function renderActivityHomePage(options: {
   const identifyHtml = identifyCount >= 1 ? renderIdentifyHomeEntry(identifyCount, lang) : "";
   const body = `<style>${ZUKAN_SUBPAGE_CSS}${ACTIVITY_HOME_CSS}</style>
     <section class="ah" data-activity-home="1" data-home-state="${esc(data.state)}">
-      <header class="ah-head"><span class="ah-title">${t("ホーム", "Home")}</span><span class="ah-right"><a href="${esc(`${prefix}/notices`)}">${t("お知らせ", "Notices")}</a><a href="${esc(`${prefix}/profile/settings`)}">${t("アカウント", "Account")}</a></span></header>
+      <header class="ah-head"><span class="ah-title">${t("ホーム", "Home")}</span><span class="ah-right"><a href="${esc(`${prefix}/profile/notifications`)}">${t("お知らせ", "Notices")}</a><a href="${esc(`${prefix}/profile/settings`)}">${t("アカウント", "Account")}</a></span></header>
       ${identifyHtml}
       ${sections.join("\n")}
       ${exportHtml}
