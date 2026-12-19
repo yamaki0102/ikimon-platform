@@ -1343,6 +1343,11 @@ test("a location edit keeps the readmodel cell at the gate's 10km rounding befor
       payload_json TEXT,
       partition_month TEXT
     );
+    CREATE TABLE owner_area_label_cache (
+      observation_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   const obsDb = (env as unknown as { OBS_DB: { batch?: (statements: Array<{ run(): Promise<unknown> }>) => Promise<unknown[]> } }).OBS_DB;
   obsDb.batch = async (statements) => {
@@ -1358,6 +1363,9 @@ test("a location edit keeps the readmodel cell at the gate's 10km rounding befor
   seedObservation(sqlite, { id: "obs-edit-plain", taxonLabel: "スズメ", publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
   seedObservation(sqlite, { id: "obs-edit-ident", taxonLabel: null, publicCell: "35.68,139.77", publicAreaLabel: "渋谷区" });
   sqlite.prepare(
+    "INSERT INTO owner_area_label_cache (observation_id, label, updated_at) VALUES ('obs-edit-coarse', '渋谷区', CURRENT_TIMESTAMP), ('obs-edit-plain', '渋谷区', CURRENT_TIMESTAMP)"
+  ).run();
+  sqlite.prepare(
     "INSERT INTO observation_identifications (identification_id, occurrence_id, actor_user_id, proposed_name, stance, is_current) VALUES ('id-edit', 'occ:obs-edit-ident:0', 'user-2', 'タンチョウ', 'support', 1)"
   ).run();
   for (const id of ["obs-edit-coarse", "obs-edit-plain", "obs-edit-ident"]) await refreshPublicReadmodel(id, env);
@@ -1370,6 +1378,14 @@ test("a location edit keeps the readmodel cell at the gate's 10km rounding befor
     assert.equal(cellOf("observations", id)?.public_area_label, null);
     assert.equal(cellOf("readmodel_public_observations", id)?.public_area_label, null);
   }
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM owner_area_label_cache WHERE observation_id = 'obs-edit-coarse'").get() as { n: number }).n,
+    0
+  );
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS n FROM owner_area_label_cache WHERE observation_id = 'obs-edit-plain'").get() as { n: number }).n,
+    0
+  );
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-coarse")?.public_cell, "43.1,141.4");
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-ident")?.public_cell, "43.1,141.4");
   assert.equal(cellOf("readmodel_public_observations", "obs-edit-plain")?.public_cell, "43.06,141.36");

@@ -35,6 +35,16 @@ export function ownerAreaLabelFromInput(input: { municipality?: unknown; prefect
   return resolveSafePublicAreaLabel(input);
 }
 
+export async function clearOwnerAreaLabel(env: Env, observationId: string): Promise<void> {
+  try {
+    await env.OBS_DB.prepare(
+      "DELETE FROM owner_area_label_cache WHERE observation_id = ?"
+    ).bind(observationId).run();
+  } catch {
+    return;
+  }
+}
+
 export async function saveOwnerAreaLabel(env: Env, observationId: string, label: string | null): Promise<void> {
   if (!label) return;
   try {

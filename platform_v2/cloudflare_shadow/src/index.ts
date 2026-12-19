@@ -20,7 +20,7 @@ import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiti
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
-import { backfillOwnerAreaLabels, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
+import { backfillOwnerAreaLabels, clearOwnerAreaLabel, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { runScheduledAreaLabelBackfill } from "./areaLabelWriter";
 import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
@@ -33051,6 +33051,7 @@ export async function updateCompatibleOccurrenceLocation(
     ...observationDualWriteStatements(env, ownerPlan),
     ...observationDualWriteStatements(env, editPlan),
   ]);
+  await clearOwnerAreaLabel(env, occurrenceId);
   if (safetyGate.action !== "publish") await incrementPlaceV4PublicEpoch(env.OBS_DB);
   return json({
     ok: true,
@@ -34127,6 +34128,7 @@ async function upsertLegacyCompatibleObservation(request: Request, env: Env): Pr
   ];
   observationBatchIssued = true;
   await env.OBS_DB.batch(observationBatch);
+  await clearOwnerAreaLabel(env, visitId);
   if (visibility === "private" && !locationUnset) {
     // 非公開で保存される記録は入力由来の市区町村ラベルだけを使い、座標を外部送信しない。
     await saveOwnerAreaLabel(env, visitId, await ownerAreaLabelForSave(input, { isPublic: false }));
