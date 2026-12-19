@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import { json } from "./core/http";
-import { publicReadmodelGateSql } from "./publicSafetyGate";
+import { publicMediaNotWithheldSql, publicReadmodelGateSql } from "./publicSafetyGate";
 import { NEUTRAL_TAXON_FALLBACK_JA, resolveTaxonNamesForObservations } from "./taxonNameResolver";
 
 type MonthCount = { month: string; count: number };
@@ -135,11 +135,12 @@ function publicVisibilityWhere(): string {
 
 async function queryPublicRecords(userId: string, db: Env["OBS_DB"]) {
   const where = publicVisibilityWhere();
+  const from = `FROM observations o JOIN readmodel_public_observations r ON r.observation_id = o.observation_id`;
   const run = (select: string) =>
     db
       .prepare(
         `SELECT ${select}
-           FROM observations o
+           ${from}
           WHERE ${where}
           ORDER BY o.observed_at DESC, o.observation_id DESC
           LIMIT ${PUBLIC_RECENT_LIMIT}`
@@ -147,9 +148,9 @@ async function queryPublicRecords(userId: string, db: Env["OBS_DB"]) {
       .bind(userId)
       .all<PublicRecordRow>()
       .then((result) => result.results ?? []);
-  const baseSelect = "o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, o.public_area_label AS public_area_label";
+  const baseSelect = "o.observation_id AS observation_id, o.taxon_label AS taxon_label, o.observed_at AS observed_at, r.public_area_label AS public_area_label";
   const fullSelect = `${baseSelect},
-              (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id`;
+              (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND r.asset_count >= 0 AND ${publicMediaNotWithheldSql("o.observation_id")} LIMIT 1) AS asset_id`;
   const rows = await run(fullSelect).catch(() => run(baseSelect)).catch(() => [] as PublicRecordRow[]);
 
   const resolvedNames = await resolveTaxonNamesForObservations(
@@ -193,11 +194,12 @@ async function queryPublicTotals(userId: string, db: Env["OBS_DB"]) {
       .all<MonthRow>(),
     db
       .prepare(
-        `SELECT TRIM(o.public_area_label) AS place, COUNT(*) AS record_count
+        `SELECT TRIM(r.public_area_label) AS place, COUNT(*) AS record_count
            FROM observations o
+           JOIN readmodel_public_observations r ON r.observation_id = o.observation_id
           WHERE ${where}
-            AND o.public_area_label IS NOT NULL
-            AND TRIM(o.public_area_label) <> ''
+            AND r.public_area_label IS NOT NULL
+            AND TRIM(r.public_area_label) <> ''
           GROUP BY place
           ORDER BY record_count DESC, place ASC
           LIMIT ?`
