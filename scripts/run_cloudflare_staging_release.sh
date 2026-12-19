@@ -30,7 +30,7 @@ if [[ "${DEPLOY_STAGING}" == "true" ]]; then
     echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN is required for staging materialization" >&2
     exit 2
   fi
-  if [[ ! "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN}" =~ ^[A-Za-z0-9_-]{16,256}$ ]]; then
+  if [[ ! "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN}" =~ ^[A-Za-z0-9_-]{16,}$ ]]; then
     echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN must be a read-only D1 policy token" >&2
     exit 2
   fi
