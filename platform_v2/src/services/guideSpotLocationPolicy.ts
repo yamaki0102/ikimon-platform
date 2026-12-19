@@ -56,7 +56,14 @@ async function loadD1LocationModes(
   config: GuideSpotLocationPolicyD1Config,
 ): Promise<Map<string, string>> {
   const modes = new Map<string, string>();
-  const database = new CloudflareD1HttpDatabase(config);
+  const database = new CloudflareD1HttpDatabase({
+    accountId: config.accountId,
+    databaseId: config.databaseId,
+    expectedDatabaseName: config.databaseName,
+    apiToken: config.apiToken,
+    fetcher: config.fetcher,
+    requestTimeoutMs: config.requestTimeoutMs,
+  });
   const placeholders = ids.map(() => "?").join(", ");
   const result = await database
     .prepare(
