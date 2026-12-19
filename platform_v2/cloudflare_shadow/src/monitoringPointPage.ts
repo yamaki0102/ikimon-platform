@@ -128,10 +128,10 @@ export function renderMiniMap(site: MonitoringSite, selected: MonitoringPoint, p
 }
 
 const POINT_CSS = `.mapstrip{padding:10px}.row{display:flex;gap:12px;padding:14px 16px;border-top:1px solid var(--line);align-items:center}.row:first-child{border-top:none}
-.thumb{flex:none;width:76px;height:56px;border-radius:10px;position:relative;overflow:hidden;background:linear-gradient(160deg,#cfd8c8,#a9b8a0)}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb{flex:none;width:120px;height:90px;border-radius:10px;position:relative;overflow:hidden;background:linear-gradient(160deg,#cfd8c8,#a9b8a0)}.thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .thumb span{position:absolute;left:6px;bottom:5px;background:rgba(20,63,46,.85);color:#fff;font-size:11px;font-weight:700;border-radius:5px;padding:0 6px;white-space:nowrap}
 .body{flex:1;min-width:0}.name{font-weight:800;font-size:16.5px}.fact{color:var(--sub);font-size:13.5px;margin-top:2px}.done{color:var(--done);font-weight:800;font-size:13.5px}
-.pair{display:flex;gap:8px;padding:14px 16px 6px}.pair .thumb{flex:1;height:120px;width:auto}.cta{margin-top:26px}.cta .btn{width:100%;border-radius:14px;min-height:52px;font-size:16.5px}.cta p{text-align:center}
+.pair{display:flex;gap:8px;padding:14px 16px 6px}.pair .thumb{flex:none;width:120px;height:90px}.cta{margin-top:26px}.cta .btn{width:100%;border-radius:14px;min-height:52px;font-size:16.5px}.cta p{text-align:center}
 .seasons{display:flex;gap:6px;padding:14px 16px}.st{flex:1;aspect-ratio:1;max-width:64px;border-radius:50%;border:2px dashed #C9CFC6;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--faint);font-weight:700;text-align:center;line-height:1.25}
 .st.got{border:2px solid var(--brand2);background:var(--soft);color:var(--brand);font-size:11px}`;
 
@@ -144,7 +144,7 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
   const img = (url: string | null | undefined, cap: string): string => {
     if (!url || seen.has(url)) return `<div class="thumb"><span>${esc(cap)}</span></div>`;
     seen.add(url);
-    return `<div class="thumb"><img src="${esc(url)}" alt="" loading="lazy" width="76" height="56"><span>${esc(cap)}</span></div>`;
+    return `<div class="thumb"><img src="${esc(url)}" alt="" loading="lazy" width="120" height="90"><span>${esc(cap)}</span></div>`;
   };
   const refCap = d.reference?.observedAt ? `見本 ${dateJa(d.reference.observedAt)}` : "見本";
   const rows = point.shotTypes.map((t, i) => {

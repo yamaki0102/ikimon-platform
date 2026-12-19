@@ -52,6 +52,8 @@ test("owner -> 200, unset points listed without position", async () => {
   assert.ok(!html.includes("森の入口"));
   assert.match(html, /位置未設定/);
   assert.match(html, /data-ms-empty="species"/);
+  assert.match(html, /定点は、同じ場所・同じ向きで撮り続ける場所です。/);
+  assert.doesNotMatch(html, /モニタリング/);
 });
 test("unknown site -> 404, other path -> null, missing db -> 404", async () => {
   const env = { ZUKAN_FEATURE_ROLLOUTS: rollout("allowlist", [OWNER]) };
