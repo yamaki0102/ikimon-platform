@@ -135,3 +135,6 @@ tmp_*
 **/cleanup_test_*.php
 CLI-Anything/
 .claude/worktrees/
+
+# 実装ランの結果ファイルはリポジトリに残さない（旧単位の写しが新しいツリーに継承され、完了判定を誤らせるため）
+/RESULT.md
