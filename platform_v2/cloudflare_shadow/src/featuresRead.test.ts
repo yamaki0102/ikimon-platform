@@ -188,8 +188,10 @@ test("ja/features shows only published public features and hides drafts and priv
       assert.equal(hidden.status, 404, slug);
       assert.doesNotMatch(await hidden.text(), /下書きの読み物|非公開の読み物/u);
     }
-    const row = f.obs.prepare("SELECT event_code FROM observation_event_sessions WHERE session_id = ?").get(published.requestId) as { event_code: string | null };
-    assert.equal(row.event_code, null);
+    const row = f.obs.prepare("SELECT slug FROM public_feature_entries WHERE session_id = ?").get(published.requestId) as { slug: string };
+    assert.equal(row.slug, "waterfront-reading");
+    const legacy = f.obs.prepare("SELECT COUNT(*) AS n FROM observation_event_sessions").get() as { n: number };
+    assert.equal(legacy.n, 0);
   } finally {
     f.close();
   }
@@ -255,7 +257,9 @@ test("feature slug duplicates conflict and missing slugs fail while existing pro
     assert.match(listHtml, /shared-reading/u);
     assert.doesNotMatch(listHtml, /既存の企画/u);
     const count = f.obs.prepare("SELECT COUNT(*) AS n FROM observation_event_sessions").get() as { n: number };
-    assert.equal(count.n, 2);
+    assert.equal(count.n, 1);
+    const features = f.obs.prepare("SELECT COUNT(*) AS n FROM public_feature_entries").get() as { n: number };
+    assert.equal(features.n, 1);
   } finally {
     f.close();
   }

@@ -335,18 +335,59 @@ export async function getObservationEventSessionById(env: Env, sessionId: string
   return row ? mapObservationEventSession(row) : null;
 }
 
-export async function getObservationEventSessionByFeatureSlug(env: Env, slug: string) {
+type PublicFeatureEntryD1Row = {
+  session_id: string;
+  organizer_user_id: string;
+  title: string;
+  slug: string;
+  started_at: string;
+  config_json: string;
+  created_at: string;
+  updated_at: string;
+};
+
+function mapPublicFeatureSession(row: PublicFeatureEntryD1Row): ObservationEventSessionRow {
+  return {
+    sessionId: row.session_id,
+    legacyEventId: null,
+    eventCode: null,
+    title: row.title,
+    organizerUserId: row.organizer_user_id,
+    corporationId: null,
+    plan: "community",
+    primaryMode: "discovery",
+    activeModes: ["discovery"],
+    locationLat: null,
+    locationLng: null,
+    locationRadiusM: 1000,
+    startedAt: row.started_at,
+    endedAt: null,
+    targetSpecies: [],
+    config: jsonObject(row.config_json),
+    fieldId: null,
+    templateSourceSessionId: null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getPublicFeatureSessionById(env: Env, sessionId: string) {
   const row = await env.OBS_DB.prepare(
-    `SELECT session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id,
-            plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m,
-            started_at, ended_at, target_species_json, config_json, field_id, template_source_session_id,
-            created_at, updated_at
-       FROM observation_event_sessions
-      WHERE json_extract(config_json, '$.profile') = 'feature'
-        AND json_extract(config_json, '$.feature.slug') = ?
+    `SELECT session_id, organizer_user_id, title, slug, started_at, config_json, created_at, updated_at
+       FROM public_feature_entries
+      WHERE session_id = ?`
+  ).bind(sessionId).first<PublicFeatureEntryD1Row>();
+  return row ? mapPublicFeatureSession(row) : null;
+}
+
+export async function getPublicFeatureSessionBySlug(env: Env, slug: string) {
+  const row = await env.OBS_DB.prepare(
+    `SELECT session_id, organizer_user_id, title, slug, started_at, config_json, created_at, updated_at
+       FROM public_feature_entries
+      WHERE slug = ?
       LIMIT 1`
-  ).bind(slug).first<ObservationEventSessionD1Row>();
-  return row ? mapObservationEventSession(row) : null;
+  ).bind(slug).first<PublicFeatureEntryD1Row>();
+  return row ? mapPublicFeatureSession(row) : null;
 }
 
 export function mapObservationEventSession(row: ObservationEventSessionD1Row): ObservationEventSessionRow {

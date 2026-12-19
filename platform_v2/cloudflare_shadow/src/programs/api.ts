@@ -3,7 +3,7 @@ import { assertSameOriginRequest, json, normalizeOptionalText, readJson } from "
 import { receivePublicProgram } from "../publicProgramReceiver";
 import { ProgramHandoverApplyRuntime } from "../../../src/services/programHandoverApplyRuntime";
 import { readCompatibleSession, stripPublicLangPrefix } from "../core/shared";
-import { OBSERVATION_EVENT_MODES, decideObservationEventQuest, getObservationEventOperationsDashboard, getObservationEventSessionByFeatureSlug, getObservationEventSessionById, recordObservationEventFunnelMetric, runObservationEventQuest } from "./runtime";
+import { OBSERVATION_EVENT_MODES, decideObservationEventQuest, getObservationEventOperationsDashboard, getObservationEventSessionById, getPublicFeatureSessionById, getPublicFeatureSessionBySlug, recordObservationEventFunnelMetric, runObservationEventQuest } from "./runtime";
 import { createObservationEventGuestMedia, getObservationEventDiscoveries, getObservationEventGuestMedia, getObservationEventGuestMediaContent, getObservationEventSessionByEventCode, getObservationRallySnapshot, handleObservationEventDiscoveryPaper, handleObservationEventRallyApi, isPrivateReceivedProgram, reviewObservationEventGuestMedia, withdrawObservationEventGuestMedia } from "./rally";
 import { announceObservationEvent, checkinObservationEvent, createObservationEventAbsence, createObservationEventSession, createObservationEventTeam, endObservationEventSession, generateObservationEventCapsule, getObservationEventCapsule, getObservationEventEffort, getObservationEventLiveSnapshot, getObservationEventPublicSummary, getObservationEventRecap, getObservationEventRecapPhoto, getObservationEventRecent, getObservationEventSpeciesCsv, pingObservationEventLocation, publishEndedObservationEventRecords, reviewObservationEventCapsule, suggestObservationEventArea, switchObservationEventMode, updateObservationEventRecordVisibility, updateObservationEventRole, updateObservationEventSession } from "./sessions";
 import { applyToObservationEvent, getObservationEventApplicationStatus, getRyuyoDiscoveryCampaign, manageObservationEventDiscoveryCampaign } from "./pages";
@@ -24,8 +24,9 @@ export async function handlePublicProgramReceiverApi(request: Request, url: URL,
     body,
     database: env.OBS_DB,
     loadSession: async (sessionId) => getObservationEventSessionById(env, sessionId),
+    loadFeatureSession: async (sessionId) => getPublicFeatureSessionById(env, sessionId),
     loadSessionByEventCode: async (eventCode) => getObservationEventSessionByEventCode(env, eventCode),
-    loadSessionByFeatureSlug: async (slug) => getObservationEventSessionByFeatureSlug(env, slug),
+    loadSessionByFeatureSlug: async (slug) => getPublicFeatureSessionBySlug(env, slug),
     loadRally: async (sessionId) => getObservationRallySnapshot(env, sessionId),
   });
   return json(result.body, result.status, { "cache-control": "no-store" });

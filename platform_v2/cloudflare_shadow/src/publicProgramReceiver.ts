@@ -29,8 +29,9 @@ export interface PublicProgramReceiverDependencies {
   body: Record<string, unknown>;
   database: PublicProgramReceiverDatabase;
   loadSession(sessionId: string): Promise<PublicProgramReceiverSession | null>;
+  loadFeatureSession(sessionId: string): Promise<PublicProgramReceiverSession | null>;
   loadSessionByEventCode(eventCode: string): Promise<PublicProgramReceiverSession | null>;
-  loadSessionByFeatureSlug?(slug: string): Promise<PublicProgramReceiverSession | null>;
+  loadSessionByFeatureSlug(slug: string): Promise<PublicProgramReceiverSession | null>;
   loadRally(sessionId: string): Promise<unknown>;
 }
 
@@ -70,7 +71,7 @@ function isFeatureSlugUniqueFailure(error: unknown): boolean {
   if ((error.message === "D1_ERROR" || error.message.startsWith("D1_ERROR:")) && error.cause instanceof Error) {
     messages.push(error.cause.message);
   }
-  return messages.some(message => /idx_obs_event_sessions_feature_slug|public_program_feature_slug/iu.test(message));
+  return messages.some(message => /idx_public_feature_entries_slug|public_feature_entries\.slug|idx_obs_event_sessions_feature_slug|public_program_feature_slug/iu.test(message));
 }
 
 function configMatches(
@@ -156,7 +157,9 @@ async function writeWithAvailableEventCode(
       await dependencies.database.batch(statements(eventCode));
       return null;
     } catch (error) {
-      const existing = await dependencies.loadSession(program.requestId);
+      const existing = program.feature
+        ? await dependencies.loadFeatureSession(program.requestId)
+        : await dependencies.loadSession(program.requestId);
       if (existing) {
         if (existing.organizerUserId !== dependencies.actorUserId || !configMatches(existing, program, digest)) {
           return { status: 409, body: { error: "public_program_idempotency_conflict" } };
@@ -215,8 +218,10 @@ export async function receivePublicProgram(
 
   const digest = await programDigest(program);
   const confirmPublication = dependencies.body.confirmPublication === true;
-  const existing = await dependencies.loadSession(program.requestId);
-  const slugOwner = program.feature && dependencies.loadSessionByFeatureSlug
+  const existing = program.feature
+    ? await dependencies.loadFeatureSession(program.requestId)
+    : await dependencies.loadSession(program.requestId);
+  const slugOwner = program.feature
     ? await dependencies.loadSessionByFeatureSlug(program.feature.slug)
     : null;
   if (existing) {
@@ -232,12 +237,18 @@ export async function receivePublicProgram(
     if (confirmPublication && existing.config.public_listed !== true) {
       const confirmedConfig = receiverConfig(program, digest, true);
       const writeFailure = await writeWithAvailableEventCode(dependencies, program, digest, true, (eventCode) => [
-        dependencies.database.prepare(
-          "UPDATE observation_event_sessions SET event_code = COALESCE(event_code, ?), config_json = ?, updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND organizer_user_id = ?"
-        ).bind(eventCode, JSON.stringify(confirmedConfig), program.requestId, dependencies.actorUserId),
+        program.feature
+          ? dependencies.database.prepare(
+            "UPDATE public_feature_entries SET title = ?, slug = ?, config_json = ?, updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND organizer_user_id = ?"
+          ).bind(program.title, program.feature.slug, JSON.stringify(confirmedConfig), program.requestId, dependencies.actorUserId)
+          : dependencies.database.prepare(
+            "UPDATE observation_event_sessions SET event_code = COALESCE(event_code, ?), config_json = ?, updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND organizer_user_id = ?"
+          ).bind(eventCode, JSON.stringify(confirmedConfig), program.requestId, dependencies.actorUserId),
       ]);
       if (writeFailure) return writeFailure;
-      const promoted = await dependencies.loadSession(program.requestId);
+      const promoted = program.feature
+        ? await dependencies.loadFeatureSession(program.requestId)
+        : await dependencies.loadSession(program.requestId);
       if (!promoted || promoted.organizerUserId !== dependencies.actorUserId || !configMatches(promoted, program, digest) || promoted.config.public_listed !== true) {
         return { status: 500, body: { error: "public_program_publication_readback_failed" } };
       }
@@ -251,19 +262,32 @@ export async function receivePublicProgram(
 
   const config = receiverConfig(program, digest, confirmPublication);
   const statements = (eventCode: string | null): PublicProgramReceiverStatement[] => {
-    const result: PublicProgramReceiverStatement[] = [
-      dependencies.database.prepare(
-        "INSERT INTO observation_event_sessions ("
-        + "session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id, "
-        + "plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m, "
-        + "started_at, ended_at, target_species_json, config_json, field_id, template_source_session_id"
-        + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(
-        program.requestId, null, eventCode, program.title, dependencies.actorUserId, null,
-        "community", "discovery", JSON.stringify(["discovery"]), null, null, 1000,
-        program.startsAt || program.feature?.publishedAt || new Date().toISOString(), program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
-      ),
-    ];
+    const result: PublicProgramReceiverStatement[] = program.feature
+      ? [
+        dependencies.database.prepare(
+          "INSERT INTO public_feature_entries (session_id, organizer_user_id, title, slug, started_at, config_json) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(
+          program.requestId,
+          dependencies.actorUserId,
+          program.title,
+          program.feature!.slug,
+          program.startsAt || program.feature!.publishedAt || new Date().toISOString(),
+          JSON.stringify(config),
+        ),
+      ]
+      : [
+        dependencies.database.prepare(
+          "INSERT INTO observation_event_sessions ("
+          + "session_id, legacy_event_id, event_code, title, organizer_user_id, corporation_id, "
+          + "plan, primary_mode, active_modes_json, location_lat, location_lng, location_radius_m, "
+          + "started_at, ended_at, target_species_json, config_json, field_id, template_source_session_id"
+          + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(
+          program.requestId, null, eventCode, program.title, dependencies.actorUserId, null,
+          "community", "discovery", JSON.stringify(["discovery"]), null, null, 1000,
+          program.startsAt || program.feature?.publishedAt || new Date().toISOString(), program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
+        ),
+      ];
 
     if (program.profile === "stamp_rally") {
       const courseId = "program-rally-" + program.requestId;
@@ -301,7 +325,9 @@ export async function receivePublicProgram(
   const writeFailure = await writeWithAvailableEventCode(dependencies, program, digest, confirmPublication, statements);
   if (writeFailure) return writeFailure;
 
-  const created = await dependencies.loadSession(program.requestId);
+  const created = program.feature
+    ? await dependencies.loadFeatureSession(program.requestId)
+    : await dependencies.loadSession(program.requestId);
   if (
     !created
     || created.organizerUserId !== dependencies.actorUserId

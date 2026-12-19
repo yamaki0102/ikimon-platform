@@ -13,7 +13,7 @@ type Statement = PublicProgramReceiverStatement & { sql: string; values: SQLInpu
 
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0153_public_feature_slug_index.sql"]) {
+  for (const migration of ["0019_observation_event_core.sql", "0020_observation_event_rally.sql", "0153_public_feature_slug_index.sql", "0154_public_feature_entries.sql"]) {
     sqlite.exec(readFileSync(new URL(`../migrations/observations/${migration}`, import.meta.url), "utf8"));
   }
   const counts = { batches: 0, sessionReads: 0, codeReads: 0 };
@@ -22,6 +22,10 @@ function fixture() {
   let wrapError: ((error: unknown) => Error) | undefined;
   const load = (column: "session_id" | "event_code", value: string) => {
     const row = sqlite.prepare(`SELECT session_id, organizer_user_id, config_json FROM observation_event_sessions WHERE ${column} = ?`).get(value);
+    return row ? { sessionId: String(row.session_id), organizerUserId: String(row.organizer_user_id), config: JSON.parse(String(row.config_json)) } : null;
+  };
+  const loadFeature = (column: "session_id" | "slug", value: string) => {
+    const row = sqlite.prepare(`SELECT session_id, organizer_user_id, config_json FROM public_feature_entries WHERE ${column} = ?`).get(value);
     return row ? { sessionId: String(row.session_id), organizerUserId: String(row.organizer_user_id), config: JSON.parse(String(row.config_json)) } : null;
   };
   const database = {
@@ -57,14 +61,13 @@ function fixture() {
         .run(id, code, "other-native-organizer", first.startsAt);
     },
     rows() { return sqlite.prepare("SELECT session_id, event_code, organizer_user_id, config_json FROM observation_event_sessions ORDER BY session_id").all(); },
+    featureRows() { return sqlite.prepare("SELECT session_id, organizer_user_id, title, slug, config_json FROM public_feature_entries ORDER BY session_id").all(); },
     receive(program = first, confirmed = true, actorUserId = "local-fixture-actor") {
       return receivePublicProgram({ actorUserId, body: { program, confirmPublication: confirmed }, database,
         async loadSession(id) { counts.sessionReads++; return load("session_id", id); },
+        async loadFeatureSession(id) { counts.sessionReads++; return loadFeature("session_id", id); },
         async loadSessionByEventCode(code) { counts.codeReads++; return load("event_code", code); },
-        async loadSessionByFeatureSlug(slug) {
-          const row = sqlite.prepare("SELECT session_id, organizer_user_id, config_json FROM observation_event_sessions WHERE json_extract(config_json, '$.profile') = 'feature' AND json_extract(config_json, '$.feature.slug') = ? LIMIT 1").get(slug);
-          return row ? { sessionId: String(row.session_id), organizerUserId: String(row.organizer_user_id), config: JSON.parse(String(row.config_json)) } : null;
-        },
+        async loadSessionByFeatureSlug(slug) { return loadFeature("slug", slug); },
         async loadRally(id) { return sqlite.prepare("SELECT * FROM observation_rally_courses WHERE session_id = ?").get(id); },
       });
     },
@@ -440,10 +443,10 @@ test("v3 feature program persists publicly with its normalized feature config an
     assert.equal(result.status, 201);
     assert.equal(result.body.publicationState, "public");
     assert.deepEqual(result.body.feature, value.feature);
-    const row = f.rows().find(item => item.session_id === value.requestId);
+    const row = f.featureRows().find(item => item.session_id === value.requestId);
     assert.ok(row);
-    assert.equal(row.event_code, null);
-    assert.equal((f.sqlite.prepare("SELECT title FROM observation_event_sessions WHERE session_id = ?").get(value.requestId) as { title: string }).title, "水辺の読み物");
+    assert.equal(f.rows().length, 0);
+    assert.equal(String(row.title), "水辺の読み物");
     const config = JSON.parse(String(row.config_json));
     assert.equal(config.profile, "feature");
     assert.equal(config.publicProgramSchema, "ikimon.public-program/v3");
@@ -464,9 +467,9 @@ test("feature private receive stays unlisted and promotion publishes the same sl
     const promoted = await f.receive(value, true, "feature-owner");
     assert.equal(promoted.status, 200);
     assert.equal(promoted.body.publicationState, "public");
-    const row = f.rows().find(item => item.session_id === value.requestId);
+    const row = f.featureRows().find(item => item.session_id === value.requestId);
     assert.equal(JSON.parse(String(row!.config_json)).public_listed, true);
-    assert.equal(row!.event_code, null);
+    assert.equal(f.rows().length, 0);
   } finally {
     f.sqlite.close();
   }
@@ -484,13 +487,13 @@ test("feature slug duplicates conflict without writing while missing slugs fail 
     const conflict = await f.receive(duplicate, true, "feature-owner");
     assert.equal(conflict.status, 409);
     assert.equal(conflict.body.error, "public_program_slug_conflict");
-    assert.equal(f.rows().length, 1);
+    assert.equal(f.featureRows().length, 1);
     const missing: PublicProgram = featureProgram({ requestId: "52345678-1234-4123-8123-123456789abc" }, { slug: "" });
     const missingResult = await f.receive(missing, true, "feature-owner");
     assert.equal(missingResult.status, 400);
     assert.equal(missingResult.body.error, "public_program_invalid");
     assert.equal(missingResult.body.field, "slug");
-    assert.equal(f.rows().length, 1);
+    assert.equal(f.featureRows().length, 1);
   } finally {
     f.sqlite.close();
   }
@@ -509,6 +512,7 @@ test("feature personal information canaries are rejected before writing", async 
       assert.equal(result.status, 422);
       assert.equal(result.body.error, "public_program_personal_information");
       assert.equal(f.rows().length, 0);
+      assert.equal(f.featureRows().length, 0);
     }
   } finally {
     f.sqlite.close();

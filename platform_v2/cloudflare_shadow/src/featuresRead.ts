@@ -89,8 +89,8 @@ function sortFeatureEntries(entries: PublicFeatureEntry[]): PublicFeatureEntry[]
 }
 
 async function loadFeatureRows(db: Env["OBS_DB"], slug?: string): Promise<FeatureRow[]> {
-  const base = "SELECT session_id, title, started_at, config_json FROM observation_event_sessions WHERE json_extract(config_json, '$.profile') = 'feature'";
-  const statement = db.prepare(slug ? `${base} AND json_extract(config_json, '$.feature.slug') = ?` : base);
+  const base = "SELECT session_id, title, started_at, config_json FROM public_feature_entries";
+  const statement = db.prepare(slug ? `${base} WHERE slug = ?` : base);
   const result = await (slug ? statement.bind(slug) : statement).all<FeatureRow>();
   return result.results ?? [];
 }
