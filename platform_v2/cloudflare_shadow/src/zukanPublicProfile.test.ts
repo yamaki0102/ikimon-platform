@@ -158,6 +158,7 @@ test("public profile read by userId or field name returns only public records, t
   assert.equal(body.displayName, "はまっこ");
   assert.equal(body.publicRecordCount, 2);
   assert.deepEqual(body.publicRecords.map((record) => record.observationId), ["obs-u1-pub2", "obs-u1-pub1"]);
+  assert.deepEqual(body.publicRecords.map((record) => record.observedAt), ["2026-11-15", "2026-11-10"]);
   assert.deepEqual(body.publicRecords.map((record) => record.taxonDisplayName), ["カワセミ", "カワセミ"]);
   assert.deepEqual(body.publicRecords.map((record) => record.areaLabel), ["浜松市", "浜松市"]);
   assert.deepEqual(body.publicRecords.map((record) => record.assetId), [null, "asset-1"]);
@@ -181,6 +182,30 @@ test("public profile read by userId or field name returns only public records, t
 
   const missingLookup = await handlePublicProfileApi(new URL("https://zukan.earth/api/v1/public-profile"), {}, db, coreDb);
   assert.equal(missingLookup.status, 400);
+});
+
+test("public profile observedAt rounds to a JST date and falls back like the detail view", async (t) => {
+  const { sqlite, db } = setupDb(t);
+  const coreDb = setupCoreDb(t);
+  const insertObs = sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const addPublic = sqlite.prepare(
+    "INSERT INTO readmodel_public_observations (observation_id, public_cell, public_area_label, asset_count) VALUES (?, ?, ?, ?)"
+  );
+  insertObs.run("obs-u5-jst", "user-5", "カワセミ", "2026-11-09T15:30:00Z", "public", 0, "浜松市", "cell-a");
+  addPublic.run("obs-u5-jst", "cell-a", "浜松市", 0);
+  insertObs.run("obs-u5-bad", "user-5", "カワセミ", "not-a-date", "public", 0, "浜松市", "cell-a");
+  addPublic.run("obs-u5-bad", "cell-a", "浜松市", 0);
+  sqlite.prepare("INSERT INTO zukan_profile_visibility (user_id, is_public, updated_at) VALUES (?, 1, CURRENT_TIMESTAMP)").run("user-5");
+
+  const res = await handlePublicProfileApi(new URL("https://zukan.earth/api/v1/public-profile?userId=user-5"), { userId: "user-5" }, db, coreDb);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { publicRecords: Array<{ observationId: string; observedAt: string }> };
+  assert.deepEqual(body.publicRecords.map((record) => record.observationId), ["obs-u5-bad", "obs-u5-jst"]);
+  assert.deepEqual(body.publicRecords.map((record) => record.observedAt), ["not-a-date", "2026-11-10"]);
 });
 
 test("public profile serves only coarsened readmodel place labels and withholds non-public media", async (t) => {

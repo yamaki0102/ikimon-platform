@@ -56,8 +56,8 @@ function setup(t: test.TestContext, options: { watched?: boolean; ownRecords?: n
     );
     CREATE TABLE auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT, display_name TEXT, role_name TEXT, rank_label TEXT, banned INTEGER, expires_at TEXT, last_used_at TEXT);
   `);
-  obs.prepare("INSERT INTO places (place_id, canonical_name, public_profile_status, public_summary, updated_at, valid_to) VALUES ('pl-renri','連理の木の下で','published','農園とレストランと洋菓子店と認可保育園が、ひとつの敷地に集まった場所です。','2026-12-19',NULL)").run();
-  obs.prepare("INSERT INTO places (place_id, canonical_name, public_profile_status, public_summary, updated_at, valid_to) VALUES ('pl-ryuyo','竜洋昆虫自然観察公園','published',NULL,'2026-12-18',NULL)").run();
+  obs.prepare("INSERT INTO places (place_id, canonical_name, public_profile_status, public_summary, updated_at, valid_to) VALUES ('pl-renri','連理の木の下で','published','農園とレストランと洋菓子店と認可保育園が、ひとつの敷地に集まった場所です。','" + jstDate(0) + "',NULL)").run();
+  obs.prepare("INSERT INTO places (place_id, canonical_name, public_profile_status, public_summary, updated_at, valid_to) VALUES ('pl-ryuyo','竜洋昆虫自然観察公園','published',NULL,'" + jstDate(-1) + "',NULL)").run();
   if (options.watched !== false) {
     core.prepare("INSERT INTO user_area_subscriptions (subscription_id, user_id, target_type, target_id, label, href, is_active) VALUES ('sub-1','u1','place','pl-renri','連理の木の下で','/ja/places/pl-renri',1)").run();
     core.prepare("INSERT INTO user_area_subscriptions (subscription_id, user_id, target_type, target_id, label, href, is_active) VALUES ('sub-off','u1','place','pl-ryuyo','停止中','/ja/places/pl-ryuyo',0)").run();
@@ -70,32 +70,44 @@ function setup(t: test.TestContext, options: { watched?: boolean; ownRecords?: n
     if (withdrawn) obs.prepare("INSERT INTO observation_data_rights VALUES (?,?)").run(id, "withdrawn");
   };
   const todayCount = options.todayRecords ?? 3;
-  for (let i = 1; i <= todayCount; i += 1) addPublic(`today-${i}`, "2026-12-19T09:00:00+09:00", "pl-renri");
-  addPublic("yesterday-1", "2026-12-18T09:00:00+09:00", "pl-renri");
-  addPublic("withdrawn-1", "2026-12-19T10:00:00+09:00", "pl-renri", "u3", 1, true);
-  addPublic("withheld-1", "2026-12-19T11:00:00+09:00", "pl-renri", "u3", -1);
+  for (let i = 1; i <= todayCount; i += 1) addPublic(`today-${i}`, todayAt("09:00:00"), "pl-renri");
+  addPublic("yesterday-1", yesterdayAt("09:00:00"), "pl-renri");
+  addPublic("withdrawn-1", todayAt("10:00:00"), "pl-renri", "u3", 1, true);
+  addPublic("withheld-1", todayAt("11:00:00"), "pl-renri", "u3", -1);
   const ownCount = options.ownRecords ?? 2;
   for (let i = 0; i < ownCount; i += 1) {
     const id = `own-${i + 1}`;
-    const day = i === 0 ? "2026-12-19T12:00:00+09:00" : "2026-12-18T12:00:00+09:00";
+    const day = i === 0 ? todayAt("12:00:00") : yesterdayAt("12:00:00");
     obs.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)").run(id, "u1", day, i === 0 ? "カワセミ" : "アオサギ", null, "連理の木の下で", i === 0 ? "private" : "public", 0);
     obs.prepare("INSERT INTO asset_ledger VALUES (?,?,?,?,?,?,?,?,?,?)").run(`a-${id}`, id, "image/webp", "uploaded", null, null, null, "scrubbed", day, day);
     obs.prepare("INSERT INTO civic_observation_contexts VALUES (?,?)").run(id, "pl-renri");
   }
-  obs.prepare("INSERT INTO observations VALUES ('other-own','u2','2026-12-19T12:00:00+09:00','他人の記録',NULL,NULL,'public',0)").run();
+  obs.prepare("INSERT INTO observations VALUES ('other-own','u2','" + todayAt("12:00:00") + "','他人の記録',NULL,NULL,'public',0)").run();
   return { OBS_DB: db(obs), CORE_DB: db(core), _core: core, _obs: obs } as unknown as Env;
 }
 
 function addOwnRow(env: Env, id: string, opts: { visibility?: string; emergencyHidden?: number; withdrawn?: string | null } = {}) {
   const obs = (env as unknown as { _obs: DatabaseSync })._obs;
   obs.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)").run(
-    id, "u1", "2026-12-19T13:00:00+09:00", "カワセミ", null, "連理の木の下で",
+    id, "u1", todayAt("13:00:00"), "カワセミ", null, "連理の木の下で",
     opts.visibility ?? "private", opts.emergencyHidden ?? 0
   );
   if (opts.withdrawn) obs.prepare("INSERT INTO observation_data_rights VALUES (?,?)").run(id, opts.withdrawn);
 }
 
-const NOW = new Date("2026-12-19T03:00:00Z");
+// 「今日」に依存する検証を暦日から切り離すため、固定日ではなく実行日（JST）から相対日付を作る
+function jstDate(offsetDays: number): string {
+  const d = new Date(Date.now() + 9 * 3600 * 1000);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  const y = d.getUTCFullYear();
+  const mo = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${mo}-${dd}`;
+}
+const todayAt = (time: string) => `${jstDate(0)}T${time}+09:00`;
+const yesterdayAt = (time: string) => `${jstDate(-1)}T${time}+09:00`;
+
+const NOW = new Date(`${jstDate(0)}T03:00:00Z`);
 
 test("logged-in Home shows watched place updates by public date and own recent records only", async (t) => {
   const dbs = setup(t);
