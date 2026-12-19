@@ -215,6 +215,7 @@ export const ZUKAN_EVENT_CSS = `
 .ze-hero h1{margin:0;font-size:1.75rem;line-height:1.35;font-weight:700;overflow-wrap:anywhere;color:#fff}
 .ze-hero p{margin:0;font-size:1rem;color:rgba(255,255,255,.92)}
 .ze-chip{align-self:flex-start;margin-bottom:6px;padding:6px 14px;border-radius:999px;background:#fff;color:#17251b;font-weight:700;font-size:.9375rem}
+.ze-state{display:inline-block;padding:2px 10px;border-radius:999px;background:#e8f0ea;color:#143F2E;font-size:.8125rem;font-weight:700;white-space:nowrap}
 .ze-hero-top{position:absolute;left:12px;right:12px;top:12px;display:flex;justify-content:space-between}
 .ze-round,.ze-round:visited{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.92);color:#17251b}
 .ze-facts{margin:0;display:grid}.ze-facts div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:12px;padding:14px 0;border-bottom:1px solid #dde2dc}.ze-facts dt{color:#55615a;font-weight:600}.ze-facts dd{margin:0;font-weight:700;overflow-wrap:anywhere}

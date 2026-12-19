@@ -2,7 +2,11 @@ import type { Env } from "./core/env";
 import { escapeHtml, json } from "./core/http";
 import { isObservationEventUnlisted } from "./programs/rally";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { ZUKAN_EVENT_CSS, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead } from "./zukanEventUi";
+import { ZUKAN_EVENT_CSS, eventStateLabel, eventTiming, loadEventCore, phaseChip, renderEventHero, renderEventSubHead, type EventStateCode } from "./zukanEventUi";
+
+function isBlockedState(state: EventStateCode): boolean {
+  return state === "cancelled" || state === "postponed" || state === "deadline";
+}
 
 type SessionLike = {
   userId: string;
@@ -12,16 +16,6 @@ type SessionLike = {
 } | null;
 
 const MAX_PARTY_SIZE = 20;
-
-function eventCapacity(configJson: unknown): number | null {
-  try {
-    const config = JSON.parse(String(configJson));
-    const raw = config?.public_page?.capacity ?? config?.capacity;
-    return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : null;
-  } catch {
-    return null;
-  }
-}
 
 async function readRequestedPartySize(request: Request): Promise<number | undefined | Response> {
   const text = await request.text();
@@ -92,6 +86,7 @@ export async function handleEventConfirmOrJoinedRoute(
   const fieldName = resolveServerFieldName(session, lang);
   const encodedEvent = encodeURIComponent(eventId);
   const timing = eventTiming(event, lang);
+  const stateBlocked = isBlockedState(event.state);
 
   let participationStatus: string | null = null;
   let partySize = 1;
@@ -181,9 +176,11 @@ export async function handleEventConfirmOrJoinedRoute(
         </span>
       </div>` : ""}
       ${
-        authenticated
-          ? `<button type="button" class="ze-btn" id="event-confirm-btn">${isEn ? "Confirm and join" : "参加を確定する"}</button>`
-          : `<a class="ze-btn" href="${escapeHtml(`${prefix}/login?redirect=${encodeURIComponent(`${prefix}/events/${eventId}/confirm`)}`)}">${isEn ? "Sign in to join" : "ログインして参加する"}</a>`
+        stateBlocked
+          ? `<p class="ze-status" data-event-state-note="${event.state}">${escapeHtml(eventStateLabel(event.state, isEn ? "en" : "ja"))}</p>`
+          : authenticated
+            ? `<button type="button" class="ze-btn" id="event-confirm-btn">${isEn ? "Confirm and join" : "参加を確定する"}</button>`
+            : `<a class="ze-btn" href="${escapeHtml(`${prefix}/login?redirect=${encodeURIComponent(`${prefix}/events/${eventId}/confirm`)}`)}">${isEn ? "Sign in to join" : "ログインして参加する"}</a>`
       }
       <p class="ze-note" id="event-confirm-status" aria-live="polite"></p>
       ${participationStatus === "registered" ? `<p class="ze-note">${isEn ? "You have already joined this event." : "この行事には参加済みです。"}</p>` : ""}
@@ -293,11 +290,18 @@ export async function handleConfirmEventParticipation(
     return json({ ok: false, error: "unauthorized" }, 401, { "cache-control": "no-store" });
   }
 
-  const event = await db.prepare(
-    "SELECT * FROM observation_event_sessions WHERE session_id = ? LIMIT 1"
-  ).bind(eventId).first<{ config_json?: unknown }>();
+  const event = await loadEventCore(db, eventId);
   if (!event) {
     return json({ ok: false, error: "event_not_found" }, 404, { "cache-control": "no-store" });
+  }
+  if (event.state === "cancelled") {
+    return json({ ok: false, error: "event_cancelled" }, 409, { "cache-control": "no-store" });
+  }
+  if (event.state === "postponed") {
+    return json({ ok: false, error: "event_postponed" }, 409, { "cache-control": "no-store" });
+  }
+  if (event.state === "deadline") {
+    return json({ ok: false, error: "event_registration_closed" }, 409, { "cache-control": "no-store" });
   }
 
   const requested = await readRequestedPartySize(request);
@@ -306,7 +310,7 @@ export async function handleConfirmEventParticipation(
     "SELECT party_size FROM observation_event_participants WHERE session_id = ? AND user_id = ? LIMIT 1"
   ).bind(eventId, session.userId).first<{ party_size: number }>();
   const partySize = requested ?? own?.party_size ?? 1;
-  const capacity = eventCapacity(event.config_json);
+  const capacity = event.capacity;
 
   const fieldName = resolveServerFieldName(session, "ja");
   const written = await db.prepare(

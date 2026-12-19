@@ -1,7 +1,20 @@
 import type { Env } from "./core/env";
 import { escapeHtml, finiteNumberOrNull, json } from "./core/http";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
-import { EVENT_ICON_SHARE, ZUKAN_EVENT_CSS, eventTiming, loadEventCore, renderEventFacts, renderEventSubHead } from "./zukanEventUi";
+import {
+  EVENT_ICON_SHARE,
+  ZUKAN_EVENT_CSS,
+  eventCapacity,
+  eventState,
+  eventStateLabel,
+  eventTiming,
+  loadEventCore,
+  normalizeEventStatus,
+  renderEventFacts,
+  renderEventSubHead,
+  type EventStateCode,
+  type EventStatusValue,
+} from "./zukanEventUi";
 
 type EventRow = {
   session_id: string;
@@ -10,6 +23,26 @@ type EventRow = {
   location_lng: number | null;
   started_at: string;
   ended_at: string | null;
+  config_json?: string | null;
+  registration_deadline_at?: string | null;
+  event_status?: string | null;
+  rescheduled_started_at?: string | null;
+  rescheduled_ended_at?: string | null;
+};
+
+type NearbyEventItem = {
+  sessionId: string;
+  title: string;
+  startedAt: string;
+  endedAt: string | null;
+  distanceKm: number | null;
+  participants: number;
+  capacity: number | null;
+  registrationDeadlineAt: string | null;
+  eventStatus: EventStatusValue;
+  rescheduledStartedAt: string | null;
+  rescheduledEndedAt: string | null;
+  state: EventStateCode;
 };
 
 type SessionLike = {
@@ -29,31 +62,76 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-async function queryNearbyEvents(url: URL, db: Env["OBS_DB"]) {
+function parseConfig(raw: unknown): Record<string, unknown> {
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+  return {};
+}
+
+async function loadParticipantCounts(db: Env["OBS_DB"], ids: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (ids.length === 0) return out;
+  try {
+    const res = await db
+      .prepare(`SELECT session_id, COALESCE(SUM(party_size), 0) AS n FROM observation_event_participants WHERE session_id IN (${ids.map(() => "?").join(", ")}) AND role <> 'organizer' AND status <> 'cancelled' GROUP BY session_id`)
+      .bind(...ids)
+      .all<{ session_id: string; n: number }>();
+    for (const row of res.results ?? []) out.set(row.session_id, Number(row.n));
+  } catch {
+    return out;
+  }
+  return out;
+}
+
+async function queryNearbyEvents(url: URL, db: Env["OBS_DB"]): Promise<NearbyEventItem[]> {
   const lat = url.searchParams.has("lat") ? finiteNumberOrNull(url.searchParams.get("lat")) : null;
   const lng = url.searchParams.has("lng") ? finiteNumberOrNull(url.searchParams.get("lng")) : null;
   const rows = (await db.prepare(
-    `SELECT session_id, title, location_lat, location_lng, started_at, ended_at
-       FROM observation_event_sessions
+    `SELECT * FROM observation_event_sessions
       ORDER BY started_at DESC
       LIMIT 50`
   ).all<EventRow>()).results;
-
-  const mapped = rows.map((row) => ({
-    sessionId: row.session_id,
-    title: row.title,
-    startedAt: row.started_at,
-    endedAt: row.ended_at,
-    distanceKm:
-      lat !== null && lng !== null && row.location_lat !== null && row.location_lng !== null
-        ? Math.round(haversineKm(lat, lng, row.location_lat, row.location_lng) * 10) / 10
-        : null,
-  }));
+  const counts = await loadParticipantCounts(db, rows.map((row) => row.session_id));
+  const now = new Date();
+  const mapped = rows.map((row) => {
+    const config = parseConfig(row.config_json);
+    const participants = counts.get(row.session_id) ?? 0;
+    const capacity = eventCapacity(config);
+    const registrationDeadlineAt = typeof row.registration_deadline_at === "string" && row.registration_deadline_at ? row.registration_deadline_at : null;
+    const eventStatus = normalizeEventStatus(row.event_status);
+    const rescheduledStartedAt = typeof row.rescheduled_started_at === "string" && row.rescheduled_started_at ? row.rescheduled_started_at : null;
+    const rescheduledEndedAt = typeof row.rescheduled_ended_at === "string" && row.rescheduled_ended_at ? row.rescheduled_ended_at : null;
+    return {
+      sessionId: row.session_id,
+      title: row.title,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      distanceKm:
+        lat !== null && lng !== null && row.location_lat !== null && row.location_lng !== null
+          ? Math.round(haversineKm(lat, lng, row.location_lat, row.location_lng) * 10) / 10
+          : null,
+      participants,
+      capacity,
+      registrationDeadlineAt,
+      eventStatus,
+      rescheduledStartedAt,
+      rescheduledEndedAt,
+      state: eventState({ startedAt: row.started_at, endedAt: row.ended_at, registrationDeadlineAt, eventStatus, capacity, participants }, now),
+    };
+  });
 
   if (lat !== null && lng !== null) {
     mapped.sort((a, b) => (a.distanceKm ?? Number.POSITIVE_INFINITY) - (b.distanceKm ?? Number.POSITIVE_INFINITY));
   }
   return mapped;
+}
+
+function isRestrictedState(state: EventStateCode): boolean {
+  return state === "cancelled" || state === "postponed" || state === "deadline" || state === "full";
 }
 
 export async function handleNearbyEventsApi(url: URL, db: Env["OBS_DB"]): Promise<Response> {
@@ -77,10 +155,14 @@ export async function handleNearbyEventsPageRoute(
     ? `<ul class="ze-list">${events
         .map((ev) => {
           const timing = eventTiming({ startedAt: ev.startedAt, endedAt: ev.endedAt }, lang);
-          const meta = [timing.phase === "today" ? (isEn ? "Today" : "本日") : "", timing.timeLabel, ev.distanceKm !== null ? `${ev.distanceKm} km` : ""].filter(Boolean).join(" ・ ");
-          return `<li><a class="ze-row" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(ev.sessionId)}/preview`)}">
+          const rescheduled = ev.state === "postponed" && ev.rescheduledStartedAt
+            ? eventTiming({ startedAt: ev.rescheduledStartedAt, endedAt: ev.rescheduledEndedAt }, lang).whenLabel
+            : "";
+          const meta = [timing.phase === "today" ? (isEn ? "Today" : "本日") : "", timing.timeLabel, ev.distanceKm !== null ? `${ev.distanceKm} km` : "", rescheduled ? (isEn ? `New date ${rescheduled}` : `延期後の日程 ${rescheduled}`) : ""].filter(Boolean).join(" ・ ");
+          const stateTag = isRestrictedState(ev.state) ? `<span class="ze-state" data-event-state-chip="${ev.state}">${escapeHtml(eventStateLabel(ev.state, lang))}</span>` : "";
+          return `<li><a class="ze-row" data-event-row="${escapeHtml(ev.sessionId)}" data-event-state="${ev.state}" href="${escapeHtml(`${prefix}/events/${encodeURIComponent(ev.sessionId)}/preview`)}">
             <span class="ze-date" aria-hidden="true"><small>${escapeHtml(timing.shortMonth)}</small><b>${escapeHtml(timing.shortDay)}</b></span>
-            <span class="ze-row-body"><strong>${escapeHtml(ev.title)}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${chev}
+            <span class="ze-row-body"><strong>${escapeHtml(ev.title)}${stateTag}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${chev}
           </a></li>`;
         })
         .join("")}</ul>`
@@ -130,17 +212,32 @@ export async function handleEventDetailsRoute(
   const encodedEvent = encodeURIComponent(eventId);
   const timing = eventTiming(row, lang);
   const facts: Array<[string, string]> = [[isEn ? "When" : "日時", timing.whenLabel]];
+  if (row.registrationDeadlineAt) {
+    const deadlineTiming = eventTiming({ startedAt: row.registrationDeadlineAt, endedAt: null }, lang);
+    facts.push([isEn ? "Registration deadline" : "申込締切", deadlineTiming.whenLabel]);
+  }
+  if (row.rescheduledStartedAt) {
+    const rescheduledTiming = eventTiming({ startedAt: row.rescheduledStartedAt, endedAt: row.rescheduledEndedAt }, lang);
+    facts.push([isEn ? "New date and time" : "延期後の日時", rescheduledTiming.whenLabel]);
+  }
   if (row.placeLabel) facts.push([isEn ? "Place" : "場所", row.placeLabel]);
   if (row.organizerLabel) facts.push([isEn ? "Host" : "主催", row.organizerLabel]);
   if (row.participants !== null && row.participants > 0) facts.push([isEn ? "Joining" : "参加予定", isEn ? `${row.participants}` : `${row.participants}人`]);
+  const stateNote = isRestrictedState(row.state)
+    ? `<p class="ze-state" data-event-state-note="${row.state}">${escapeHtml(eventStateLabel(row.state, lang))}</p>`
+    : "";
+  const joinLink = isRestrictedState(row.state)
+    ? ""
+    : `<a class="ze-btn" href="${escapeHtml(`${prefix}/events/${encodedEvent}/confirm`)}">${isEn ? "Join event" : "参加を確認する"}</a>`;
 
-  const bodyHtml = `<style>${ZUKAN_EVENT_CSS}</style><div class="ze" data-event-view="f6" style="max-width:720px">
+  const bodyHtml = `<style>${ZUKAN_EVENT_CSS}</style><div class="ze" data-event-view="f6" data-event-state="${row.state}" style="max-width:720px">
     ${renderEventSubHead(isEn ? "Details" : "詳細情報", `${prefix}/events/${encodedEvent}/preview`, isEn ? "Back to the event" : "イベントに戻る")}
     <h1 style="margin:0;font-size:1.5rem;line-height:1.4">${escapeHtml(row.title)}</h1>
+    ${stateNote}
     ${renderEventFacts(facts)}
     ${row.summary ? `<p class="ze-text">${escapeHtml(row.summary)}</p>` : ""}
     <p class="ze-note">${isEn ? "Only your field name is shared with the organizer." : "主催者に共有されるのはフィールドネームのみです。"}</p>
-    <a class="ze-btn" href="${escapeHtml(`${prefix}/events/${encodedEvent}/confirm`)}">${isEn ? "Join event" : "参加を確認する"}</a>
+    ${joinLink}
     <a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/nearby`)}">${isEn ? "Back to nearby events" : "近くのイベント一覧へ"}</a>
     <a class="ze-btn is-outline" href="${escapeHtml(`${prefix}/events/${encodedEvent}/share`)}">${EVENT_ICON_SHARE}${isEn ? "Share" : "共有する"}</a>
   </div>`;
