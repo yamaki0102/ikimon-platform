@@ -38741,7 +38741,8 @@ test("account withdrawal erase keeps failed photo keys in records for retry afte
   const failureLog = errors.join("\n");
   assert.match(failureLog, /account_withdraw_erase_asset_delete_failed/);
   assert.match(failureLog, /"failedKeyCount":1/);
-  assert.match(failureLog, /derived\/retry-own\/display\.webp/);
+  assert.doesNotMatch(failureLog, /derived\/retry-own\/display\.webp/);
+  assert.doesNotMatch(failureLog, /original\/retry-own\.jpg/);
   assert.doesNotMatch(failureLog, /withdraw-retry-user/);
 
   bucket.failDeleteKeys.clear();

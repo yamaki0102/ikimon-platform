@@ -42981,7 +42981,6 @@ async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
       console.error(JSON.stringify({
         event: "account_withdraw_erase_asset_delete_failed",
         failedKeyCount: failedKeys.length,
-        failedKeys,
       }));
       throw new Error(`account_erase_asset_delete_failed:${failedKeys.length}`);
     }
