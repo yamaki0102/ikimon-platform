@@ -5,6 +5,7 @@ import { parsePlaceBoundaryGeometry, placeBoundaryPolygons, type PlaceBoundaryGe
 import { listD1PublicPlaceChildren } from "./placeRegistryD1";
 import { monitoringFlagAllows, pointHasPosition } from "./monitoringSites";
 import { loadMonitoringSiteByPlaceId } from "./monitoringSiteStore";
+import { loadSiteData } from "./monitoringSiteData";
 import type { ViewerIdentity } from "./prototype-flags";
 import { loadNewCandidates } from "./zukanMapPlaceSummary";
 
@@ -323,8 +324,19 @@ export async function loadPlaceV4Data(input: {
   const site = input.exposeLocation && monitoringFlagAllows(input.env, input.session)
     ? await loadMonitoringSiteByPlaceId(db, input.placeId)
     : null;
+  const siteData = site ? await loadSiteData(db, site, new Date()).catch(() => null) : null;
+  const registeredIds = new Set(
+    (site && siteData ? siteData.points : [])
+      .filter((p) => {
+        if (!p.hasPosition || p.lat == null || p.lng == null) return false;
+        if (p.lastShotAt) return true;
+        const meta = site?.points.find((mp) => mp.id === p.id);
+        return Object.values(meta?.referenceObservationIds ?? {}).some((id) => typeof id === "string" && id.trim() !== "");
+      })
+      .map((p) => p.id),
+  );
   const fixedPoints = site
-    ? site.points.filter(pointHasPosition).map((p) => ({ seq: p.seq, label: p.label, lat: p.lat as number, lng: p.lng as number }))
+    ? site.points.filter((p) => pointHasPosition(p) && (registeredIds.has(p.id) || Object.values(p.referenceObservationIds).some((id) => typeof id === "string" && id.trim() !== ""))).map((p) => ({ seq: p.seq, label: p.label, lat: p.lat as number, lng: p.lng as number }))
     : [];
   return {
     counts,

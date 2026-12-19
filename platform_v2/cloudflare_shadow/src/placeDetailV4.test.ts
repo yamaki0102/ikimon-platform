@@ -177,7 +177,7 @@ test("v4 fixed points: only for viewers rolled in to monitoring, and only points
   addPlace(sqlite, RENRI, "連理の木の下で");
   sqlite.prepare("INSERT INTO place_monitoring_settings (place_id, allow_baseline_from_first_shot, created_at, updated_at) VALUES (?, ?, ?, ?)").run(RENRI, 0, "2026-11-01", "2026-11-01");
   sqlite.prepare("INSERT INTO place_areas (area_id, place_id, name, kind, seq, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)").run("pla_1", RENRI, "連理", "whole_place", 1, "2026-11-01", "2026-11-01");
-  sqlite.prepare("INSERT INTO monitoring_points (point_id, area_id, seq, label, lat, lng, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)").run("mpt_1", "pla_1", 1, "連理の木", 34.815, 137.735, "2026-11-01", "2026-11-01");
+  sqlite.prepare("INSERT INTO monitoring_points (point_id, area_id, seq, label, lat, lng, status, reference_observation_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)").run("mpt_1", "pla_1", 1, "連理の木", 34.815, 137.735, '{"overview":"obs-1"}', "2026-11-01", "2026-11-01");
   const rollouts = { MONITORING_V1_ENABLED: { state: "allowlist", allowlist: ["user_69bc926c2eca4"], expiresOn: "2099-12-31", removeBy: "2099-12-31" } };
   const owner = await loadPlaceV4Data({ ...baseLoad, env: env(db, rollouts), session: { userId: "user_69bc926c2eca4" } });
   assert.equal(owner.fixedPoints.length, 1);

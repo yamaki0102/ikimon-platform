@@ -1,6 +1,7 @@
 import { loadPlaceBoundaries, placeBoundaryPolygons } from "./placeBoundary";
 import { pointHasPosition, siteCanShootPoint, type MonitoringPoint, type MonitoringShotType, type MonitoringSite } from "./monitoringSites";
 import { SHOT_LABEL, SEASON_LABEL, dateJa, dateJaLong, esc, loadMonitoringShots, pageShell, seasonCycle, seasonOfIso, type MonitoringDb, type MonitoringShot } from "./monitoringStamps";
+import { WALK_EXPERIENCE_CSS, renderWalkPointMomentBlock } from "./walkExperienceView";
 
 export type PhotoLoader = (ids: readonly string[]) => Promise<Map<string, string>>;
 export const REFERENCE_RADIUS_M = 30;
@@ -40,7 +41,7 @@ export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number
 
 export type PointPageData = {
   site: MonitoringSite; point: MonitoringPoint; shots: MonitoringShot[]; remaining: MonitoringShotType[];
-  reference: { observationId: string; url: string; observedAt: string | null } | null;
+  reference: { observationId: string; url: string; observedAt: string | null; authorName?: string | null } | null;
   compare: ComparePair | null; polygons: number[][][][]; photoUrls: Map<string, string>;
 };
 
@@ -141,6 +142,27 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
   const placed = pointHasPosition(point);
   const canShoot = siteCanShootPoint(site, point);
   const seen = new Set<string>();
+  const showMoment = Boolean(d.reference?.url);
+  if (showMoment && d.reference?.url) seen.add(d.reference.url);
+  const voiceHref = `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}&voice=1`;
+  const momentHtml = showMoment && d.reference
+    ? `<div class="wk-page wk-point" data-walk-experience="1" data-walk-state="point">${renderWalkPointMomentBlock({
+        stop: {
+          id: point.id,
+          label: point.label,
+          lat: point.lat,
+          lng: point.lng,
+          baselineObservationId: d.reference.observationId,
+          baselinePhotoUrl: d.reference.url,
+          baselineObservedAt: d.reference.observedAt,
+          baselineAuthorName: d.reference.authorName ?? null,
+        },
+        lang: prefix === "/ja" ? "ja" : "en",
+        shootHref: `${base}/points/${encodeURIComponent(point.id)}/shoot?type=${encodeURIComponent((d.remaining[0] ?? point.shotTypes[0]) ?? "overview")}`,
+        voiceHref,
+        recordHref: `${prefix}/record?placeId=${encodeURIComponent(site.siteId)}`,
+      })}</div>`
+    : "";
   const img = (url: string | null | undefined, cap: string): string => {
     if (!url || seen.has(url)) return `<div class="thumb"><span>${esc(cap)}</span></div>`;
     seen.add(url);
@@ -171,10 +193,10 @@ export function renderPointPage(d: PointPageData, prefix: string, nonce: string 
     : first
       ? `<div class="cta"><a class="btn" data-cta href="${base}/points/${esc(point.id)}/shoot?type=${esc(first)}">この定点で撮る</a><p class="note">${!placed ? "最初の1枚の位置と向きを、この定点の基準にします。" : "残っている型から順に案内します。"}</p></div>`
       : `<div class="cta"><p class="note">この季節の型は全部撮れました。</p></div>`;
-  const body = `<div class="app"><a class="backbar" href="${base}">‹ ${esc(site.label)}（サイト）</a><main>${placed ? renderMiniMap(site, point, d.polygons) : `<div class="card"><div class="row"><div class="body"><p class="fact">位置未設定</p></div></div></div>`}
+  const body = `<div class="app"><a class="backbar" href="${base}">‹ ${esc(site.label)}（サイト）</a><main>${momentHtml}${placed ? renderMiniMap(site, point, d.polygons) : `<div class="card"><div class="row"><div class="body"><p class="fact">位置未設定</p></div></div></div>`}
 <h1>${esc(point.label)}（定点${point.seq}）</h1><p class="sub">${esc(site.label)}の定点${point.headingDeg !== null ? `・向き目安 ${Math.round(point.headingDeg)}°` : ""}</p>
 <section><h2>撮る型</h2><div class="card">${rows}</div></section>
 <section><h2>前回との比較</h2>${cmp}</section>
 <section><h2>スタンプ</h2><div class="card"><div class="seasons" data-stamps>${stampCells}</div></div><p class="note"><a href="${base}/stamps">スタンプ帳を見る</a>（自分の分だけ）</p></section>${cta}</main></div>`;
-  return pageShell(`${point.label}（定点${point.seq}）`, body, POINT_CSS, "", nonce);
+  return pageShell(`${point.label}（定点${point.seq}）`, body, `${POINT_CSS}${WALK_EXPERIENCE_CSS}`, "", nonce);
 }
