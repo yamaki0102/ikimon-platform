@@ -45,7 +45,7 @@ function parseConfig(raw: string): Record<string, unknown> | null {
   }
 }
 
-function toFeatureEntry(row: FeatureRow): PublicFeatureEntry | null {
+function toFeatureEntry(row: FeatureRow, nowMs: number): PublicFeatureEntry | null {
   const config = parseConfig(row.config_json);
   if (!config) return null;
   if (config.schema !== PUBLIC_PROGRAM_RECEIVER_SCHEMA || config.source !== "nocosil") return null;
@@ -66,6 +66,8 @@ function toFeatureEntry(row: FeatureRow): PublicFeatureEntry | null {
   }
   const feature = program.feature;
   if (!feature || feature.status !== "published") return null;
+  const publishedMs = Date.parse(feature.publishedAt);
+  if (!Number.isFinite(publishedMs) || publishedMs > nowMs) return null;
   return {
     sessionId: row.session_id,
     slug: feature.slug,
@@ -95,14 +97,14 @@ async function loadFeatureRows(db: Env["OBS_DB"], slug?: string): Promise<Featur
   return result.results ?? [];
 }
 
-export async function loadPublicFeatures(db: Env["OBS_DB"]): Promise<PublicFeatureEntry[]> {
+export async function loadPublicFeatures(db: Env["OBS_DB"], nowMs = Date.now()): Promise<PublicFeatureEntry[]> {
   let rows: FeatureRow[];
   try {
     rows = await loadFeatureRows(db);
   } catch {
     return [];
   }
-  const entries = sortFeatureEntries(rows.map(toFeatureEntry).filter((entry): entry is PublicFeatureEntry => entry !== null));
+  const entries = sortFeatureEntries(rows.map((row) => toFeatureEntry(row, nowMs)).filter((entry): entry is PublicFeatureEntry => entry !== null));
   const seen = new Set<string>();
   return entries.filter((entry) => {
     if (seen.has(entry.slug)) return false;
@@ -111,14 +113,14 @@ export async function loadPublicFeatures(db: Env["OBS_DB"]): Promise<PublicFeatu
   });
 }
 
-export async function loadPublicFeatureBySlug(db: Env["OBS_DB"], slug: string): Promise<PublicFeatureEntry | null> {
+export async function loadPublicFeatureBySlug(db: Env["OBS_DB"], slug: string, nowMs = Date.now()): Promise<PublicFeatureEntry | null> {
   let rows: FeatureRow[];
   try {
     rows = await loadFeatureRows(db, slug);
   } catch {
     return null;
   }
-  const entries = sortFeatureEntries(rows.map(toFeatureEntry).filter((entry): entry is PublicFeatureEntry => entry !== null));
+  const entries = sortFeatureEntries(rows.map((row) => toFeatureEntry(row, nowMs)).filter((entry): entry is PublicFeatureEntry => entry !== null));
   return entries[0] ?? null;
 }
 

@@ -197,6 +197,32 @@ test("ja/features shows only published public features and hides drafts and priv
   }
 });
 
+test("future publishedAt features stay hidden from list detail and counts until their time", async () => {
+  const f = fixture();
+  try {
+    const past = featurePayload("21000000-0000-4000-8000-000000000001", "past-reading", {
+      title: "公開済みの読み物",
+      publishedAt: "2026-12-01T00:00:00.000Z",
+    });
+    const future = featurePayload("21000000-0000-4000-8000-000000000002", "future-reading", {
+      title: "未来の読み物",
+      publishedAt: "2099-01-01T00:00:00.000Z",
+    });
+    assert.equal((await f.post({ program: past, confirmPublication: true })).status, 201);
+    assert.equal((await f.post({ program: future, confirmPublication: true })).status, 201);
+    const listHtml = await (await f.get("/ja/features")).text();
+    assert.match(listHtml, /公開済みの読み物/u);
+    assert.doesNotMatch(listHtml, /未来の読み物/u);
+    assert.doesNotMatch(listHtml, /future-reading/u);
+    assert.equal((await f.get("/ja/features/future-reading")).status, 404);
+    assert.equal((await f.get("/ja/features/past-reading")).status, 200);
+    const count = f.obs.prepare("SELECT COUNT(*) AS n FROM public_feature_entries WHERE slug = ?").get("future-reading") as { n: number };
+    assert.equal(count.n, 1);
+  } finally {
+    f.close();
+  }
+});
+
 test("ja/features list orders published features by publishedAt descending", async () => {
   const f = fixture();
   try {
