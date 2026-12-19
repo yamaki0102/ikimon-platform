@@ -260,8 +260,11 @@ a,button{font:inherit;color:inherit}
 /* Shared list & selected card */
 .zv2-st{margin:4px 0 2px;font-size:18px;font-weight:800}
 .zv2-note{font-size:14px;color:#55615A;line-height:1.55;margin-bottom:8px}
+.zv2-mapnote{font-size:13px;color:#55615A;line-height:1.55;margin:8px 0 0;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.94);box-shadow:0 1px 4px rgba(9,25,16,.16)}
+.zv2-closing{margin:14px 0 2px;font-size:13px;color:#55615A}
+.zv2-sr-h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .zv2-prow{width:100%;border:0;background:transparent;text-align:left;display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #EDF0EC;cursor:pointer;min-height:44px}
-.zv2-prow img,.zv2-thumb-ph{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#e8efea;flex:none;display:block}
+.zv2-prow img,.zv2-thumb-ph{width:56px;height:56px;border-radius:10px;object-fit:cover;background:#e8efea;flex:none;display:block} .zv2-thumb-ph{display:flex;align-items:center;justify-content:center;text-align:center;font-size:11.5px;color:#55615A;line-height:1.3;background:#F7F7F3;border:1px solid #DDE2DC}
 .zv2-pmain{flex:1;min-width:0}
 .zv2-pn{font-size:16px;font-weight:800;line-height:1.35;color:#17211B}
 .zv2-pm{font-size:14px;color:#55615A;margin-top:2px}
@@ -424,13 +427,13 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${isEn ? "Places" : "場所"} — ZUKAN</title>
+  <title>${isEn ? "Explore map" : "探検の地図"} — ZUKAN</title>
   <link rel="stylesheet" href="${escapeHtml(withBasePath(options.basePath, MAPLIBRE_SELF_HOSTED_CSS_PATH))}" data-maplibre="1" />
   <style${nonceAttr}>${MAP_V2_CSS}</style>
 </head>
 <body>
 <div class="zv2-app${options.placeTab ? " zv2-pt" : ""}" role="main" data-map-v2="1"${options.placeTab ? ' data-place-tab="1"' : ""}>
-  <h1 style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap">${escapeHtml(placesLabel)}</h1>
+  <h1 class="zv2-sr-h1">${escapeHtml(isEn ? "Explore map" : "探検の地図")}</h1>
   <header class="zv2-pchead">
     ${options.authenticated ? "" : `<a class="zv2-logo" href="${escapeHtml(`${prefix}/`)}"><img src="${escapeHtml(withBasePath(options.basePath, BRAND_ASSETS.mark))}" alt="ZUKAN" width="30" height="30"></a>`}
     <nav class="zv2-pcnav" aria-label="${isEn ? "Primary" : "メインナビ"}">
@@ -445,6 +448,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   </header>
 
   <aside class="zv2-panel" id="zv2-panel" aria-label="${isEn ? "Nearby places" : "近くの場所"}">
+    <p class="zv2-mapnote" data-map-note="1">${isEn ? "Round marks show only the approximate location of a place. Exact locations are not shown." : "丸い印は、場所のおおまかな位置だけを示します。正確な位置は表示しません。"}</p>
     <div class="zv2-pc-search">
       <label class="zv2-sfield">
         ${ICON_SEARCH}
@@ -469,6 +473,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     <div class="zv2-mz-chips" id="zv2-mz-chips" role="group" aria-label="${isEn ? "Site layers" : "サイトの表示"}" hidden></div>
 
   <div class="zv2-topbar" id="zv2-topbar">
+    <p class="zv2-mapnote" data-map-note="1">${isEn ? "Round marks show only the approximate location of a place. Exact locations are not shown." : "丸い印は、場所のおおまかな位置だけを示します。正確な位置は表示しません。"}</p>
     <label class="zv2-sfield">
       ${ICON_SEARCH}
       <input id="zv2-search-m" class="zv2-sinput" type="search" placeholder="${isEn ? "Search places or records" : "場所や記録を探す"}" aria-label="${isEn ? "Search places or records" : "場所や記録を探す"}" />
@@ -709,13 +714,13 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     function dist(r) { return '<span style="white-space:nowrap">' + (EN ? fmtDist(r.d) + ' away' : 'ここから ' + fmtDist(r.d)) + '</span>'; }
     function href(p) { return esc(placeHref(p.placeId)); }
     var plLbl = t('近くの場所を開閉', 'Toggle nearby places');
-    var h = '<button type="button" class="zv2-plgrab" data-zv2-pl-toggle="1" aria-label="' + plLbl + '"></button><h2 class="zv2-st">' + t('近くの場所', 'Nearby places') + '</h2>';
+    var h = '<button type="button" class="zv2-plgrab" data-zv2-pl-toggle="1" aria-label="' + plLbl + '"></button><h2 class="zv2-st">' + (recRows.length ? t('このあたりの場所', 'Places around here') : t('近くの場所', 'Nearby places')) + '</h2>';
     h += '<div class="zv2-pcount">' + t('地図に出ている場所です。近い順に並んでいます。', 'Places shown on the map, nearest first.') + '</div>';
     h += recRows.map(function (r) {
       var p = r.p;
       var img = p.photoUrl && !used[p.photoUrl];
       if (img) used[p.photoUrl] = 1;
-      var thumb = img ? '<img src="' + esc(p.photoUrl) + '" alt="" loading="lazy" decoding="async" />' : '<span class="zv2-thumb-ph" aria-hidden="true"></span>';
+      var thumb = img ? '<img src="' + esc(p.photoUrl) + '" alt="" loading="lazy" decoding="async" />' : '<span class="zv2-thumb-ph">' + t('写真なし', 'No photo') + '</span>';
       var meta = (rcOf(p) === null ? esc(kindLabel(p.placeKind)) : recLabel(p.recordCount)) + t(' ・ ', ' · ') + dist(r);
       return '<a class="zv2-prow" data-zv2-place-row="' + esc(p.placeId) + '" href="' + href(p) + '">' + thumb
         + '<span class="zv2-pmain"><span class="zv2-pn">' + esc(p.name) + '</span><br><span class="zv2-pm">' + meta + '</span></span>'
@@ -726,11 +731,12 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       h += zeroRows.map(function (r) {
         var p = r.p;
         return '<a class="zv2-prow zv2-zero-nearest" data-zv2-place-row="' + esc(p.placeId) + '" href="' + href(p) + '">'
-          + '<span class="zv2-zmark">' + ${JSON.stringify(ICON_PIN)} + '</span>'
+          + '<span class="zv2-thumb-ph">' + t('写真なし', 'No photo') + '</span>'
           + '<span class="zv2-pmain"><span class="zv2-pn">' + esc(p.name) + '</span><br><span class="zv2-pm">' + esc(kindLabel(p.placeKind)) + t(' ・ ', ' · ') + dist(r) + '</span></span>'
           + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></a>';
       }).join('');
     }
+    h += '<p class="zv2-closing">' + t('このあたりの場所はここまで', 'That is all for places around here') + '</p>';
     plistEl.innerHTML = h;
   }
 
@@ -834,9 +840,11 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
   }
 
   function renderListHtml(rec, zero) {
-    var h = '<h2 class="zv2-st">' + t('近くの場所', 'Nearby places') + '</h2>';
+    function href(p) { return esc(placeHref(p.placeId)); }
+    var h = '<h2 class="zv2-st">' + (rec.length ? t('このあたりの場所', 'Places around here') : t('近くの場所', 'Nearby places')) + '</h2>';
     if (rec.length === 0) {
-      h += '<div class="zv2-note">' + t('この範囲にはまだ記録のある場所がありません。', 'No places with records in this area yet.') + '</div>';
+      h += '<p style="margin:0 0 6px;font-size:16px">' + t('このあたりには、記録がありません。', 'There are no records around here.') + '</p>';
+      h += '<p style="margin:0 0 10px;font-size:14px;color:#55615A">' + t('このあたりに記録がないことは、生きものがいないことを示しません。', 'A lack of records around here does not mean the living things are absent.') + '</p>';
       if (state.nearestRecorded) {
         h += '<div class="zv2-btnrow" style="margin:6px 0 12px;"><button type="button" class="zv2-btn-main" data-zv2-nearest-recorded="1">' + t('記録のある最寄りへ', 'Go to nearest recorded place') + '</button></div>';
       }
@@ -845,11 +853,12 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         return haversineSq(refCenter.lat, refCenter.lng, a.lat, a.lng) - haversineSq(refCenter.lat, refCenter.lng, b.lat, b.lng);
       }).slice(0, 5);
       h += nearZeros.map(function (p) {
-        return '<button type="button" class="zv2-prow zv2-zero-nearest" data-zv2-select-place="' + esc(p.placeId) + '">'
-          + '<span class="zv2-zmark">' + ${JSON.stringify(ICON_PIN)} + '</span>'
+        return '<a class="zv2-prow zv2-zero-nearest" data-zv2-place-row="' + esc(p.placeId) + '" href="' + href(p) + '">'
+          + '<span class="zv2-thumb-ph">' + t('写真なし', 'No photo') + '</span>'
           + '<span class="zv2-pmain"><span class="zv2-pn">' + esc(p.name) + '</span><br><span class="zv2-pm">' + esc(kindLabel(p.placeKind)) + t(' ・ まだ記録がありません', ' · No records yet') + '</span></span>'
-          + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></button>';
+          + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></a>';
       }).join('');
+      h += '<p class="zv2-closing">' + t('このあたりの場所はここまで', 'That is all for places around here') + '</p>';
       return h;
     }
 
@@ -857,11 +866,11 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
     h += rec.map(function (p) {
       var imgHtml = p.photoUrl
         ? '<img data-src="' + esc(p.photoUrl) + '" alt="" loading="lazy" decoding="async" />'
-        : '<span class="zv2-thumb-ph" aria-hidden="true"></span>';
-      return '<button type="button" class="zv2-prow" data-zv2-select-place="' + esc(p.placeId) + '">'
+        : '<span class="zv2-thumb-ph">' + t('写真なし', 'No photo') + '</span>';
+      return '<a class="zv2-prow" data-zv2-place-row="' + esc(p.placeId) + '" href="' + href(p) + '">'
         + imgHtml
         + '<span class="zv2-pmain"><span class="zv2-pn">' + esc(p.name) + '</span><br><span class="zv2-pm">' + (rcOf(p) === null ? esc(kindLabel(p.placeKind)) : recLabel(p.recordCount)) + '</span></span>'
-        + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></button>';
+        + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></a>';
     }).join('');
 
     if (zero.length > 0 && !state.taxonGroup) {
@@ -870,10 +879,10 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         + '<span>' + (state.showZeroRows ? t('閉じる', 'Hide') : t('開く', 'Show')) + '</span></button>';
       if (state.showZeroRows) {
         h += zero.slice(0, 30).map(function (p) {
-          return '<button type="button" class="zv2-prow zv2-zero-nearest" data-zv2-select-place="' + esc(p.placeId) + '">'
-            + '<span class="zv2-zmark">' + ${JSON.stringify(ICON_PIN)} + '</span>'
+          return '<a class="zv2-prow zv2-zero-nearest" data-zv2-place-row="' + esc(p.placeId) + '" href="' + href(p) + '">'
+            + '<span class="zv2-thumb-ph">' + t('写真なし', 'No photo') + '</span>'
             + '<span class="zv2-pmain"><span class="zv2-pn">' + esc(p.name) + '</span><br><span class="zv2-pm">' + esc(kindLabel(p.placeKind)) + t(' ・ まだ記録がありません', ' · No records yet') + '</span></span>'
-            + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></button>';
+            + '<span class="zv2-chev">' + ${JSON.stringify(ICON_CHEV)} + '</span></a>';
         }).join('');
       }
     }
@@ -890,6 +899,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
         + '<button type="button" class="zv2-fchip' + (state.onlyRecordedFilter ? ' on' : '') + '" data-zv2-only-recorded="1">' + t('記録ありのみ', 'With records only') + '</button>'
         + '</div></div></div>';
     }
+    h += '<p class="zv2-closing">' + t('このあたりの場所はここまで', 'That is all for places around here') + '</p>';
     return h;
   }
 
@@ -1913,7 +1923,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
       });
       map.on('click', function (e) {
         var rad = 24;
-        var fs = map.queryRenderedFeatures([[e.point.x - rad, e.point.y - rad], [e.point.x + rad, e.point.y + rad]], { layers: ['zv2-clusters', 'zv2-rec-pin', 'zv2-zero-hit'] });
+        var fs = map.queryRenderedFeatures([[e.point.x - rad, e.point.y - rad], [e.point.x + rad, e.point.y + rad]], { layers: ['zv2-clusters', 'zv2-rec-pin', 'zv2-rec-label', 'zv2-zero-hit', 'zv2-zero-label'] });
         var best = null;
         var bestD = Infinity;
         fs.forEach(function (f) {
@@ -1941,7 +1951,7 @@ export function renderMapExplorerV2Document(options: MapExplorerV2Options): stri
           });
           return;
         }
-        if (best.properties.placeId) selectPlace(best.properties.placeId);
+        if (best.properties.placeId) { window.location.href = placeHref(best.properties.placeId); }
       });
       fetchPlaces();
       fetchInvCells();

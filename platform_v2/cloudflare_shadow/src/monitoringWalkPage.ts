@@ -91,7 +91,7 @@ export const MONITORING_WALK_CSS = `${MONITORING_SITE_CSS}
 const OPTIONS: ReadonlyArray<{ key: string; ja: string; en: string; fja: string; fen: string; on: boolean; group: "auto" | "photo" | "water" }> = [
   { key: "sound", ja: "周りの音", en: "Sounds around you", fja: "鳴き声かもしれない音を候補にします。", fen: "Sounds that may be calls become candidates.", on: true, group: "auto" },
   { key: "photo", ja: "写真の候補", en: "Photo candidates", fja: "写っているものの候補を後で確認できます。", fen: "Review what was captured afterwards.", on: true, group: "auto" },
-  { key: "track", ja: "歩いた軌跡と時間", en: "Route and time", fja: "モニタリングの実績（努力量）になります。", fen: "Counts as monitoring effort.", on: true, group: "auto" },
+  { key: "track", ja: "歩いた軌跡と時間", en: "Route and time", fja: "見守りを続けるための実績（努力量）になります。", fen: "Counts as continued observation effort.", on: true, group: "auto" },
   { key: "motion", ja: "動きがあったとき", en: "When something moves", fja: "画面の中で何かが動いたら、その瞬間だけ撮ります。", fen: "Shoots only at the moment something moves.", on: true, group: "photo" },
   { key: "onset", ja: "音が立ち上がったとき", en: "When a sound starts", fja: "鳴き声らしい音が始まったら、短く録って撮ります。", fen: "Records a short clip when a sound starts.", on: true, group: "photo" },
   { key: "scene", ja: "景色が変わったとき", en: "When the view changes", fja: "水際や植え込みなど、見え方が大きく変わったら撮ります。", fen: "Shoots when the view changes a lot.", on: true, group: "photo" },

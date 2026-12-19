@@ -43,7 +43,7 @@ function makeDb(seed: boolean) {
 
 const rollout = (flags: string[]) => JSON.stringify(Object.fromEntries(flags.map((f) => [f, { state: "all" }])));
 
-test("regions index lists areas by prefecture sorted by records, empty state is 200", async (t) => {
+test("regions index lists areas by prefecture in administrative order without counts, empty state is 200", async (t) => {
   const { sqlite, db } = makeDb(true);
   t.after(() => sqlite.close());
   const base = { ENVIRONMENT: "staging", CORE_DB: db, OBS_DB: db } as unknown as Env;
@@ -55,17 +55,22 @@ test("regions index lists areas by prefecture sorted by records, empty state is 
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-ikimon-cloudflare-native"), "region-index-v1");
   const html = await res.text();
-  assert.match(html, /<title>地域から探す \| ZUKAN<\/title>/);
+  assert.match(html, /<title>地域を選ぶ \| ZUKAN<\/title>/);
   assert.match(html, /rel="canonical" href="[^"]*\/ja\/regions"/);
   assert.match(html, /hreflang="en"/);
-  assert.match(html, /data-region-filter="1"/);
+  assert.match(html, /data-region-select="1"/);
+  assert.doesNotMatch(html, /data-region-filter="1"|rs-find|class="iv-nb"/);
+  assert.match(html, /地域を選ぶと、その地域の今日の紙面に移ります。並びは行政区分の順で、記録の件数では並べ替えません。/);
   assert.ok(html.indexOf("浜松市") < html.indexOf("磐田市"));
   assert.match(html, /data-region-group="静岡県"/);
   assert.match(html, /data-region-row="浜松市 静岡県"/);
-  assert.match(html, /種 <span class="iv-nb">2<\/span> ・ 記録 <span class="iv-nb">4件<\/span> ・ 場所 <span class="iv-nb">1か所<\/span>/);
-  assert.match(html, /\/ja\/regions\/jp\/shizuoka\/hamamatsu"/);
+  assert.match(html, /href="\/ja\/regions\/jp\/shizuoka\/hamamatsu"/);
+  assert.match(html, /地域の一覧はここまで/);
+  assert.doesNotMatch(html, /種 <span|記録 <span|場所 <span/);
+  assert.doesNotMatch(html, /data-signup-band/);
   const en = await (await get("/en/regions", on)).text();
-  assert.match(en, /Explore by region \| ZUKAN/);
+  assert.match(en, /Choose a region \| ZUKAN/);
+  assert.match(en, /Regions are ordered by administrative area, not by number of records\./);
   const empty = makeDb(false);
   t.after(() => empty.sqlite.close());
   const emptyRes = await get("/ja/regions", { ...on, OBS_DB: empty.db, CORE_DB: empty.db } as unknown as Env);

@@ -294,6 +294,7 @@ import { inferTaxonGroupForLabel, parseMapTaxonGroupFilter } from "./zukanMapTax
 const fieldCardOn = (env: Env, session: Awaited<ReturnType<typeof readCompatibleSession>>): boolean => { const v = viewerFromSession(session); return prototypeEnabledForViewer(env, FIELD_CARD_FLAG, v.principalId, v.role); };
 import { localizePublicLocationLabel } from "./observationDetailLinks";
 import { SPECIES_SURFACE_V1_FLAG, loadSpeciesSurfaceData, renderSpeciesSurfacePage, resolveSpeciesKey } from "./speciesSurfaceV1";
+import { handleTaxaRoute } from "./zukanTaxaView";
 import { listRegionAreasByRecords, regionHasPublicRecords } from "./regionCounts";
 import { REGION_SEASON_FLAG, loadRegionCalendar, loadRegionSeason, renderRegionCalendarPage, runScheduledRegionSeasonRefresh } from "./regionSeason";
 import { PLACE_CATEGORIES_FLAG, PLACE_CATEGORY_SUBFILTER_FLAG, loadRegionCategories, loadRegionCategoryPlaces } from "./placeCategoryRegion";
@@ -756,6 +757,7 @@ import { handlePhotoDeclarationsRequest } from "./photoDeclarations";
 import { gbifDbFromD1 } from "./gbifDb";
 import { runMonthlyGbifEditionBuild, runScheduledMonthlyGbifEdition } from "./gbifEditionRunner";
 import { handleObservationEventApi, handlePublicProgramReceiverApi } from "./programs/api";
+import { handlePublicFeaturesRoute } from "./featuresRead";
 import { handleObservationEventPages, handleSyntheticRenriBrowserQa } from "./programs/pages";
 import { cacheVerifiedOriginalUiObject, getCachedOriginalUiManifest, getCachedOriginalUiObject, indexOriginalUiManifest, storeOriginalUiManifest } from "./originalUiVersionCache";
 import { renderSiteDocument, renderRecordCaptureEngineAssets, recordCaptureCameraCopy } from "../../src/ui/siteShell";
@@ -5137,6 +5139,19 @@ export const worker = {
         }
       }
 
+      if (request.method === "GET" || request.method === "HEAD") {
+        const taxaMatch = stripPublicLangPrefix(url.pathname).match(/^\/taxa(?:\/([^/]+))?$/u);
+        if (taxaMatch) {
+          const taxaSession = await readCompatibleSession(request, env).catch(() => null);
+          const taxaLang = (publicLangFromPath(url.pathname) ?? "ja") as "ja" | "en" | "es" | "pt-br";
+          const taxaRes = await handleTaxaRoute(url, taxaLang, taxaSession, env.OBS_DB, (ids) => queryPublicMapPhotoUrls(env, ids));
+          if (request.method === "HEAD") {
+            return new Response(null, { status: taxaRes.status, headers: taxaRes.headers });
+          }
+          return taxaRes;
+        }
+      }
+
       if ((request.method === "GET" || request.method === "HEAD") && isOriginalUiHtmlPath(url.pathname)) {
         if (zukanRegisterEntryLang(url.pathname)) {
           return getZukanRegisterEntryHtml(request, url, env);
@@ -5880,12 +5895,9 @@ export const worker = {
 
       const searchRootMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/search\/?$/);
       if ((request.method === "GET" || request.method === "HEAD") && searchRootMatch) {
-        const session = await readCompatibleSession(request, env).catch(() => null);
-        if (searchV2On(env, session)) {
-          const rootLang = searchRootMatch[1] ?? "ja";
-          const q = (url.searchParams.get("q") ?? "").trim();
-          return redirect303(q ? `/${rootLang}/search/results?q=${encodeURIComponent(q)}` : `/${rootLang}/search/explore`, { "cache-control": "no-store" });
-        }
+        const rootLang = searchRootMatch[1] ?? "ja";
+        const q = (url.searchParams.get("q") ?? "").trim();
+        return redirect303(q ? `/${rootLang}/search/results?q=${encodeURIComponent(q)}` : `/${rootLang}/search/explore`, { "cache-control": "no-store" });
       }
 
       const searchExploreMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/search\/explore$/);
@@ -6338,6 +6350,8 @@ export const worker = {
       if (request.method === "GET" && url.pathname === "/api/v1/events/nearby") {
         return handleNearbyEventsApi(url, env.OBS_DB);
       }
+      const publicFeaturesResponse = await handlePublicFeaturesRoute(request, url, env);
+      if (publicFeaturesResponse) return publicFeaturesResponse;
       const eventsIndexMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/events\/?$/);
       if ((request.method === "GET" || request.method === "HEAD") && eventsIndexMatch) return Response.redirect(`${url.origin}/${eventsIndexMatch[1] ?? "ja"}/events/nearby${url.search}`, 302);
       const legalNonJaMatch = url.pathname.match(/^\/(?:en|es|pt-br)\/(privacy|terms)\/?$/);
@@ -23974,7 +23988,7 @@ function actionLabelForD1FixedPoint(kind: string): string {
     invasive_removal: "外来種対応",
     patrol: "巡回",
     signage: "看板",
-    monitoring: "モニタリング",
+    monitoring: "見守り",
     restoration: "修復",
     community_engagement: "参加促進",
     other: "その他"
@@ -25610,11 +25624,14 @@ export function renderCloudflareRecordHtml(session: SessionSnapshot, url: URL, c
     .cf-record-saved-links a{display:flex;align-items:center;justify-content:center;min-height:52px;padding:8px 14px;border:1.5px solid var(--teal);border-radius:16px;background:white;color:var(--teal);text-decoration:none;font-weight:700;font-size:16px}
     .cf-record-saved-links a.is-primary{background:var(--teal);color:white}
     .record-beats{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
-    .rb-beat{margin:0 0 10px;font-size:16px;line-height:1.6;color:var(--ink)}
+    .rb-beat{margin:0 0 10px;padding:13px 15px;border-radius:10px;background:var(--mint);font-size:16px;line-height:1.7;color:var(--ink)}
+    .rb-beat-src{display:block;margin-top:6px;font-size:13px;line-height:1.6;color:var(--muted)}
+    .rb-beat-empty,.rb-beat-note{margin:0 0 10px;font-size:15px;line-height:1.8;color:var(--muted)}
     .rb-beat3-slot{min-height:78px;transition:min-height .45s ease}
     .rb-beat3{opacity:0;transition:opacity .45s ease}
     .rb-beat3-slot.is-in .rb-beat3{opacity:1}
     .rb-beat3-slot.is-gone{min-height:0}
+    .rb-beat3-slot.is-empty{min-height:0}
     .rb-nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
     .rb-nav a{display:inline-flex;align-items:center;min-height:44px;padding:6px 14px;border:1.5px solid var(--teal);border-radius:14px;background:#fff;color:var(--teal);text-decoration:none;font-weight:700;font-size:15px}
     .rb-timeline{margin:12px 0 0;font-size:14px;color:var(--muted)}
@@ -29601,6 +29618,7 @@ async function getPublicObservationDetailPage(rawId: string, request: Request, u
         placeName: recordPlaceLink ? recordPlaceLink.name : null,
         placeRecordCount: recordPlaceCount ? recordPlaceCount.records : null,
         recordNoLocation: detail.locationUnknown === true,
+        hiddenSpecies: !observationFirst.detail.owner && detail.publicMediaWithheld,
         detectionState,
         media,
         aiCandidateInsights: detail.aiCandidateInsights,
@@ -31028,6 +31046,7 @@ export async function buildObservationDetail(rawId: string, env: Env, ownerUserI
     audioAssets,
     assetCount: photoAssets.length + videoAssets.length + audioAssets.length,
     sourceAssetCount: eligibleAssets.length,
+    publicMediaWithheld: !ownerUserId && publicMediaWithheld,
     ownerPublicMediaWithheld: Boolean(ownerUserId) && publicMediaWithheld && eligibleAssets.length > 0,
     ownerFacePrivacyPending,
     facePrivacyBlockedPhotos,

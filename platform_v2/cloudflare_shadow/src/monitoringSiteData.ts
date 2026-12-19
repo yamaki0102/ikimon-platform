@@ -19,17 +19,19 @@ export type SiteChange = {
   curr: MonitoringPhoto | null; prev: MonitoringPhoto | null; sceneChanged: boolean;
 };
 export type SiteTimelineItem = { at: string; kind: "shot" | "confirmed"; text: string };
+export type SiteVisit = { observationId: string; pointId: string; observedAt: string; photoUrl: string | null; note: string };
 export type SiteData = {
   boundary: PlaceBoundaryGeometry | null;
   points: SitePointView[];
   species: SiteSpecies[];
   changes: SiteChange[];
   timeline: SiteTimelineItem[];
+  visits?: SiteVisit[];
 };
 
 type RecordRow = { observation_id: string; observed_at: string; taxon_label: string | null; exact_lat: number | null; exact_lng: number | null; public_area_label?: string | null; derivative_key?: string | null };
 export type ConfirmedRecord = { name: string; observationId: string; observedAt: string; areaLabel: string | null; derivativeKey: string | null; voters: number; locationHidden: boolean };
-type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; lat?: number | null; lng?: number | null; derivative_key: string | null };
+type ShotRow = { plot_id: string | null; observation_id: string; observed_at: string; overlap: string | null; lat?: number | null; lng?: number | null; derivative_key: string | null; taxon_label?: string | null };
 
 const CHUNK = 80;
 const PUBLIC_DERIVATIVE = `(SELECT a.public_derivative_key FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' AND ${publicMediaNotWithheldSql("a.observation_id")} ORDER BY a.uploaded_at DESC LIMIT 1)`;
@@ -130,6 +132,7 @@ async function loadShots(db: MonitoringDb, siteId: string): Promise<ShotRow[]> {
     db,
     `SELECT c.plot_id, o.observation_id, o.observed_at,
             json_extract(c.source_payload_json, '$.monitoring.overlap') AS overlap,
+            o.taxon_label AS taxon_label,
             o.exact_lat AS lat, o.exact_lng AS lng, ${DERIVATIVE} AS derivative_key
        FROM civic_observation_contexts c JOIN observations o ON o.observation_id = c.visit_id
       WHERE c.field_id = ?1 AND json_extract(c.source_payload_json, '$.monitoring.v') = 1
@@ -170,7 +173,7 @@ export async function loadSiteData(db: MonitoringDb | null | undefined, site: Mo
   const empty: SiteData = {
     boundary: null,
     points: site.points.map((p) => ({ id: p.id, seq: p.seq, label: p.label, lat: pointHasPosition(p) ? p.lat : null, lng: pointHasPosition(p) ? p.lng : null, hasPosition: pointHasPosition(p), shotTypes: p.shotTypes, lastShotAt: null })),
-    species: [], changes: [], timeline: [],
+    species: [], changes: [], timeline: [], visits: [],
   };
   if (!db) return empty;
   let boundary: PlaceBoundaryGeometry | null = null;
@@ -206,5 +209,16 @@ export async function loadSiteData(db: MonitoringDb | null | undefined, site: Mo
     species,
     changes: buildChanges(site, shots, new Set<string>()),
     timeline,
+    visits: shots
+      .filter((s) => s.plot_id && site.points.some((p) => p.id === s.plot_id))
+      .slice()
+      .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at) || String(b.observation_id).localeCompare(String(a.observation_id)))
+      .map((s) => ({
+        observationId: s.observation_id,
+        pointId: s.plot_id!,
+        observedAt: s.observed_at,
+        photoUrl: photoUrl(s.derivative_key),
+        note: typeof s.taxon_label === "string" ? s.taxon_label.trim() : "",
+      })),
   };
 }
