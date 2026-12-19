@@ -2,6 +2,7 @@ import {
   parsePublicProgram,
   programDigest,
   ProgramInputError,
+  type PublicFeatureBlock,
   type PublicProgram,
 } from "../../src/services/publicProgram";
 import { containsDiscoveryPersonalInformation } from "./eventDiscoveryPrivacy";
@@ -29,6 +30,7 @@ export interface PublicProgramReceiverDependencies {
   database: PublicProgramReceiverDatabase;
   loadSession(sessionId: string): Promise<PublicProgramReceiverSession | null>;
   loadSessionByEventCode(eventCode: string): Promise<PublicProgramReceiverSession | null>;
+  loadSessionByFeatureSlug?(slug: string): Promise<PublicProgramReceiverSession | null>;
   loadRally(sessionId: string): Promise<unknown>;
 }
 
@@ -49,9 +51,26 @@ function receiverConfig(program: PublicProgram, digest: string, confirmed: boole
     conditions: program.conditions,
     ...(program.public_page ? { public_page: program.public_page } : {}),
     ...(program.guides ? { guides: program.guides } : {}),
+    ...(program.feature ? { feature: program.feature } : {}),
     public_listed: confirmed,
     program_receiver_private: !confirmed,
   };
+}
+
+function featureBlockTexts(block: PublicFeatureBlock): string[] {
+  if (block.type === "list") return [...block.items];
+  if (block.type === "image") return [block.alt, block.caption ?? ""];
+  if (block.type === "quote") return [block.text, block.attribution ?? ""];
+  return [block.text];
+}
+
+function isFeatureSlugUniqueFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const messages = [error.message];
+  if ((error.message === "D1_ERROR" || error.message.startsWith("D1_ERROR:")) && error.cause instanceof Error) {
+    messages.push(error.cause.message);
+  }
+  return messages.some(message => /idx_obs_event_sessions_feature_slug|public_program_feature_slug/iu.test(message));
 }
 
 function configMatches(
@@ -83,6 +102,7 @@ async function success(
       publicationState: session.config.public_listed === true ? "public" : "created_private",
       programId: session.sessionId,
       profile: program.profile,
+      ...(program.feature ? { feature: program.feature } : {}),
       session,
       rally,
     },
@@ -131,7 +151,7 @@ async function writeWithAvailableEventCode(
   // Keep established short invite codes. Only a confirmed collision with another
   // session permits a bounded deterministic alternative; requestId stays canonical.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const eventCode = confirmed ? await publicEventCode(program, attempt) : null;
+    const eventCode = confirmed && !program.feature ? await publicEventCode(program, attempt) : null;
     try {
       await dependencies.database.batch(statements(eventCode));
       return null;
@@ -144,6 +164,9 @@ async function writeWithAvailableEventCode(
         if (!confirmed || existing.config.public_listed === true) {
           return success(dependencies, program, existing, true);
         }
+      }
+      if (program.feature && isFeatureSlugUniqueFailure(error)) {
+        return { status: 409, body: { error: "public_program_slug_conflict" } };
       }
       if (!isEventCodeUniqueFailure(error)) {
         return { status: 500, body: { error: "public_program_receive_failed" } };
@@ -174,7 +197,10 @@ export async function receivePublicProgram(
   }
   if ([program.title, program.placeLabel, program.description, program.conditions,
     ...program.stations.map((station) => station.name),
-    ...(program.guides ?? []).flatMap((guide) => [guide.name, guide.intro])]
+    ...(program.guides ?? []).flatMap((guide) => [guide.name, guide.intro]),
+    ...(program.feature
+      ? [program.feature.lead, program.feature.author, ...program.feature.body.flatMap(featureBlockTexts)]
+      : [])]
     .some(containsDiscoveryPersonalInformation)) {
     return { status: 422, body: { error: "public_program_personal_information" } };
   }
@@ -182,12 +208,18 @@ export async function receivePublicProgram(
   const digest = await programDigest(program);
   const confirmPublication = dependencies.body.confirmPublication === true;
   const existing = await dependencies.loadSession(program.requestId);
+  const slugOwner = program.feature && dependencies.loadSessionByFeatureSlug
+    ? await dependencies.loadSessionByFeatureSlug(program.feature.slug)
+    : null;
   if (existing) {
     if (
       existing.organizerUserId !== dependencies.actorUserId
       || !configMatches(existing, program, digest)
     ) {
       return { status: 409, body: { error: "public_program_idempotency_conflict" } };
+    }
+    if (slugOwner && slugOwner.sessionId !== program.requestId) {
+      return { status: 409, body: { error: "public_program_slug_conflict" } };
     }
     if (confirmPublication && existing.config.public_listed !== true) {
       const confirmedConfig = receiverConfig(program, digest, true);
@@ -205,6 +237,9 @@ export async function receivePublicProgram(
     }
     return success(dependencies, program, existing, true);
   }
+  if (slugOwner) {
+    return { status: 409, body: { error: "public_program_slug_conflict" } };
+  }
 
   const config = receiverConfig(program, digest, confirmPublication);
   const statements = (eventCode: string | null): PublicProgramReceiverStatement[] => {
@@ -218,7 +253,7 @@ export async function receivePublicProgram(
       ).bind(
         program.requestId, null, eventCode, program.title, dependencies.actorUserId, null,
         "community", "discovery", JSON.stringify(["discovery"]), null, null, 1000,
-        program.startsAt, program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
+        program.startsAt || program.feature?.publishedAt || new Date().toISOString(), program.endsAt || null, JSON.stringify([]), JSON.stringify(config), null, null,
       ),
     ];
 
