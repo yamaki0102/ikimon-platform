@@ -398,7 +398,7 @@ test("public read exception: an existing row returns 404 no-store without the bu
   assert.equal(response.status, 404);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const body = await response.text();
-  assert.match(body, /このページは、いま公開されていません/);
+  assert.match(body, /ページが見つかりません/);
   assert.doesNotMatch(body, /八巻 毅/);
 });
 

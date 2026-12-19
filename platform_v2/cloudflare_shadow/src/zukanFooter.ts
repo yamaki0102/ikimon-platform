@@ -39,7 +39,7 @@ export function renderZukanFooter(lang: "ja" | "en"): string {
 <a class="zkf-link" href="/ja/for-business">事業者向けの案内</a><a class="zkf-link" href="/ja/community/events">体験プログラム</a><a class="zkf-link" href="/ja/biosecurity/inbox">外来種の報告</a>
 </div>
 <div><h3>助けと決まり</h3>
-<a class="zkf-link" href="/ja/contact">報告・要望</a><a class="zkf-link" href="/ja/contact">お問い合わせ</a><a class="zkf-link" href="/ja/terms">利用規約</a><a class="zkf-link" href="/ja/privacy">プライバシー</a>
+<a class="zkf-link" href="/ja/contact">報告・リクエスト</a><a class="zkf-link" href="/ja/contact">お問い合わせ</a><a class="zkf-link" href="/ja/terms">利用規約</a><a class="zkf-link" href="/ja/privacy">プライバシー</a>
 </div>
 </div>
 <div class="zkf-sign"><span>IKIMON株式会社</span></div>

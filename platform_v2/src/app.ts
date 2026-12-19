@@ -863,12 +863,12 @@ export function buildApp() {
           ? "Pagina nao encontrada"
           : "ページが見つかりません";
     const lead = lang === "en"
-      ? "The page may have moved. Use search or return to your home."
+      ? "The requested page cannot be shown."
       : lang === "es"
-        ? "La pagina pudo haberse movido. Usa la busqueda o vuelve al inicio."
+        ? "La pagina solicitada no se puede mostrar."
         : lang === "pt-BR"
-          ? "A pagina pode ter mudado. Use a busca ou volte ao inicio."
-          : "ページが移動した可能性があります。検索するか、ホームへ戻ってください。";
+          ? "A pagina solicitada nao pode ser exibida."
+          : "指定されたページは表示できません。";
     reply.code(404).type("text/html; charset=utf-8");
     return renderSiteDocument({
       basePath,
@@ -877,7 +877,7 @@ export function buildApp() {
       currentPath: requestCurrentPath(request as unknown as { headers: Record<string, unknown>; url?: string; raw?: { url?: string } }),
       noindex: true,
       shellClassName: "shell-layout-narrow",
-      body: `<section class="section"><div class="section-header"><div><div class="eyebrow">404</div><h1>${escapeHtml(title)}</h1></div><p>${escapeHtml(lead)}</p></div><div class="section-actions"><a class="btn btn-solid" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/home"), lang))}">${escapeHtml(lang === "ja" ? "ホームへ戻る" : "Home")}</a><a class="btn btn-ghost" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/records"), lang))}">${escapeHtml(lang === "ja" ? "記録を探す" : "Search records")}</a></div></section>`,
+      body: `<section class="section" data-zukan-error="404"><div class="section-header"><div><h1>${escapeHtml(title)}</h1></div><p>${escapeHtml(lead)}</p></div><div class="section-actions"><a class="inline-link" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/"), lang))}">${escapeHtml(lang === "ja" ? "地域のトップへ戻る" : "Back to the community top")}</a><a class="inline-link" href="${escapeHtml(appendLangToHref(withBasePath(basePath, "/map"), lang))}">${escapeHtml(lang === "ja" ? "場所の一覧を見る" : "Browse places")}</a></div></section>`,
     });
   });
 

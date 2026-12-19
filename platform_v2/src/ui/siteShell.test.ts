@@ -1732,7 +1732,7 @@ test("site footer renders only with the siteFooter opt-in and matches the shared
   assert.deepEqual(hrefs, [
     "/ja/about|ZUKANについて", "/ja/guide|使い方", "/ja/faq|よくある質問", "/ja/impact|取り組みと実績", "/ja/cases|事例",
     "/ja/for-business|事業者向けの案内", "/ja/community/events|体験プログラム", "/ja/biosecurity/inbox|外来種の報告",
-    "/ja/contact|報告・要望", "/ja/contact|お問い合わせ", "/ja/terms|利用規約", "/ja/privacy|プライバシー",
+    "/ja/contact|報告・リクエスト", "/ja/contact|お問い合わせ", "/ja/terms|利用規約", "/ja/privacy|プライバシー",
   ]);
   assert.match(withFooter, /みんなでつくる、地域の図鑑。/);
   assert.match(withFooter, /IKIMON株式会社/);

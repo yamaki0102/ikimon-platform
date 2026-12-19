@@ -52,7 +52,8 @@ test("en about and learn have no Japanese chrome, ja about unchanged", async () 
     const jaLearn = await get("/learn?lang=ja");
     assert.doesNotMatch(jaLearn.text, /learn-term-ja-only/);
     const ja = await get("/about?lang=ja");
-    assert.match(ja.text, /地域の記録を、みんなで育てる。/);
+    assert.match(ja.text, /ZUKANについて・利用の決まり/);
+    assert.match(ja.text, /記録と写真のライセンス/);
   } finally {
   }
 });

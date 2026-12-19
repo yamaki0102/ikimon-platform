@@ -122,104 +122,200 @@ function renderAfterActions(basePath: string, lang: SiteLang, actions?: Array<{ 
 function renderContactForm(basePath: string, lang: SiteLang): string {
   const copy = getShortCopy<ContactFormCopy>(lang, "public", "contactForm");
   const submitEndpoint = withBasePath(basePath, "/api/v1/contact/submit");
+  const proofEndpoint = withBasePath(basePath, "/api/v1/contact/proof");
   const contactProof = createContactProof();
-  const optionsHtml = copy.categories
-    .map((category) => `<option value="${escapeHtml(category.value)}">${escapeHtml(category.label)}</option>`)
+  const homeHref = appendLangToHref(withBasePath(basePath, "/"), lang);
+  const topicButtons = copy.categories
+    .map((category) => `<button type="button" class="rp-choice" aria-pressed="false" data-topic="${escapeHtml(category.value)}">${escapeHtml(category.label)}</button>`)
     .join("");
 
   const cspNonce = getCspNonce();
   const scriptNonceAttr = cspNonce ? ` nonce="${escapeHtml(cspNonce)}"` : "";
-  return `<section class="section">
+  return `<section class="section rp-page" data-report-request>
     <style>
-      .cf-form { display: grid; gap: 14px; max-width: var(--ikimon-form-max); margin: 0 auto 24px; padding: 24px; border-radius: 22px; background: linear-gradient(180deg, #ffffff, #f8fafc); border: 1px solid rgba(15,23,42,.08); }
-      .cf-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 700; color: #111827; }
-      .cf-form input, .cf-form select, .cf-form textarea { padding: 10px 12px; border: 1px solid rgba(15,23,42,.15); border-radius: 12px; font-size: 14px; background: #fff; font-family: inherit; }
-      .cf-form textarea { min-height: 140px; resize: vertical; }
-      .cf-form .cf-required::after { content: " *"; color: #dc2626; }
-      .cf-form .cf-hint { font-size: 14px; color: #6b7280; font-weight: 400; }
-      .cf-form .cf-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-      .cf-form button[type=submit] { padding: 12px 22px; border-radius: 999px; border: none; background: #111827; color: #fff; font-size: 14px; font-weight: 800; cursor: pointer; }
-      .cf-form button[type=submit]:disabled { opacity: .5; cursor: not-allowed; }
-      .cf-form .cf-status { font-size: 14px; color: #4b5563; }
-      .cf-form .cf-status.cf-err { color: #dc2626; font-weight: 700; }
-      .cf-form .cf-status.cf-ok { color: #16a34a; font-weight: 700; }
-      .cf-form .cf-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+      .rp-page{max-width:560px;margin:0 auto}
+      .rp-page .rp-intro{font-size:16px;margin:10px 0 18px;line-height:1.7}
+      .rp-page .zk-h{margin:24px 0 8px;font-size:17px;font-weight:700}
+      .rp-choice{display:block;width:100%;text-align:left;padding:15px 16px;border:1.5px solid #dde2dc;border-radius:10px;background:#fff;font-size:16.5px;font-weight:700;color:#17211B;margin:0 0 10px;cursor:pointer;font-family:inherit}
+      .rp-choice.is-on{border-color:#143F2E;background:#E9F1EA}
+      .rp-area{width:100%;min-height:110px;border:1.5px solid #dde2dc;border-radius:8px;padding:12px 14px;font-size:16px;font-family:inherit;background:#fff;color:#17211B}
+      .rp-input{width:100%;height:48px;border:1px solid #dde2dc;border-radius:10px;padding:0 12px;font-size:16px;background:#fff;color:#17211B;font-family:inherit}
+      .rp-err{font-size:14px;color:#a32920;margin:8px 0 0;line-height:1.6}
+      .rp-guide{font-size:14px;color:#55615A;margin:4px 0 8px}
+      .rp-note{font-size:13.5px;color:#55615A;margin:8px 0 0;line-height:1.7}
+      .rp-submit{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 24px;border:0;border-radius:14px;background:#143F2E;color:#fff;font:inherit;font-weight:800;font-size:16px;cursor:pointer}
+      .rp-submit:disabled{opacity:.55;cursor:wait}
+      .rp-state-title{font-size:24px;line-height:1.4;margin:6px 0 10px}
+      .rp-back{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:10px 24px;border:0;border-radius:14px;background:#143F2E;color:#fff;font:inherit;font-weight:800;font-size:16px;cursor:pointer}
+      .rp-page [hidden]{display:none}
     </style>
-    <form class="cf-form" id="cf-form">
-      <div class="cf-trap" aria-hidden="true">
-        <label>Website <input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
-        <label>Leave this empty <input name="spamTrap" type="text" tabindex="-1" autocomplete="off" /></label>
-      </div>
-      <input name="contactProof" type="hidden" value="${escapeHtml(contactProof)}" />
-      <label><span class="cf-required">${escapeHtml(copy.fields.category)}</span>
-        <select name="category" required>${optionsHtml}</select>
-      </label>
-      <label><span class="cf-required">${escapeHtml(copy.fields.message)}</span>
-        <textarea name="message" required minlength="5" maxlength="8000" placeholder="${escapeHtml(copy.fields.messagePlaceholder)}"></textarea>
-        <span class="cf-hint">${escapeHtml(copy.fields.messageHint)}</span>
-      </label>
-      <label>${escapeHtml(copy.fields.name)}
-        <input name="name" type="text" maxlength="200" placeholder="${escapeHtml(copy.fields.namePlaceholder)}" />
-      </label>
-      <label>${escapeHtml(copy.fields.organization)}
-        <input name="organization" type="text" maxlength="200" placeholder="${escapeHtml(copy.fields.organizationPlaceholder)}" />
-      </label>
-      <label>${escapeHtml(copy.fields.email)}
-        <input name="email" type="email" maxlength="200" placeholder="${escapeHtml(copy.fields.emailPlaceholder)}" />
-        <span class="cf-hint">${escapeHtml(copy.fields.emailHint)}</span>
-      </label>
-      <div class="cf-actions">
-        <button type="submit" id="cf-submit">${escapeHtml(copy.submit)}</button>
-        <span class="cf-status" id="cf-status"></span>
-      </div>
-      <noscript><p class="cf-status cf-err">${escapeHtml(copy.noscript)}</p></noscript>
-    </form>
+    <div data-report-panel="form">
+      <p class="rp-intro">用件を選んでください。内容はIKIMON株式会社が確認します。</p>
+      <form id="rp-form" class="rp-form" novalidate>
+        <input name="contactProof" type="hidden" value="${escapeHtml(contactProof)}" data-rp-proof />
+        <div class="rp-trap" aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">
+          <label>Website <input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
+        </div>
+        <h2 class="zk-h"><span id="rp-topic-label">${escapeHtml(copy.fields.category)}</span></h2>
+        <div role="group" aria-labelledby="rp-topic-label" data-rp-topics>${topicButtons}</div>
+        <p class="rp-err" id="rp-topic-error" data-err="topic" role="alert" hidden>用件を選んでください。</p>
+        <h2 class="zk-h"><label for="rp-email">${escapeHtml(copy.fields.email)}</label></h2>
+        <input class="rp-input rp-email" id="rp-email" name="email" type="email" required autocomplete="email" placeholder="${escapeHtml(copy.fields.emailPlaceholder)}" aria-describedby="rp-email-hint rp-email-error" data-rp-email />
+        <p class="rp-err" id="rp-email-error" data-err="email" role="alert" hidden>メールアドレスの形が正しくないようです。確認してください。</p>
+        <p class="rp-note" id="rp-email-hint">${escapeHtml(copy.fields.emailHint)}</p>
+        <h2 class="zk-h"><label for="rp-body">${escapeHtml(copy.fields.message)}</label></h2>
+        <p class="rp-guide" id="rp-guide" data-rp-guide>用件を選ぶと、書く内容の案内が変わります。</p>
+        <textarea class="rp-area rp-body" id="rp-body" name="message" required minlength="5" maxlength="8000" placeholder="用件を選んでください" aria-describedby="rp-guide rp-body-error" data-rp-body></textarea>
+        <p class="rp-err" id="rp-body-error" data-err="body" role="alert" hidden>内容を書いてください。</p>
+        <p class="rp-note" style="margin:14px 0 0">返信は、原則として3日以内にメールで届きます。</p>
+        <p style="margin:10px 0 0"><button type="submit" class="rp-submit" id="rp-submit">${escapeHtml(copy.submit)}</button></p>
+      </form>
+    </div>
+    <div data-report-panel="done" hidden>
+      <h2 class="rp-state-title">受け付けました</h2>
+      <p class="rp-intro">報告を受け付けました。内容はIKIMON株式会社が確認します。返信は、原則として3日以内に、記入いただいたメールアドレスへ届きます。</p>
+      <p style="margin:20px 0 0"><a class="zk-link" href="${escapeHtml(homeHref)}" style="font-size:17px">地域のトップへ戻る</a></p>
+    </div>
+    <div data-report-panel="failed" hidden>
+      <h2 class="rp-state-title">送れませんでした</h2>
+      <p class="rp-intro">通信の状態がよくありませんでした。入力した内容は残っています。時間をおいて、もう一度送ってください。</p>
+      <p style="margin:20px 0 0"><button type="button" class="rp-back" data-report-back>入力に戻る</button></p>
+    </div>
     <script${scriptNonceAttr}>
       (function(){
-        var form = document.getElementById('cf-form');
-        if (!form) return;
-        var btn = document.getElementById('cf-submit');
-        var status = document.getElementById('cf-status');
-        form.addEventListener('submit', async function(ev){
-          ev.preventDefault();
-          btn.disabled = true;
-          status.className = 'cf-status';
-          status.textContent = ${JSON.stringify(copy.status.loading)};
-          var fd = new FormData(form);
-          var payload = {
-            category: fd.get('category') || 'question',
-            message: fd.get('message') || '',
-            name: fd.get('name') || '',
-            organization: fd.get('organization') || '',
-            email: fd.get('email') || '',
-            sourceUrl: location.href,
-            userAgent: navigator.userAgent,
-            website: fd.get('website') || '',
-            spamTrap: fd.get('spamTrap') || '',
-            contactProof: fd.get('contactProof') || ''
-          };
-          try {
-            var res = await fetch(${JSON.stringify(submitEndpoint)}, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-              credentials: 'same-origin'
-            });
-            var data = await res.json().catch(function(){ return {}; });
-            if (res.ok && data && data.ok) {
-              status.className = 'cf-status cf-ok';
-              status.textContent = ${JSON.stringify(copy.status.successPrefix)} + (data.submissionId || '').slice(0, 8) + ${JSON.stringify(copy.status.successSuffix)};
-              form.reset();
-            } else {
-              status.className = 'cf-status cf-err';
-              status.textContent = ${JSON.stringify(copy.status.errorPrefix)} + ((data && data.error) ? data.error : ('HTTP ' + res.status));
-            }
-          } catch (_error) {
-            status.className = 'cf-status cf-err';
-            status.textContent = ${JSON.stringify(copy.status.network)};
-          } finally {
-            btn.disabled = false;
+        var root = document.querySelector('[data-report-request]');
+        if (!root) return;
+        var form = root.querySelector('#rp-form');
+        var formPanel = root.querySelector('[data-report-panel="form"]');
+        var donePanel = root.querySelector('[data-report-panel="done"]');
+        var failedPanel = root.querySelector('[data-report-panel="failed"]');
+        var topics = Array.prototype.slice.call(root.querySelectorAll('[data-topic]'));
+        var guide = root.querySelector('[data-rp-guide]');
+        var bodyEl = root.querySelector('[data-rp-body]');
+        var emailEl = root.querySelector('[data-rp-email]');
+        var submitBtn = root.querySelector('#rp-submit');
+        var proofEl = root.querySelector('[data-rp-proof]');
+        var selectedTopic = '';
+        var guides = {
+          species: '見つけた場所と様子を書いてください',
+          rights: '対象のページと、気になる点を書いてください',
+          other: '問い合わせたい内容を書いてください'
+        };
+        var errors = {
+          topic: '用件を選んでください。',
+          email: 'メールアドレスの形が正しくないようです。確認してください。',
+          body: '内容を書いてください。',
+          failed: '送れませんでした'
+        };
+        var submitEndpoint = ${JSON.stringify(submitEndpoint)};
+        var proofEndpoint = ${JSON.stringify(proofEndpoint)};
+        function errEl(name){ return root.querySelector('[data-err="' + name + '"]'); }
+        function setErr(name, message){
+          var el = errEl(name);
+          if (el) { el.textContent = message || ''; el.hidden = !message; }
+          var field = name === 'topic' ? null : (name === 'email' ? emailEl : bodyEl);
+          if (field) {
+            if (message) field.setAttribute('aria-invalid', 'true');
+            else field.removeAttribute('aria-invalid');
           }
+        }
+        function topicValid(){ return Boolean(selectedTopic && guides[selectedTopic]); }
+        function emailValid(){ return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(emailEl.value || '').trim()); }
+        function bodyValid(){ return String(bodyEl.value || '').trim().length > 0; }
+        function validateAll(){
+          var firstInvalid = null;
+          if (!topicValid()) { setErr('topic', errors.topic); firstInvalid = firstInvalid || topics[0] || null; }
+          else setErr('topic', '');
+          if (!emailValid()) { setErr('email', errors.email); firstInvalid = firstInvalid || emailEl; }
+          else setErr('email', '');
+          if (!bodyValid()) { setErr('body', errors.body); firstInvalid = firstInvalid || bodyEl; }
+          else setErr('body', '');
+          if (firstInvalid && typeof firstInvalid.focus === 'function') firstInvalid.focus();
+          return !firstInvalid;
+        }
+        topics.forEach(function(btn){
+          btn.addEventListener('click', function(){
+            selectedTopic = btn.getAttribute('data-topic') || '';
+            topics.forEach(function(x){ x.classList.remove('is-on'); x.setAttribute('aria-pressed', x === btn ? 'true' : 'false'); });
+            btn.classList.add('is-on');
+            var g = guides[selectedTopic];
+            if (guide && g) guide.textContent = g + '。';
+            if (bodyEl && g) bodyEl.setAttribute('placeholder', g);
+            setErr('topic', '');
+          });
+        });
+        emailEl.addEventListener('input', function(){ if (emailValid()) setErr('email', ''); });
+        bodyEl.addEventListener('input', function(){ if (bodyValid()) setErr('body', ''); });
+        function proofIssuedAt(proof){
+          var parts = String(proof || '').split('.');
+          return parts.length >= 4 && parts[0] === 'v1' ? Number(parts[1]) : 0;
+        }
+        function refreshProof(){
+          return fetch(proofEndpoint, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+            .then(function(r){ return r.json(); })
+            .then(function(d){
+              if (!d || !d.ok || !d.proof) return null;
+              proofEl.value = d.proof;
+              var wait = Math.max(0, 2800 - (Date.now() - (proofIssuedAt(d.proof) || Date.now())));
+              return new Promise(function(resolve){ setTimeout(function(){ resolve(d.proof); }, wait); });
+            }).catch(function(){ return null; });
+        }
+        function payload(){
+          return {
+            category: selectedTopic || 'other',
+            message: String(bodyEl.value || '').trim(),
+            email: String(emailEl.value || '').trim(),
+            sourceUrl: location.href,
+            contextLabel: document.title,
+            website: '',
+            contactProof: proofEl.value || ''
+          };
+        }
+        function send(allowRefresh){
+          submitBtn.disabled = true;
+          fetch(submitEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload())
+          }).then(function(res){
+            return res.json().catch(function(){ return {}; }).then(function(data){ return { res: res, data: data }; });
+          }).then(function(result){
+            var res = result.res, data = result.data;
+            if (res.ok && data && data.ok) {
+              formPanel.hidden = true;
+              failedPanel.hidden = true;
+              donePanel.hidden = false;
+              return;
+            }
+            var code = data && data.error ? data.error : '';
+            if (code === 'invalid_email') { setErr('email', errors.email); emailEl.focus(); return; }
+            if (code === 'message_too_short') { setErr('body', errors.body); bodyEl.focus(); return; }
+            if (code === 'invalid_category') { setErr('topic', errors.topic); return; }
+            if (code === 'contact_antispam_failed' && allowRefresh) {
+              refreshProof().then(function(fresh){
+                if (fresh) send(false);
+                else { showFailed(); }
+              });
+              return;
+            }
+            showFailed();
+          }).catch(function(){ showFailed(); }).then(function(){ submitBtn.disabled = false; });
+        }
+        function showFailed(){
+          formPanel.hidden = true;
+          donePanel.hidden = true;
+          failedPanel.hidden = false;
+        }
+        root.querySelector('[data-report-back]').addEventListener('click', function(){
+          failedPanel.hidden = true;
+          donePanel.hidden = true;
+          formPanel.hidden = false;
+        });
+        form.addEventListener('submit', function(ev){
+          ev.preventDefault();
+          if (!validateAll()) return;
+          send(true);
         });
       })();
     </script>
@@ -591,7 +687,7 @@ function renderDocToc(headings: DocHeading[], meta: MarketingPageMeta, page: Sit
         <strong>${escapeHtml(meta.eyebrow)}</strong>
       </div>`}
       ${items ? `<nav class="doc-toc" aria-label="${escapeHtml(copy.toc)}"><span>${escapeHtml(copy.toc)}</span>${items}</nav>` : ""}
-      ${plainReader ? "" : `<div class="doc-seo-note">
+      ${plainReader || page.path === "/terms" ? "" : `<div class="doc-seo-note">
         <span>${escapeHtml(copy.canonical)}</span>
         <strong>${escapeHtml(page.path)}</strong>
       </div>`}

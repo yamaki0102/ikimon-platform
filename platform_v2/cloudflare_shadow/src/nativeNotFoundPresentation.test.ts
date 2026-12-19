@@ -3,11 +3,11 @@ import test from "node:test";
 import publicPresentationEntry from "./publicPresentationEntry";
 
 const paths = [
-  { prefix: "", lang: "ja", title: "ページが見つかりません", library: "/ja/library", map: "/ja/map", search: "/ja/search/explore" },
-  { prefix: "/ja", lang: "ja", title: "ページが見つかりません", library: "/ja/library", map: "/ja/map", search: "/ja/search/explore" },
-  { prefix: "/en", lang: "en", title: "Page not found", library: "/en/library", map: "/en/map", search: "/en/search/explore" },
-  { prefix: "/es", lang: "es", title: "Página no encontrada", library: "/es/library", map: "/es/map", search: "/es/search/explore" },
-  { prefix: "/pt-br", lang: "pt-BR", title: "Página não encontrada", library: "/pt-br/library", map: "/pt-br/map", search: "/pt-br/search/explore" },
+  { prefix: "", lang: "ja", title: "ページが見つかりません", top: "/ja/", map: "/ja/map", message: "指定されたページは表示できません。" },
+  { prefix: "/ja", lang: "ja", title: "ページが見つかりません", top: "/ja/", map: "/ja/map", message: "指定されたページは表示できません。" },
+  { prefix: "/en", lang: "en", title: "Page not found", top: "/en/", map: "/en/map", message: "The requested page cannot be shown." },
+  { prefix: "/es", lang: "es", title: "Página no encontrada", top: "/es/", map: "/es/map", message: "La página solicitada no se puede mostrar." },
+  { prefix: "/pt-br", lang: "pt-BR", title: "Página não encontrada", top: "/pt-br/", map: "/pt-br/map", message: "A página solicitada não pode ser exibida." },
 ] as const;
 
 test("unknown public pages keep a branded, localized 404 at the final Worker entry", async () => {
@@ -41,8 +41,10 @@ test("unknown public pages keep a branded, localized 404 at the final Worker ent
       assert.match(html, new RegExp(`<html lang="${page.lang}">`), path);
       assert.match(html, new RegExp(`<title>${page.title} - ZUKAN</title>`), path);
       assert.match(html, new RegExp(`href="${page.map}"`), path);
-      assert.match(html, new RegExp(`href="${page.search}"`), path);
-      assert.match(html, new RegExp(`href="${page.library}"`), path);
+      assert.match(html, new RegExp(`href="${page.top}"`), path);
+      assert.match(html, new RegExp(`>${page.message.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<`), path);
+      assert.match(html, /data-zukan-error="404"/, path);
+      assert.doesNotMatch(html, /移動した可能性|公開されていないページ|may have moved|no longer public|存在/, path);
       assert.match(csp, /script-src[^;]*'nonce-[^']+'/u, path);
       assert.match(csp, /style-src[^;]*'unsafe-inline'/u, path);
       assert.match(csp, /frame-ancestors 'none'/u, path);

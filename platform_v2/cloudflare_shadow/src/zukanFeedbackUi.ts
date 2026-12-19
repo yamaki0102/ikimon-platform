@@ -17,6 +17,7 @@ const FEEDBACK_CSS = `
 .zt-fb-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .zt-fb-chip{border:1.5px solid #dde2dc;background:#fff;border-radius:999px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;color:#17211B;cursor:pointer}
 .zt-fb-chip[aria-pressed="true"]{background:#143F2E;border-color:#143F2E;color:#fff}
+.zt-fb-label{display:block;font-size:13px;font-weight:700;color:#17211B;margin:0 0 4px}
 .zt-fb-msg{width:100%;min-height:110px;border:1px solid #b9c4ba;border-radius:12px;padding:12px;font:inherit;font-size:15px;resize:vertical;color:#17211B;background:#fff}
 .zt-fb-email{width:100%;min-height:48px;border:1px solid #b9c4ba;border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;margin-top:12px;color:#17211B;background:#fff}
 .zt-fb-send{width:100%;min-height:52px;border:0;border-radius:16px;background:#143F2E;color:#fff;font:inherit;font-weight:800;font-size:16px;margin-top:16px;cursor:pointer}
@@ -78,6 +79,8 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
       ? "Your report was sent. The photo could not be attached."
       : "報告は送りました。写真は付けられませんでした。",
     close: isEn ? "Close" : "閉じる",
+    messageLabel: isEn ? "Message" : "内容",
+    emailLabel: isEn ? "Email address (optional)" : "返信先のメールアドレス（任意）",
   } as const;
   const chips = t.cats
     .map(
@@ -87,7 +90,7 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
     .join("");
   const emailHtml = options.authenticated
     ? ""
-    : `<input class="zt-fb-email" data-fb-email type="email" autocomplete="email" placeholder="${esc(t.emailPlaceholder)}">`;
+    : `<label class="zt-fb-label" for="zt-fb-email-input">${esc(t.emailLabel)}</label><input class="zt-fb-email" id="zt-fb-email-input" data-fb-email type="email" autocomplete="email" placeholder="${esc(t.emailPlaceholder)}" aria-describedby="zt-fb-error" aria-invalid="false">`;
   const script = `
 (function(){
   var root=document.querySelector("[data-fb-root]");if(!root||root.dataset.fbReady)return;root.dataset.fbReady="1";
@@ -101,7 +104,7 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
   var ctx=(document.title||"").replace(/\\s*[—–-]\\s*ZUKAN\\s*$/,"").trim()||document.title||"";
   if(ctxName)ctxName.textContent=ctx;
   function show(el,on){if(el)el.hidden=!on;}
-  function openSheet(){show(back,true);show(sheet,true);show(formView,true);show(doneView,false);err.hidden=true;
+  function openSheet(){show(back,true);show(sheet,true);show(formView,true);show(doneView,false);clearError();
     if(!proof){fetch("/api/v1/contact/proof",{headers:{accept:"application/json"}}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok&&d.proof){proof=d.proof;proofAt=Date.now();}}).catch(function(){});}}
   function closeSheet(){show(back,false);show(sheet,false);}
   pill.addEventListener("click",openSheet);back.addEventListener("click",closeSheet);
@@ -114,12 +117,15 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
     cat=chip.getAttribute("data-fb-cat");root.querySelectorAll("[data-fb-cat]").forEach(function(c){c.setAttribute("aria-pressed",c===chip?"true":"false");});});});
   root.querySelectorAll("[data-fb-close]").forEach(function(btn){btn.addEventListener("click",closeSheet);});
   var T={tooShort:${JSON.stringify(t.tooShort)},rateLimited:${JSON.stringify(t.rateLimited)},failed:${JSON.stringify(t.failed)},photoTooLarge:${JSON.stringify(t.photoTooLarge)}};
+  function setFieldError(field,on){if(field)field.setAttribute("aria-invalid",on?"true":"false");}
+  function showError(message,invalidTarget){err.textContent=message;err.hidden=false;setFieldError(msg,invalidTarget==="msg");setFieldError(email,invalidTarget==="email");}
+  function clearError(){if(err){err.hidden=true;err.textContent="";}setFieldError(msg,false);setFieldError(email,false);}
   function clearPhoto(){photoFile=null;if(photoInput)photoInput.value="";if(photoName)photoName.textContent="";if(photoClear)photoClear.hidden=true;}
   if(photoInput){photoInput.addEventListener("change",function(){
     var f=photoInput.files&&photoInput.files[0]?photoInput.files[0]:null;
     if(!f){clearPhoto();return;}
-    if(f.size>10*1024*1024){clearPhoto();err.textContent=T.photoTooLarge;err.hidden=false;return;}
-    photoFile=f;err.hidden=true;if(photoName)photoName.textContent=f.name;if(photoClear)photoClear.hidden=false;});}
+    if(f.size>10*1024*1024){clearPhoto();showError(T.photoTooLarge,"msg");return;}
+    photoFile=f;clearError();if(photoName)photoName.textContent=f.name;if(photoClear)photoClear.hidden=false;});}
   if(photoClear){photoClear.addEventListener("click",clearPhoto);}
   function attachPhoto(submissionId,done){
     fetch("/api/v1/contact/proof",{headers:{accept:"application/json"}}).then(function(r){return r.json();}).then(function(d){
@@ -131,13 +137,14 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
         .then(function(r){done(r.ok);}).catch(function(){done(false);});};
       var w=Math.max(0,2800-(Date.now()-fetchedAt));if(w>0){setTimeout(post,w);}else{post();}
     }).catch(function(){done(false);});}
+  formView.addEventListener("submit",function(event){event.preventDefault();});
   send.addEventListener("click",function(){
     if(busy)return;var text=(msg.value||"").trim();
-    if(text.length<5){err.textContent=T.tooShort;err.hidden=false;return;}
-    busy=true;send.disabled=true;err.hidden=true;
+    if(text.length<5){showError(T.tooShort,"msg");return;}
+    busy=true;send.disabled=true;clearError();
     var wait=Math.max(0,2800-(Date.now()-proofAt));
     var attempt=function(){
-      if(!proof){err.textContent=T.failed;err.hidden=false;busy=false;send.disabled=false;return;}
+      if(!proof){showError(T.failed,"msg");busy=false;send.disabled=false;return;}
       var body={category:cat,message:text,sourceUrl:location.pathname,contextLabel:ctx,contactProof:proof};
       var em=email?(email.value||"").trim():"";if(em)body.email=em;
       fetch("/api/v1/contact/submit",{method:"POST",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify(body)})
@@ -153,9 +160,9 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
           else{finish(true);}
           return;}
         busy=false;send.disabled=false;
-        err.textContent=(res.data&&res.data.error==="rate_limited")?T.rateLimited:T.failed;err.hidden=false;
+        showError((res.data&&res.data.error==="rate_limited")?T.rateLimited:T.failed,"msg");
         if(res.data&&res.data.error==="contact_antispam_failed"){proof=null;openSheet();}
-      }).catch(function(){busy=false;send.disabled=false;err.textContent=T.failed;err.hidden=false;});
+      }).catch(function(){busy=false;send.disabled=false;showError(T.failed,"msg");});
     };
     if(wait>0){setTimeout(attempt,wait);}else{attempt();}
   });
@@ -165,12 +172,13 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
   <button type="button" class="${pillClass}" data-fb-open aria-haspopup="dialog">${esc(t.pill)}</button>
   <div class="zt-fb-back" data-fb-back hidden></div>
   <section class="zt-fb-sheet" data-fb-sheet hidden role="dialog" aria-modal="true" aria-label="${esc(t.title)}">
-    <div data-fb-form>
+    <form data-fb-form novalidate>
       <div class="zt-fb-grab"></div>
       <h2>${esc(t.title)}</h2>
       <p class="zt-fb-ctx"><small>${esc(t.ctxLabel)}</small><span data-fb-ctx-name></span></p>
       <div class="zt-fb-chips">${chips}</div>
-      <textarea class="zt-fb-msg" data-fb-msg placeholder="${esc(t.placeholder)}"></textarea>
+      <label class="zt-fb-label" for="zt-fb-msg-input">${esc(t.messageLabel)}</label>
+      <textarea class="zt-fb-msg" id="zt-fb-msg-input" data-fb-msg placeholder="${esc(t.placeholder)}" aria-describedby="zt-fb-error" aria-invalid="false"></textarea>
       <div class="zt-fb-photo-row">
         <label class="zt-fb-photo-btn">${esc(t.photoAdd)}<input type="file" data-fb-photo accept="image/*" hidden></label>
         <span class="zt-fb-photo-name" data-fb-photo-name></span>
@@ -178,10 +186,10 @@ export function renderZukanFeedbackUi(options: { lang: Lang; authenticated: bool
       </div>
       <p class="zt-fb-photo-note">${esc(t.photoNote)}</p>
       ${emailHtml}
-      <button type="button" class="zt-fb-send" data-fb-send>${esc(t.send)}</button>
-      <p class="zt-fb-error" data-fb-error hidden></p>
+      <button type="submit" class="zt-fb-send" data-fb-send>${esc(t.send)}</button>
+      <p class="zt-fb-error" id="zt-fb-error" data-fb-error role="alert" hidden></p>
       <p class="zt-fb-fine">${esc(t.fine)}</p>
-    </div>
+    </form>
     <div class="zt-fb-done" data-fb-done hidden>
       <div class="zt-fb-circle" aria-hidden="true">✓</div>
       <h2>${esc(t.doneTitle)}</h2>

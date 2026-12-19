@@ -113,6 +113,7 @@ export type ZukanChromeOptions = {
   pathname?: string;
   homeHref?: string;
   nonce?: string;
+  includeFeedbackUi?: boolean;
 };
 
 export function zukanChromePrefix(lang: Lang): string {
@@ -186,6 +187,6 @@ export function renderZukanChrome(options: ZukanChromeOptions): {
     ? `<script type="speculationrules"${specNonceAttr}>${JSON.stringify({ prerender: [{ source: "list", urls: prefetchUrls.filter((u) => u === `${prefix}/map`), eagerness: "moderate" }], prefetch: [{ source: "list", urls: prefetchUrls, eagerness: "eager" }] }).replace(/</g, "\\u003c")}</script>`
     : "";
   const routerHtml = options.authenticated ? zukanNavRouterScriptHtml(options.nonce) : "";
-  const feedbackUiHtml = renderZukanFeedbackUi({ lang: options.lang, authenticated: options.authenticated, nonce: options.nonce });
+  const feedbackUiHtml = options.includeFeedbackUi === false ? "" : renderZukanFeedbackUi({ lang: options.lang, authenticated: options.authenticated, nonce: options.nonce });
   return { sidebarHtml, topbarHtml, searchHtml, bottomNavHtml: `${bottomNavHtml}${avatarScriptHtml}${prefetchHtml}${routerHtml}`, feedbackFootHtml, feedbackUiHtml };
 }

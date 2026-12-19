@@ -172,16 +172,12 @@
   "marketing": {
     "pages": {
       "about": {
-        "title": "ZUKANの考え方 | ZUKAN",
-        "eyebrow": "考え方",
-        "heading": "地域の記録を、みんなで育てる。",
-        "lead": "自然、文化、歴史、仕事、暮らし、活動。地域の多様な記録を、場所や時間、根拠とともに見つけ、残し、確かめていくための場所です。",
+        "title": "ZUKANについて・利用の決まり | ZUKAN",
+        "eyebrow": "ZUKANについて",
+        "heading": "ZUKANについて・利用の決まり",
+        "lead": "ZUKANの成り立ちと、記録・写真・位置情報の扱い、運営者についてまとめています。",
         "activeNav": "learn",
-        "bodyPageId": "about",
-        "afterActions": [
-          { "href": "/records?view=public", "label": "公開記録を見る" },
-          { "href": "/learn/methodology", "label": "記録の信頼性を見る" }
-        ]
+        "bodyPageId": "about"
       },
       "learnIndex": {
         "title": "自然観察を楽しむための読みもの | ZUKAN",
@@ -745,10 +741,10 @@
         "bodyPageId": "terms"
       },
       "contact": {
-        "title": "お問い合わせ | ZUKAN",
-        "eyebrow": "お問い合わせ",
-        "heading": "お問い合わせ",
-        "lead": "ZUKAN に関するご質問を受け付けています。個人の利用相談に加えて、学校・地域・企業で観察を始めたい方向けの窓口も案内しています。",
+        "title": "報告・リクエスト | ZUKAN",
+        "eyebrow": "報告・リクエスト",
+        "heading": "報告・リクエスト",
+        "lead": "用件を選んでください。内容はIKIMON株式会社が確認します。",
         "activeNav": "learn",
         "bodyPageId": "contact"
       },
@@ -869,36 +865,31 @@
   },
   "contactForm": {
     "categories": [
-      { "value": "question", "label": "❓ 質問" },
-      { "value": "bug", "label": "🐛 バグ報告" },
-      { "value": "improvement", "label": "💡 要望・提案" },
-      { "value": "partnership", "label": "🤝 導入・連携" },
-      { "value": "media", "label": "📰 取材・メディア" },
-      { "value": "research_apply", "label": "🔬 研究利用申請" },
-      { "value": "deletion", "label": "🗑️ データ削除" },
-      { "value": "other", "label": "💬 その他" }
+      { "value": "species", "label": "外来種を見つけた" },
+      { "value": "rights", "label": "権利や安全について（写真の削除など）" },
+      { "value": "other", "label": "その他の問い合わせ" }
     ],
     "fields": {
-      "category": "カテゴリ",
-      "message": "内容",
-      "messagePlaceholder": "ご質問・ご要望・ご報告の内容を記入してください。",
-      "messageHint": "最低 5 文字・最大 8000 文字",
+      "category": "用件（必須）",
+      "message": "内容（必須）",
+      "messagePlaceholder": "用件を選んでください",
+      "messageHint": "用件を選ぶと、書く内容の案内が変わります。",
       "name": "お名前",
       "namePlaceholder": "任意",
       "organization": "組織名",
       "organizationPlaceholder": "任意",
-      "email": "メールアドレス",
-      "emailPlaceholder": "返信を希望する場合は入力してください",
-      "emailHint": "入力すると受付自動返信が届きます（任意）"
+      "email": "返信先のメールアドレス（必須）",
+      "emailPlaceholder": "メールアドレス",
+      "emailHint": "返信にだけ使います。公開はされません。"
     },
-    "submit": "送信する",
-    "noscript": "このお問い合わせフォームは JavaScript を有効にしてご利用ください。",
+    "submit": "送る",
+    "noscript": "このフォームは JavaScript を有効にしてご利用ください。",
     "status": {
-      "loading": "送信中…",
-      "successPrefix": "送信しました。受付番号: ",
-      "successSuffix": "…",
-      "errorPrefix": "送信できませんでした: ",
-      "network": "送信できませんでした（ネットワークエラー）"
+      "loading": "送っています…",
+      "successPrefix": "受け付けました",
+      "successSuffix": "",
+      "errorPrefix": "送れませんでした: ",
+      "network": "通信の状態がよくありませんでした。入力した内容は残っています。"
     }
   },
   "read": {

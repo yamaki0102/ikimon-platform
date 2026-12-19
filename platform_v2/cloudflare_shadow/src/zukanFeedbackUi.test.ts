@@ -53,3 +53,15 @@ test("the pill steps aside while scrolling down and returns on scroll up, at the
   assert.ok(html.includes('pill.classList.remove("is-away")'));
   assert.ok(html.includes("nearBottom"));
 });
+
+test("feedback form uses labels, error wiring, submit typing and re-validates fields on resend", () => {
+  const html = renderZukanFeedbackUi({ lang: "ja", authenticated: false });
+  assert.match(html, /<label class="zt-fb-label" for="zt-fb-msg-input">内容<\/label>/);
+  assert.match(html, /<label class="zt-fb-label" for="zt-fb-email-input">返信先のメールアドレス（任意）<\/label>/);
+  assert.match(html, /id="zt-fb-msg-input"[^>]*aria-describedby="zt-fb-error" aria-invalid="false"/);
+  assert.match(html, /id="zt-fb-email-input"[^>]*aria-describedby="zt-fb-error" aria-invalid="false"/);
+  assert.match(html, /<button type="submit" class="zt-fb-send"/);
+  assert.match(html, /<p class="zt-fb-error" id="zt-fb-error" data-fb-error role="alert" hidden><\/p>/);
+  assert.match(html, /showError\(T\.tooShort,"msg"\)/);
+  assert.match(html, /aria-invalid/);
+});

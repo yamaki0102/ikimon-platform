@@ -221,20 +221,48 @@ export function renderZukanWelcomeAndInvitePage(options: {
 export function renderZukanInviteNotFoundPage(lang: "ja" | "en"): string {
   const isEn = lang === "en";
   const prefix = `/${lang}`;
+  const copy = isEn
+    ? {
+        title: "This invitation link has expired",
+        body: "This invitation link can't be used. Ask the person who invited you to send a new link. If you do not have an invitation, you can join the waiting list.",
+        sub: "Join the waiting list and we will contact you when an invitation is ready.",
+        waitlist: "Waiting list guide",
+        login: "Already have an account?",
+        loginLink: "Sign in",
+        top: "Back to the community top",
+      }
+    : {
+        title: "招待リンクの期限が切れています",
+        body: "この招待リンクは使えません。招待した人に、新しいリンクを送ってもらってください。招待がない場合は、ウェイティングリストに登録できます。",
+        sub: "ウェイティングリストに登録すると、招待の準備ができたときに連絡します。",
+        waitlist: "ウェイティングリストの案内へ",
+        login: "すでにアカウントがある方は",
+        loginLink: "ログインへ",
+        top: "地域のトップへ戻る",
+      };
   return `<!doctype html>
 <html lang="${lang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${isEn ? "Invitation not found" : "招待が見つかりません"} — ZUKAN</title>
-  <style>${WI_CSS}</style>
+  <meta name="robots" content="noindex">
+  <title>${escapeHtml(copy.title)} — ZUKAN</title>
+  <style>${WI_CSS}
+    .zi-wrap .zk-header-actions{display:none}
+    .zi-wrap .zk-invite-expired-title{font-size:26px}
+    .zi-wrap .zk-invite-links{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:15px}
+    .zi-wrap .zk-invite-links a{color:var(--green);font-weight:700;text-decoration:underline;text-underline-offset:2px}
+    .zi-wrap .zk-invite-btn{min-height:52px;padding:0 18px;border-radius:16px;background:var(--green);color:#fff;font-size:17px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+  </style>
 </head>
 <body>
-  <main class="zi-wrap" data-zukan-welcome-invite="invalid">
+  <main class="zi-wrap" data-zukan-welcome-invite="expired">
     <div class="zi-logo"><img src="/assets/brand/zukan-symbol-v2.svg" alt="ZUKAN"><img class="zi-wordmark" src="/assets/brand/zukan-wordmark-v2.svg" alt="" aria-hidden="true" width="93" height="20"></div>
-    <h1>${isEn ? "This invitation was not found" : "この招待は見つかりませんでした"}</h1>
-    <p class="zi-lead">${isEn ? "The link may be wrong or no longer available. Please ask the person who invited you." : "リンクが違うか、すでに使えなくなっています。招待した人に確かめてください。"}</p>
-    <div class="zi-actions"><a class="zi-btn" href="${prefix}/">${isEn ? "Open ZUKAN" : "ZUKANを開く"}</a></div>
+    <h1 class="zk-invite-expired-title">${escapeHtml(copy.title)}</h1>
+    <p class="zi-lead">${escapeHtml(copy.body)}</p>
+    <p class="zi-note">${escapeHtml(copy.sub)}</p>
+    <a class="zk-invite-btn" href="${prefix}/register">${escapeHtml(copy.waitlist)}</a>
+    <div class="zk-invite-links"><span>${escapeHtml(copy.login)} <a href="${prefix}/login">${escapeHtml(copy.loginLink)}</a></span><a href="${prefix}/">${escapeHtml(copy.top)}</a></div>
   </main>
 </body>
 </html>`;

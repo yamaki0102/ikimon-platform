@@ -39,22 +39,38 @@ function setupDb(t: test.TestContext) {
     CREATE TABLE observations (
       observation_id TEXT PRIMARY KEY,
       owner_user_id TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
       taxon_label TEXT,
       public_cell TEXT NOT NULL,
-      visibility TEXT NOT NULL
+      public_area_label TEXT,
+      visibility TEXT NOT NULL,
+      emergency_hidden INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE readmodel_public_observations (observation_id TEXT PRIMARY KEY, public_cell TEXT);
+    CREATE TABLE readmodel_public_observations (
+      observation_id TEXT PRIMARY KEY, public_cell TEXT, observed_at TEXT, taxon_label TEXT,
+      asset_count INTEGER NOT NULL DEFAULT 0, public_area_label TEXT
+    );
+    CREATE TABLE asset_ledger (
+      asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, processing_state TEXT,
+      public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT,
+      exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT
+    );
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, field_id TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT DEFAULT 'published', public_summary TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
     CREATE TRIGGER trg_rm_ins AFTER INSERT ON observations WHEN NEW.visibility = 'public' BEGIN INSERT OR IGNORE INTO readmodel_public_observations (observation_id, public_cell) VALUES (NEW.observation_id, NEW.public_cell); END;
   `);
-  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, public_cell, visibility) VALUES (?, ?, ?, ?, 'public')").run(
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, taxon_label, public_cell, visibility) VALUES (?, ?, ?, ?, ?, 'public')").run(
     "obs-pub-1",
     "u-1",
+    "2026-12-19T09:00:00+09:00",
     "カワセミ",
     "cell-a"
   );
-  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, taxon_label, public_cell, visibility) VALUES (?, ?, ?, ?, 'private')").run(
+  sqlite.prepare("INSERT INTO observations (observation_id, owner_user_id, observed_at, taxon_label, public_cell, visibility) VALUES (?, ?, ?, ?, ?, 'private')").run(
     "obs-priv-1",
     "u-1",
+    "2026-12-18T09:00:00+09:00",
     "非公開記録",
     "cell-b"
   );
@@ -191,4 +207,48 @@ test("public profile lists only public records, masks protected species, and nev
   assert.doesNotMatch(html, /累計|公開中の記録|図鑑に掲載|記録した場所/);
   assert.doesNotMatch(html, /zt-bottom-nav|zt-shell|zt-sidebar/);
   assert.match(html, /公開している記録から見ると、冬は/);
+});
+
+test("public profile fails closed when the main query errors, leaking no withdrawn or emergency-hidden records", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, observed_at TEXT NOT NULL,
+      taxon_label TEXT, public_area_label TEXT, visibility TEXT NOT NULL DEFAULT 'private',
+      emergency_hidden INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE readmodel_public_observations (
+      observation_id TEXT PRIMARY KEY, public_cell TEXT, observed_at TEXT, taxon_label TEXT,
+      asset_count INTEGER NOT NULL DEFAULT 0, public_area_label TEXT
+    );
+    CREATE TABLE asset_ledger (
+      asset_id TEXT PRIMARY KEY, observation_id TEXT, mime TEXT, processing_state TEXT,
+      public_derivative_key TEXT, public_derivative_verified_at TEXT, public_derivative_metadata_json TEXT,
+      exif_scrub_state TEXT, public_ready_at TEXT, uploaded_at TEXT
+    );
+    CREATE TABLE civic_observation_contexts (visit_id TEXT PRIMARY KEY, field_id TEXT);
+    CREATE TABLE places (place_id TEXT PRIMARY KEY, canonical_name TEXT, public_profile_status TEXT DEFAULT 'published', public_summary TEXT);
+    CREATE TABLE observation_data_rights (visit_id TEXT PRIMARY KEY, withdrawal_status TEXT);
+    CREATE TABLE zukan_profile_visibility (user_id TEXT PRIMARY KEY, is_public INTEGER NOT NULL, updated_at TEXT);
+  `);
+  const coreSqlite = new DatabaseSync(":memory:");
+  t.after(() => coreSqlite.close());
+  coreSqlite.exec(`CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY, display_name TEXT, profile_bio TEXT)`);
+  coreSqlite.prepare("INSERT INTO user_profiles VALUES ('u-1', 'まっきー', NULL)").run();
+  sqlite.exec("INSERT INTO zukan_profile_visibility (user_id, is_public) VALUES ('u-1', 1)");
+  const add = (id: string, day: string, taxon: string, extra: { hidden?: number; withdrawn?: string | null } = {}) => {
+    sqlite.prepare("INSERT INTO observations VALUES (?,?,?,?,?,?,?)").run(id, "u-1", day, taxon, null, "public", extra.hidden ?? 0);
+    sqlite.prepare("INSERT INTO readmodel_public_observations VALUES (?,?,?,?,?,?)").run(id, "cell-a", day, taxon, 0, null);
+    if (extra.withdrawn) sqlite.prepare("INSERT INTO observation_data_rights VALUES (?,?)").run(id, extra.withdrawn);
+  };
+  add("withdrawn", "2026-12-13T09:00:00+09:00", "撤回種", { withdrawn: "withdrawn" });
+  add("hidden", "2026-12-15T09:00:00+09:00", "秘匿種", { hidden: 1 });
+  sqlite.exec("DROP TABLE observation_data_rights");
+  const coreDb = sqliteObsDb(coreSqlite) as unknown as Env["CORE_DB"];
+  const html = await (await handlePublicUserProfileRoute("u-1", "ja", null, sqliteObsDb(sqlite), coreDb)).text();
+  assert.match(html, /data-profile-view="p1"/);
+  assert.match(html, /data-public-profile-state="zero"/);
+  assert.doesNotMatch(html, /撤回種|秘匿種/);
+  assert.doesNotMatch(html, /\/ja\/observations\//);
 });
