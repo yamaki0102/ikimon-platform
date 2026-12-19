@@ -50,7 +50,7 @@ test("profile hub en has no Japanese UI strings", () => {
   const data = { displayName: "Mori", bio: "", recordCount: 0, publicRecordCount: 0, savedPlaceCount: 0, joinedEventCount: 0, unreadCount: 0, records: [] };
   const en = renderProfileHub("en", data);
   assert.equal(JA.test(visible(en) + attrs(en)), false);
-  assert.match(renderProfileHub("ja", data), /自分の記録/);
+  assert.match(renderProfileHub("ja", data), /わたしの記録/);
 });
 
 const identifyBase = (lang: "ja" | "en"): IdentifyV3WorkspaceData => ({

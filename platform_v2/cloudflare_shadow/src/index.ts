@@ -263,6 +263,7 @@ import { zukanNavRouterScriptHtml } from "./zukanNavRouter";
 import { handleSearchSeasonsV2Route } from "./zukanSearchSeasonsV2";
 import { handleSearchExploreV2Route, handleSearchResultsV2Route, handleSearchSuggestV2Api } from "./zukanSearchV2";
 import { loadUserLibraryV2Data, normalizeLibrarySort, renderLibraryV2Page, renderLibraryV2VisitDetailPage } from "./zukanLibraryV2";
+import { loadActivityHomeData, renderActivityHomePage } from "./zukanMyActivityHome";
 import { getLibraryDataForHome } from "./userLibrarySnapshot";
 import { handleEventsV2Detail, handleEventsV2List } from "./zukanEventsV2";
 const MAP_V2_FLAG = "MAP_V2_ENABLED";
@@ -24847,9 +24848,10 @@ function publicDerivativeContentType(key: string, mime: string | null): string {
 async function getOriginalUiHtml(request: Request, url: URL, env: Env, knownSession?: SessionSnapshot | null): Promise<Response> {
   if (isHomeHtmlPath(url.pathname)) {
     const homeSession = knownSession !== undefined ? knownSession : await readCompatibleSession(request, env).catch(() => null);
-    if (homeSession && !homeSession.banned && libraryV2On(env, homeSession)) {
-      const nativeLibraryV2Top = await getNativeZukanTopHtmlIfAvailable(request, url, env, homeSession);
-      if (nativeLibraryV2Top) return nativeLibraryV2Top;
+    const canonicalProductionHost = env.ENVIRONMENT === "production" && (url.hostname === "zukan.earth" || url.hostname === "www.zukan.earth");
+    if (homeSession && !homeSession.banned && (canonicalProductionHost || libraryV2On(env, homeSession))) {
+      const nativeHomeTop = await getNativeZukanTopHtmlIfAvailable(request, url, env, homeSession);
+      if (nativeHomeTop) return nativeHomeTop;
     }
   }
   if (env.ENVIRONMENT === "production" && (url.hostname === "zukan.earth" || url.hostname === "www.zukan.earth")) {
@@ -24920,23 +24922,19 @@ async function getNativeZukanTopHtmlIfAvailable(
   const guestViewer = viewerFromSession(session);
   const guestTopV2 = !authenticated && (asGuest || prototypeEnabledForViewer(env, GUEST_TOP_V2_FLAG, guestViewer.principalId, guestViewer.role));
   const searchQuery = authenticated ? (url.searchParams.get("q") ?? "") : "";
-  if (authenticated && session && libraryV2On(env, session)) {
-    const librarySort = normalizeLibrarySort(url.searchParams.get("sort"));
-    const v2 = await getLibraryDataForHome(env, session.userId, searchQuery, { sort: librarySort });
+  if (authenticated && session) {
     const cspNonce = createHtmlCspNonce();
+    const homeData = await loadActivityHomeData(env, session.userId, { lang });
+    const identifyCount = await resolveLibraryIdentifyCount(env, url, session, lang);
     const body = request.method === "HEAD"
       ? null
-      : renderLibraryV2Page({
-          visits: v2.visits,
-          loadError: v2.loadError,
+      : renderActivityHomePage({
+          data: homeData,
           lang,
-          authenticated: true,
           displayName: session.displayName,
           avatarUrl: session.hasAvatar ? "/api/v1/profile/avatar/me" : null,
           searchQuery,
-          sort: librarySort,
-          nextCursor: v2.nextCursor,
-          identifyCount: await resolveLibraryIdentifyCount(env, url, session, lang),
+          identifyCount,
           cspNonce,
         });
     return new Response(body, {
@@ -24946,7 +24944,7 @@ async function getNativeZukanTopHtmlIfAvailable(
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",
         "vary": "cookie, authorization",
-        "x-ikimon-cloudflare-native": "zukan-library-v2",
+        "x-ikimon-cloudflare-native": "zukan-activity-home",
       },
     });
   }

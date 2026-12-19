@@ -1,6 +1,6 @@
 import type { Env } from "./core/env";
 import { escapeHtml } from "./core/http";
-import { resolveWeakLabels } from "./legacyImportNames";
+import { legacyImportDisplayName, loadLegacyImportNames, resolveWeakLabels } from "./legacyImportNames";
 import { isWeakTaxonLabel } from "./taxonNameResolver";
 import { renderZukanCommonShell } from "./zukanLibraryAndProfile";
 import { ZUKAN_SUBPAGE_CSS, renderSubpageHeader, renderSubpageRow } from "./zukanSubpageUi";
@@ -8,6 +8,7 @@ import { isAutoAssignedFieldName } from "./zukanEntryScreens";
 
 type Lang = "ja" | "en" | "es" | "pt-br";
 const pfx = (lang: Lang): string => (lang === "ja" ? "/ja" : `/${lang}`);
+const esc = escapeHtml;
 const CHEV = '<svg class="zt-sp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 
 const jpDate = (value: string | null | undefined, withTime = false, en = false): string => {
@@ -25,7 +26,11 @@ const jpDate = (value: string | null | undefined, withTime = false, en = false):
 type Db = Env["OBS_DB"];
 type HubRecord = { id: string; title: string; observedAt: string; visibility: string; area: string | null; assetId: string | null };
 
+export type ProfileMonthlyCount = { key: string; year: number; month: number; label: string; count: number };
+export type ProfilePlaceSummary = { placeId: string | null; name: string; count: number; assetId: string | null };
+
 export type ProfileHubData = {
+  userId?: string;
   displayName: string;
   hasAvatar?: boolean;
   bio: string;
@@ -35,16 +40,78 @@ export type ProfileHubData = {
   joinedEventCount: number;
   unreadCount: number;
   records: HubRecord[];
+  speciesCount?: number;
+  placeCount?: number;
+  monthlyCounts?: ProfileMonthlyCount[];
+  monthlyRangeLabel?: string;
+  topPlaces?: ProfilePlaceSummary[];
 };
 
 const num = (row: { n?: number } | null | undefined): number => Number(row?.n ?? 0) || 0;
+
+async function safeProfileRows<T>(db: Db, sql: string, binds: readonly (string | number | null)[]): Promise<T[]> {
+  try {
+    const res = await db.prepare(sql).bind(...binds).all<T>();
+    return Array.isArray(res?.results) ? res.results : [];
+  } catch {
+    return [];
+  }
+}
+
+function jstMonthKey(value: string): string {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) {
+    const m = /^(\d{4})-(\d{2})/u.exec(value);
+    return m ? `${m[1]}-${m[2]}` : "";
+  }
+  const d = new Date(time + 9 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function dottedDateJst(value: string): string {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(time));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}.${get("month")}.${get("day")}`;
+}
+
+function buildMonthlyCounts(rows: Array<{ observed_at: string }>, now: Date): { counts: ProfileMonthlyCount[]; rangeLabel: string } {
+  const byKey = new Map<string, number>();
+  for (const row of rows) {
+    const key = jstMonthKey(row.observed_at);
+    if (key) byKey.set(key, (byKey.get(key) ?? 0) + 1);
+  }
+  let endKey = [...byKey.keys()].sort().at(-1) ?? "";
+  if (!endKey) endKey = jstMonthKey(now.toISOString());
+  const endMatch = /^(\d{4})-(\d{2})$/u.exec(endKey);
+  const endYear = endMatch ? Number(endMatch[1]) : now.getUTCFullYear();
+  const endMonth = endMatch ? Number(endMatch[2]) : now.getUTCMonth() + 1;
+  const months: Array<{ year: number; month: number; key: string }> = [];
+  let y = endYear;
+  let m = endMonth;
+  for (let i = 0; i < 6; i += 1) {
+    months.unshift({ year: y, month: m, key: `${y}-${String(m).padStart(2, "0")}` });
+    m -= 1;
+    if (m <= 0) { m = 12; y -= 1; }
+  }
+  const first = months[0]!;
+  const last = months[months.length - 1]!;
+  const jaRange = first.year === last.year
+    ? `${first.year}年${first.month}月〜${last.month}月`
+    : `${first.year}年${first.month}月〜${last.year}年${last.month}月`;
+  return {
+    counts: months.map((item) => ({ ...item, label: `${item.month}月`, count: byKey.get(item.key) ?? 0 })),
+    rangeLabel: jaRange,
+  };
+}
 
 export async function loadProfileHubData(
   env: { OBS_DB: Db; CORE_DB: Db },
   session: { userId: string; displayName?: string | null }
 ): Promise<ProfileHubData> {
   const uid = session.userId;
-  const [recordCount, publicRecordCount, joined, saved, unread, bioRow, coreBio, recs] = await Promise.all([
+  const [recordCount, publicRecordCount, joined, saved, unread, bioRow, coreBio, recs, summaryRows] = await Promise.all([
     env.OBS_DB.prepare("SELECT COUNT(*) AS n FROM observations WHERE owner_user_id = ?").bind(uid).first<{ n: number }>().catch(() => null),
     env.OBS_DB.prepare(
       `SELECT COUNT(*) AS n FROM observations o WHERE o.owner_user_id = ? AND o.visibility = 'public' AND o.emergency_hidden = 0
@@ -65,9 +132,61 @@ export async function loadProfileHubData(
       .all<{ id: string; title: string | null; observed_at: string; visibility: string; area: string | null; asset_id: string | null }>()
       .then((r) => r.results)
       .catch(() => [] as Array<{ id: string; title: string | null; observed_at: string; visibility: string; area: string | null; asset_id: string | null }>),
+    safeProfileRows<{ observation_id: string; taxon_label: string | null; observed_at: string; public_area_label: string | null; place_id: string | null; place_name: string | null; asset_id: string | null }>(
+      env.OBS_DB,
+      `SELECT o.observation_id, o.taxon_label, o.observed_at, o.public_area_label,
+              c.field_id AS place_id, p.canonical_name AS place_name,
+              (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id
+         FROM observations o
+         LEFT JOIN civic_observation_contexts c ON c.visit_id = o.observation_id
+         LEFT JOIN places p ON p.place_id = c.field_id AND p.public_profile_status = 'published'
+        WHERE o.owner_user_id = ? ORDER BY o.observed_at DESC, o.observation_id DESC LIMIT 5000`,
+      [uid]
+    ),
   ]);
-  const importNames = await resolveWeakLabels(env.OBS_DB, recs.map((r) => ({ id: r.id, label: r.title })));
+  const extraRows = summaryRows.length > 0 ? summaryRows : await safeProfileRows<typeof summaryRows[number]>(
+    env.OBS_DB,
+    `SELECT o.observation_id, o.taxon_label, o.observed_at, o.public_area_label,
+            NULL AS place_id, NULL AS place_name,
+            (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS asset_id
+       FROM observations o WHERE o.owner_user_id = ? ORDER BY o.observed_at DESC, o.observation_id DESC LIMIT 5000`,
+    [uid]
+  );
+  const importNames = await loadLegacyImportNames(env.OBS_DB, extraRows.filter((r) => isWeakTaxonLabel(r.taxon_label)).map((r) => r.observation_id))
+    .catch(() => new Map());
+  const confirmedSpecies = new Set<string>();
+  for (const row of extraRows) {
+    let confirmed = "";
+    if (!isWeakTaxonLabel(row.taxon_label)) confirmed = String(row.taxon_label ?? "").trim();
+    else {
+      const imported = legacyImportDisplayName(importNames.get(row.observation_id));
+      if (imported) confirmed = imported.trim();
+    }
+    if (confirmed) confirmedSpecies.add(confirmed.toLocaleLowerCase("ja"));
+  }
+  const placeMap = new Map<string, ProfilePlaceSummary>();
+  for (const row of extraRows) {
+    const name = String(row.place_name ?? "").trim() || String(row.public_area_label ?? "").trim();
+    if (!name) continue;
+    const placeId = String(row.place_id ?? "").trim() || null;
+    const key = placeId ? `id:${placeId}` : `name:${name}`;
+    const existing = placeMap.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (!existing.assetId && row.asset_id) existing.assetId = row.asset_id;
+      if (!existing.placeId && placeId) existing.placeId = placeId;
+    } else {
+      placeMap.set(key, { placeId, name, count: 1, assetId: row.asset_id ?? null });
+    }
+  }
+  const topPlaces = [...placeMap.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ja"))
+    .slice(0, 3)
+    .map((item) => ({ ...item }));
+  const monthly = buildMonthlyCounts(extraRows.map((r) => ({ observed_at: r.observed_at })), new Date());
+  const importNamesForRecs = await resolveWeakLabels(env.OBS_DB, recs.map((r) => ({ id: r.id, label: r.title })));
   return {
+    userId: uid,
     displayName: (bioRow?.display_name || "").trim() || session.displayName || uid,
     hasAvatar: Boolean(coreBio?.avatar_object_key),
     bio: (bioRow?.bio || coreBio?.profile_bio || "").trim(),
@@ -76,9 +195,14 @@ export async function loadProfileHubData(
     savedPlaceCount: num(saved),
     joinedEventCount: num(joined),
     unreadCount: num(unread),
+    speciesCount: confirmedSpecies.size,
+    placeCount: placeMap.size,
+    monthlyCounts: monthly.counts,
+    monthlyRangeLabel: monthly.rangeLabel,
+    topPlaces,
     records: recs.map((r) => ({
       id: r.id,
-      title: (isWeakTaxonLabel(r.title) ? importNames.get(r.id) ?? "" : (r.title ?? "").trim()) || "名前なしの記録",
+      title: (isWeakTaxonLabel(r.title) ? importNamesForRecs.get(r.id) ?? "" : (r.title ?? "").trim()) || "名前なしの記録",
       observedAt: r.observed_at,
       visibility: r.visibility === "public" ? "public" : "private",
       area: r.area ?? null,
@@ -87,90 +211,109 @@ export async function loadProfileHubData(
   };
 }
 
-const HUB_CSS = `
-.zt-ph{display:grid;gap:24px;max-width:720px;margin:0 auto;width:100%;color:#17211b}
-.zt-ph-main,.zt-ph-side{display:grid;gap:20px;align-content:start;min-width:0}
-.zt-ph svg.zt-sp-chev{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;width:20px;height:20px;color:#68746c;flex:none}
-.zt-ph-id{display:flex;align-items:center;gap:16px}
-.zt-ph-av{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#143F2E;color:#fff;font-size:1.75rem;font-weight:700}
-.zt-ph-id div{min-width:0}
-.zt-ph-id h1{margin:0;font-size:1.5rem;line-height:1.3;overflow-wrap:anywhere}
-.zt-ph-bio{margin:2px 0 0;color:#55615a;font-size:.9375rem;line-height:1.6;overflow-wrap:anywhere}
-.zt-ph-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin:0;padding:0;background:#fff;border:1px solid #dfe3da;border-radius:12px;overflow:hidden}
-.zt-ph-stats div{display:grid;justify-items:center;align-content:center;gap:2px;padding:12px 4px;min-width:0}
-.zt-ph-stats div+div{border-left:1px solid #dfe3da}
-.zt-ph-stats dd{margin:0;font-size:1.5rem;font-weight:700;order:1}.zt-ph-stats dt{order:2;font-size:.8125rem;color:#55615a;white-space:nowrap}
-.zt-ph-sec{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.zt-ph-sec h2{margin:0;font-size:1.25rem}
-.zt-ph-side h2{margin:0;font-size:1.125rem}
-.zt-ph-more,.zt-ph-more:visited{min-height:44px;color:#143f2e;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
-.zt-ph-more svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.zt-ph-mosaic{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;aspect-ratio:3/1;border-radius:16px;overflow:hidden;border:1px solid #dde2dc}
-.zt-ph-mosaic a{display:block;overflow:hidden;background:#eef1ed}
-.zt-ph-mosaic img{display:block;width:100%;height:100%;object-fit:cover}
-.zt-ph-mosaic.is-1{grid-template-columns:1fr;aspect-ratio:16/7}.zt-ph-mosaic.is-2{grid-template-columns:repeat(2,1fr);aspect-ratio:2/1}
-.zt-ph-list{margin:0;padding:0;list-style:none}
-.zt-ph-row,.zt-ph-row:visited{display:flex;align-items:center;gap:12px;min-height:64px;padding:12px 0;border-bottom:1px solid #dde2dc;color:#17211b;text-decoration:none}
-.zt-ph-row .zt-sp-body strong{font-size:1rem}
-.zt-ph-badge{flex:none;display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 7px;border-radius:999px;background:#b3261e;color:#fff;font-weight:700;font-size:.8125rem}
-.zt-ph-empty{margin:0;padding:24px 16px;border:1px solid #dde2dc;border-radius:16px;text-align:center;color:#55615a;background:#fff;display:grid;gap:12px;justify-items:center}
-@media(min-width:1100px){.zt-ph{max-width:1040px;grid-template-columns:minmax(0,1fr) 280px;gap:32px}.zt-ph-side{padding-left:24px;border-left:1px solid #dde2dc}}
+const ACTIVITY_PROFILE_CSS = `
+.zt-ph{display:grid;gap:14px;max-width:720px;margin:0 auto;width:100%;color:#17211b;min-width:0}
+.zt-ph-apphead{display:flex;align-items:center;gap:14px;padding:2px 0 10px;border-bottom:1px solid #dde2dc}
+.zt-ph-apphead .zt-ph-ah-title{font-weight:800;font-size:17px}
+.zt-ph-apphead .zt-ph-ah-right{margin-left:auto;display:flex;gap:16px;font-size:15px;font-weight:700}
+.zt-ph-apphead a,.zt-ph-apphead a:visited{color:#17211b;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.zt-ph-title{margin:4px 0 0;font-size:28px;line-height:1.3;font-weight:800}
+.zt-ph-lead{margin:0;color:#55615a;font-size:14px;line-height:1.7}
+.zt-ph-note{margin:0;color:#55615a;font-size:14px;line-height:1.7}
+.zt-ph-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:2px 0}
+.zt-ph-stat{background:#f7f7f3;border-radius:10px;padding:14px 8px;text-align:center;min-width:0}
+.zt-ph-stat strong{display:block;font-size:24px;font-weight:800;line-height:1.3}
+.zt-ph-stat span{display:block;font-size:13px;color:#55615a;margin-top:2px}
+.zt-ph-h{margin:14px 0 0;font-size:20px;line-height:1.35;font-weight:800}
+.zt-ph-months{display:flex;gap:10px;align-items:flex-end;margin-top:6px}
+.zt-ph-month{flex:1;min-width:0;text-align:center;display:grid;gap:4px}
+.zt-ph-month-count{font-weight:700;font-size:14.5px}
+.zt-ph-month-bar{display:block;width:auto;margin:0 6px;border-radius:4px 4px 0 0;background:#143f2e}
+.zt-ph-month-name{font-size:13.5px;color:#55615a}
+.zt-ph-row,.zt-ph-row:visited{display:flex;align-items:center;gap:14px;min-height:76px;padding:10px 0;border-bottom:1px solid #dde2dc;color:#17211b;text-decoration:none}
+.zt-ph-thumb{flex:none;width:76px;height:76px;border-radius:14px;overflow:hidden;background:#eef1ed;display:grid;place-items:center;font-size:12.5px;color:#55615a}
+.zt-ph-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.zt-ph-row-main{flex:1;min-width:0;display:grid;gap:2px}
+.zt-ph-row-name{font-size:17px;font-weight:800;line-height:1.4;overflow-wrap:anywhere}
+.zt-ph-row-title{font-size:16px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.zt-ph-row-desc,.zt-ph-row-meta{display:block;font-size:14.5px;color:#55615a;line-height:1.5;overflow-wrap:anywhere}
+.zt-ph-link,.zt-ph-link:visited{display:inline-flex;align-items:center;min-height:44px;color:#143f2e;font-weight:700;text-underline-offset:4px}
+.zt-ph-btn,.zt-ph-btn:visited{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 22px;border-radius:999px;border:0;background:#143f2e;color:#fff;font:inherit;font-weight:800;text-decoration:none}
+.zt-ph-closing{margin:8px 0 0;text-align:center;color:#55615a;font-size:14px}
+.zt-ph :focus-visible{outline:3px solid currentColor;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.zt-ph,.zt-ph *{transition:none!important;animation:none!important}}
 `;
 
 export function renderProfileHub(lang: Lang, data: ProfileHubData): string {
   const p = pfx(lang);
   const en = lang !== "ja";
   const t = (ja: string, e: string): string => (en ? e : ja);
-  const initial = esc1(data.displayName);
-  const href = (id: string) => `${p}/observations/${encodeURIComponent(id)}`;
-  const mosaic = data.records.filter((r) => r.assetId).slice(0, 3);
-  const shown = new Set(mosaic.map((r) => r.id));
-  const mosaicHtml = mosaic.length
-    ? `<div class="zt-ph-mosaic is-${mosaic.length}" data-testid="profile-hub-mosaic">${mosaic
-        .map((r) => `<a href="${escapeHtml(href(r.id))}" aria-label="${escapeHtml(r.title)}"><img src="/thumb/400/${encodeURIComponent(r.assetId!)}" alt="" loading="lazy" decoding="async"></a>`)
-        .join("")}</div>`
-    : "";
-  const rows = data.records.filter((r) => !shown.has(r.id)).slice(0, 3).map((r) =>
-    renderSubpageRow({
-      href: href(r.id),
-      title: en && r.title === "名前なしの記録" ? "Untitled record" : r.title,
-      meta: [jpDate(r.observedAt, false, en), r.area ?? "", r.visibility === "public" ? t("公開中", "Public") : t("自分だけ", "Only me")].filter(Boolean).join(t(" ・ ", " · ")),
-      thumbUrl: r.assetId ? `/thumb/400/${encodeURIComponent(r.assetId)}` : null,
-    })
-  ).join("");
-  const recordsBlock = data.recordCount > 0
-    ? `${mosaicHtml}${rows ? `<ul class="zt-ph-list">${rows}</ul>` : ""}`
-    : `<p class="zt-ph-empty">${t("まだ記録がありません。最初の1件を残してみましょう。", "No records yet. Add your first one.")}<a class="zt-btn-capture" href="${p}/record">${t("記録する", "Record")}</a></p>`;
-  const menu = (to: string, title: string, meta: string, badge = "") =>
-    `<li><a class="zt-ph-row" href="${escapeHtml(to)}"><span class="zt-sp-body"><strong>${escapeHtml(title)}</strong>${meta ? `<small>${escapeHtml(meta)}</small>` : ""}</span>${badge}${CHEV}</a></li>`;
-  const badge = data.unreadCount > 0 ? `<span class="zt-ph-badge" aria-label="${en ? `${data.unreadCount} unread` : `未読 ${data.unreadCount}件`}">${data.unreadCount > 99 ? "99+" : data.unreadCount}</span>` : "";
+  const profileHref = `${p}/u/${encodeURIComponent(data.userId ?? "")}`;
+  const thumb = (assetId: string | null | undefined): string => assetId
+    ? `<span class="zt-ph-thumb"><img src="/thumb/400/${encodeURIComponent(assetId)}" alt="" loading="lazy" decoding="async"></span>`
+    : `<span class="zt-ph-thumb" aria-hidden="true">${t("写真なし", "No photo")}</span>`;
+  const topLinks = `<header class="zt-ph-apphead"><span class="zt-ph-ah-title">${t("わたしの記録", "My records")}</span><span class="zt-ph-ah-right"><a href="${p}/profile/notifications">${t("お知らせ", "Notices")}</a><a href="${p}/profile/settings">${t("アカウント", "Account")}</a></span></header>`;
   const nameNotice = isAutoAssignedFieldName(data.displayName)
-    ? `<div class="zt-ph-name-notice" data-testid="fieldname-notice" style="margin:0 0 20px;padding:18px;border:1px solid #dde2dc;border-radius:16px;background:#fff;display:grid;gap:8px"><strong style="font-size:1.0625rem">${t("フィールドネームを決めましょう", "Choose your field name")}</strong><p style="margin:0;color:#55615a;line-height:1.7">${t("いまは仮の名前で表示されています。記録やコメントに付く、みんなに見える名前です。", "You are shown with a temporary name. This is the name everyone sees on your records and comments.")}</p><a class="zt-ph-more" href="${p}/profile/settings/edit">${t("名前を決める", "Choose a name")}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a></div>`
+    ? `<div class="zt-ph-name-notice" data-testid="fieldname-notice" style="padding:18px;border:1px solid #dde2dc;border-radius:16px;background:#fff;display:grid;gap:8px"><strong style="font-size:1.0625rem">${t("フィールドネームを決めましょう", "Choose your field name")}</strong><p style="margin:0;color:#55615a;line-height:1.7">${t("いまは仮の名前で表示されています。記録やコメントに付く、みんなに見える名前です。", "You are shown with a temporary name. This is the name everyone sees on your records and comments.")}</p><a class="zt-ph-link" href="${p}/profile/settings/edit">${t("名前を決める", "Choose a name")}</a></div>`
     : "";
-  const body = `<style>${ZUKAN_SUBPAGE_CSS}${HUB_CSS}</style>
-  <section class="zt-ph" data-testid="self-control-hub" data-profile-view="i1">
-    <div class="zt-ph-main">
+  const publicLink = `<p><a class="zt-ph-link" href="${escapeHtml(profileHref)}">${t("自分の公開プロフィールを見る", "View my public profile")}</a></p>`;
+  if (data.recordCount === 0) {
+    const body = `<style>${ZUKAN_SUBPAGE_CSS}${ACTIVITY_PROFILE_CSS}</style>
+      <section class="zt-ph" data-testid="self-control-hub" data-profile-view="i1" data-my-activity="zero">
+        ${topLinks}
+        ${nameNotice}
+        <h1 class="zt-ph-title">${t("わたしの記録", "My records")}</h1>
+        <p class="zt-ph-lead">${t("まだ記録がありません。1件記録すると、ここに残り始めます。", "No records yet. Once you add one, it will start appearing here.")}</p>
+        <p><a class="zt-ph-btn" href="${p}/record">${t("記録をはじめる", "Start a record")}</a></p>
+        ${publicLink}
+        <p class="zt-ph-closing">${t("ここまで", "That is all")}</p>
+      </section>`;
+    return renderZukanCommonShell({ lang, title: t("わたしの記録", "My records"), activeNav: "profile", authenticated: true, displayName: data.displayName, avatarUrl: data.hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile` });
+  }
+  const speciesCount = data.speciesCount ?? 0;
+  const placeCount = data.placeCount ?? 0;
+  const monthly = data.monthlyCounts ?? [];
+  const maxMonth = Math.max(1, ...monthly.map((m) => m.count));
+  const range = en
+    ? (monthly.length > 0 ? `${monthly[0]!.month}/${monthly[0]!.year}–${monthly[monthly.length - 1]!.month}/${monthly[monthly.length - 1]!.year}` : "")
+    : (data.monthlyRangeLabel ?? "");
+  const monthLabels = monthly.map((m) => ({ ...m, label: en ? String(m.month) : m.label }));
+  const monthsHtml = monthly.length > 0
+    ? `<h2 class="zt-ph-h">${t(`月ごとの記録（${range}）`, `Records by month (${range})`)}</h2>
+      <div class="zt-ph-months" data-my-record-months="1">${monthLabels.map((m) => {
+        const height = Math.max(4, Math.round((m.count / maxMonth) * 93));
+        return `<div class="zt-ph-month" data-month="${esc(m.key)}"><span class="zt-ph-month-count">${m.count}</span><span class="zt-ph-month-bar" style="height:${height}px"></span><span class="zt-ph-month-name">${esc(m.label)}</span></div>`;
+      }).join("")}</div>`
+    : "";
+  const places = data.topPlaces ?? [];
+  const placesHtml = `<h2 class="zt-ph-h">${t("よく記録する場所", "Places you record often")}</h2>
+    ${places.map((pl) => {
+      const href = pl.placeId ? `${p}/places/${encodeURIComponent(pl.placeId)}` : `${p}/map?tab=places`;
+      return `<a class="zt-ph-row" href="${escapeHtml(href)}">${thumb(pl.assetId)}<span class="zt-ph-row-main"><span class="zt-ph-row-name">${escapeHtml(pl.name)}</span><span class="zt-ph-row-desc">${esc(t(`累計 ${pl.count}件`, `${pl.count} total`))}</span></span></a>`;
+    }).join("")}
+    <a class="zt-ph-link zt-ph-see-all" href="${p}/map?tab=places">${t("場所をすべて見る", "See all places")}</a>`;
+  const recentHtml = `<h2 class="zt-ph-h">${t("最近の記録", "Recent records")}</h2>
+    ${data.records.slice(0, 2).map((r) => `<a class="zt-ph-row" href="${escapeHtml(`${p}/observations/${encodeURIComponent(r.id)}`)}">${thumb(r.assetId)}<span class="zt-ph-row-main"><span class="zt-ph-row-title">${escapeHtml(en && r.title === "名前なしの記録" ? "Untitled record" : r.title)}</span><span class="zt-ph-row-meta">${escapeHtml([r.area, dottedDateJst(r.observedAt)].filter(Boolean).join(en ? " · " : "・"))}</span></span></a>`).join("")}
+    <a class="zt-ph-link zt-ph-see-all" href="${p}/profile/records">${t("すべての記録を見る", "See all records")}</a>`;
+  const body = `<style>${ZUKAN_SUBPAGE_CSS}${ACTIVITY_PROFILE_CSS}</style>
+    <section class="zt-ph" data-testid="self-control-hub" data-profile-view="i1" data-my-activity="stats">
+      ${topLinks}
       ${nameNotice}
-      <div class="zt-ph-id">${data.hasAvatar ? `<span class="zt-ph-av" style="background-image:url(&quot;/api/v1/profile/avatar/me&quot;);background-size:cover;background-position:center" aria-hidden="true"></span>` : `<span class="zt-ph-av" aria-hidden="true">${escapeHtml(initial)}</span>`}<div><h1 data-testid="profile-heading">${escapeHtml(data.displayName)}</h1>${data.bio ? `<p class="zt-ph-bio">${escapeHtml(data.bio)}</p>` : ""}</div></div>
-      <dl class="zt-ph-stats">
-        <div><dd>${data.recordCount}</dd><dt>${t("自分の記録", "My records")}</dt></div>
-        <div><dd>${data.savedPlaceCount}</dd><dt>${t("保存した場所", "Saved places")}</dt></div>
-        <div><dd>${data.joinedEventCount}</dd><dt>${t("参加イベント", "Events joined")}</dt></div>
-      </dl>
-      <div class="zt-ph-sec"><h2>${t("自分の記録", "My records")}</h2><a class="zt-ph-more" href="${p}/profile/records">${t("すべて見る", "See all")}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></a></div>
-      ${recordsBlock}
-    </div>
-    <div class="zt-ph-side">
-      <h2>${t("管理", "Manage")}</h2>
-      <ul class="zt-ph-list">
-        ${menu(`${p}/profile/public-settings`, t("公開先", "Sharing"), t("図鑑・アルバム・共有リンク。取り消しもここから", "Field guide, albums, and share links. Revoke them here too."))}
-        ${menu(`${p}/profile/linked-saved`, t("保存した場所・イベント", "Saved places and events"), "")}
-        ${menu(`${p}/profile/notifications`, t("通知", "Notifications"), "", badge)}
-        ${menu(`${p}/profile/settings`, t("設定", "Settings"), t("プロフィール・通知・公開範囲", "Profile, notifications, and visibility"))}
-      </ul>
-    </div>
-  </section>`;
-  return renderZukanCommonShell({ lang, title: t("自分", "Me"), activeNav: "profile", authenticated: true, displayName: data.displayName, avatarUrl: data.hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile` });
+      <h1 class="zt-ph-title">${t("わたしの記録", "My records")}</h1>
+      <p class="zt-ph-lead">${t("数字は、これまでの累計です。", "These numbers are cumulative totals so far.")}</p>
+      <div class="zt-ph-stats" data-my-record-stats="1">
+        <div class="zt-ph-stat" data-stat-records="${data.recordCount}"><strong>${data.recordCount}</strong><span>${t("記録", "Records")}</span></div>
+        <div class="zt-ph-stat" data-stat-species="${speciesCount}"><strong>${speciesCount}</strong><span>${t("種", "Species")}</span></div>
+        <div class="zt-ph-stat" data-stat-places="${placeCount}"><strong>${placeCount}</strong><span>${t("場所", "Places")}</span></div>
+      </div>
+      <p class="zt-ph-note">${t("非公開の記録も、自分の統計には含まれます。種の数は、名前が確認された記録だけを数えます（AIの候補や、まだ確認されていないものは含みません）。", "Private records are included in your own totals. Species are counted only from records whose names are confirmed (AI candidates and unconfirmed records are not included).")}</p>
+      ${monthsHtml}
+      ${placesHtml}
+      ${recentHtml}
+      ${publicLink}
+      <p class="zt-ph-closing">${t("ここまで", "That is all")}</p>
+    </section>`;
+  return renderZukanCommonShell({ lang, title: t("わたしの記録", "My records"), activeNav: "profile", authenticated: true, displayName: data.displayName, avatarUrl: data.hasAvatar ? "/api/v1/profile/avatar/me" : null, bodyHtml: body, pathname: `${p}/profile` });
 }
 
 function esc1(name: string): string {
