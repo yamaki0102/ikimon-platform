@@ -707,6 +707,7 @@ async function backfillUnreadyCity(db: ExtDb, nowMs: number, nowIso: string, lim
       apply_required: row.apply_required === null ? null : Boolean(row.apply_required),
       capacity_text: row.capacity_text,
     };
+    const mergedFact: Partial<ExtractedFact> = hasFact ? { ...fallbackFact, ...fact } : fallbackFact;
     const derived = deriveColumns({
       title: row.title,
       category: row.category,
@@ -715,19 +716,20 @@ async function backfillUnreadyCity(db: ExtDb, nowMs: number, nowIso: string, lim
       ends_at: row.ends_at,
       summaryShort: row.summary_short,
       baseFeeText: row.fee_text,
-      fact: hasFact ? { ...fallbackFact, ...fact } : fallbackFact,
+      fact: mergedFact,
       placeName: display.placeName ?? row.place_name,
       nowMs,
     });
     const sourced = rep ? 1 : 0;
-    const feeText = resolveEventFeeText({ dbFeeText: row.fee_text, feeBasic: derived.fee_basic, feeFree: derived.fee_free === 1 }) ?? row.fee_text;
+    const feeText = resolveEventFeeText({ feeBasic: derived.fee_basic, feeFree: derived.fee_free === 1 });
+    const audience = mergedFact.kids === true ? "子ども向け" : null;
     await db.prepare(
-      `UPDATE ext_events SET fee_basic=?,fee_free=?,kids=?,indoor=?,apply_required=?,capacity_text=?,topic=?,topic_ready=1,
+      `UPDATE ext_events SET fee_basic=?,fee_free=?,kids=?,indoor=?,apply_required=?,capacity_text=?,fee_text=?,audience=?,topic=?,topic_ready=1,
          category_key=?,sourced=?,ward_code=?,ward_name=?,place_name=?,zukan_place_id=?,organizer_name=?,start_day=?,end_day=?,fee_state=?,kids_flag=?,rain_flag=?,noreserve_flag=?,
          rep_record_id=?,rep_url=?,rep_source_name=?,rep_fetched_at=?,rep_first_seen_at=?
        WHERE event_id=?`,
     ).bind(
-      derived.fee_basic, derived.fee_free, derived.kids, derived.indoor, derived.apply_required, derived.capacity_text, derived.topic,
+      derived.fee_basic, derived.fee_free, derived.kids, derived.indoor, derived.apply_required, derived.capacity_text, feeText, audience, derived.topic,
       row.category ?? "", sourced, display.wardCode, display.wardName ?? row.ward_name, display.placeName ?? row.place_name, display.zukanPlaceId ?? row.zukan_place_id,
       display.organizerName ?? row.organizer_name, derived.start_day, derived.end_day, derived.fee_state, derived.kids_flag, derived.rain_flag, derived.noreserve_flag,
       rep?.record_id ?? null, rep?.url ?? null, rep?.source_name ?? null, rep?.last_seen_at ?? null, rep?.first_seen_at ?? "",
@@ -825,11 +827,11 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     if (venueName) {
       const hidden = PUBLIC_AREA_LABEL_SENSITIVE_PATTERN.test(venueName);
       const name = hidden ? HIDDEN_VENUE_NAME : venueName;
-      const lat = hidden ? null : fact.lat;
-      const lng = hidden ? null : fact.lng;
+      const lat = hidden ? null : fact.lat ?? null;
+      const lng = hidden ? null : fact.lng ?? null;
       placeId = `xp_${(await sha256Hex([name, lat ?? "", lng ?? "", venue.admin_unit_id ?? "", venue.city_unit_id ?? "", venue.zukan_place_id ?? ""].join("|"))).slice(0, 32)}`;
       await db.prepare("INSERT OR IGNORE INTO ext_places (place_id,zukan_place_id,name,lat,lng,admin_unit_id,city_unit_id,created_at) VALUES (?,?,?,?,?,?,?,?)")
-        .bind(placeId, venue.zukan_place_id, name, lat, lng, venue.admin_unit_id, venue.city_unit_id, nowIso).run();
+        .bind(placeId, venue.zukan_place_id ?? null, name, lat, lng, venue.admin_unit_id ?? null, venue.city_unit_id ?? null, nowIso).run();
       placeName = name;
       zukanPlaceId = venue.zukan_place_id;
       const display = await loadDisplayInfo(db, placeId, null, venue.city_unit_id);
@@ -852,7 +854,7 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
 
     const baseFeeText = resolveEventFeeText({ feeBasic: fact.fee_basic, feeFree: fact.fee_free });
     const audience = fact.kids === true ? "子ども向け" : null;
-    const status = allGone ? "hidden" : (derived.end_day || eventJstDay(fact.ends_at ?? fact.starts_at)) < today ? "expired" : "active";
+    const status = allGone ? "hidden" : eventJstDay(fact.ends_at ?? fact.starts_at) < today ? "expired" : "active";
     const derived = deriveColumns({
       title: fact.title,
       category,

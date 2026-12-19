@@ -758,6 +758,53 @@ test("counting harness counts predicate rejections without min(range, limit) and
   ).bind("22130").all());
 });
 
+test("recanonicalizing migrated venue rows without coordinates succeeds and updates aggregates and expiry", async (t) => {
+  const { sqlite } = migratedDb();
+  t.after(() => sqlite.close());
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22130','city',NULL,'浜松市','t')").run();
+  sqlite.prepare("INSERT INTO admin_units (code,level,parent_code,name_ja,boundary_version) VALUES ('22131','ward','22130','中央区','t')").run();
+  sqlite.prepare("INSERT INTO ext_places (place_id,name,admin_unit_id,city_unit_id,created_at) VALUES ('p1','市民会館','22131','22130','x')").run();
+  sqlite.prepare("INSERT INTO ext_sources (source_id,name,listing_url,method,enabled) VALUES ('S1','浜松市','https://x/','csv',1)").run();
+  const ev = sqlite.prepare("INSERT INTO ext_events (event_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')");
+  const rec = sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)");
+  const item = sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')");
+  const baseRaw = (id: string, title: string, cat: string, starts: string, ends: string, fee_basic: string | null, kids: boolean) => JSON.stringify({
+    kind: "event", source_id: "S1", external_ref: id, url: `https://x/${id}`, title,
+    starts_at: starts, ends_at: ends, all_day: false, venue_name: "市民会館", venue_address: "浜松市中央区",
+    category: cat, fee_basic, fee_free: fee_basic === "0円", kids, indoor: true, apply_required: true, capacity_text: null,
+  });
+  sqlite.prepare("INSERT INTO ext_events (event_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at,topic_ready) VALUES ('ev1','p1','野鳥観察会1','かんきょう','2026-11-28T13:00:00+09:00','2026-11-28T15:00:00+09:00','active','22130','x',0)").run();
+  sqlite.prepare("INSERT INTO ext_events (event_id,place_id,title,category,starts_at,ends_at,status,city_unit_id,updated_at,topic_ready) VALUES ('ev2','p1','地域まつり2','イベント','2026-11-28T08:00:00+09:00','2026-11-28T10:00:00+09:00','active','22130','x',0)").run();
+  rec.run("r-ev1", "S1", "ev1", "https://x/ev1", "event", baseRaw("ev1", "野鳥観察会1", "かんきょう", "2026-11-28T13:00:00+09:00", "2026-11-28T15:00:00+09:00", "500円", true), "h1", "2026-11-20T00:00:00.000Z", "2026-11-27T01:00:00Z");
+  rec.run("r-ev2", "S1", "ev2", "https://x/ev2", "event", baseRaw("ev2", "地域まつり2", "イベント", "2026-11-28T08:00:00+09:00", "2026-11-28T10:00:00+09:00", null, false), "h2", "2026-11-20T00:00:00.000Z", "2026-11-27T01:00:00Z");
+  item.run("ev1", "r-ev1");
+  item.run("ev2", "r-ev2");
+  const db = wrapSqlite(sqlite);
+  await runCanonicalize(db, NOW_MS, 10000);
+  const ev1 = sqlite.prepare("SELECT fee_text,audience,topic_ready FROM ext_events WHERE event_id='ev1'").get() as { fee_text: string | null; audience: string | null; topic_ready: number };
+  assert.equal(ev1.fee_text, "500円");
+  assert.equal(ev1.audience, "子ども向け");
+  assert.equal(Number(ev1.topic_ready), 1);
+  assert.equal(Number((sqlite.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n), 2);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_days WHERE city_unit_id='22130' AND scope_key=''").get() as { n: number }).n), 2);
+  const ev3Raw = baseRaw("ev3", "親子工作教室3", "こそだて", "2026-11-28T13:00:00+09:00", "2026-11-28T14:00:00+09:00", "0円", false);
+  rec.run("r-ev3", "S1", "ev3", "https://x/ev3", "event", ev3Raw, "h3", "2026-11-25T00:00:00.000Z", "2026-11-27T01:00:00Z");
+  await runCanonicalize(db, NOW_MS, 10000);
+  const ev3 = sqlite.prepare("SELECT event_id,status,topic_ready,place_id FROM ext_events WHERE title='親子工作教室3'").get() as { event_id: string; status: string; topic_ready: number; place_id: string };
+  assert.equal(ev3.status, "active");
+  assert.equal(Number(ev3.topic_ready), 1);
+  const place = sqlite.prepare("SELECT lat,lng FROM ext_places WHERE place_id=?").get(ev3.place_id) as { lat: number | null; lng: number | null };
+  assert.equal(place.lat, null);
+  assert.equal(place.lng, null);
+  assert.equal(Number((sqlite.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n), 3);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_days WHERE city_unit_id='22130' AND scope_key=''").get() as { n: number }).n), 3);
+  await runCanonicalize(db, NOW_MS + 86_400_000, 10000);
+  const statuses = sqlite.prepare("SELECT status FROM ext_events WHERE city_unit_id='22130' ORDER BY event_id").all() as { status: string }[];
+  assert.deepEqual(statuses.map((r) => r.status), ["expired", "expired", "expired"]);
+  assert.equal(Number((sqlite.prepare("SELECT COALESCE(SUM(n),0) AS n FROM ext_event_counts WHERE city_unit_id='22130'").get() as { n: number }).n), 0);
+  assert.equal(Number((sqlite.prepare("SELECT COUNT(*) AS n FROM ext_event_days WHERE city_unit_id='22130'").get() as { n: number }).n), 0);
+});
+
 test("counting harness follows ORDER BY direction and counts DESC index scans against the budget", async (t) => {
   const { sqlite, counter } = await withFixture({ count: 7000, rareKids: true });
   t.after(() => sqlite.close());
