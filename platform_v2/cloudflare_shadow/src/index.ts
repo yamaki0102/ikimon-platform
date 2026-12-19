@@ -15,14 +15,15 @@ import { findYearAgoSamePlaceObservations } from "./zukanLibraryComparisonAndSel
 import { renderZukanInviteNotFoundPage, renderZukanWelcomeAndInvitePage, resolveInviteTarget } from "./zukanInviteAndWelcome";
 import { handleLibraryDetailRoute } from "./zukanLibraryDetail";
 import { handleZukanLinkFlowRoute } from "./zukanLinkFlow";
-import { checkFieldNameAvailability, getWaitlistStatusForEmail, isAutoAssignedFieldName, isAutoAssignedFieldNameChange, normalizeFieldName, renderZukanEntryScreen } from "./zukanEntryScreens";
+import { checkFieldNameAvailability, getWaitlistStatusForEmail, isAutoAssignedFieldName, isAutoAssignedFieldNameChange, normalizeFieldName, renderZukanEntryScreen, verifySignupInvite, type ZukanEntryState } from "./zukanEntryScreens";
+import { consumeLoginLink, handleLoginLinkRequest } from "./zukanLoginLinks";
 import { WaitlistPendingError, WaitlistStatusUnknownError, assertAccountNotWaiting, buildWaitingEmailCookie, getWaitlistAccount, isAccountWaiting, listReleasedAccounts, listWaitingAccounts, readWaitingEmail, releaseAccountFromWaitlist, renderWaitlistAdminPage, renderWaitlistWaitingPage, type WaitlistAdminNotice } from "./accountWaitlist";
 import { hashNewPassword, isValidNewPassword } from "../../src/services/passwordPolicy";
 import { renderZukanLibraryPage } from "./zukanLibraryAndProfile";
 import { decodePageCursor, encodePageCursor, likePatternFromQuery, loadMoreScript } from "./ownerRecordPaging";
 import { backfillOwnerAreaLabels, clearOwnerAreaLabel, ownerAreaLabelForSave, saveOwnerAreaLabel } from "./ownerAreaLabel";
 import { runScheduledAreaLabelBackfill } from "./areaLabelWriter";
-import { enrichAccountAlerts, findPendingPlaceAction, handlePlaceConfirmRequest, loadAccountScreenSummary, loadPlaceConfirmationData, loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderPlaceConfirmPage, renderProfileHub, renderProfileSettingsHub, renderWithdrawDonePage, renderWithdrawPage, type AlertItem } from "./zukanProfileHub";
+import { loadProfileHubData, renderNotificationDetail, renderNotificationsList, renderProfileHub, renderProfileSettingsHub, type AlertItem } from "./zukanProfileHub";
 import {
   isWeakTaxonLabel,
   NEUTRAL_TAXON_FALLBACK_JA,
@@ -1180,6 +1181,7 @@ interface AuthLoginInput {
 interface AuthRegisterInput extends AuthLoginInput {
   displayName?: unknown;
   fieldName?: unknown;
+  invite?: unknown;
 }
 
 interface AuthUserRow {
@@ -4815,7 +4817,7 @@ export const worker = {
 
       if ((request.method === "GET" || request.method === "HEAD") && isOriginalUiHtmlPath(url.pathname)) {
         if (zukanRegisterEntryLang(url.pathname)) {
-          return getZukanRegisterEntryHtml(request, url, env);
+          return await getZukanRegisterEntryHtml(request, url, env);
         }
         if (isMapHtmlPath(url.pathname)) {
           const session = await readCompatibleSession(request, env).catch(() => null);
@@ -5498,6 +5500,29 @@ export const worker = {
         return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
 
+      const loginLinkPageMatch = url.pathname.match(/^\/(ja|en)\/auth\/login-link$/);
+      if ((request.method === "GET" || request.method === "HEAD") && loginLinkPageMatch) {
+        const lang = loginLinkPageMatch[1] === "en" ? "en" : "ja";
+        const token = url.searchParams.get("token") ?? "";
+        const user = token ? await consumeLoginLink(env, token) : null;
+        if (!user) {
+          const page = renderZukanEntryScreen({ mode: "login", lang, state: "login-expired" });
+          return new Response(request.method === "HEAD" ? null : page, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+        }
+        let session: { cookie: string };
+        try {
+          session = await issueSessionForAuthUser(request, env, user);
+        } catch (error) {
+          if (error instanceof WaitlistPendingError) {
+            return new Response(null, { status: 303, headers: { location: `/${lang}/waitlist`, "cache-control": "no-store" } });
+          }
+          const page = renderZukanEntryScreen({ mode: "login", lang, state: "login-expired" });
+          return new Response(page, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+        }
+        const redirectTarget = postAuthRedirect(url.searchParams.get("redirect") ?? "");
+        return new Response(null, { status: 303, headers: { location: redirectTarget, "cache-control": "no-store", "set-cookie": session.cookie } });
+      }
+
       const eventCheckinClaimPageMatch = url.pathname.match(/^\/(ja|en)\/event-checkins\/claim$/);
       if ((request.method === "GET" || request.method === "HEAD") && eventCheckinClaimPageMatch?.[1]) {
         const lang = eventCheckinClaimPageMatch[1] === "en" ? "en" : "ja";
@@ -5660,26 +5685,6 @@ export const worker = {
         );
       }
 
-      const notificationConfirmMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/notifications\/confirm(?:\/([^/]+))?$/);
-      if ((request.method === "GET" || request.method === "HEAD") && notificationConfirmMatch) {
-        const viewLang = (notificationConfirmMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
-        const session = await readCompatibleSession(request, env).catch(() => null);
-        if (!session || session.banned) {
-          return new Response(null, { status: 302, headers: { location: `/${viewLang}/login?redirect=${encodeURIComponent(url.pathname + url.search)}`, "cache-control": "no-store" } });
-        }
-        const prefix = viewLang === "ja" ? "/ja" : `/${viewLang}`;
-        const requestedId = notificationConfirmMatch[2]
-          ? decodeURIComponent(notificationConfirmMatch[2])
-          : (url.searchParams.get("record") ?? "").trim();
-        const data = await loadPlaceConfirmationData(env, prefix, session.userId, requestedId || null);
-        const noStore = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
-        if (!data) {
-          return new Response(null, { status: 303, headers: { location: `${prefix}/profile/notifications`, "cache-control": "no-store" } });
-        }
-        const htmlBody = renderPlaceConfirmPage(viewLang, data, { displayName: session.displayName ?? null, hasAvatar: session.hasAvatar });
-        return new Response(request.method === "HEAD" ? null : htmlBody, { status: 200, headers: noStore });
-      }
-
       const notificationsMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/notifications(?:\/([^/]+))?$/);
       if ((request.method === "GET" || request.method === "HEAD") && notificationsMatch) {
         const viewLang = (notificationsMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
@@ -5687,54 +5692,24 @@ export const worker = {
         if (!session || session.banned) {
           return new Response(null, { status: 302, headers: { location: `/${viewLang}/login?redirect=${encodeURIComponent(url.pathname)}`, "cache-control": "no-store" } });
         }
-        let alerts: AlertItem[] = [];
-        let loadError = false;
-        try {
-          const alertsRes = await getPersonalAlerts(session, env);
-          if (!alertsRes.ok) loadError = true;
-          else {
-            const alertsJson = await alertsRes.json().catch(() => null) as { alerts?: AlertItem[] } | null;
-            if (!alertsJson || !Array.isArray(alertsJson.alerts)) loadError = true;
-            else alerts = alertsJson.alerts;
-          }
-        } catch {
-          loadError = true;
-        }
+        const alertsRes = await getPersonalAlerts(session, env).catch(() => null);
+        const alertsJson = (alertsRes ? await alertsRes.json().catch(() => null) : null) as { alerts?: AlertItem[] } | null;
+        const alerts = alertsJson?.alerts ?? [];
         const noStore = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
         const who = session.displayName || session.userId;
         if (!notificationsMatch[2]) {
-          const enriched = loadError ? [] : await enrichAccountAlerts(env, alerts);
-          const prefix = viewLang === "ja" ? "/ja" : `/${viewLang}`;
-          const pending = loadError ? null : await findPendingPlaceAction(env, prefix, session.userId);
-          const pageHtml = renderNotificationsList(viewLang, who, enriched, session.hasAvatar, {
-            pending,
-            loadError,
-            checkedAt: new Date(),
-            accountHref: `${prefix}/profile/settings`,
-          });
-          return new Response(request.method === "HEAD" ? null : pageHtml, { status: 200, headers: noStore });
+          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts, session.hasAvatar), { status: 200, headers: noStore });
         }
         const found = alerts.find((a) => a.deliveryId === decodeURIComponent(notificationsMatch[2]!));
         if (!found) {
-          const prefix = viewLang === "ja" ? "/ja" : `/${viewLang}`;
-          const pageHtml = renderNotificationsList(viewLang, who, alerts, session.hasAvatar, { loadError, checkedAt: new Date(), accountHref: `${prefix}/profile/settings` });
-          return new Response(request.method === "HEAD" ? null : pageHtml, { status: 404, headers: noStore });
+          return new Response(request.method === "HEAD" ? null : renderNotificationsList(viewLang, who, alerts, session.hasAvatar), { status: 404, headers: noStore });
         }
-        const visitId = (() => {
-          const payload = found.payload ?? {};
-          for (const key of ["visitId", "visit_id", "observationId", "observation_id"]) {
-            if (typeof payload[key] === "string" && payload[key].trim()) return payload[key].trim();
-          }
-          const m = /^occ:(.+):\d+$/.exec(String(found.occurrenceId ?? ""));
-          if (m?.[1]) return m[1];
-          return String(found.occurrenceId ?? "");
-        })();
-        const rec = visitId
+        const rec = found.occurrenceId
           ? await env.OBS_DB.prepare(
               `SELECT o.observation_id AS id, o.taxon_label AS title, o.observed_at AS observedAt, o.public_area_label AS area,
                       (SELECT a.asset_id FROM asset_ledger a WHERE a.observation_id = o.observation_id AND a.exif_scrub_state = 'scrubbed' LIMIT 1) AS assetId
                  FROM observations o WHERE o.observation_id = ? AND o.owner_user_id = ?`
-            ).bind(visitId, session.userId).first<{ id: string; title: string | null; observedAt: string; area: string | null; assetId: string | null }>().catch(() => null)
+            ).bind(found.occurrenceId, session.userId).first<{ id: string; title: string | null; observedAt: string; area: string | null; assetId: string | null }>().catch(() => null)
           : null;
         return new Response(
           request.method === "HEAD" ? null : renderNotificationDetail(viewLang, who, found, rec ? { ...rec, title: (rec.title ?? "").trim() || (viewLang !== "ja" ? "Unnamed record" : "名前なしの記録") } : null, session.hasAvatar),
@@ -6378,11 +6353,6 @@ export const worker = {
         return accountWriteResponse;
       }
 
-      const placeConfirmApiMatch = url.pathname.match(/^\/api\/v1\/observations\/([^/]+)\/place-confirm$/);
-      if (request.method === "POST" && placeConfirmApiMatch?.[1]) {
-        return handlePlaceConfirmRequest(request, env, decodeURIComponent(placeConfirmApiMatch[1]));
-      }
-
       if (request.method === "GET" && url.pathname === "/api/v1/account/withdraw-preview") {
         return handleAccountWithdrawPreviewRequest(request, env);
       }
@@ -6470,6 +6440,10 @@ export const worker = {
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/login") {
         return loginWithPassword(request, env);
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/v1/auth/login-link/request") {
+        return handleLoginLinkRequest(request, env, ctx);
       }
 
       if (request.method === "POST" && url.pathname === "/api/v1/auth/password-reset/request") {
@@ -7048,17 +7022,6 @@ export const worker = {
       if ((request.method === "GET" || request.method === "HEAD") && zukanStateMatch?.[1]) {
         const stateLang = publicLangFromPath(url.pathname) ?? "ja";
         return html(renderZukanStateDocument(zukanStateMatch[1] as ZukanStateKind, { prefix: `/${stateLang}`, retryHref: url.searchParams.get("from") ?? undefined }), 200, { "cache-control": "no-store" });
-      }
-
-      const withdrawDonePageMatch = url.pathname.match(/^(?:\/(ja|en|es|pt-br))?\/profile\/settings\/withdrawn$/);
-      if ((request.method === "GET" || request.method === "HEAD") && withdrawDonePageMatch) {
-        const doneLang = (withdrawDonePageMatch[1] as "ja" | "en" | "es" | "pt-br" | undefined) ?? "ja";
-        const handling = url.searchParams.get("handling") === "erase" ? "erase" : "keep";
-        const doneHtml = renderWithdrawDonePage(doneLang, handling);
-        return new Response(request.method === "HEAD" ? null : doneHtml, {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
-        });
       }
 
       if (nativePathname === "/notices" || nativePathname === "/welcome/consent" || nativePathname === "/welcome/consent/later") {
@@ -12409,7 +12372,7 @@ async function submitContactNative(request: Request, env: Env): Promise<Response
     return json({ ok: false, error: "contact_antispam_failed" }, 400, { "cache-control": "no-store" });
   }
   const category = normalizeOptionalText(input.category) ?? "other";
-  if (!new Set(["bug", "improvement", "question", "partnership", "deletion", "media", "other"]).has(category)) {
+  if (!new Set(["bug", "improvement", "question", "partnership", "deletion", "media", "species", "rights", "other"]).has(category)) {
     return json({ ok: false, error: "invalid_category" }, 400, { "cache-control": "no-store" });
   }
   const message = normalizeOptionalText(input.message) ?? "";
@@ -16547,40 +16510,30 @@ function getNativeNotFoundPage(request: Request, env: Env): Response {
   const copy = {
     ja: {
       title: "ページが見つかりません",
-      message: "URLが変わったか、いまは公開されていないページです。地図や散策マップから探せます。",
-      map: "地図へ",
-      walks: "散策マップ",
-      home: "トップ",
+      message: "指定されたページは表示できません。",
+      home: "地域のトップへ戻る",
+      places: "場所の一覧を見る",
     },
     en: {
       title: "Page not found",
-      message: "This page may have moved or may not be public now. Explore the map or walking maps.",
-      map: "Explore the map",
-      walks: "Walking maps",
-      home: "Home",
+      message: "The requested page cannot be shown.",
+      home: "Back to the community top",
+      places: "Browse places",
     },
     es: {
       title: "Página no encontrada",
-      message: "Es posible que esta página se haya movido o ya no sea pública. Explora el mapa o las rutas.",
-      map: "Explorar el mapa",
-      walks: "Rutas a pie",
-      home: "Inicio",
+      message: "La página solicitada no se puede mostrar.",
+      home: "Volver a la portada de la comunidad",
+      places: "Ver lugares",
     },
     "pt-br": {
       title: "Página não encontrada",
-      message: "Esta página pode ter mudado ou não estar mais pública. Explore o mapa ou os roteiros a pé.",
-      map: "Explorar o mapa",
-      walks: "Roteiros a pé",
-      home: "Início",
+      message: "A página solicitada não pode ser exibida.",
+      home: "Voltar ao topo da comunidade",
+      places: "Ver locais",
     },
   }[lang];
   const cspNonce = createHtmlCspNonce();
-  const nav = ({
-    ja: { library: "ライブラリ", places: "場所", search: "探す" },
-    en: { library: "Library", places: "Places", search: "Search" },
-    es: { library: "Biblioteca", places: "Lugares", search: "Buscar" },
-    "pt-br": { library: "Biblioteca", places: "Locais", search: "Buscar" },
-  } as const)[lang];
   const prefix = pathLang ? `/${lang}` : "/ja";
   const body = renderZukanShellDocument({
     lang,
@@ -16590,8 +16543,8 @@ function getNativeNotFoundPage(request: Request, env: Env): Response {
     homeHref: `${prefix}/library`,
     title: `${copy.title} - ZUKAN`,
     cspNonce,
-    extraCss: ".zt-nf{max-width:560px;margin:0 auto;padding:40px 0 56px;display:grid;gap:14px}.zt-nf h1{margin:0;font-size:24px;line-height:1.3;color:#17211B}.zt-nf p{margin:0;color:#55615A;line-height:1.7}.zt-nf-links{display:flex;flex-wrap:wrap;gap:8px}.zt-nf-links a,.zt-nf-links a:is(:link,:visited){box-sizing:border-box;min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 18px;border:1px solid #143F2E;border-radius:999px;color:#143F2E;font-weight:700;text-decoration:none;white-space:nowrap}.zt-nf-links a:first-child,.zt-nf-links a:first-child:is(:link,:visited){background:#143F2E;color:#fff}",
-    bodyHtml: `<section class="zt-nf"><h1>${escapeHtml(copy.title)}</h1><p>${escapeHtml(copy.message)}</p><nav class="zt-nf-links" aria-label="${lang === "ja" ? "移動先" : "Navigation"}"><a href="${prefix}/library">${escapeHtml(nav.library)}</a><a href="${prefix}/map">${escapeHtml(nav.places)}</a><a href="${prefix}/search/explore">${escapeHtml(nav.search)}</a></nav></section>`,
+    extraCss: ".zt-nf{max-width:560px;margin:0 auto;padding:40px 0 56px;display:grid;gap:14px}.zt-nf h1{margin:0;font-size:24px;line-height:1.3;color:#17211B}.zt-nf p{margin:0;color:#55615A;line-height:1.7}.zt-nf-links{display:grid;gap:10px;justify-items:start}.zt-nf-links a,.zt-nf-links a:is(:link,:visited){font-size:17px}",
+    bodyHtml: `<section class="zt-nf" data-zukan-error="404"><h1>${escapeHtml(copy.title)}</h1><p>${escapeHtml(copy.message)}</p><nav class="zt-nf-links" aria-label="${lang === "ja" ? "移動先" : "Navigation"}"><a class="zk-link" href="${prefix}/">${escapeHtml(copy.home)}</a><a class="zk-link" href="${prefix}/map">${escapeHtml(copy.places)}</a></nav></section>`,
   });
   return new Response(request.method === "HEAD" ? null : body, {
     status: 404,
@@ -24968,6 +24921,31 @@ async function getOriginalUiHtml(request: Request, url: URL, env: Env, knownSess
     }
   }
 
+  const nativePathnameForEntry = stripPublicLangPrefix(url.pathname);
+  if ((request.method === "GET" || request.method === "HEAD") && nativePathnameForEntry === "/login") {
+    const entryLang = publicLangFromPath(url.pathname) === "en" ? "en" : "ja";
+    const stateParam = url.searchParams.get("state");
+    const entryState = stateParam === "login-sent" || stateParam === "login-error" || stateParam === "login-expired" ? stateParam : "login";
+    const cspNonce = createHtmlCspNonce();
+    const page = renderZukanEntryScreen({
+      mode: "login",
+      lang: entryLang,
+      state: entryState,
+      initialEmail: url.searchParams.get("email") ?? undefined,
+      redirect: url.searchParams.get("redirect") ?? undefined,
+    });
+    return new Response(request.method === "HEAD" ? null : applyCspNonceToHtmlScripts(page, cspNonce), {
+      status: 200,
+      headers: {
+        ...browserSecurityHeaders(cspNonce, env.ENVIRONMENT === "production"),
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "vary": "cookie, authorization",
+        "x-ikimon-cloudflare-native": "zukan-entry-login",
+      },
+    });
+  }
+
   return json({ ok: false, error: "html_not_materialized" }, 404, { "cache-control": "no-store" });
 }
 
@@ -25094,10 +25072,44 @@ function zukanRegisterEntryLang(pathname: string): "ja" | "en" | null {
   return ZUKAN_REGISTER_ENTRY_LANGS.get(pathname) ?? null;
 }
 
-function getZukanRegisterEntryHtml(request: Request, url: URL, env: Env): Response {
+function signupInviteSecret(env: Env): string {
+  return normalizeOptionalText(env.V2_OAUTH_STATE_SECRET)
+    ?? normalizeOptionalText(env.GOOGLE_CLIENT_SECRET)
+    ?? normalizeOptionalText(env.TWITTER_CLIENT_SECRET)
+    ?? normalizeOptionalText(env.INTERNAL_AUTH_TOKEN)
+    ?? "zukan-local-signup-invite";
+}
+
+async function getZukanRegisterEntryHtml(request: Request, url: URL, env: Env): Promise<Response> {
   const lang = zukanRegisterEntryLang(url.pathname) ?? "ja";
   const cspNonce = createHtmlCspNonce();
-  const page = renderZukanEntryScreen({ mode: "register", lang, redirect: url.searchParams.get("redirect") ?? undefined });
+  const rawInvite = (url.searchParams.get("invite") ?? "").trim();
+  let state: ZukanEntryState = "noinvite";
+  let inviteEmail: string | undefined;
+  let inviteToken: string | undefined;
+  if (rawInvite) {
+    const verified = await verifySignupInvite(rawInvite, signupInviteSecret(env));
+    if (verified.ok) {
+      state = "signup";
+      inviteEmail = verified.email;
+      inviteToken = rawInvite;
+    } else {
+      state = "expired";
+    }
+  }
+  if (url.searchParams.get("state") === "expired") state = "expired";
+  if (url.searchParams.get("state") === "signup-failed") state = "signup-failed";
+  if (url.searchParams.get("state") === "noinvite-error") state = "noinvite-error";
+  const page = renderZukanEntryScreen({
+    mode: "register",
+    lang,
+    redirect: url.searchParams.get("redirect") ?? undefined,
+    state,
+    inviteToken,
+    inviteEmail,
+    initialEmail: url.searchParams.get("email") ?? undefined,
+    fieldName: url.searchParams.get("fieldName") ?? undefined,
+  });
   return new Response(request.method === "HEAD" ? null : applyCspNonceToHtmlScripts(page, cspNonce), {
     status: 200,
     headers: {
@@ -25127,7 +25139,7 @@ function safeObservationEventContextParam(url: URL, names: string[], maxLength =
 }
 
 function isProfileHtmlPath(pathname: string): boolean {
-  return /^(?:\/(?:ja|en|es|pt-br))?\/profile(?:\/settings(?:\/withdraw)?)?$/.test(pathname);
+  return /^(?:\/(?:ja|en|es|pt-br))?\/profile(?:\/settings)?$/.test(pathname);
 }
 
 async function getSessionAwareRecordHtml(request: Request, url: URL, env: Env): Promise<Response> {
@@ -25497,9 +25509,7 @@ async function getSessionAwareProfileHtml(request: Request, url: URL, env: Env):
     return getOriginalUiHtml(request, url, env, session);
   }
 
-  const nativeProfilePath = stripPublicLangPrefix(url.pathname);
-  const settings = nativeProfilePath === "/profile/settings";
-  const withdraw = nativeProfilePath === "/profile/settings/withdraw";
+  const settings = /\/profile\/settings$/.test(url.pathname);
   const options = {
     lang: publicLangFromPath(url.pathname) ?? langQueryToUrlSegment(url.searchParams.get("lang")) ?? "ja",
     settings
@@ -25516,10 +25526,7 @@ async function getSessionAwareProfileHtml(request: Request, url: URL, env: Env):
     let hubHtml: string;
     if (settings) {
       const authUser = await getAuthUserByUserId(env, session.userId).catch(() => null);
-      const summary = await loadAccountScreenSummary(env, session.userId);
-      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, publicRecordCount: hubData.publicRecordCount, flash: url.searchParams.get("saved"), hasAvatar: hubData.hasAvatar, userId: session.userId, isPublic: summary.isPublic, defaultRecordVisibility: summary.defaultRecordVisibility });
-    } else if (withdraw) {
-      hubHtml = renderWithdrawPage(hubLang, { displayName: hubData.displayName, hasAvatar: hubData.hasAvatar });
+      hubHtml = renderProfileSettingsHub(hubLang, { displayName: hubData.displayName, email: authUser?.email ?? null, recordCount: hubData.recordCount, publicRecordCount: hubData.publicRecordCount, flash: url.searchParams.get("saved"), hasAvatar: hubData.hasAvatar });
     } else {
       hubHtml = renderProfileHub(hubLang, hubData);
     }
@@ -31334,21 +31341,47 @@ function redirectWaitlistToRegister(url: URL): Response {
   return redirect303(`/${lang}/register`, { "cache-control": "no-store" });
 }
 
-async function handleZukanWaitlistSubmit(request: Request, _env: Env): Promise<Response> {
+const ZUKAN_WAITLIST_SUBMIT_CREATE_SQL =
+  "CREATE TABLE IF NOT EXISTS zukan_waitlist (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, locale TEXT NOT NULL, source_path TEXT NOT NULL, created_at INTEGER NOT NULL)";
+
+async function handleZukanWaitlistSubmit(request: Request, env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
 
-  const input: { locale?: unknown } = await readJson<{ locale?: unknown }>(request).catch(() => ({}));
+  const input: { email?: unknown; locale?: unknown; sourcePath?: unknown; website?: unknown } = await readJson<{ email?: unknown; locale?: unknown; sourcePath?: unknown; website?: unknown }>(request).catch(() => ({}));
+  if (normalizeOptionalText(input.website)) {
+    return json({ ok: true, alreadyRegistered: false, redirect: `/${normalizeWaitlistLang(typeof input.locale === "string" ? input.locale : "ja")}/waitlist` }, 200, { "cache-control": "no-store" });
+  }
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!email || email.length > 320 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    return json({ ok: false, error: "invalid_email" }, 400, { "cache-control": "no-store" });
+  }
   const locale = normalizeWaitlistLang(typeof input.locale === "string" ? input.locale : "ja");
-  return json(
-    {
-      ok: false,
-      error: "waitlist_closed",
-      registerUrl: `/${locale}/register`
-    },
-    410,
-    { "cache-control": "no-store" }
-  );
+  const sourcePath = typeof input.sourcePath === "string" && input.sourcePath.startsWith("/") && !input.sourcePath.startsWith("//")
+    ? input.sourcePath.slice(0, 200)
+    : `/${locale}/register`;
+  try {
+    await env.CORE_DB.prepare(ZUKAN_WAITLIST_SUBMIT_CREATE_SQL).run();
+    let alreadyRegistered = false;
+    try {
+      const result = await env.CORE_DB.prepare(
+        "INSERT OR IGNORE INTO zukan_waitlist (id, email, locale, source_path, created_at) VALUES (?, ?, ?, ?, ?)"
+      ).bind(`wl_${crypto.randomUUID().slice(0, 12)}`, email, locale, sourcePath, Date.now()).run();
+      const changes = Number((result as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 1);
+      alreadyRegistered = changes === 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (/unique|constraint/i.test(message)) alreadyRegistered = true;
+      else throw error;
+    }
+    return json(
+      { ok: true, alreadyRegistered, redirect: `/${locale}/waitlist` },
+      200,
+      { "cache-control": "no-store", "set-cookie": buildWaitingEmailCookie(email) }
+    );
+  } catch {
+    return json({ ok: false, error: "waitlist_unavailable" }, 503, { "cache-control": "no-store" });
+  }
 }
 
 async function getZukanWaitlistSummaryAdmin(request: Request, env: Env): Promise<Response> {
@@ -31367,7 +31400,8 @@ async function readAuthRegisterInput(request: Request): Promise<AuthRegisterInpu
       fieldName: params.get("fieldName") ?? undefined,
       email: params.get("email") ?? undefined,
       password: params.get("password") ?? undefined,
-      redirect: params.get("redirect") ?? undefined
+      redirect: params.get("redirect") ?? undefined,
+      invite: params.get("invite") ?? undefined
     };
   }
   return readJson<AuthRegisterInput>(request);
@@ -31400,7 +31434,16 @@ async function registerWithPasswordNative(request: Request, env: Env): Promise<R
   if (sameOriginError) return sameOriginError;
 
   const input = await readAuthRegisterInput(request);
-  const email = normalizeEmail(input.email);
+  const inviteRaw = normalizeOptionalText(input.invite);
+  let inviteEmail = "";
+  if (inviteRaw) {
+    const verified = await verifySignupInvite(inviteRaw, signupInviteSecret(env));
+    if (!verified.ok) {
+      return json({ ok: false, error: "invite_expired" }, 410, { "cache-control": "no-store" });
+    }
+    inviteEmail = verified.email;
+  }
+  const email = normalizeEmail(inviteEmail || input.email);
   const source = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
   const [emailHash, sourceHash] = await Promise.all([
     sha256Hex(textToArrayBuffer(`auth-register-email:${email || "blank"}`)),
@@ -31431,7 +31474,10 @@ async function registerWithPasswordNative(request: Request, env: Env): Promise<R
   const displayName = fieldNameCheck.normalizedName;
 
   const password = typeof input.password === "string" ? input.password : "";
-  if (!isValidNewPassword(password)) {
+  if (!inviteEmail && !isValidNewPassword(password)) {
+    return json({ ok: false, error: "password_too_short" }, 400, { "cache-control": "no-store" });
+  }
+  if (inviteEmail && password && !isValidNewPassword(password)) {
     return json({ ok: false, error: "password_too_short" }, 400, { "cache-control": "no-store" });
   }
 
@@ -31454,7 +31500,7 @@ async function registerWithPasswordNative(request: Request, env: Env): Promise<R
   }
 
   const userId = `user_${crypto.randomUUID()}`;
-  const passwordHash = await hashNewPassword(password);
+  const passwordHash = inviteEmail && !password ? null : await hashNewPassword(password);
   const user: AuthUserRow = {
     user_id: userId,
     email,
@@ -31481,10 +31527,20 @@ async function registerWithPasswordNative(request: Request, env: Env): Promise<R
         user.rank_label,
         user.banned
       ),
-      env.CORE_DB.prepare(
+      ...(inviteEmail ? [] : [env.CORE_DB.prepare(
         "INSERT OR IGNORE INTO account_waitlist (user_id, email, display_name, created_at, released_at, released_by) VALUES (?, ?, ?, ?, NULL, NULL)"
-      ).bind(userId, email, displayName, new Date().toISOString())
+      ).bind(userId, email, displayName, new Date().toISOString())])
     ]);
+    if (inviteEmail) {
+      const session = await issueSessionForAuthUser(request, env, user);
+      return json({
+        ok: true,
+        redirect: postAuthRedirect(input.redirect)
+      }, 200, {
+        "cache-control": "no-store",
+        "set-cookie": session.cookie
+      });
+    }
     return json({
       ok: true,
       waiting: true,
@@ -40328,29 +40384,17 @@ function renderPlaceSnapshotHtml(row: FieldDetailReadmodelRow, lang: string): st
 function renderObservationNotFoundHtml(options: { withdrawn?: boolean; lang?: "ja" | "en" | "es" | "pt-br" } = {}): string {
   const lang = options.lang ?? "ja";
   const prefix = lang === "ja" ? "/ja" : `/${lang}`;
-  if (options.withdrawn) {
-    const title = lang === "ja" ? "この記録は公開が取り消されました" : "This record has been withdrawn";
-    const body = lang === "ja"
-      ? "投稿者によって公開が取り消されたか、削除されたため、この記録は公開されていません。"
-      : "This record is no longer public because it was withdrawn or deleted by its contributor.";
-    const detail = lang === "ja"
-      ? "写真・場所の詳細・メモ・投稿者情報は公開面に表示されません。"
-      : "Photos, location details, notes, and contributor details are not shown on public pages.";
-    const backLabel = lang === "ja" ? "公開記録一覧へ戻る" : "Back to public records";
-    return `<!doctype html>
-<html lang="${escapeHtml(lang)}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} | ZUKAN</title></head>
-<body><main data-observation-withdrawn="1"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p><p>${escapeHtml(detail)}</p><p><a href="${escapeHtml(`${prefix}/records`)}">${escapeHtml(backLabel)}</a></p></main></body>
-</html>`;
-  }
-  const title = lang === "ja" ? "記録が見つかりません" : "Observation not found";
-  const body = lang === "ja"
-    ? "この記録は公開されていないか、URLが正しくありません。"
-    : "This observation is not public or the URL is invalid.";
+  const copy = lang === "en"
+    ? { title: "Page not found", body: "The requested page cannot be shown.", top: "Back to the community top", places: "Browse places" }
+    : lang === "es"
+      ? { title: "Página no encontrada", body: "La página solicitada no se puede mostrar.", top: "Volver a la portada de la comunidad", places: "Ver lugares" }
+      : lang === "pt-br"
+        ? { title: "Página não encontrada", body: "A página solicitada não pode ser exibida.", top: "Voltar ao topo da comunidade", places: "Ver locais" }
+        : { title: "ページが見つかりません", body: "指定されたページは表示できません。", top: "地域のトップへ戻る", places: "場所の一覧を見る" };
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} | ZUKAN</title></head>
-<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></main></body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(copy.title)} - ZUKAN</title><style>body{margin:0;background:#F7F7F3;color:#17211B;font-family:"Noto Sans JP",system-ui,sans-serif;line-height:1.7}main{max-width:560px;margin:0 auto;padding:32px 16px}h1{margin:20px 0 12px;font-size:24px;line-height:1.4}p{margin:0 0 20px;font-size:16.5px}a{display:block;color:#143F2E;font-size:17px;font-weight:600;margin:10px 0}</style></head>
+<body><main data-zukan-error="404"><h1>${escapeHtml(copy.title)}</h1><p>${escapeHtml(copy.body)}</p><a href="${escapeHtml(`${prefix}/`)}">${escapeHtml(copy.top)}</a><a href="${escapeHtml(`${prefix}/map`)}">${escapeHtml(copy.places)}</a></main></body>
 </html>`;
 }
 
@@ -42934,93 +42978,6 @@ async function handleAccountWithdrawPreviewRequest(request: Request, env: Env): 
   return json({ ok: true, observationCount, publicObservationCount }, 200, { "cache-control": "no-store" });
 }
 
-async function eraseAccountRecords(env: Env, userId: string): Promise<number> {
-  const db = env.OBS_DB;
-  const owned = await db.prepare("SELECT observation_id FROM observations WHERE owner_user_id = ?")
-    .bind(userId)
-    .all<{ observation_id?: string | null }>();
-  const ids = (owned.results ?? []).map((row) => String(row.observation_id ?? "")).filter(Boolean);
-  const assetKeys = new Set<string>();
-  const chunks: string[][] = [];
-  for (let offset = 0; offset < ids.length; offset += 50) chunks.push(ids.slice(offset, offset + 50));
-  for (const chunk of chunks) {
-    const marks = chunk.map(() => "?").join(", ");
-    try {
-      const assets = await db.prepare(
-        `SELECT object_key, public_derivative_key FROM asset_ledger WHERE observation_id IN (${marks})`
-      ).bind(...chunk).all<{ object_key?: string | null; public_derivative_key?: string | null }>();
-      for (const asset of assets.results ?? []) {
-        if (asset.object_key) assetKeys.add(asset.object_key);
-        if (asset.public_derivative_key) assetKeys.add(asset.public_derivative_key);
-      }
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-    }
-    const occurrences = chunk.map((id) => `occ:${id}:0`);
-    const occMarks = occurrences.map(() => "?").join(", ");
-    const statements = [
-      db.prepare(`DELETE FROM readmodel_public_observations WHERE observation_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM asset_ledger WHERE observation_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM observation_data_rights WHERE visit_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM civic_observation_contexts WHERE visit_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM observation_write_idempotency WHERE visit_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM record_place_memberships WHERE record_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM record_title_index WHERE observation_id IN (${marks})`).bind(...chunk),
-      db.prepare(`DELETE FROM public_map_snapshot_records_v1 WHERE occurrence_id IN (${occMarks})`).bind(...occurrences),
-      db.prepare(`DELETE FROM observations WHERE observation_id IN (${marks})`).bind(...chunk),
-    ];
-    await runTolerantWithdrawBatch(db, statements);
-  }
-  try {
-    await runTolerantWithdrawBatch(db, [
-      db.prepare("DELETE FROM field_notebook_entries WHERE owner_user_id = ?").bind(userId),
-    ]);
-  } catch (error) {
-    if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-  }
-  try {
-    await db.prepare(
-      "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
-    ).bind(userId).run();
-    await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
-  } catch (error) {
-    if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
-  }
-  if (env.ASSET_BUCKET && assetKeys.size > 0) {
-    for (const key of assetKeys) {
-      await env.ASSET_BUCKET.delete(key);
-    }
-  }
-  return ids.length;
-}
-
-async function dbTolerateMissingTable(statement: ReturnType<Env["OBS_DB"]["prepare"]>): Promise<void> {
-  try {
-    await statement.run();
-  } catch (error) {
-    if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-  }
-}
-
-async function runTolerantWithdrawBatch(db: Env["OBS_DB"], statements: Array<ReturnType<Env["OBS_DB"]["prepare"]>>): Promise<void> {
-  const batchFn = (db as unknown as { batch?: (prepared: unknown[]) => Promise<unknown> }).batch;
-  if (typeof batchFn === "function") {
-    try {
-      await batchFn.call(db, statements);
-      return;
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-    }
-  }
-  for (const statement of statements) {
-    try {
-      await statement.run();
-    } catch (error) {
-      if (!(error instanceof Error) || !/no such table|no such column/i.test(error.message)) throw error;
-    }
-  }
-}
-
 async function handleAccountWithdrawRequest(request: Request, env: Env): Promise<Response> {
   const sameOriginError = assertSameOriginRequest(request);
   if (sameOriginError) return sameOriginError;
@@ -43029,100 +42986,64 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
     return json({ ok: false, error: "login_required" }, 401, { "cache-control": "no-store" });
   }
   const contentType = request.headers.get("content-type") ?? "";
-  const isJson = contentType.includes("application/json");
   let acknowledged = false;
-  let rawHandling: unknown = "";
-  let formLang: "ja" | "en" | "es" | "pt-br" = "ja";
-  if (isJson) {
-    const body = await readJson<{ acknowledged?: unknown; recordHandling?: unknown; handling?: unknown }>(request);
+  if (contentType.includes("application/json")) {
+    const body = await readJson<{ acknowledged?: unknown }>(request);
     acknowledged = body.acknowledged === true || body.acknowledged === "yes";
-    rawHandling = body.recordHandling ?? body.handling ?? "";
   } else {
     const form = await request.formData().catch(() => null);
     acknowledged = form?.get("acknowledged") === "yes" || form?.get("acknowledged") === "true";
-    rawHandling = form?.get("recordHandling") ?? form?.get("handling") ?? "";
-    const candidateLang = form?.get("lang");
-    if (candidateLang === "en" || candidateLang === "es" || candidateLang === "pt-br") formLang = candidateLang;
   }
-  const normalizedHandling = (() => {
-    const value = typeof rawHandling === "string" ? rawHandling.trim().toLowerCase() : "";
-    if (!value) return null;
-    if (value === "keep" || value === "retain") return "keep" as const;
-    if (value === "erase" || value === "delete") return "erase" as const;
-    return "invalid" as const;
-  })();
-  if (normalizedHandling === "invalid") {
-    return json({ ok: false, error: "invalid_record_handling" }, 400, { "cache-control": "no-store" });
-  }
-  if (!acknowledged && normalizedHandling === null) {
+  if (!acknowledged) {
     return json({ ok: false, error: "confirmation_required" }, 400, { "cache-control": "no-store" });
   }
-  const recordHandling: "keep" | "erase" = normalizedHandling ?? "keep";
 
   let hiddenObservationCount = 0;
-  let erasedObservationCount = 0;
-  if (recordHandling === "erase") {
+  try {
+    const hideResults = await env.OBS_DB.batch([
+      env.OBS_DB.prepare(
+        `INSERT OR IGNORE INTO rollback_write_ledger
+         (ledger_id, event_type, target_id, partition_month, source_endpoint, payload_json, replay_sql)
+         SELECT 'rollback_' || lower(hex(randomblob(16))), 'observation.hide', observation_id, partition_month,
+                'POST /api/v1/observations/:id/hide',
+                json_object('observationId', observation_id, 'ownerUserId', owner_user_id,
+                  'emergencyHidden', json('true'), 'publicReadmodelDeleted', json('true')),
+                'UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = ' || quote(observation_id) || ';'
+           FROM observations
+          WHERE owner_user_id = ? AND emergency_hidden = 0`
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        "DELETE FROM readmodel_public_observations WHERE observation_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        "UPDATE observations SET emergency_hidden = 1 WHERE owner_user_id = ? AND emergency_hidden = 0"
+      ).bind(session.userId),
+      env.OBS_DB.prepare(
+        `UPDATE field_notebook_entries
+            SET publication_state = 'withdrawn',
+                visibility_scope = 'private',
+                withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP),
+                updated_at = CURRENT_TIMESTAMP
+          WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
+      ).bind(session.userId)
+    ]);
+    await incrementPlaceV4PublicEpoch(env.OBS_DB);
+    hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
     try {
-      erasedObservationCount = await eraseAccountRecords(env, session.userId);
-      await incrementPlaceV4PublicEpoch(env.OBS_DB);
-      await dbTolerateMissingTable(
-        env.OBS_DB.prepare(
-          `UPDATE field_notebook_entries
-              SET publication_state = 'withdrawn', visibility_scope = 'private',
-                  withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
-            WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
-        ).bind(session.userId)
-      );
-    } catch (error) {
-      console.error(JSON.stringify({ event: "account_withdraw_erase_failed", error: String(error) }));
-      return json({ ok: false, error: "withdraw_erase_failed" }, 500, { "cache-control": "no-store" });
-    }
-  } else {
-    try {
-      const hideResults = await env.OBS_DB.batch([
-        env.OBS_DB.prepare(
-          `INSERT OR IGNORE INTO rollback_write_ledger
-           (ledger_id, event_type, target_id, partition_month, source_endpoint, payload_json, replay_sql)
-           SELECT 'rollback_' || lower(hex(randomblob(16))), 'observation.hide', observation_id, partition_month,
-                  'POST /api/v1/observations/:id/hide',
-                  json_object('observationId', observation_id, 'ownerUserId', owner_user_id,
-                    'emergencyHidden', json('true'), 'publicReadmodelDeleted', json('true')),
-                  'UPDATE rollback_observations SET emergency_hidden = TRUE, public_visible = FALSE WHERE observation_id = ' || quote(observation_id) || ';'
-             FROM observations
-            WHERE owner_user_id = ? AND emergency_hidden = 0`
-        ).bind(session.userId),
-        env.OBS_DB.prepare(
-          "DELETE FROM readmodel_public_observations WHERE observation_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
-        ).bind(session.userId),
-        env.OBS_DB.prepare(
-          "UPDATE observations SET emergency_hidden = 1 WHERE owner_user_id = ? AND emergency_hidden = 0"
-        ).bind(session.userId),
-        env.OBS_DB.prepare(
-          `UPDATE field_notebook_entries
-              SET publication_state = 'withdrawn',
-                  visibility_scope = 'private',
-                  withdrawn_at = COALESCE(withdrawn_at, CURRENT_TIMESTAMP),
-                  updated_at = CURRENT_TIMESTAMP
-            WHERE owner_user_id = ? AND publication_state <> 'withdrawn'`
-        ).bind(session.userId)
-      ]);
-      await incrementPlaceV4PublicEpoch(env.OBS_DB);
-      hiddenObservationCount = toSafeCount((hideResults[2] as { meta?: { changes?: number } } | undefined)?.meta?.changes);
-      try {
-        await env.OBS_DB.prepare(
-          "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
-        ).bind(session.userId).run();
-        await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
-      } catch (error) {
-        if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
-      }
       await env.OBS_DB.prepare(
-        "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+        "DELETE FROM public_map_snapshot_records_v1 WHERE snapshot_key = 'public-map:v1:global' AND occurrence_id IN (SELECT 'occ:' || observation_id || ':0' FROM observations WHERE owner_user_id = ?)"
       ).bind(session.userId).run();
+      await refreshPublicMapSnapshotMeta(env, "readmodel_refresh_delete");
     } catch (error) {
-      console.error(JSON.stringify({ event: "account_withdraw_hide_failed", error: String(error) }));
-      return json({ ok: false, error: "withdraw_hide_failed" }, 500, { "cache-control": "no-store" });
+      if (!(error instanceof Error && /no such table: public_map_snapshot_(?:records_v1|meta)/i.test(error.message))) throw error;
     }
+    // Rights rows change only after every record is hidden, in one statement so they never change partially.
+    await env.OBS_DB.prepare(
+      "UPDATE observation_data_rights SET withdrawal_status = 'withdrawn' WHERE visit_id IN (SELECT observation_id FROM observations WHERE owner_user_id = ?)"
+    ).bind(session.userId).run();
+  } catch (error) {
+    console.error(JSON.stringify({ event: "account_withdraw_hide_failed", error: String(error) }));
+    return json({ ok: false, error: "withdraw_hide_failed" }, 500, { "cache-control": "no-store" });
   }
 
   await env.CORE_DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.userId).run();
@@ -43130,22 +43051,18 @@ async function handleAccountWithdrawRequest(request: Request, env: Env): Promise
   await env.CORE_DB.prepare("DELETE FROM users WHERE user_id = ?").bind(session.userId).run();
 
   const clearedCookie = buildClearedSessionCookie(env);
-  if (!isJson) {
-    const landing = formLang === "ja" ? "/ja" : `/${formLang}`;
-    const location = normalizedHandling
-      ? `${landing}/profile/settings/withdrawn?handling=${recordHandling}`
-      : "/ja/?withdrawn=1";
+  if (!contentType.includes("application/json")) {
     return new Response(null, {
       status: 303,
       headers: {
-        location,
+        location: "/ja/?withdrawn=1",
         "set-cookie": clearedCookie,
         "cache-control": "no-store",
       },
     });
   }
   return json(
-    { ok: true, withdrawn: true, recordHandling, hiddenObservationCount, erasedObservationCount },
+    { ok: true, withdrawn: true, hiddenObservationCount },
     200,
     { "set-cookie": clearedCookie, "cache-control": "no-store" }
   );

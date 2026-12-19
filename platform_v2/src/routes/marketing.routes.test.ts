@@ -42,20 +42,16 @@ test("about page explains regional records and preserves specialist learning lin
     assert.equal(response.statusCode, 200);
     const article = response.body.match(/<article class="doc-prose">([\s\S]*?)<\/article>/)?.[1];
     assert.ok(article, "about longform should render inside the existing article");
-    for (const subject of ["自然", "文化", "歴史", "仕事", "暮らし", "活動"]) {
-      assert.match(article, new RegExp(subject), `about should include ${subject}`);
-    }
-    assert.match(article, /根拠と確認を分けて/);
-    assert.match(article, /AI の候補だけで名前を確定しません/);
-    assert.match(article, /別の目的で自由に使えるとは限りません/);
-    assert.match(article, /自然観察は、その具体的な入口の一つ/);
-    assert.match(article, /href="\/ja\/records\?view=public"/);
-    assert.match(article, /href="\/ja\/map"/);
-    assert.match(article, /href="\/ja\/record"/);
-    assert.match(article, /href="\/ja\/learn"/);
-    assert.match(response.body, /<div class="doc-link-strip"><a class="inline-link" href="\/ja\/records\?view=public">公開記録を見る<\/a>/);
-    assert.match(response.body, /記録の信頼性を見る/);
-    assert.match(response.body, /\/learn\/methodology/);
+    assert.match(response.body, /ZUKANについて・利用の決まり/);
+    assert.match(article, /記録と写真のライセンス/);
+    assert.match(article, /記録のデータは CC0 1\.0/);
+    assert.match(article, /写真は CC BY 4\.0/);
+    assert.match(article, /「自分だけ」の記録は公開されません。/);
+    assert.match(article, /IKIMON株式会社（静岡県浜松市中央区若林町2584-6）/);
+    assert.match(article, /href="\/ja\/terms"/);
+    assert.match(article, /href="\/ja\/privacy"/);
+    assert.match(article, /href="\/ja\/workplace\/contact"|href="\/ja\/contact"/);
+    assert.match(article, /このページは2026年12月19日に改めました。/);
   } finally {
     await app.close();
   }
@@ -228,13 +224,15 @@ test("language-prefixed marketing pages stay usable while SEO remains Japanese",
     assert.match(localized.body, /rel="canonical" href="https:\/\/zukan\.earth\/ja\/community"/);
     assert.doesNotMatch(localized.body, /"@type":"Article"/);
 
-    const missing = await app.inject({
+    const localizedAbout = await app.inject({
       method: "GET",
       url: "/en/about",
       headers: { accept: "text/html" },
     });
-    assert.equal(missing.statusCode, 302);
-    assert.equal(missing.headers.location, "/en/");
+    assert.equal(localizedAbout.statusCode, 200);
+    assert.match(localizedAbout.body, /<html lang="en"/);
+    assert.match(localizedAbout.body, /name="robots" content="noindex, nofollow"/);
+    assert.match(localizedAbout.body, /rel="canonical" href="https:\/\/zukan\.earth\/ja\/about"/);
 
     const legacyFallback = await app.inject({
       method: "GET",
@@ -244,7 +242,6 @@ test("language-prefixed marketing pages stay usable while SEO remains Japanese",
     assert.equal(legacyFallback.statusCode, 200);
     assert.match(legacyFallback.body, /name="robots" content="noindex, nofollow"/);
     assert.match(legacyFallback.body, /rel="canonical" href="https:\/\/zukan\.earth\/ja\/about"/);
-    assert.match(legacyFallback.body, /自然観察は、その具体的な入口の一つ/);
     assert.match(legacyFallback.body, /href="\/en\/records\?view=public"/);
   } finally {
     await app.close();

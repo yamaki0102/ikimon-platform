@@ -54,7 +54,7 @@ const req = (path: string, method = "GET", fields?: Record<string, string>) =>
 test("gate: anonymous and non-owner get the not-public screen, owner gets the top", async () => {
   const anon = await handlePersonalSettingsRequest("/people/yamaki/settings", req("/people/yamaki/settings"), { readSession: async () => null, store: fakeStore(yamaki) });
   assert.equal(anon?.status, 404);
-  assert.match(anon?.html ?? "", /公開されていません/);
+  assert.match(anon?.html ?? "", /ページが見つかりません/);
   const other = await handlePersonalSettingsRequest("/people/yamaki/settings", req("/people/yamaki/settings"), { readSession: async () => ({ userId: "user_2" }), store: fakeStore(yamaki) });
   assert.equal(other?.status, 404);
   const mine = await handlePersonalSettingsRequest("/people/yamaki/settings", req("/people/yamaki/settings"), owner);

@@ -169,11 +169,7 @@
         "heading": "Growing local records together.",
         "lead": "A place to find, keep, and check local records of nature, culture, history, work, daily life, and activities, together with place, time, and evidence.",
         "activeNav": "learn",
-        "bodyPageId": "about",
-        "afterActions": [
-          { "href": "/records?view=public", "label": "Browse public records" },
-          { "href": "/learn/methodology", "label": "How records are kept reliable" }
-        ]
+        "bodyPageId": "about"
       },
       "learnIndex": {
         "title": "Reading index | ZUKAN",

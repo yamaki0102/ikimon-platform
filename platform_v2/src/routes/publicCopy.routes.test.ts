@@ -108,8 +108,8 @@ test("general and group-help pages use the updated ja entry copy", async () => {
   try {
     const about = await app.inject({ method: "GET", url: "/about?lang=ja" });
     assert.equal(about.statusCode, 200);
-    assert.match(about.body, /地域の記録を、みんなで育てる。/);
-    assert.match(about.body, /記録の信頼性を見る/);
+    assert.match(about.body, /ZUKANについて・利用の決まり/);
+    assert.match(about.body, /記録と写真のライセンス/);
 
     const business = await app.inject({ method: "GET", url: "/for-business?lang=ja" });
     assert.equal(business.statusCode, 200);
@@ -639,9 +639,10 @@ test("contact page renders content-backed form copy", async () => {
   try {
     const response = await app.inject({ method: "GET", url: "/contact?lang=ja" });
     assert.equal(response.statusCode, 200);
-    assert.match(response.body, /カテゴリ/);
-    assert.match(response.body, /送信する/);
-    assert.match(response.body, /受付番号/);
+    assert.match(response.body, /報告・リクエスト/);
+    assert.match(response.body, /用件（必須）/);
+    assert.match(response.body, /送る/);
+    assert.match(response.body, /受け付けました/);
   } finally {
     await app.close();
   }
