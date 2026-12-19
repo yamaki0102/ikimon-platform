@@ -18,11 +18,38 @@ interface RecordRow {
   operator: string | null;
 }
 
+interface LinkedRow {
+  record_id: string;
+  source_id: string;
+  raw_json: string;
+  gone_at: string | null;
+  url: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  role: string;
+  source_name: string;
+  terms_status: string;
+}
+
+interface ExistingEvent {
+  title: string;
+  category: string | null;
+  starts_at: string;
+  ends_at: string | null;
+  all_day: number;
+  fee_text: string | null;
+  audience: string | null;
+  status: string;
+  city_unit_id: string | null;
+  org_id: string | null;
+  place_id: string | null;
+}
+
 const OFFICIAL_PATTERN = /市|県|財団|科学館|動物園|美術館|図書館|博物館|公社|ビューロー|協会|役所/;
 
 export function orgType(name: string): string {
   if (/株式会社|有限会社|合同会社|（株）/.test(name.normalize("NFKC").replace(/\(株\)/g, "株式会社"))) return "company";
-  if (/市役所|県庁|町役場|村役場|市$|県$|区役所|教育委員会/.test(name)) return "government";
+  if (/市役所|県庁|町村役場|町役場|村役場|市$|県$|区役所|教育委員会/.test(name)) return "government";
   if (/図書館|美術館|科学館|動物園|博物館|公民館|センター/.test(name)) return "facility";
   if (/NPO|法人|協会|財団|組合/.test(name)) return "nonprofit";
   return "unknown";
@@ -33,6 +60,9 @@ function endMs(raw: string): number {
   const ms = Date.parse(t);
   return Number.isNaN(ms) ? Infinity : ms;
 }
+
+const SRC_VALID_SQL = `r.gone_at IS NULL AND s.terms_status<>'blocked' AND r.url LIKE 'http%' AND trim(s.name)<>''`;
+const REP_SQL = `SELECT r.record_id FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id WHERE i.item_kind='event' AND i.item_id=e.event_id AND ${SRC_VALID_SQL} ORDER BY CASE i.role WHEN 'official' THEN 0 ELSE 1 END, r.record_id LIMIT 1`;
 
 const PENDING_SQL = `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at,s.name,s.operator FROM ext_source_records r
   JOIN ext_sources s ON s.source_id=r.source_id
@@ -64,15 +94,48 @@ const BACKFILL_SQL = `SELECT e.event_id FROM ext_events e WHERE
        AND json_valid(r.raw_json) AND json_extract(r.raw_json,'$.kids')=1))
   OR e.place_id IN (SELECT p.place_id FROM ext_places p WHERE p.admin_unit_id IS NOT NULL
      AND p.admin_unit_id NOT IN (SELECT code FROM admin_units WHERE level IN ('city','ward') AND valid_to IS NULL))
-  OR e.topic IS NULL
+  OR e.topic_ready=0
+  OR e.derived_pending=1
+  OR e.rep_record_id IS NULL
+  OR COALESCE(e.rep_record_id,'') <> COALESCE((${REP_SQL}),'')
   ORDER BY e.event_id LIMIT ?`;
+
+function selectRepresentative(linked: LinkedRow[]): LinkedRow {
+  const valid = linked.filter((l) =>
+    l.gone_at === null && l.terms_status !== "blocked" && /^http/i.test(l.url) && (l.source_name ?? "").trim() !== "");
+  const officialFirst = (a: LinkedRow, b: LinkedRow) => {
+    const ra = a.role === "official" ? 0 : 1;
+    const rb = b.role === "official" ? 0 : 1;
+    return ra - rb || a.record_id.localeCompare(b.record_id);
+  };
+  if (valid.length) return valid.sort(officialFirst)[0]!;
+  return [...linked].sort((a, b) => {
+    const ga = a.gone_at !== null ? 1 : 0;
+    const gb = b.gone_at !== null ? 1 : 0;
+    return ga - gb || a.record_id.localeCompare(b.record_id);
+  })[0]!;
+}
+
+function parseFact(raw: string): ExtractedFact | null {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const fact = parsed as ExtractedFact;
+    if (typeof fact.title !== "string" || !fact.title.trim()) return null;
+    if (typeof fact.starts_at !== "string" || !fact.starts_at.trim()) return null;
+    return fact;
+  } catch {
+    return null;
+  }
+}
 
 export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Promise<{ records: number; events: number }> {
   const nowIso = new Date(nowMs).toISOString();
   const pending = (await db.prepare(PENDING_SQL).bind(limit).all<RecordRow>()).results;
   const parsed: { row: RecordRow; fact: ExtractedFact }[] = [];
   for (const row of pending) {
-    try { parsed.push({ row, fact: JSON.parse(row.raw_json) as ExtractedFact }); } catch { /* skip */ }
+    const fact = parseFact(row.raw_json);
+    if (fact) parsed.push({ row, fact });
   }
   const touched = new Set<string>();
   for (const { row, fact } of parsed) {
@@ -94,22 +157,32 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     for (const e of stale) touched.add(e.event_id);
   } catch { /* backfill is best effort */ }
 
-  type Linked = { record_id: string; source_id: string; raw_json: string; gone_at: string | null };
-  const loaded: { eventId: string; linked: Linked[]; fact: ExtractedFact }[] = [];
+  const loaded: { eventId: string; linked: LinkedRow[]; rep: LinkedRow; fact: ExtractedFact | null; existing: ExistingEvent | null }[] = [];
   for (const eventId of touched) {
     const linked = (await db.prepare(
-      `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id
+      `SELECT r.record_id,r.source_id,r.raw_json,r.gone_at,r.url,r.first_seen_at,r.last_seen_at,i.role,s.name AS source_name,s.terms_status
+       FROM ext_item_sources i JOIN ext_source_records r ON r.record_id=i.record_id JOIN ext_sources s ON s.source_id=r.source_id
        WHERE i.item_kind='event' AND i.item_id=? ORDER BY (r.gone_at IS NOT NULL), r.record_id`,
-    ).bind(eventId).all<Linked>()).results;
+    ).bind(eventId).all<LinkedRow>()).results;
     if (!linked.length) {
       await db.prepare("DELETE FROM ext_events WHERE event_id=?").bind(eventId).run();
       continue;
     }
-    let fact: ExtractedFact;
-    try { fact = JSON.parse(linked[0]!.raw_json) as ExtractedFact; } catch { continue; }
-    loaded.push({ eventId, linked, fact });
+    const rep = selectRepresentative(linked);
+    const fact = parseFact(rep.raw_json);
+    let existing: ExistingEvent | null = null;
+    if (!fact) {
+      existing = await db.prepare(
+        "SELECT title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,org_id,place_id FROM ext_events WHERE event_id=?",
+      ).bind(eventId).first<ExistingEvent>();
+      if (!existing) continue;
+    }
+    loaded.push({ eventId, linked, rep, fact, existing });
   }
-  const coords = loaded.map(l => l.fact).filter(f => typeof f.lat === "number" && typeof f.lng === "number");
+  const coords = loaded
+    .filter((l) => l.fact)
+    .map((l) => l.fact!)
+    .filter((f) => typeof f.lat === "number" && typeof f.lng === "number");
   const index = coords.length
     ? await loadAdminIndexForBbox(db, [
       Math.min(...coords.map(f => f.lng!)), Math.min(...coords.map(f => f.lat!)),
@@ -118,17 +191,26 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     : null;
 
   let events = 0;
-  for (const { eventId, linked, fact } of loaded) {
-    const rep = linked[0]!;
+  for (const { eventId, linked, rep, fact, existing } of loaded) {
+    const allGone = linked.every(l => l.gone_at !== null);
+    if (!fact && existing) {
+      const topic = classifyEventTopic({ title: existing.title, summary: null, category: existing.category, audience: existing.audience });
+      const status = allGone ? "hidden" : endMs(existing.ends_at ?? existing.starts_at) < nowMs ? "expired" : existing.status === "hidden" ? "active" : existing.status;
+      await db.prepare(
+        `UPDATE ext_events SET status=?, updated_at=?, fee_basic=NULL, fee_free=NULL, kids=NULL, indoor=NULL, apply_required=NULL, capacity_text=NULL, topic=?, topic_ready=1, derived_pending=0 WHERE event_id=?`,
+      ).bind(status, nowIso, topic, eventId).run();
+      events++;
+      continue;
+    }
+    if (!fact) continue;
     let category = fact.category?.trim() || null;
     if (!category) {
       for (const l of linked) {
-        try { category = (JSON.parse(l.raw_json) as ExtractedFact).category?.trim() || null; } catch { /* skip */ }
+        const other = parseFact(l.raw_json);
+        category = other?.category?.trim() || null;
         if (category) break;
       }
     }
-    const allGone = linked.every(l => l.gone_at !== null);
-
     const venue = await resolveVenue(db, fact, index);
     let placeId: string | null = null;
     const venueName = fact.venue_name ? fact.venue_name.normalize("NFKC").trim() : "";
@@ -164,10 +246,10 @@ export async function runCanonicalize(db: ExtDb, nowMs: number, limit = 200): Pr
     const capacityText = fact.capacity_text ?? null;
     const topic = classifyEventTopic({ title: fact.title, summary: null, category, audience });
     await db.prepare(
-      `INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,updated_at,fee_basic,fee_free,kids,indoor,apply_required,capacity_text,topic) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,ends_at,all_day,fee_text,audience,status,city_unit_id,updated_at,fee_basic,fee_free,kids,indoor,apply_required,capacity_text,topic,topic_ready,derived_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0)
        ON CONFLICT(event_id) DO UPDATE SET org_id=excluded.org_id,place_id=excluded.place_id,title=excluded.title,category=excluded.category,starts_at=excluded.starts_at,
          ends_at=excluded.ends_at,all_day=excluded.all_day,fee_text=excluded.fee_text,audience=excluded.audience,status=excluded.status,city_unit_id=excluded.city_unit_id,updated_at=excluded.updated_at,
-         fee_basic=excluded.fee_basic,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required,capacity_text=excluded.capacity_text,topic=excluded.topic`,
+         fee_basic=excluded.fee_basic,fee_free=excluded.fee_free,kids=excluded.kids,indoor=excluded.indoor,apply_required=excluded.apply_required,capacity_text=excluded.capacity_text,topic=excluded.topic,topic_ready=1,derived_pending=0`,
     ).bind(eventId, orgId, placeId, fact.title, category, fact.starts_at, fact.ends_at, fact.all_day ? 1 : 0, feeText, audience, status, venue.city_unit_id, nowIso, feeBasic, feeFree, kids, indoor, applyRequired, capacityText, topic).run();
     events++;
   }

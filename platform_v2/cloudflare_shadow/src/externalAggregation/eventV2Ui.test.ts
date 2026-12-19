@@ -22,7 +22,9 @@ function seedV2(sqlite: any) {
   sqlite.prepare("INSERT INTO ext_places (place_id,zukan_place_id,name,lat,lng,admin_unit_id,city_unit_id,created_at) VALUES (?,?,?,?,?,?,?,?)")
     .run("p-map", "zp-1", "浜松科学館", 34.703, 137.734, "22131", "22130", "x");
   const add = (id: string, title: string, starts: string, raw: Record<string, unknown>) => {
-    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,'active','22130','x')").run(id, "o1", "p-map", title, starts);
+    const bool = (v: unknown) => typeof v === "boolean" ? (v ? 1 : 0) : null;
+    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,starts_at,status,city_unit_id,updated_at,fee_basic,fee_free,kids,indoor,apply_required,capacity_text) VALUES (?,?,?,?,?,'active','22130','x',?,?,?,?,?,?)")
+      .run(id, "o1", "p-map", title, starts, typeof raw.fee_basic === "string" ? raw.fee_basic : null, bool(raw.fee_free), bool(raw.kids), bool(raw.indoor), bool(raw.apply_required), typeof raw.capacity_text === "string" ? raw.capacity_text : null);
     sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
       .run(`r-${id}`, "S1", id, `https://src.example/${id}`, "event", JSON.stringify(raw), "h", "2026-11-20", "2026-11-27T01:00:00Z");
     sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);

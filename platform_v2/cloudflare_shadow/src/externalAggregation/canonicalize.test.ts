@@ -96,8 +96,50 @@ test("derived fact columns and topic are written and NULL existing rows are back
   await runCanonicalize(db, NOW);
   const row = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
   assert.deepEqual({ ...row }, { fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "nature" });
-  sqlite.prepare("UPDATE ext_events SET fee_basic=NULL, fee_free=NULL, kids=NULL, indoor=NULL, apply_required=NULL, capacity_text=NULL, topic=NULL").run();
+  sqlite.prepare("UPDATE ext_events SET fee_basic=NULL, fee_free=NULL, kids=NULL, indoor=NULL, apply_required=NULL, capacity_text=NULL, topic='other', topic_ready=0, derived_pending=1").run();
   await runCanonicalize(db, NOW);
   const backfilled = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
   assert.deepEqual({ ...backfilled }, { fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "nature" });
+});
+
+test("canonicalize picks the official record like the listing REP rule", async () => {
+  const { db, sqlite } = migratedDb();
+  const listing = fact({
+    source_id: "E4", external_ref: "listing", url: "https://listing.example/a",
+    fee_basic: "500円", fee_free: false, kids: false, indoor: false, apply_required: true, capacity_text: "なし",
+  });
+  const official = fact({
+    source_id: "E1", external_ref: "official", url: "https://official.example/a",
+    fee_basic: "0円", fee_free: true, kids: true, indoor: true, apply_required: false, capacity_text: "20名",
+  });
+  add(sqlite, "xr_a_listing", listing);
+  add(sqlite, "xr_z_official", official);
+  await runCanonicalize(db, NOW);
+  const row = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
+  assert.deepEqual({ ...row }, {
+    fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "kids",
+  });
+  const roles = sqlite.prepare("SELECT record_id, role FROM ext_item_sources ORDER BY record_id").all() as Array<{ record_id: string; role: string }>;
+  assert.deepEqual(roles.map((r) => [r.record_id, r.role]), [["xr_a_listing", "listing"], ["xr_z_official", "official"]]);
+});
+
+test("updating raw_json is reflected in derived columns and topic on the next canonicalize", async () => {
+  const { db, sqlite } = migratedDb();
+  add(sqlite, "r1", fact({ external_ref: "u1", title: "観察会", fee_basic: "500円", fee_free: false, kids: false, indoor: false, apply_required: true, capacity_text: "なし" }));
+  await runCanonicalize(db, NOW);
+  const before = sqlite.prepare("SELECT event_id, fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic FROM ext_events").get() as any;
+  assert.deepEqual({ ...before }, { event_id: before.event_id, fee_basic: "500円", fee_free: 0, kids: 0, indoor: 0, apply_required: 1, capacity_text: "なし", topic: "other" });
+  sqlite.prepare("UPDATE ext_source_records SET raw_json=?, content_hash='h2' WHERE record_id='r1'").run(JSON.stringify(fact({
+    external_ref: "u1", title: "里山の野鳥観察会", category: "かんきょう",
+    fee_basic: "0円", fee_free: true, kids: true, indoor: true, apply_required: false, capacity_text: "20名",
+  })));
+  assert.equal((sqlite.prepare("SELECT derived_pending AS p FROM ext_events").get() as any).p, 1);
+  const again = await runCanonicalize(db, NOW);
+  assert.equal(again.events, 1);
+  const after = sqlite.prepare("SELECT fee_basic, fee_free, kids, indoor, apply_required, capacity_text, topic, topic_ready, derived_pending FROM ext_events").get() as any;
+  assert.deepEqual({ ...after }, {
+    fee_basic: "0円", fee_free: 1, kids: 1, indoor: 1, apply_required: 0, capacity_text: "20名", topic: "nature", topic_ready: 1, derived_pending: 0,
+  });
+  const stat = sqlite.prepare("SELECT fee_state, kids_flag, rain_flag, noreserve_flag, n FROM ext_event_stats").get() as any;
+  assert.deepEqual({ ...stat }, { fee_state: "free", kids_flag: 1, rain_flag: 1, noreserve_flag: 1, n: 1 });
 });

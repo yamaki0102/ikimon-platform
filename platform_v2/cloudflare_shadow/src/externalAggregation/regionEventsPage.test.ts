@@ -99,7 +99,7 @@ test("english heading and missing tables render empty page", async () => {
 test("B2 loadRegionEventList supports ?f= purpose filters only when extEventsV2 is enabled", async () => {
   const { db, sqlite } = migratedDb();
   seedExt(sqlite, { base: SEED_BASE });
-  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')")
+  sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at,fee_free,kids,indoor,apply_required) VALUES (?,?,?,?,?,?,?,?,'x',1,1,1,0)")
     .run("e-v2", "o1", "p1", "屋内無料子ども行事", "こそだて", "2026-11-28T10:00:00+09:00", "active", "22130");
   sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
     .run("r-v2", "S1", "v2", "https://x/v2", "event", JSON.stringify({
@@ -125,9 +125,11 @@ function seedTopicEvents(sqlite: any) {
     ["t1", "野鳥観察会", "イベント"], ["t2", "里山体験教室「森の不思議探検隊」", "イベント"], ["t3", "親子でクリスマスケーキを作ろう", "講座・教室"],
     ["t4", "リラックスヨガ", "スポーツ"], ["t5", "リラックスヨガ(木曜)", "スポーツ"], ["t6", "天竜二俣駅前マルシェ", "イベント"],
   ];
+  sqlite.prepare("UPDATE ext_events SET topic='nature' WHERE event_id='e-ok'").run();
   rows.forEach(([id, title, cat], i) => {
-    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at) VALUES (?,?,?,?,?,?,?,?,'x')")
-      .run(id, "o1", "p1", title, cat, `2026-12-1${i}T10:00:00+09:00`, "active", "22130");
+    const topic = title.includes("野鳥") || title.includes("里山") ? "nature" : title.includes("親子") ? "kids" : title.includes("ヨガ") ? "sports" : "festival";
+    sqlite.prepare("INSERT INTO ext_events (event_id,org_id,place_id,title,category,starts_at,status,city_unit_id,updated_at,topic,topic_ready) VALUES (?,?,?,?,?,?,?,?,'x',?,1)")
+      .run(id, "o1", "p1", title, cat, `2026-12-1${i}T10:00:00+09:00`, "active", "22130", topic);
     sqlite.prepare("INSERT INTO ext_source_records (record_id,source_id,external_ref,url,kind,raw_json,content_hash,first_seen_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
       .run(`r-${id}`, "S1", id, `https://x/${id}`, "event", "{}", "h", "2026-11-20", "2026-11-27T01:00:00Z");
     sqlite.prepare("INSERT INTO ext_item_sources (item_kind,item_id,record_id,role) VALUES ('event',?,?,'official')").run(id, `r-${id}`);
