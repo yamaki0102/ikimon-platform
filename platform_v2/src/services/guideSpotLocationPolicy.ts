@@ -13,13 +13,14 @@ export type GuideSpotLocationPolicyQueryable = {
 
 export async function loadGuideSpotLocationModes(
   placeIds: readonly string[],
-  queryable: GuideSpotLocationPolicyQueryable = getPool(),
+  queryable?: GuideSpotLocationPolicyQueryable,
 ): Promise<Map<string, string>> {
   const ids = [...new Set(placeIds.filter((placeId) => typeof placeId === "string" && placeId.length > 0))];
   const modes = new Map<string, string>();
   if (ids.length === 0) return modes;
   try {
-    const result = await queryable.query<{ place_id: string; public_location_mode: string | null }>(
+    const activeQueryable = queryable ?? getPool();
+    const result = await activeQueryable.query<{ place_id: string; public_location_mode: string | null }>(
       `SELECT place_id, public_location_mode
          FROM place_policies
         WHERE place_id = ANY($1::text[])
