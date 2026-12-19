@@ -136,6 +136,7 @@ if ($manifest.platform -eq "cloudflare_worker") {
         "./node_modules/.bin/tsx",
         "./node_modules/.bin/wrangler",
         "IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET",
+        "IKIMON_GUIDE_POLICY_D1_READ_TOKEN",
         "StateDirectory=ikimon-production-verification",
         "IKIMON_VERIFICATION_ARCHIVE_RETENTION_DAYS=14",
         'New-ScheduledTaskPrincipal -UserId "SYSTEM"',
@@ -154,7 +155,7 @@ if ($manifest.platform -eq "cloudflare_worker") {
     }
     $expectedPhaseSecrets = @{
         preflight = @()
-        materialize = @("IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET")
+        materialize = @("IKIMON_PRODUCTION_MATERIALIZATION_JOB_SECRET", "IKIMON_GUIDE_POLICY_D1_READ_TOKEN")
         deploy = @("CLOUDFLARE_API_TOKEN")
         verify = @()
     }

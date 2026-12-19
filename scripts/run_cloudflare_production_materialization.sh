@@ -49,6 +49,18 @@ if [[ "${IKIMON_R2_MATERIALIZATION_API_URL:-}" != "https://ikimon-intake-hub-nat
   echo "IKIMON_R2_MATERIALIZATION_API_URL must be the canonical production materialization gateway" >&2
   exit 2
 fi
+if [[ -z "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN:-}" ]]; then
+  echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN is required" >&2
+  exit 2
+fi
+if [[ ! "${IKIMON_GUIDE_POLICY_D1_READ_TOKEN}" =~ ^[A-Za-z0-9_-]{16,256}$ ]]; then
+  echo "IKIMON_GUIDE_POLICY_D1_READ_TOKEN must be a read-only D1 policy token" >&2
+  exit 2
+fi
+if [[ ! "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[a-f0-9]{32}$ ]]; then
+  echo "CLOUDFLARE_ACCOUNT_ID must be an exact lowercase 32-character account id" >&2
+  exit 2
+fi
 
 cd -- "${BASH_SOURCE[0]%/*}/../platform_v2/cloudflare_shadow"
 exec ./node_modules/.bin/tsx scripts/materialize-original-ui-html.mjs --execute --approval APPROVE_IKIMON_CF_PRODUCTION_WORKER_DEPLOY --target-env production --scope core --skip-if-unchanged --concurrency 8 --phase-result
