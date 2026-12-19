@@ -78,11 +78,17 @@ async function queryOwnStats(userId: string, db: Env["OBS_DB"], now: Date) {
 
   const speciesPromise = db
     .prepare(
-      `SELECT DISTINCT TRIM(taxon_label) AS name
-         FROM observations
-        WHERE owner_user_id = ?
-          AND taxon_label IS NOT NULL
-          AND TRIM(taxon_label) <> ''`
+      `SELECT DISTINCT TRIM(COALESCE(NULLIF(TRIM(c.accepted_name), ''), c.proposed_name)) AS name
+         FROM record_observations ro
+         JOIN observation_identification_claims c
+           ON c.observation_id = ro.observation_id
+          AND c.identification_id = ro.accepted_identification_id
+        WHERE ro.owner_user_id = ?
+          AND ro.lifecycle_status = 'active'
+          AND ro.assertion_status = 'human_asserted'
+          AND ro.accepted_identification_id IS NOT NULL
+          AND c.claim_status = 'accepted'
+          AND COALESCE(NULLIF(TRIM(c.accepted_name), ''), TRIM(c.proposed_name)) <> ''`
     )
     .bind(userId)
     .all<{ name?: string | null }>();

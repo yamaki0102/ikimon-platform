@@ -43,6 +43,25 @@ function setupDb(t: test.TestContext, observedQueries?: string[]) {
       public_area_label TEXT,
       public_cell TEXT
     );
+    CREATE TABLE record_observations (
+      observation_id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL,
+      owner_user_id TEXT NOT NULL,
+      assertion_status TEXT NOT NULL DEFAULT 'provisional',
+      verification_status TEXT NOT NULL DEFAULT 'unreviewed',
+      lifecycle_status TEXT NOT NULL DEFAULT 'active',
+      accepted_identification_id TEXT
+    );
+    CREATE TABLE observation_identification_claims (
+      identification_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      proposed_name TEXT NOT NULL,
+      accepted_name TEXT,
+      claim_status TEXT NOT NULL DEFAULT 'candidate',
+      decided_by_actor_kind TEXT,
+      decided_by_actor_id TEXT,
+      decided_at TEXT
+    );
   `);
   const insert = sqlite.prepare(
     `INSERT INTO observations
@@ -55,10 +74,33 @@ function setupDb(t: test.TestContext, observedQueries?: string[]) {
   add("obs-u1-pub1", "user-1", "カワセミ", "2026-11-10T09:00:00Z", "public", "浜松市");
   add("obs-u1-pub2", "user-1", "カワセミ", "2026-11-15T09:00:00Z", "public", "浜松市");
   add("obs-u1-priv1", "user-1", "アオサギ", "2026-10-05T09:00:00Z", "private", "浜松市");
-  add("obs-u1-priv2", "user-1", "unidentified", "2026-10-06T09:00:00Z", "private", "湖西市");
+  add("obs-u1-priv2", "user-1", "候補カモ", "2026-10-06T09:00:00Z", "private", "湖西市");
   add("obs-u1-priv3", "user-1", "同定待ち", "2026-09-01T09:00:00Z", "private", "湖西市");
   add("obs-u2-pub1", "user-2", "秘密の種", "2026-11-01T09:00:00Z", "public", "他人の市");
   add("obs-u2-priv1", "user-2", "秘密の種", "2026-10-01T09:00:00Z", "private", "他人の市");
+
+  const addRecord = sqlite.prepare(
+    `INSERT INTO record_observations
+      (observation_id, record_id, owner_user_id, assertion_status, verification_status, lifecycle_status, accepted_identification_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  const addClaim = sqlite.prepare(
+    `INSERT INTO observation_identification_claims
+      (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  addRecord.run("ro-u1-pub1", "obs-u1-pub1", "user-1", "human_asserted", "owner_confirmed", "active", "claim-u1-pub1");
+  addClaim.run("claim-u1-pub1", "ro-u1-pub1", "カワセミ", "カワセミ", "accepted", "owner", "user-1", "2026-11-10T09:05:00Z");
+  addRecord.run("ro-u1-pub2", "obs-u1-pub2", "user-1", "human_asserted", "owner_confirmed", "active", "claim-u1-pub2");
+  addClaim.run("claim-u1-pub2", "ro-u1-pub2", "カワセミ", "カワセミ", "accepted", "owner", "user-1", "2026-11-15T09:05:00Z");
+  addRecord.run("ro-u1-priv1", "obs-u1-priv1", "user-1", "human_asserted", "owner_confirmed", "active", "claim-u1-priv1");
+  addClaim.run("claim-u1-priv1", "ro-u1-priv1", "アオサギ", "アオサギ", "accepted", "owner", "user-1", "2026-10-05T09:05:00Z");
+  addRecord.run("ro-u1-priv2", "obs-u1-priv2", "user-1", "provisional", "unreviewed", "active", null);
+  addClaim.run("claim-u1-priv2", "ro-u1-priv2", "候補カモ", null, "candidate", null, null, null);
+  addRecord.run("ro-u1-priv3", "obs-u1-priv3", "user-1", "provisional", "unreviewed", "active", null);
+  addClaim.run("claim-u1-priv3", "ro-u1-priv3", "同定待ち", null, "candidate", null, null, null);
+  addRecord.run("ro-u2-pub1", "obs-u2-pub1", "user-2", "human_asserted", "owner_confirmed", "active", "claim-u2-pub1");
+  addClaim.run("claim-u2-pub1", "ro-u2-pub1", "秘密の種", "秘密の種", "accepted", "owner", "user-2", "2026-11-01T09:05:00Z");
 
   return { sqlite, db: sqliteDb(sqlite, observedQueries) };
 }
@@ -102,6 +144,85 @@ test("GET /api/v1/profile/my-stats requires own session and counts private recor
   assert.deepEqual(body.monthlyLast12.at(-1), { month: "2026-11", count: 2 });
   assert.ok(!JSON.stringify(body).includes("秘密の種"));
   assert.ok(!JSON.stringify(body).includes("他人の市"));
+});
+
+test("my-stats counts only accepted human identification claims and ignores candidate labels", async (t) => {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE observations (
+      observation_id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      taxon_label TEXT,
+      observed_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      emergency_hidden INTEGER NOT NULL DEFAULT 0,
+      public_area_label TEXT,
+      public_cell TEXT
+    );
+    CREATE TABLE record_observations (
+      observation_id TEXT PRIMARY KEY,
+      record_id TEXT NOT NULL,
+      owner_user_id TEXT NOT NULL,
+      assertion_status TEXT NOT NULL DEFAULT 'provisional',
+      verification_status TEXT NOT NULL DEFAULT 'unreviewed',
+      lifecycle_status TEXT NOT NULL DEFAULT 'active',
+      accepted_identification_id TEXT
+    );
+    CREATE TABLE observation_identification_claims (
+      identification_id TEXT PRIMARY KEY,
+      observation_id TEXT NOT NULL,
+      proposed_name TEXT NOT NULL,
+      accepted_name TEXT,
+      claim_status TEXT NOT NULL DEFAULT 'candidate',
+      decided_by_actor_kind TEXT,
+      decided_by_actor_id TEXT,
+      decided_at TEXT
+    );
+    CREATE TABLE owner_area_label_cache (
+      observation_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("obs-1", "user-9", "仮入力ラベル", "2026-11-01T09:00:00Z", "private", 0, null, "cell-a");
+  sqlite.prepare(
+    `INSERT INTO observations
+      (observation_id, owner_user_id, taxon_label, observed_at, visibility, emergency_hidden, public_area_label, public_cell)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("obs-2", "user-9", "候補カモ", "2026-11-02T09:00:00Z", "private", 0, null, "cell-a");
+  sqlite.prepare(
+    `INSERT INTO record_observations
+      (observation_id, record_id, owner_user_id, assertion_status, verification_status, lifecycle_status, accepted_identification_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run("ro-confirmed", "obs-1", "user-9", "human_asserted", "owner_confirmed", "active", "claim-accepted");
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims
+      (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("claim-accepted", "ro-confirmed", "アオサギ", null, "accepted", "owner", "user-9", "2026-11-01T09:05:00Z");
+  sqlite.prepare(
+    `INSERT INTO record_observations
+      (observation_id, record_id, owner_user_id, assertion_status, verification_status, lifecycle_status, accepted_identification_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run("ro-candidate", "obs-2", "user-9", "provisional", "unreviewed", "active", null);
+  sqlite.prepare(
+    `INSERT INTO observation_identification_claims
+      (identification_id, observation_id, proposed_name, accepted_name, claim_status, decided_by_actor_kind, decided_by_actor_id, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run("claim-candidate", "ro-candidate", "候補カモ", null, "candidate", null, null, null);
+
+  const res = await handleMyStatsApi(new URL("https://zukan.earth/api/v1/profile/my-stats"), { userId: "user-9" }, sqliteDb(sqlite), {
+    now: new Date("2026-11-20T00:00:00Z"),
+  });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { totalRecords: number; speciesCount: number };
+  assert.equal(body.totalRecords, 2);
+  assert.equal(body.speciesCount, 1);
 });
 
 test("my-stats aggregation uses grouped SQL bounded to the owner index instead of loading all records", async (t) => {
